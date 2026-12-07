@@ -12,3 +12,4 @@ disable-model-invocation: true
    - Engel sayıları.
 3. Bekleyen onay varsa kullanıcıya şunu yaz: "Onaylamak için `onay W-xxxx` yaz, reddetmek için `ret W-xxxx <neden>` yaz." Kullanıcı yazınca `crew approve W-xxxx --why "<kullanıcının sözü>"` ya da `crew reject W-xxxx --why "<neden>"` çalıştır, sonra `crew close W-xxxx` dene.
 4. Hiçbir şeyi kullanıcının sözü olmadan onaylama.
+5. İşi iptal etmek kullanıcının kararıdır: `crew cancel <W-xxxx> <not>` komutunu ajan çağırmaz, yalnız kullanıcıya yazarsın.

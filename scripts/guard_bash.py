@@ -21,7 +21,7 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 CREW_READ = {"report", "beat", "block", "status", "scope", "area"}
-CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close"}
+CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel"}
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 SAFE_REDIRECTS = re.compile(r"\s*\d?>\s*/dev/null|\s*2>&1|\s*&>\s*/dev/null")
 
@@ -179,7 +179,7 @@ def self_test() -> int:
         ("crew:tester", "git diff --output=x", False), ("crew:tester", "curl http://x", False),
         ("crew:tester", "ls &", False), ("crew:tester", 'echo "$(id)"', False), ("crew:tester", "git stash", False),
         ("crew:tester", "rg --pre ./x a", False), ("crew:tester", "ls 'unclosed", False),
-        ("crew:writer", "sed -i s/a/b/ f", True), ("crew:writer", "crew close W-0001", False),
+        ("crew:writer", "sed -i s/a/b/ f", True), ("crew:writer", "crew close W-0001", False), ("crew:writer", "crew cancel W-0001 x", False), ("crew:tester", "crew cancel W-0001 x", False),
         ("crew:writer", "crew report W-0001 --role writer", True),
         (None, "rm -rf /", True),
     ]

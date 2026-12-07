@@ -236,6 +236,43 @@ class CloseTests(Base):
         self.assertIn("taban commit yok", self.r.crew("close", "W-0001").stderr)
 
 
+class CancelTests(Base):
+    def test_cancel_releases_lock_and_frees_paths(self):
+        self.r.open("src/a.py")
+        lock = self.r.root / ".claude/work/locks/W-0001.lock"
+        self.assertTrue(lock.exists())
+        res = self.r.crew("cancel", "W-0001", "vazgeçildi")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(lock.exists())
+        last = self.r.events()[-1]
+        self.assertEqual((last["event"], last["to"], last["why"]), ("status", "cancelled", "vazgeçildi"))
+        self.assertEqual(self.r.open("src/a.py").returncode, 0)
+
+    def test_cancelled_record_and_event_match_schemas(self):
+        crew = load_crew()
+        self.r.open("src/a.py")
+        self.r.crew("cancel", "W-0001", "vazgeçildi")
+        rec = crew.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        rec.pop("_file", None)
+        checker = SchemaTests()
+        self.assertEqual(checker.check(checker.schema("work-item"), rec), [])
+        for ev in self.r.events():
+            self.assertEqual(checker.check(checker.schema("event"), ev), [], ev)
+
+    def test_cancel_closed_job_refused_and_note_required(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.assertNotEqual(self.r.crew("cancel", "W-0001").returncode, 0)
+        self.r.crew("cancel", "W-0001", "x")
+        self.assertIn("zaten kapalı", self.r.crew("cancel", "W-0001", "y").stderr)
+
+    def test_guard_blocks_cancel_for_subagents_and_skills_say_so(self):
+        guard = (PKG / "scripts" / "guard_bash.py").read_text()
+        self.assertIn('"cancel"', guard)
+        for name in ("start", "work"):
+            self.assertIn("crew cancel", (PKG / "skills" / name / "SKILL.md").read_text())
+        self.assertEqual(subprocess.run([sys.executable, str(PKG / "scripts" / "guard_bash.py"), "--self-test"], capture_output=True).returncode, 0)
+
+
 class ScopeTests(Base):
     def test_scope_finds_record_by_branch_field_and_base(self):
         self.r.git("checkout", "-q", "-b", "feature-x")

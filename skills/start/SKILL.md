@@ -27,3 +27,5 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
 Dur ve sor: production'a dokunan istek, onay gerektiren risk sınıfı (5. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `crew block` durumu. Bir ajan `crew block` yazdıysa `crew status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `crew claim <W-xxxx>` ile işi geri al.
 
 Yolları kesişmeyen alt işleri paralel yürüt: a–e adımlarını aynı mesajda ayrı ajan çağrılarıyla başlat.
+
+`crew cancel` yalnız insan içindir. Hiçbir ajan ve bu skill onu çağırmaz; işi bırakmak gerekirse kullanıcıya "iptal için `crew cancel <W-xxxx> <not>` yaz" de ve dur.

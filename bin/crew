@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ID = re.compile(r"^W-\d{4}$")
-CLOSED = {"done", "abandoned"}
+CLOSED = {"done", "abandoned", "cancelled"}
 ACTIVE = {"in_progress", "awaiting_human", "awaiting_report", "awaiting_review", "awaiting_tests", "blocked"}
 BLOCK_STATES = ("eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz")
 ROLES = ("writer", "tester", "reviewer")
@@ -668,6 +668,25 @@ def cmd_close(project: Project, a) -> int:
     return 0
 
 
+def cmd_cancel(project: Project, a) -> int:
+    """İşi iptal eder: kilidi bırakır, olay yazar. Yalnız insan çağırır."""
+    with project.mutex():
+        rec = project.record(a.id)
+        if rec.get("status") in CLOSED:
+            raise Refuse(f"{a.id} zaten kapalı ({rec.get('status')})")
+        previous = rec["status"]
+        rec["status"] = "cancelled"
+        rec["cancelled"] = {"why": a.note, "at": stamp()}
+        project.save(rec)
+        project.lock_path(a.id).unlink(missing_ok=True)
+        project.event(a.who, a.id, "status", **{"from": previous, "to": "cancelled", "why": a.note}, data={"kind": "cancelled"})
+        wt = rec.get("worktree")
+        if a.remove_worktree and wt:
+            git(["worktree", "remove", "--force", wt], project.root)
+    print(f"{a.id} iptal edildi; kilit bırakıldı" + ("" if a.remove_worktree else f"; worktree duruyor: {wt}"))
+    return 0
+
+
 def drop_stale(project: Project) -> list[str]:
     dropped = []
     limit = timedelta(seconds=int(project.setting("stale_after_seconds")))
@@ -850,6 +869,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("close", cmd_close)
     s.add_argument("--abandon", action="store_true")
     s.add_argument("--why")
+    s.add_argument("--remove-worktree", action="store_true")
+    s = add("cancel", cmd_cancel, help="işi iptal et (yalnız insan)")
+    s.add_argument("note")
     s.add_argument("--remove-worktree", action="store_true")
     s = add("status", cmd_status, ident=False)
     s.add_argument("--json", action="store_true")
