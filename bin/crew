@@ -1,0 +1,834 @@
+#!/usr/bin/env python3
+"""crew: iş kaydı, atomik kilit, worktree ve kapanış kapıları. Yalnız standart kütüphane.
+
+Komutlar: open claim beat round block report approve reject close status scope area
+Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağrılırsa çağrılsın.
+Çıkış kodları: 0 tamam, 1 ret/hata, 2 kullanım, 3 tur sınırı, 4 bütçe aşıldı, 5 çakışma.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ID = re.compile(r"^W-\d{4}$")
+CLOSED = {"done", "abandoned"}
+ACTIVE = {"in_progress", "awaiting_human", "awaiting_report", "awaiting_review", "awaiting_tests", "blocked"}
+BLOCK_STATES = ("eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz")
+ROLES = ("writer", "tester", "reviewer")
+VERDICTS = ("uygun", "düzeltilmeli")
+EXIT_LIMIT, EXIT_BUDGET, EXIT_CONFLICT = 3, 4, 5
+DEFAULTS = {"max_rounds": 2, "budget_minutes": 120, "stale_after_seconds": 1800}
+
+
+class Refuse(Exception):
+    """Komutun reddi; mesaj stderr'e yazılır, kod çıkış kodudur."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+# ── Mini YAML (yalnız bu araçın okuduğu altküme) ─────────────────────────────────────────────
+_KV = re.compile(r"""^("[^"]*"|'[^']*'|[^\s\[\]{}'"#,&*!|>%@`-][^:]*?|-[^\s:][^:]*?):(?:\s+(.*))?$""")
+
+
+def _strip_comment(line: str) -> str:
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'" and (i == 0 or line[i - 1] in " \t[{,:-"):
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i]
+    return line
+
+
+def _split_flow(text: str) -> list[str]:
+    parts, depth, quote, cur = [], 0, "", ""
+    for ch in text:
+        if quote:
+            cur += ch
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote, cur = ch, cur + ch
+        elif ch in "[{":
+            depth, cur = depth + 1, cur + ch
+        elif ch in "]}":
+            depth, cur = depth - 1, cur + ch
+        elif ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur)
+    return parts
+
+
+def _scalar(text: str):
+    s = text.strip()
+    if s in ("", "~", "null", "Null", "NULL"):
+        return None
+    if s in ("true", "True"):
+        return True
+    if s in ("false", "False"):
+        return False
+    if s[0] == '"':
+        try:
+            return json.loads(s)
+        except ValueError:
+            return s[1:-1]
+    if s[0] == "'":
+        return s[1:-1].replace("''", "'")
+    if s[0] == "[" and s[-1] == "]":
+        return [_scalar(p) for p in _split_flow(s[1:-1])]
+    if s[0] == "{" and s[-1] == "}":
+        out = {}
+        for pair in _split_flow(s[1:-1]):
+            key, _, val = pair.partition(":")
+            out[key.strip().strip("\"'")] = _scalar(val)
+        return out
+    if re.fullmatch(r"-?\d+", s):
+        return int(s)
+    return s
+
+
+def _entries(text: str):
+    out = []
+    for raw in text.splitlines():
+        cleaned = _strip_comment(raw).rstrip()
+        if cleaned.strip():
+            out.append((len(cleaned) - len(cleaned.lstrip(" ")), cleaned.strip(), raw))
+    return out
+
+
+def _block(ents, i, indent):
+    text = ents[i][1]
+    if text.startswith("- ") or text == "-":
+        return _seq(ents, i, indent)
+    return _map(ents, i, indent)
+
+
+def _seq(ents, i, indent):
+    out = []
+    while i < len(ents) and ents[i][0] == indent and (ents[i][1].startswith("- ") or ents[i][1] == "-"):
+        text, raw = ents[i][1], ents[i][2]
+        rest = text[1:].strip()
+        if rest == "":
+            i += 1
+            if i < len(ents) and ents[i][0] > indent:
+                value, i = _block(ents, i, ents[i][0])
+            else:
+                value = None
+            out.append(value)
+        elif _KV.match(rest) and not rest.startswith(("[", "{")):
+            offset = len(text) - len(rest)
+            ents[i] = (indent + offset, rest, raw)
+            value, i = _map(ents, i, indent + offset)
+            out.append(value)
+        else:
+            out.append(_scalar(rest))
+            i += 1
+    return out, i
+
+
+def _map(ents, i, indent):
+    out = {}
+    while i < len(ents) and ents[i][0] == indent and not ents[i][1].startswith("- "):
+        match = _KV.match(ents[i][1])
+        if not match:
+            raise ValueError(f"YAML satırı anlaşılmadı: {ents[i][1]!r}")
+        key, val = match.group(1).strip("\"'"), (match.group(2) or "").strip()
+        i += 1
+        if val[:1] in ("|", ">"):
+            lines = []
+            while i < len(ents) and ents[i][0] > indent:
+                lines.append(ents[i][2].strip())
+                i += 1
+            out[key] = ("\n" if val[0] == "|" else " ").join(lines)
+        elif val == "":
+            if i < len(ents) and (ents[i][0] > indent or (ents[i][0] == indent and ents[i][1].startswith("- "))):
+                out[key], i = _block(ents, i, ents[i][0])
+            else:
+                out[key] = None
+        else:
+            out[key] = _scalar(val)
+    return out, i
+
+
+def parse_yaml(text: str):
+    ents = _entries(text)
+    if not ents:
+        return {}
+    value, i = _block(ents, 0, ents[0][0])
+    if i != len(ents):
+        raise ValueError(f"YAML girintisi bozuk: {ents[i][1]!r}")
+    return value
+
+
+_PLAIN = re.compile(r"^[A-Za-z0-9_./@][A-Za-z0-9_./@ +()\-:]*$")
+
+
+def _emit_scalar(v) -> str:
+    if v is None:
+        return ""
+    if v is True or v is False:
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    s = str(v)
+    plain = _PLAIN.match(s) and not s.endswith((":", " ")) and ": " not in s
+    if plain and s not in ("true", "false", "null", "~") and not re.fullmatch(r"-?\d+", s):
+        return s
+    return json.dumps(s, ensure_ascii=False)
+
+
+def dump_yaml(value, indent: int = 0) -> str:
+    pad = " " * indent
+    lines: list[str] = []
+    if isinstance(value, dict):
+        for key, v in value.items():
+            if isinstance(v, dict) and v:
+                lines.append(f"{pad}{key}:")
+                lines.append(dump_yaml(v, indent + 2))
+            elif isinstance(v, list):
+                if not v:
+                    lines.append(f"{pad}{key}: []")
+                elif all(isinstance(x, (dict, list)) for x in v):
+                    lines.append(f"{pad}{key}:")
+                    lines.append(dump_yaml(v, indent + 2))
+                else:
+                    lines.append(f"{pad}{key}:")
+                    lines += [f"{pad}  - {_emit_scalar(x)}" for x in v]
+            elif isinstance(v, dict):
+                lines.append(f"{pad}{key}: {{}}")
+            else:
+                lines.append(f"{pad}{key}: {_emit_scalar(v)}".rstrip())
+    elif isinstance(value, list):
+        for x in value:
+            if isinstance(x, dict) and x:
+                body = dump_yaml(x, indent + 2).split("\n")
+                lines.append(f"{pad}- {body[0].lstrip()}")
+                lines += body[1:]
+            else:
+                lines.append(f"{pad}- {_emit_scalar(x)}".rstrip())
+    return "\n".join(lines)
+
+
+# ── Proje, git, dosyalar ─────────────────────────────────────────────────────────────────────
+def git(args: list[str], cwd: Path | str, check: bool = False) -> tuple[int, str]:
+    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True)
+    if check and proc.returncode != 0:
+        raise Refuse(f"git {' '.join(args)} başarısız: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.returncode, proc.stdout.strip()
+
+
+def find_root() -> Path:
+    """Ana checkout: CLAUDE_PROJECT_DIR ya da cwd'den başlayıp git ortak dizininin üstü."""
+    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    rc, common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], start)
+    if rc != 0:
+        raise Refuse(f"git deposu bulunamadı: {start}")
+    common_path = Path(common)
+    return common_path.parent if common_path.name == ".git" else Path(git(["rev-parse", "--show-toplevel"], start)[1])
+
+
+class Project:
+    def __init__(self, root: Path):
+        self.root = root
+        self.work = root / ".claude" / "work"
+        self.locks = self.work / "locks"
+        self.events = self.work / "events.jsonl"
+        self.ownership_path = root / ".claude" / "ownership.yaml"
+
+    def ownership(self) -> dict:
+        if not self.ownership_path.exists():
+            return {}
+        return parse_yaml(self.ownership_path.read_text(encoding="utf-8")) or {}
+
+    def setting(self, key: str):
+        return self.ownership().get(key, DEFAULTS[key])
+
+    @contextmanager
+    def mutex(self):
+        self.locks.mkdir(parents=True, exist_ok=True)
+        ignore = self.locks / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
+        with open(self.locks / ".mutex", "a+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def records(self) -> list[dict]:
+        out = []
+        for path in sorted(self.work.glob("W-*.yaml")):
+            data = parse_yaml(path.read_text(encoding="utf-8")) or {}
+            data["_file"] = path.name
+            out.append(data)
+        return out
+
+    def record(self, ident: str) -> dict:
+        if not ID.match(ident):
+            raise Refuse(f"geçersiz iş kimliği: {ident}", 2)
+        for rec in self.records():
+            if rec.get("id") == ident:
+                return rec
+        raise Refuse(f"iş kaydı yok: {ident}")
+
+    def save(self, rec: dict) -> None:
+        rec["updated"] = stamp()
+        data = {k: v for k, v in rec.items() if k != "_file"}
+        path = self.work / rec["_file"]
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(dump_yaml(data) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
+    def event(self, who: str, item: str, kind: str, **fields) -> None:
+        body = {"t": stamp(), "who": who, "item": item, "event": kind}
+        body.update({k: v for k, v in fields.items() if v not in (None, "")})
+        self.work.mkdir(parents=True, exist_ok=True)
+        with open(self.events, "a", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                handle.write(json.dumps(body, ensure_ascii=False) + "\n")
+                handle.flush()
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+    def all_events(self, item: str | None = None) -> list[dict]:
+        if not self.events.exists():
+            return []
+        out = []
+        for line in self.events.read_text(encoding="utf-8").splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if item is None or ev.get("item") == item:
+                out.append(ev)
+        return out
+
+    def lock_path(self, ident: str) -> Path:
+        return self.locks / f"{ident}.lock"
+
+    def next_id(self) -> str:
+        used = [int(r["id"][2:]) for r in self.records() if ID.match(str(r.get("id", "")))]
+        used += [int(e["item"][2:]) for e in self.all_events() if ID.match(str(e.get("item", "")))]
+        return f"W-{(max(used) + 1 if used else 1):04d}"
+
+    def worktree_of(self, rec: dict) -> Path:
+        wt = rec.get("worktree")
+        return Path(wt) if wt else self.root
+
+
+def stamp() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def parse_stamp(text: str) -> datetime:
+    return datetime.fromisoformat(str(text))
+
+
+def who_default() -> str:
+    return os.environ.get("CREW_WHO", "main-session")
+
+
+def paths_overlap(a: str, b: str) -> bool:
+    a, b = a.split("*")[0], b.split("*")[0]
+    return a == b or a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/")
+
+
+def glob_match(pattern: str, path: str) -> bool:
+    if pattern.endswith("/"):
+        return path.startswith(pattern) or path == pattern.rstrip("/")
+    regex = re.escape(pattern).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex, path) is not None
+
+
+def clean_file(path: str) -> str:
+    p = os.path.normpath(path.strip())
+    if p.startswith("..") or os.path.isabs(p):
+        raise Refuse(f"dosya yolu depo içinde göreli olmalı: {path}", 2)
+    return p + ("/" if path.strip().endswith("/") else "")
+
+
+def slugify(text: str) -> str:
+    table = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+    slug = re.sub(r"[^a-z0-9]+", "-", text.translate(table).lower()).strip("-")
+    return slug[:40].strip("-") or "is"
+
+
+def head_and_dirty(project: Project, rec: dict) -> tuple[str, int]:
+    wt = project.worktree_of(rec)
+    if not wt.exists():
+        raise Refuse(f"çalışma klasörü yok: {wt}")
+    _, head = git(["rev-parse", "HEAD"], wt, check=True)
+    _, status = git(["status", "--porcelain"], wt, check=True)
+    return head, len([line for line in status.splitlines() if line.strip()])
+
+
+def out_of_scope(project: Project, rec: dict, base: str | None = None) -> list[str]:
+    wt = project.worktree_of(rec)
+    base = base or rec.get("base")
+    if not base:
+        return []
+    _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
+    files = rec.get("files") or []
+    return [f for f in diff.splitlines() if f and not any(paths_overlap(f, allowed) or glob_match(allowed, f) for allowed in files)]
+
+
+def requires_for(project: Project, risk: str | None) -> dict:
+    table = project.ownership().get("risk") or {}
+    row = table.get(risk) if risk else None
+    if not isinstance(row, dict):
+        return {"review": True, "approval": True}  # sınıfı bilinmeyen iş düşük sayılmaz
+    return {"review": bool(row.get("review")), "approval": bool(row.get("approval"))}
+
+
+def latest_report(events: list[dict], role: str) -> dict | None:
+    found = [e for e in events if e.get("event") == "report" and (e.get("data") or {}).get("role") == role]
+    return found[-1] if found else None
+
+
+def active_overlap(project: Project, files: list[str], skip: str | None = None) -> list[str]:
+    hits = []
+    for rec in project.records():
+        if rec.get("id") == skip or rec.get("status") not in ACTIVE:
+            continue
+        for mine in files:
+            for theirs in rec.get("files") or []:
+                if paths_overlap(mine, theirs):
+                    hits.append(f"{rec['id']}: {theirs} ↔ {mine}")
+    return hits
+
+
+def create_lock(project: Project, ident: str, files: list[str]) -> None:
+    fd = os.open(project.lock_path(ident), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    with os.fdopen(fd, "w") as handle:
+        json.dump({"id": ident, "pid": os.getpid(), "files": files, "beat": stamp()}, handle)
+
+
+# ── Komutlar ─────────────────────────────────────────────────────────────────────────────────
+def cmd_open(project: Project, a) -> int:
+    files = [clean_file(f) for f in (a.file or [])]
+    if not files:
+        raise Refuse("en az bir --file gerekli", 2)
+    own = project.ownership()
+    area = a.area
+    area_row = (own.get("areas") or {}).get(area) if area else None
+    risk = a.risk or (area_row or {}).get("risk")
+    req = requires_for(project, risk)
+    req["review"] = req["review"] or a.review
+    req["approval"] = req["approval"] or a.approval
+    gates = a.gate or [g for g in ("lint", "test") if (area_row or {}).get(g)]
+    with project.mutex():
+        hits = active_overlap(project, files)
+        if hits:
+            raise Refuse("yol kesişimi, iş açılmadı:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+        ident = a.id or project.next_id()
+        if not ID.match(ident):
+            raise Refuse(f"geçersiz iş kimliği: {ident}", 2)
+        try:
+            create_lock(project, ident, files)
+        except FileExistsError:
+            raise Refuse(f"kilit zaten alınmış: {ident}", EXIT_CONFLICT)
+        wt = project.root.parent / f"{project.root.name}-wt" / ident
+        branch = f"crew/{ident}"
+        try:
+            _, base = git(["rev-parse", a.base or "HEAD"], project.root, check=True)
+            wt.parent.mkdir(parents=True, exist_ok=True)
+            git(["worktree", "add", "-b", branch, str(wt), base], project.root, check=True)
+        except Refuse:
+            project.lock_path(ident).unlink(missing_ok=True)
+            raise
+        rec = {
+            "id": ident, "title": a.title, "status": "in_progress", "owner": a.owner or who_default(),
+            "area": area, "risk": risk, "files": files, "gates": gates, "requires": req,
+            "rounds": 0, "max_rounds": project.setting("max_rounds"), "branch": branch, "base": base,
+            "worktree": str(wt), "opened": stamp(),
+            "deadline": (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S"),
+            "next": "writer", "updated": stamp(),
+            "_file": f"{ident}-{slugify(a.title)}.yaml",
+        }
+        project.save(rec)
+        project.event(a.who, ident, "created", why=a.title, data={"files": files, "area": area, "risk": risk, "requires": req, "gates": gates})
+    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(gates) or '-'}")
+    return 0
+
+
+def cmd_claim(project: Project, a) -> int:
+    with project.mutex():
+        rec = project.record(a.id)
+        if rec.get("status") not in ("stalled", "blocked"):
+            raise Refuse(f"{a.id} devralınamaz, durum: {rec.get('status')}")
+        hits = active_overlap(project, rec.get("files") or [], skip=a.id)
+        if hits:
+            raise Refuse("yol kesişimi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+        if rec.get("status") == "blocked" and project.lock_path(a.id).exists():
+            os.utime(project.lock_path(a.id))  # engelli iş kilidini tutar; yalnız canlandır
+        else:
+            try:
+                create_lock(project, a.id, rec.get("files") or [])
+            except FileExistsError:
+                raise Refuse(f"kilit zaten alınmış: {a.id}", EXIT_CONFLICT)
+        previous = rec["status"]
+        rec["status"], rec["block"] = "in_progress", None
+        project.save(rec)
+        project.event(a.who, a.id, "status", **{"from": previous, "to": "in_progress", "why": a.why or "devralındı"})
+    print(f"{a.id} devralındı")
+    return 0
+
+
+def cmd_beat(project: Project, a) -> int:
+    rec = project.record(a.id)
+    lock = project.lock_path(a.id)
+    if not lock.exists():
+        raise Refuse(f"{a.id} kilidi yok (düşmüş olabilir); crew claim {a.id}")
+    data = json.loads(lock.read_text(encoding="utf-8") or "{}")
+    data["beat"] = stamp()
+    lock.write_text(json.dumps(data), encoding="utf-8")
+    os.utime(lock)
+    deadline = rec.get("deadline")
+    if deadline and datetime.now() > parse_stamp(deadline):
+        raise Refuse(f"süre bütçesi aşıldı ({deadline}); dur ve crew block ile bildir", EXIT_BUDGET)
+    print("ok")
+    return 0
+
+
+def cmd_round(project: Project, a) -> int:
+    with project.mutex():
+        rec = project.record(a.id)
+        limit = int(rec.get("max_rounds") or project.setting("max_rounds"))
+        count = int(rec.get("rounds") or 0) + 1
+        if count > limit:
+            project.event(a.who, a.id, "note", why=f"tur sınırı aşıldı ({limit})", data={"kind": "round_limit"})
+            raise Refuse(f"tur sınırı aşıldı: {limit} tur yapıldı; dur ve kullanıcıya sor", EXIT_LIMIT)
+        rec["rounds"], rec["status"] = count, "in_progress"
+        project.save(rec)
+        project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}"}, data={"kind": "round", "n": count})
+    print(f"tur {count}/{limit}")
+    return 0
+
+
+def cmd_block(project: Project, a) -> int:
+    if a.state not in BLOCK_STATES:
+        raise Refuse(f"engel durumu şunlardan biri olmalı: {', '.join(BLOCK_STATES)}", 2)
+    with project.mutex():
+        rec = project.record(a.id)
+        previous = rec.get("status")
+        rec["status"] = "blocked"
+        rec["block"] = {"state": a.state, "question": a.question, "at": stamp()}
+        project.save(rec)
+        project.event(a.who, a.id, "status", **{"from": previous, "to": "blocked", "why": a.question}, data={"kind": "block", "state": a.state})
+    print(f"{a.id} engellendi ({a.state}): {a.question}")
+    return 0
+
+
+def cmd_report(project: Project, a) -> int:
+    rec = project.record(a.id)
+    if a.role not in ROLES:
+        raise Refuse(f"rol şunlardan biri olmalı: {', '.join(ROLES)}", 2)
+    if a.verdict and a.verdict not in VERDICTS:
+        raise Refuse(f"hüküm şunlardan biri olmalı: {', '.join(VERDICTS)}", 2)
+    if a.role == "reviewer" and not a.verdict:
+        raise Refuse("reviewer raporu --verdict ister", 2)
+    head, dirty = head_and_dirty(project, rec)
+    commit = a.commit or head
+    if git(["cat-file", "-e", f"{commit}^{{commit}}"], project.worktree_of(rec))[0] != 0:
+        raise Refuse(f"commit bulunamadı: {commit}")
+    gates = {}
+    for spec in a.gate or []:
+        name, _, rest = spec.partition("=")
+        result, _, reason = rest.partition(":")
+        if result not in ("pass", "fail", "skip"):
+            raise Refuse(f"kapı biçimi ad=pass|fail|skip[:neden]: {spec}", 2)
+        gates[name] = {"result": result, **({"reason": reason} if reason else {})}
+    data = {"role": a.role, "commit": commit, "dirty": dirty, "gates": gates}
+    if a.verdict:
+        data["verdict"] = a.verdict
+    project.event(a.who or a.role, a.id, "report", why=a.note, data=data)
+    state = "güncel" if commit == head else "BAYAT"
+    print(f"rapor bağlandı: {a.role} commit {commit[:10]} ({state}), kirli dosya {dirty}")
+    return 0
+
+
+def cmd_approve(project: Project, a) -> int:
+    rec = project.record(a.id)
+    head, _ = head_and_dirty(project, rec)
+    project.event(a.who or "human", a.id, "approved", why=a.why or "onay", data={"commit": head})
+    print(f"onay yazıldı: {a.id} @ {head[:10]}")
+    return 0
+
+
+def cmd_reject(project: Project, a) -> int:
+    with project.mutex():
+        rec = project.record(a.id)
+        rec["status"] = "in_progress"
+        project.save(rec)
+        project.event(a.who or "human", a.id, "rejected", why=a.why)
+    print(f"ret yazıldı: {a.id}")
+    return 0
+
+
+def close_problems(project: Project, rec: dict) -> list[str]:
+    problems: list[str] = []
+    ident = rec["id"]
+    if rec.get("status") in CLOSED:
+        return [f"{ident} zaten kapalı"]
+    if rec.get("status") == "blocked":
+        problems.append("iş engelli: " + str((rec.get("block") or {}).get("question", "")))
+    try:
+        head, dirty = head_and_dirty(project, rec)
+    except Refuse as exc:
+        return problems + [str(exc)]
+    if dirty:
+        problems.append(f"çalışma ağacı temiz değil ({dirty} dosya)")
+    stray = out_of_scope(project, rec)
+    if stray:
+        problems.append("iş kaydı dışında değişiklik: " + ", ".join(stray))
+    events = project.all_events(ident)
+    tester = latest_report(events, "tester")
+    if not tester:
+        problems.append("tester raporu yok")
+    else:
+        data = tester["data"]
+        if data["commit"] != head:
+            problems.append(f"tester raporu bayat (rapor {data['commit'][:10]}, HEAD {head[:10]})")
+        for gate in rec.get("gates") or []:
+            got = (data.get("gates") or {}).get(gate)
+            if not got or got["result"] != "pass":
+                problems.append(f"kapı geçmedi: {gate} ({(got or {}).get('result', 'raporda yok')})")
+    req = rec.get("requires") or requires_for(project, rec.get("risk"))
+    if req.get("review"):
+        reviewer = latest_report(events, "reviewer")
+        if not reviewer:
+            problems.append("reviewer raporu yok")
+        elif reviewer["data"]["commit"] != head:
+            problems.append(f"reviewer raporu bayat (rapor {reviewer['data']['commit'][:10]}, HEAD {head[:10]})")
+        elif reviewer["data"].get("verdict") != "uygun":
+            problems.append(f"reviewer hükmü: {reviewer['data'].get('verdict')}")
+    if req.get("approval"):
+        verdicts = [e for e in events if e.get("event") in ("approved", "rejected")]
+        last = verdicts[-1] if verdicts else None
+        if not last or last["event"] == "rejected":
+            problems.append("insan onayı yok" + (" (son olay ret)" if last else ""))
+        elif (last.get("data") or {}).get("commit") != head:
+            problems.append("insan onayı bayat (onaydan sonra commit değişti)")
+    return problems
+
+
+def cmd_close(project: Project, a) -> int:
+    with project.mutex():
+        rec = project.record(a.id)
+        if a.abandon:
+            problems = []
+        else:
+            problems = close_problems(project, rec)
+        if problems:
+            raise Refuse(f"{a.id} kapatılamaz, eksikler:\n" + "\n".join(f"  - {p}" for p in problems))
+        final = "abandoned" if a.abandon else "done"
+        previous = rec["status"]
+        rec["status"] = final
+        project.save(rec)
+        project.lock_path(a.id).unlink(missing_ok=True)
+        project.event(a.who, a.id, "status", **{"from": previous, "to": final, "why": a.why or "kapandı"}, data={"kind": "closed"})
+        wt = rec.get("worktree")
+        if a.remove_worktree and wt:
+            git(["worktree", "remove", "--force", wt], project.root)
+    print(f"{a.id} {final}; kilit bırakıldı")
+    return 0
+
+
+def drop_stale(project: Project) -> list[str]:
+    dropped = []
+    limit = timedelta(seconds=int(project.setting("stale_after_seconds")))
+    for rec in project.records():
+        if rec.get("status") != "in_progress" or not rec.get("worktree"):
+            continue
+        lock = project.lock_path(rec["id"])
+        age = timedelta(seconds=datetime.now().timestamp() - lock.stat().st_mtime) if lock.exists() else limit + timedelta(seconds=1)
+        if age > limit:
+            lock.unlink(missing_ok=True)
+            rec["status"] = "stalled"
+            project.save(rec)
+            project.event("crew", rec["id"], "status", **{"from": "in_progress", "to": "stalled", "why": f"yaşam sinyali {int(age.total_seconds())} sn kesik; kilit düştü"}, data={"kind": "lock_dropped"})
+            dropped.append(rec["id"])
+    return dropped
+
+
+def cmd_status(project: Project, a) -> int:
+    with project.mutex():
+        dropped = drop_stale(project)
+    recs = project.records()
+    events = project.all_events()
+    open_recs = [r for r in recs if r.get("status") not in CLOSED]
+    info = {"open": [], "blocked": [], "stalled": [], "awaiting_approval": [], "dropped": dropped, "block_counts": {}}
+    for ev in events:
+        if (ev.get("data") or {}).get("kind") == "block":
+            state = ev["data"]["state"]
+            info["block_counts"][state] = info["block_counts"].get(state, 0) + 1
+    for rec in open_recs:
+        row = {"id": rec["id"], "title": rec.get("title"), "status": rec.get("status"), "rounds": rec.get("rounds", 0),
+               "lock": project.lock_path(rec["id"]).exists(), "files": rec.get("files") or []}
+        info["open"].append(row)
+        if rec.get("status") == "blocked":
+            info["blocked"].append({**row, **(rec.get("block") or {})})
+        if rec.get("status") == "stalled":
+            info["stalled"].append(row)
+        if (rec.get("requires") or {}).get("approval") and rec.get("worktree") and rec.get("status") == "in_progress":
+            tester, reviewer = latest_report(project.all_events(rec["id"]), "tester"), latest_report(project.all_events(rec["id"]), "reviewer")
+            if tester and (not (rec.get("requires") or {}).get("review") or reviewer):
+                info["awaiting_approval"].append(row)
+    if a.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
+    print(f"açık iş: {len(open_recs)}")
+    for row in info["open"]:
+        print(f"  {row['id']} [{row['status']}] kilit={'var' if row['lock'] else 'yok'} tur={row['rounds']} {row['title']}")
+    for row in info["blocked"]:
+        print(f"ENGEL {row['id']} ({row.get('state', '?')}): {row.get('question', '')}")
+    for row in info["stalled"]:
+        print(f"KESİK {row['id']}: kilit düşmüş; crew claim {row['id']}")
+    for row in info["awaiting_approval"]:
+        print(f"ONAY BEKLİYOR {row['id']}: crew approve {row['id']} --why \"...\"")
+    for ident in dropped:
+        print(f"kilit düşürüldü: {ident}")
+    if info["block_counts"]:
+        print("engel sayıları: " + ", ".join(f"{k}={v}" for k, v in sorted(info["block_counts"].items())))
+    return 0
+
+
+def cmd_scope(project: Project, a) -> int:
+    ident = a.id
+    if not ident:
+        for source in (os.environ.get("GITHUB_HEAD_REF", ""), git(["rev-parse", "--abbrev-ref", "HEAD"], os.getcwd())[1], Path(os.getcwd()).name):
+            m = re.search(r"W-\d{4}", source)
+            if m:
+                ident = m.group(0)
+                break
+    if not ident:
+        raise Refuse("iş kimliği bulunamadı; W-xxxx verin", 2)
+    rec = project.record(ident)
+    wt = project.worktree_of(rec) if Path(rec.get("worktree") or "/nonexistent").exists() else Path(os.getcwd())
+    base = a.base or rec.get("base")
+    if not base:
+        raise Refuse("karşılaştırma tabanı yok; --base verin", 2)
+    _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
+    files = rec.get("files") or []
+    stray = [f for f in diff.splitlines() if f and not any(paths_overlap(f, x) or glob_match(x, f) for x in files)]
+    if stray:
+        print(f"{ident}: iş kaydı dışında {len(stray)} dosya:\n  " + "\n  ".join(stray), file=sys.stderr)
+        return 1
+    print(f"{ident}: değişen dosyaların hepsi iş kaydı kapsamında")
+    return 0
+
+
+def cmd_area(project: Project, a) -> int:
+    own = project.ownership()
+    areas = own.get("areas") or {}
+    matched: dict[str, list[str]] = {}
+    unowned = []
+    for raw in a.paths:
+        path = clean_file(raw)
+        hit = [name for name, row in areas.items() if any(glob_match(p, path) for p in (row.get("paths") or []))]
+        for name in hit:
+            matched.setdefault(name, []).append(path)
+        if not hit:
+            unowned.append(path)
+    order = sorted((own.get("risk") or {}).keys())
+    risks = [areas[n].get("risk") for n in matched if areas[n].get("risk")]
+    risk = max(risks, key=lambda r: order.index(r) if r in order else len(order)) if risks else None
+    if unowned or (risks and len(risks) < len(matched)):
+        risk = None  # sahipsiz ya da sınıfsız yol varsa etki hesaplanamaz
+    result = {
+        "areas": {n: {"paths": ps, "rules": areas[n].get("rules"), "checks": areas[n].get("checks") or [], "risk": areas[n].get("risk")} for n, ps in matched.items()},
+        "unowned": unowned, "risk": risk, "requires": requires_for(project, risk),
+        "split": len(matched) > 1,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+# ── Giriş ────────────────────────────────────────────────────────────────────────────────────
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="crew", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, func, ident=True, **kw):
+        s = sub.add_parser(name, **kw)
+        if ident:
+            s.add_argument("id")
+        s.add_argument("--who", default=who_default())
+        s.set_defaults(func=func)
+        return s
+
+    s = add("open", cmd_open, ident=False, help="iş aç")
+    s.add_argument("--title", required=True)
+    s.add_argument("--file", action="append", help="iş kaydındaki dosya/dizin (yinelenebilir)")
+    s.add_argument("--area")
+    s.add_argument("--risk")
+    s.add_argument("--gate", action="append")
+    s.add_argument("--review", action="store_true", help="incelemeyi zorunlu kıl")
+    s.add_argument("--approval", action="store_true", help="insan onayını zorunlu kıl")
+    s.add_argument("--owner")
+    s.add_argument("--base")
+    s.add_argument("--id")
+    s = add("claim", cmd_claim)
+    s.add_argument("--why")
+    add("beat", cmd_beat)
+    add("round", cmd_round)
+    s = add("block", cmd_block)
+    s.add_argument("state")
+    s.add_argument("question")
+    s = add("report", cmd_report)
+    s.add_argument("--role", required=True)
+    s.add_argument("--gate", action="append")
+    s.add_argument("--verdict")
+    s.add_argument("--commit")
+    s.add_argument("--note")
+    s = add("approve", cmd_approve)
+    s.add_argument("--why")
+    s = add("reject", cmd_reject)
+    s.add_argument("--why", required=True)
+    s = add("close", cmd_close)
+    s.add_argument("--abandon", action="store_true")
+    s.add_argument("--why")
+    s.add_argument("--remove-worktree", action="store_true")
+    s = add("status", cmd_status, ident=False)
+    s.add_argument("--json", action="store_true")
+    s = add("scope", cmd_scope, ident=False, help="değişen dosyalar iş kaydı kapsamında mı")
+    s.add_argument("id", nargs="?")
+    s.add_argument("--base")
+    s = add("area", cmd_area, ident=False, help="yolları alana, kural dosyasına ve riske çöz")
+    s.add_argument("paths", nargs="+")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(Project(find_root()), args)
+    except Refuse as exc:
+        print(f"crew: {exc}", file=sys.stderr)
+        return exc.code
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"crew: beklenmeyen hata: {exc!r}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

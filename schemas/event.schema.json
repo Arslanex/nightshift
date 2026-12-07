@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Olay satırı (.claude/work/events.jsonl)",
+  "type": "object",
+  "required": ["t", "who", "item", "event"],
+  "additionalProperties": false,
+  "properties": {
+    "t": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"},
+    "who": {"type": "string", "minLength": 1},
+    "item": {"type": "string", "pattern": "^[WD]-\\d{4}$"},
+    "event": {"enum": ["created", "status", "note", "report", "approved", "rejected", "mode_change"]},
+    "from": {"type": "string"},
+    "to": {"type": "string"},
+    "why": {"type": "string"},
+    "ref": {"type": "string"},
+    "data": {
+      "type": "object",
+      "description": "report: role, commit, dirty, gates, verdict. approved: commit. status: kind (block|round|lock_dropped|closed), state, n."
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"event": {"const": "status"}}, "required": ["event"]}, "then": {"required": ["to", "why"]}},
+    {"if": {"properties": {"event": {"enum": ["approved", "rejected", "note"]}}, "required": ["event"]}, "then": {"required": ["why"]}},
+    {"if": {"properties": {"event": {"const": "report"}}, "required": ["event"]}, "then": {"required": ["data"]}}
+  ]
+}

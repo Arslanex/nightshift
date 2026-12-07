@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sahiplik dosyası (.claude/ownership.yaml)",
+  "type": "object",
+  "required": ["areas", "risk"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"type": "integer"},
+    "max_rounds": {"type": "integer", "minimum": 1},
+    "budget_minutes": {"type": "integer", "minimum": 1},
+    "stale_after_seconds": {"type": "integer", "minimum": 1},
+    "areas": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["paths", "rules", "risk"],
+        "additionalProperties": false,
+        "properties": {
+          "paths": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "rules": {"type": "string"},
+          "checks": {"type": "array", "items": {"type": "string"}},
+          "risk": {"type": "string"},
+          "test": {"type": "array", "items": {"type": "string"}},
+          "lint": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["review", "approval"],
+        "additionalProperties": false,
+        "properties": {"review": {"type": "boolean"}, "approval": {"type": "boolean"}, "note": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "İş kaydı (.claude/work/W-*.yaml)",
+  "type": "object",
+  "required": ["id", "title", "status", "owner", "files", "next", "updated"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^W-\\d{4}$"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"enum": ["in_progress", "awaiting_human", "awaiting_report", "awaiting_review", "awaiting_tests", "blocked", "stalled", "done", "abandoned"]},
+    "owner": {"type": "string", "minLength": 1},
+    "area": {"type": ["string", "null"]},
+    "risk": {"type": ["string", "null"]},
+    "files": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "gates": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "requires": {
+      "type": "object",
+      "required": ["review", "approval"],
+      "additionalProperties": false,
+      "properties": {"review": {"type": "boolean"}, "approval": {"type": "boolean"}}
+    },
+    "rounds": {"type": "integer", "minimum": 0},
+    "max_rounds": {"type": "integer", "minimum": 1},
+    "branch": {"type": ["string", "null"]},
+    "base": {"type": "string"},
+    "worktree": {"type": "string"},
+    "opened": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"},
+    "deadline": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"},
+    "block": {
+      "type": ["object", "null"],
+      "required": ["state", "question"],
+      "properties": {
+        "state": {"enum": ["eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz"]},
+        "question": {"type": "string"},
+        "at": {"type": "string"}
+      }
+    },
+    "next": {"type": "string", "minLength": 1},
+    "updated": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"},
+    "reviewer": {"type": ["string", "null"]},
+    "ask": {"type": ["string", "null"]},
+    "mode": {"enum": ["manual", "semi", "auto", null]},
+    "waiting_on": {"type": ["string", "null"]},
+    "locks": {"type": "array", "items": {"type": "string"}},
+    "overlaps_with": {"type": "array", "items": {"type": "string", "pattern": "^W-\\d{4}$"}},
+    "decisions": {"type": "array", "items": {"type": "string", "pattern": "^D-\\d{4}$"}},
+    "plan": {"type": ["string", "null"]},
+    "unverified": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}

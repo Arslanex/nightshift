@@ -15,8 +15,13 @@ claude plugin validate .
 | Faz | Kapsam | Durum |
 |---|---|---|
 | 1 | İskelet, mimari notu | tamam |
-| 2 | `bin/crew`, şemalar, testler | bekliyor |
+| 2 | `bin/crew`, şemalar, testler | tamam |
 | 3 | Roller, koruma hook'ları | bekliyor |
 | 4 | `start` ve `work` skill'leri | bekliyor |
 | 5 | İlk projeye bağlama | bekliyor |
 | 6 | Ölçüm | bekliyor |
+
+## Test
+```bash
+python3 -m unittest discover tests
+```

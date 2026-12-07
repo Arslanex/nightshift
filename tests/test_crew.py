@@ -1,0 +1,328 @@
+"""bin/crew testleri. Çalıştır: python3 -m unittest discover tests"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parent.parent
+CREW = PKG / "bin" / "crew"
+
+
+def load_crew():
+    loader = importlib.machinery.SourceFileLoader("crew_lib", str(CREW))
+    spec = importlib.util.spec_from_loader("crew_lib", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+OWNERSHIP = """\
+version: 1
+max_rounds: 2
+areas:
+  backend:
+    paths: [src/**, tests/**]
+    rules: .claude/rules/backend.md
+    checks: [.claude/rules/checks/security.md]
+    risk: C2
+    test: ["python3 -m unittest"]
+    lint: ["true"]
+  db:
+    paths: ["migrations/**"]
+    rules: .claude/rules/db.md
+    risk: C3
+risk:
+  C0: {review: false, approval: false}
+  C2: {review: true, approval: false}
+  C3: {review: true, approval: true}
+"""
+
+
+class Repo:
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name).resolve()
+        self.root = base / "proj"
+        self.root.mkdir()
+        self.env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        self.git("init", "-q", "-b", "main")
+        (self.root / "src").mkdir()
+        (self.root / "src" / "a.py").write_text("x = 1\n")
+        (self.root / "src" / "b.py").write_text("y = 1\n")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "init")
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def crew(self, *args, cwd=None, env=None):
+        return subprocess.run([sys.executable, str(CREW), *args], cwd=cwd or self.root, env={**self.env, **(env or {})}, capture_output=True, text=True)
+
+    def open(self, *files, title="iş", area="backend", extra=()):
+        a = ["open", "--title", title, "--area", area, *extra]
+        for f in files:
+            a += ["--file", f]
+        return self.crew(*a)
+
+    def wt(self, ident="W-0001"):
+        return self.root.parent / "proj-wt" / ident
+
+    def commit_in_wt(self, ident="W-0001", name="src/a.py", text="x = 2\n"):
+        wt = self.wt(ident)
+        (wt / name).write_text(text)
+        self.git("add", "-A", cwd=wt)
+        self.git("commit", "-q", "-m", "w", cwd=wt)
+
+    def events(self):
+        p = self.root / ".claude" / "work" / "events.jsonl"
+        return [json.loads(x) for x in p.read_text().splitlines()]
+
+    def cleanup(self):
+        self.tmp.cleanup()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo()
+        self.addCleanup(self.r.cleanup)
+
+    def full_pass(self, ident="W-0001", reviewer=True):
+        self.r.commit_in_wt(ident)
+        self.assertEqual(self.r.crew("report", ident, "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass").returncode, 0)
+        if reviewer:
+            self.assertEqual(self.r.crew("report", ident, "--role", "reviewer", "--verdict", "uygun").returncode, 0)
+
+
+class OpenTests(Base):
+    def test_open_creates_record_lock_worktree_event(self):
+        res = self.r.open("src/a.py")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((self.r.wt() / "src" / "a.py").exists())
+        self.assertTrue((self.r.root / ".claude/work/locks/W-0001.lock").exists())
+        self.assertTrue(list((self.r.root / ".claude/work").glob("W-0001-*.yaml")))
+        self.assertEqual(self.r.events()[0]["event"], "created")
+
+    def test_concurrent_open_only_one_wins(self):
+        procs = [subprocess.Popen([sys.executable, str(CREW), "open", "--title", f"p{i}", "--area", "backend", "--file", "src/a.py"],
+                                  cwd=self.r.root, env=self.r.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(6)]
+        codes = sorted(p.wait() for p in procs)
+        self.assertEqual(codes.count(0), 1, codes)
+        self.assertEqual(codes.count(5), 5, codes)
+        self.assertEqual(len(list((self.r.root / ".claude/work").glob("W-*.yaml"))), 1)
+
+    def test_path_overlap_rejected(self):
+        self.assertEqual(self.r.open("src/").returncode, 0)
+        res = self.r.open("src/a.py", title="ikinci")
+        self.assertEqual(res.returncode, 5)
+        self.assertIn("yol kesişimi", res.stderr)
+        self.assertEqual(self.r.open("tests/t.py", title="ayrık").returncode, 0)
+
+    def test_open_from_worktree_uses_main_records(self):
+        self.r.open("src/a.py")
+        res = self.r.crew("status", cwd=self.r.wt())
+        self.assertIn("W-0001", res.stdout)
+
+    def test_unknown_risk_requires_review_and_approval(self):
+        self.r.crew("open", "--title", "x", "--file", "src/b.py", "--risk", "C9")
+        rec = (next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))).read_text()
+        self.assertIn("review: true", rec)
+        self.assertIn("approval: true", rec)
+
+
+class CloseTests(Base):
+    def test_close_low_risk_after_tester(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.full_pass(reviewer=False)
+        res = self.r.crew("close", "W-0001")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((self.r.root / ".claude/work/locks/W-0001.lock").exists())
+        self.assertEqual(self.r.open("src/a.py", title="yeni").returncode, 0)
+
+    def test_close_refuses_stale_commit(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.full_pass(reviewer=False)
+        self.r.commit_in_wt(text="x = 3\n")
+        res = self.r.crew("close", "W-0001")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("bayat", res.stderr)
+
+    def test_close_refuses_dirty_tree_and_missing_gate(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.commit_in_wt()
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail:1 hata")
+        (self.r.wt() / "src" / "a.py").write_text("kirli\n")
+        res = self.r.crew("close", "W-0001")
+        self.assertIn("temiz değil", res.stderr)
+        self.assertIn("kapı geçmedi: test", res.stderr)
+
+    def test_close_requires_review_then_approval(self):
+        self.r.open("src/a.py", extra=["--risk", "C3"])
+        self.full_pass(reviewer=False)
+        res = self.r.crew("close", "W-0001")
+        self.assertIn("reviewer raporu yok", res.stderr)
+        self.assertIn("insan onayı yok", res.stderr)
+        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli")
+        self.assertIn("reviewer hükmü", self.r.crew("close", "W-0001").stderr)
+        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertIn("insan onayı yok", self.r.crew("close", "W-0001").stderr)
+        self.r.crew("approve", "W-0001", "--why", "tamam")
+        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
+
+    def test_approval_goes_stale_after_new_commit(self):
+        self.r.open("src/a.py", extra=["--risk", "C3"])
+        self.full_pass()
+        self.r.crew("approve", "W-0001")
+        self.r.commit_in_wt(text="x = 9\n")
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertIn("onayı bayat", self.r.crew("close", "W-0001").stderr)
+
+    def test_close_refuses_out_of_scope_change(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.commit_in_wt(name="src/b.py", text="y = 2\n")
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertIn("kaydı dışında", self.r.crew("close", "W-0001").stderr)
+        self.assertEqual(self.r.crew("scope", "W-0001").returncode, 1)
+
+
+class RoundBlockTests(Base):
+    def test_round_limit(self):
+        self.r.open("src/a.py")
+        self.assertEqual(self.r.crew("round", "W-0001").returncode, 0)
+        self.assertEqual(self.r.crew("round", "W-0001").returncode, 0)
+        res = self.r.crew("round", "W-0001")
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("tur sınırı", res.stderr)
+
+    def test_block_and_claim(self):
+        self.r.open("src/a.py")
+        self.assertEqual(self.r.crew("block", "W-0001", "yetki-yok", "migrations/ yazılabilir mi?").returncode, 0)
+        self.assertEqual(self.r.crew("block", "W-0001", "baska", "x").returncode, 2)
+        status = self.r.crew("status").stdout
+        self.assertIn("ENGEL W-0001 (yetki-yok)", status)
+        self.assertIn("yetki-yok=1", status)
+        self.assertIn("iş engelli", self.r.crew("close", "W-0001").stderr)
+        self.assertEqual(self.r.crew("claim", "W-0001").returncode, 0)
+
+    def test_stale_lock_dropped_and_path_freed(self):
+        self.r.open("src/a.py")
+        lock = self.r.root / ".claude/work/locks/W-0001.lock"
+        old = time.time() - 7200
+        os.utime(lock, (old, old))
+        out = self.r.crew("status").stdout
+        self.assertIn("kilit düşürüldü: W-0001", out)
+        self.assertFalse(lock.exists())
+        self.assertEqual(self.r.open("src/a.py", title="devralan").returncode, 0)
+        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 1)  # kilidi düşen iş canlı sayılmaz
+
+    def test_beat_keeps_lock_alive(self):
+        self.r.open("src/a.py")
+        lock = self.r.root / ".claude/work/locks/W-0001.lock"
+        old = time.time() - 7200
+        os.utime(lock, (old, old))
+        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 0)
+        self.assertNotIn("düşürüldü", self.r.crew("status").stdout)
+
+    def test_budget_exceeded_on_beat(self):
+        self.r.open("src/a.py")
+        rec = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
+        rec.write_text(rec.read_text().replace("deadline: ", "deadline: 2000-01-01T00:00:00 #"))
+        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 4)
+
+
+class AreaAndYamlTests(Base):
+    def test_area_resolves_and_flags_unowned(self):
+        out = json.loads(self.r.crew("area", "src/a.py", "migrations/0001.py").stdout)
+        self.assertEqual(sorted(out["areas"]), ["backend", "db"])
+        self.assertTrue(out["split"])
+        out = json.loads(self.r.crew("area", "src/a.py", "RELEASED").stdout)
+        self.assertEqual(out["unowned"], ["RELEASED"])
+        self.assertIsNone(out["risk"])
+        self.assertTrue(out["requires"]["approval"])
+
+    def test_yaml_reads_legacy_record_and_roundtrips(self):
+        crew = load_crew()
+        legacy = (PKG / "tests" / "fixtures" / "legacy-record.yaml").read_text()
+        data = crew.parse_yaml(legacy)
+        self.assertEqual(data["id"], "W-0002")
+        self.assertEqual(data["overlaps_with"], ["W-0001"])
+        self.assertEqual(data["plan"], None)
+        self.assertEqual(len(data["files"]), 10)
+        self.assertEqual(crew.parse_yaml(crew.dump_yaml(data)), data)
+
+    def test_status_reads_legacy_records(self):
+        work = self.r.root / ".claude/work"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "W-0002-eski.yaml").write_text((PKG / "tests/fixtures/legacy-record.yaml").read_text())
+        out = self.r.crew("status").stdout
+        self.assertIn("W-0002 [awaiting_human]", out)
+        # eski kaydın dosyalarıyla kesişen yeni iş reddedilir
+        self.assertEqual(self.r.crew("open", "--title", "y", "--file", "backend/migrations/RELEASED").returncode, 5)
+
+
+class SchemaTests(Base):
+    """Küçük yapısal doğrulayıcı: required, enum, pattern, type, additionalProperties."""
+
+    def check(self, schema, value, path="$"):
+        import re
+        errs = []
+        t = schema.get("type")
+        types = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
+        if t:
+            ok = any(isinstance(value, types[x]) and not (x == "integer" and isinstance(value, bool)) for x in ([t] if isinstance(t, str) else t))
+            if not ok:
+                return [f"{path}: tür {t}"]
+        if "enum" in schema and value not in schema["enum"]:
+            errs.append(f"{path}: enum")
+        if isinstance(value, str) and "pattern" in schema and not re.search(schema["pattern"], value):
+            errs.append(f"{path}: desen")
+        if isinstance(value, dict):
+            for k in schema.get("required", []):
+                if k not in value:
+                    errs.append(f"{path}: {k} eksik")
+            props = schema.get("properties", {})
+            for k, v in value.items():
+                if k in props:
+                    errs += self.check(props[k], v, f"{path}.{k}")
+                elif isinstance(schema.get("additionalProperties"), dict):
+                    errs += self.check(schema["additionalProperties"], v, f"{path}.{k}")
+                elif schema.get("additionalProperties") is False:
+                    errs.append(f"{path}: fazladan alan {k}")
+        if isinstance(value, list) and "items" in schema:
+            for i, v in enumerate(value):
+                errs += self.check(schema["items"], v, f"{path}[{i}]")
+        return errs
+
+    def schema(self, name):
+        return json.loads((PKG / "schemas" / f"{name}.schema.json").read_text())
+
+    def test_written_records_events_and_ownership_match_schemas(self):
+        crew = load_crew()
+        self.r.open("src/a.py")
+        self.r.crew("round", "W-0001")
+        self.r.crew("block", "W-0001", "eksik-baglam", "soru")
+        self.r.crew("claim", "W-0001")
+        self.full_pass()
+        self.r.crew("approve", "W-0001")
+        rec = crew.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        rec.pop("_file", None)
+        self.assertEqual(self.check(self.schema("work-item"), rec), [])
+        for ev in self.r.events():
+            self.assertEqual(self.check(self.schema("event"), ev), [], ev)
+        own = crew.parse_yaml(OWNERSHIP)
+        self.assertEqual(self.check(self.schema("ownership"), own), [])
+        legacy = crew.parse_yaml((PKG / "tests/fixtures/legacy-record.yaml").read_text())
+        self.assertEqual(self.check(self.schema("work-item"), legacy), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
