@@ -249,6 +249,15 @@ class AreaAndYamlTests(Base):
         self.assertIsNone(out["risk"])
         self.assertTrue(out["requires"]["approval"])
 
+    def test_exclude_and_unowned(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("paths: [src/**, tests/**]", "paths: [src/**, tests/**]\n    exclude: [src/b.py]").replace("risk:\n  C0", "unowned: [.claude/**]\nrisk:\n  C0"))
+        out = json.loads(self.r.crew("area", "src/a.py", "src/b.py").stdout)
+        self.assertEqual(out["unowned"], ["src/b.py"])
+        res = self.r.crew("unowned")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("src/b.py", res.stderr)
+
     def test_yaml_reads_legacy_record_and_roundtrips(self):
         crew = load_crew()
         legacy = (PKG / "tests" / "fixtures" / "legacy-record.yaml").read_text()

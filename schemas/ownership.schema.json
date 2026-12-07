@@ -9,6 +9,7 @@
     "max_rounds": {"type": "integer", "minimum": 1},
     "budget_minutes": {"type": "integer", "minimum": 1},
     "stale_after_seconds": {"type": "integer", "minimum": 1},
+    "unowned": {"type": "array", "items": {"type": "string"}},
     "areas": {
       "type": "object",
       "additionalProperties": {
@@ -17,6 +18,7 @@
         "additionalProperties": false,
         "properties": {
           "paths": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "exclude": {"type": "array", "items": {"type": "string"}},
           "rules": {"type": "string"},
           "checks": {"type": "array", "items": {"type": "string"}},
           "risk": {"type": "string"},

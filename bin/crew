@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """crew: iş kaydı, atomik kilit, worktree ve kapanış kapıları. Yalnız standart kütüphane.
 
-Komutlar: open claim beat round block report approve reject close status scope area
+Komutlar: open claim beat round block report approve reject close status scope area unowned
 Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağrılırsa çağrılsın.
 Çıkış kodları: 0 tamam, 1 ret/hata, 2 kullanım, 3 tur sınırı, 4 bütçe aşıldı, 5 çakışma.
 """
@@ -737,6 +737,25 @@ def cmd_scope(project: Project, a) -> int:
     return 0
 
 
+def areas_of(areas: dict, path: str) -> list[str]:
+    return [n for n, row in areas.items()
+            if any(glob_match(p, path) for p in (row.get("paths") or [])) and not any(glob_match(x, path) for x in (row.get("exclude") or []))]
+
+
+def cmd_unowned(project: Project, a) -> int:
+    """Git'te izlenen, hiçbir alana girmeyen ve `unowned:` listesinde de bildirilmemiş dosyalar."""
+    own = project.ownership()
+    areas, declared = own.get("areas") or {}, own.get("unowned") or []
+    _, listing = git(["ls-files"], project.root, check=True)
+    stray = [f for f in listing.splitlines() if not areas_of(areas, f) and not any(glob_match(d, f) for d in declared)]
+    if stray:
+        print(f"{len(stray)} dosya ne alanda ne de unowned listesinde:", file=sys.stderr)
+        print("\n".join(stray[: a.limit]), file=sys.stderr)
+        return 1
+    print("her izlenen dosya bir alanda ya da unowned listesinde")
+    return 0
+
+
 def cmd_area(project: Project, a) -> int:
     own = project.ownership()
     areas = own.get("areas") or {}
@@ -744,7 +763,7 @@ def cmd_area(project: Project, a) -> int:
     unowned = []
     for raw in a.paths:
         path = clean_file(raw)
-        hit = [name for name, row in areas.items() if any(glob_match(p, path) for p in (row.get("paths") or []))]
+        hit = areas_of(areas, path)
         for name in hit:
             matched.setdefault(name, []).append(path)
         if not hit:
@@ -813,6 +832,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("scope", cmd_scope, ident=False, help="değişen dosyalar iş kaydı kapsamında mı")
     s.add_argument("id", nargs="?")
     s.add_argument("--base")
+    s = add("unowned", cmd_unowned, ident=False, help="sahipsiz izlenen dosyaları listele")
+    s.add_argument("--limit", type=int, default=50)
     s = add("area", cmd_area, ident=False, help="yolları alana, kural dosyasına ve riske çöz")
     s.add_argument("paths", nargs="+")
     return p
