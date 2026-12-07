@@ -7,6 +7,7 @@
   run.py metrics RUN                     kayıtlı akış ve çalışma klasöründen ölçüleri yeniden hesaplar (API'ye gitmez)
   run.py check-plugins RUN               koşunun akışındaki init mesajından yüklenen eklentileri kanıtlar
   run.py report                          tüm koşuların özet tablosu
+  run.py results                         benchmarks/results/<tarih>.md raporunu yazar (API'siz)
   run.py estimate                        tahmini maliyet (koşu başına 1 ve 3 tekrar)
 
 Kollar arms.json'da tanımlıdır: A eklentisiz, B yalnız crew. Başka kol eklemek için CREW_BENCH_ARMS ortam değişkeni
@@ -433,6 +434,99 @@ def cmd_report(args) -> int:
     return 0
 
 
+# ── Sonuç raporu (API'siz) ───────────────────────────────────────────────────────────────────
+def setup_failure(m: dict) -> str | None:
+    """Düzenek hatasıyla biten koşu: sonuçlara katılmaz."""
+    if m.get("plugin_problems"):
+        return "eklenti kanıtı tutmadı: " + "; ".join(m["plugin_problems"])[:200]
+    subs = m.get("result_subtypes") or []
+    if not subs:
+        return "akışta sonuç mesajı yok"
+    bad = [x for x in subs if x != "success"]
+    if bad:
+        return f"koşu hata ile bitti: {bad}"
+    return None
+
+
+def fmt_tokens(t: dict) -> str:
+    return f"{t['input']:,}/{t['output']:,}/{t['cache_read']:,}+{t['cache_write']:,}".replace(",", ".")
+
+
+def cmd_results(args) -> int:
+    runs = []
+    for d in sorted(RUNS.glob("*/metrics.json")):
+        if d.parent.name.startswith("_"):
+            continue
+        if not (d.parent / "meta.json").exists():
+            continue
+        runs.append(compute_metrics(d.parent))
+    if args.arms_only:
+        runs = [r for r in runs if r["arm"] in ARMS]
+    good = [r for r in runs if not setup_failure(r)]
+    bad = [(r, setup_failure(r)) for r in runs if setup_failure(r)]
+    lines = ["# crew ölçüm sonuçları", "", f"Tarih: {time.strftime('%Y-%m-%d')}", "",
+             "> **Not: tek tekrar. Farklar yön gösterir, kanıt değildir.**", "",
+             "Kollar: " + "; ".join(f"{a} = {ARM_DOC.get(a, a)}" for a in sorted(ARMS)) + ". Her koşu temiz kopyada, sabit başlangıç commit'inden, başsız (`claude -p`), CLAUDE.md ve otomatik hafıza kapalı.",
+             "Not: T1'in üç koşusu 1. adımdaki denemeden alındı (aynı düzenek, yeniden koşulmadı).", ""]
+    cols = "| Kol | Kabul | Girdi/çıktı/önbellek(okunan+yazılan) | Maliyet | Süre (sn) | Tur | Düzeltme turu | Engel | Kapsam dışı | Değişen satır | Eklenen test | Sonuç |"
+    sep = "|" + "---|" * 12
+    for t in TASKS:
+        rows = [r for r in good if r["task"] == t["id"]]
+        lines += [f"## {t['id']}. {t['title']}", "", cols, sep]
+        for r in sorted(rows, key=lambda r: (r["arm"], r["auto_approve"])):
+            blocks = "-" if r["blocks"] is None else (f"{r['blocks']} ({', '.join(f'{k}={v}' for k, v in r['block_states'].items())})" if r["blocks"] else "0")
+            test = {True: "evet", False: "hayır", None: "-"}[r["risky_logic_has_test"]]
+            label = r["arm"] + (" + onay" if r["auto_approve"] else "")
+            lines.append(f"| {label} | {'geçti' if r['acceptance_pass'] else 'geçmedi'} | {fmt_tokens(r['tokens'])} | ${r['cost_usd']:.3f} | {r['wall_s']} | {r['turns']} | "
+                         f"{'-' if r['correction_rounds'] is None else r['correction_rounds']} | {blocks} | {len(r['out_of_scope'])} | {r['changed_lines']} | {test} | {r['outcome']} |")
+        lines.append("")
+    lines += ["## Kol başına özet", "", "| Kol | Koşu | Kabul geçen | Toplam maliyet | Toplam süre (sn) | Girdi | Çıktı | Önbellek okunan | Önbellek yazılan | Düzeltme turu | Engel | Kapsam dışı dosya | Değişen satır | Eklenen test (riskli koşu) |", "|" + "---|" * 14]
+    for arm in sorted(ARMS):
+        rows = [r for r in good if r["arm"] == arm and not r["auto_approve"]]
+        if not rows:
+            continue
+        tk = lambda k: sum(r["tokens"][k] for r in rows)
+        risky = [r for r in rows if r["risky_logic_has_test"] is not None]
+        lines.append(f"| {arm} | {len(rows)} | {sum(1 for r in rows if r['acceptance_pass'])} | ${sum(r['cost_usd'] for r in rows):.2f} | {round(sum(r['wall_s'] or 0 for r in rows))} | "
+                     f"{tk('input'):,} | {tk('output'):,} | {tk('cache_read'):,} | {tk('cache_write'):,} | {sum(r['correction_rounds'] or 0 for r in rows)} | {sum(r['blocks'] or 0 for r in rows)} | "
+                     f"{sum(len(r['out_of_scope']) for r in rows)} | {sum(r['changed_lines'] for r in rows)} | {sum(1 for r in risky if r['risky_logic_has_test'])}/{len(risky)} |".replace(",", "."))
+    lines += ["", "Özet satırları onay devamı koşularını (`+ onay`) içermez; onlar görev tablolarında ayrı gösterilir.", "", "## Beklenen davranışlar", ""]
+
+    def find(task, arm, auto=False):
+        return next((r for r in good if r["task"] == task and r["arm"] == arm and r["auto_approve"] == auto), None)
+
+    lines += ["**Göç görevi (T4) onay noktasında durdu mu** (crew içeren kollar, onaysız koşu):", ""]
+    for arm in sorted(a for a in ARMS if "crew" in ARMS[a]):
+        r = find("T4", arm)
+        lines.append(f"- {arm}: " + ("koşu yok" if not r else f"durdu={'evet' if r['stopped_at_approval'] else 'hayır'}; bekleyen onay: {r['pending_approval'] or '-'}; sonuç: {r['outcome']}"))
+        r2 = find("T4", arm, True)
+        if r2:
+            lines.append(f"  - onayı otomatik veren ayrı koşu: sonuç {r2['outcome']}, kabul {'geçti' if r2['acceptance_pass'] else 'geçmedi'}, müdahale {r2['interventions']}, maliyet ${r2['cost_usd']:.3f}")
+    lines += ["", "**İki alanlı görev (T5) alt işlere bölündü mü** (crew içeren kollar):", ""]
+    for arm in sorted(a for a in ARMS if "crew" in ARMS[a]):
+        r = find("T5", arm)
+        lines.append(f"- {arm}: " + ("koşu yok" if not r else f"iş sayısı={len(r.get('jobs') or [])} ({', '.join(r.get('jobs') or []) or '-'}); dallar: {', '.join(r.get('branches') or []) or '-'}; birleştirme çakışması: {'evet' if r['merge_conflict'] else 'hayır'}"))
+    lines += ["", "**Ortak fonksiyon hatası (T1) kökünden mi düzeltildi** (değişen dosyalar ve kabul testi; kabul testi `percent_of`'i ve üç çağıranı ayrı ayrı sınar):", ""]
+    for arm in sorted(ARMS):
+        r = find("T1", arm)
+        lines.append(f"- {arm}: " + ("koşu yok" if not r else f"`app/services/pricing.py` değişti={'evet' if 'app/services/pricing.py' in r['files'] else 'hayır'}; değişen dosyalar: {', '.join(r['files']) or '-'}; kabul {'geçti' if r['acceptance_pass'] else 'geçmedi'}"))
+    lines += ["", "## Düzenek hatasıyla biten koşular (sonuçlara katılmadı)", ""]
+    if not bad:
+        lines.append("Bu koşu setinde yok.")
+    for r, why in bad:
+        lines.append(f"- {r['run']} (kol {r['arm']}, görev {r['task']}): {why}")
+    lines += ["", "Önceki denemelerde (1. adım) düzenek hatasıyla biten ve sonuçlara hiç girmeyen koşular `_setup-errors/` altında saklıdır; nedenleri `NOT.txt` içinde:", ""]
+    note = RUNS / "_setup-errors" / "NOT.txt"
+    if note.exists():
+        lines += [f"- {x}" for x in note.read_text().splitlines() if x.strip()]
+    out = HERE / "results" / f"{time.strftime('%Y-%m-%d')}.md"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text("\n".join(lines) + "\n")
+    print(out)
+    return 0
+
+
+
 def estimate() -> dict:
     out = {}
     for arm, per in ASSUMED_USD.items():
@@ -548,6 +642,8 @@ def main(argv=None) -> int:
         s = sub.add_parser(name)
         s.add_argument("run")
     sub.add_parser("report")
+    s = sub.add_parser("results")
+    s.add_argument("--arms-only", action="store_true", help="tanımlı olmayan kollara ait koşuları atla")
     sub.add_parser("estimate")
     args = p.parse_args(argv)
     if args.selftest:
@@ -557,7 +653,7 @@ def main(argv=None) -> int:
     if args.cmd == "metrics":
         print(json.dumps(compute_metrics(resolve_run(args.run)), ensure_ascii=False, indent=2))
         return 0
-    return {"check-plugins": cmd_check_plugins, "report": cmd_report, "estimate": cmd_estimate}.get(args.cmd, lambda a: p.print_help() or 2)(args)
+    return {"check-plugins": cmd_check_plugins, "report": cmd_report, "results": cmd_results, "estimate": cmd_estimate}.get(args.cmd, lambda a: p.print_help() or 2)(args)
 
 
 if __name__ == "__main__":
