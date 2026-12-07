@@ -748,7 +748,7 @@ def cmd_scope(project: Project, a) -> int:
         base = merge_base if rc == 0 else a.base
     _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
     files = rec.get("files") or []
-    stray = [f for f in diff.splitlines() if f and not any(paths_overlap(f, x) or glob_match(x, f) for x in files)]
+    stray = [f for f in diff.splitlines() if f and not f.startswith(".claude/work/") and not any(paths_overlap(f, x) or glob_match(x, f) for x in files)]
     if stray:
         print(f"{ident}: iş kaydı dışında {len(stray)} dosya:\n  " + "\n  ".join(stray), file=sys.stderr)
         return 1
