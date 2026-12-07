@@ -22,6 +22,7 @@
           "rules": {"type": "string"},
           "checks": {"type": "array", "items": {"type": "string"}},
           "risk": {"type": "string"},
+          "locks": {"type": "array", "items": {"type": "string"}},
           "test": {"type": "array", "items": {"type": "string"}},
           "lint": {"type": "array", "items": {"type": "string"}}
         }

@@ -404,11 +404,13 @@ def latest_report(events: list[dict], role: str) -> dict | None:
     return found[-1] if found else None
 
 
-def active_overlap(project: Project, files: list[str], skip: str | None = None) -> list[str]:
+def active_overlap(project: Project, files: list[str], skip: str | None = None, locks: list[str] | None = None) -> list[str]:
     hits = []
     for rec in project.records():
         if rec.get("id") == skip or rec.get("status") not in ACTIVE:
             continue
+        for name in sorted(set(locks or []) & set(rec.get("locks") or [])):
+            hits.append(f"{rec['id']}: kaynak kilidi {name}")
         for mine in files:
             for theirs in rec.get("files") or []:
                 if paths_overlap(mine, theirs):
@@ -435,8 +437,9 @@ def cmd_open(project: Project, a) -> int:
     req["review"] = req["review"] or a.review
     req["approval"] = req["approval"] or a.approval
     gates = a.gate or [g for g in ("lint", "test") if (area_row or {}).get(g)]
+    locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
     with project.mutex():
-        hits = active_overlap(project, files)
+        hits = active_overlap(project, files, locks=locks)
         if hits:
             raise Refuse("yol kesişimi, iş açılmadı:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
         ident = a.id or project.next_id()
@@ -457,7 +460,7 @@ def cmd_open(project: Project, a) -> int:
             raise
         rec = {
             "id": ident, "title": a.title, "status": "in_progress", "owner": a.owner or who_default(),
-            "area": area, "risk": risk, "files": files, "gates": gates, "requires": req,
+            "area": area, "risk": risk, "files": files, "locks": locks, "gates": gates, "requires": req,
             "rounds": 0, "max_rounds": project.setting("max_rounds"), "branch": branch, "base": base,
             "worktree": str(wt), "opened": stamp(),
             "deadline": (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S"),
@@ -475,7 +478,7 @@ def cmd_claim(project: Project, a) -> int:
         rec = project.record(a.id)
         if rec.get("status") not in ("stalled", "blocked"):
             raise Refuse(f"{a.id} devralınamaz, durum: {rec.get('status')}")
-        hits = active_overlap(project, rec.get("files") or [], skip=a.id)
+        hits = active_overlap(project, rec.get("files") or [], skip=a.id, locks=rec.get("locks") or [])
         if hits:
             raise Refuse("yol kesişimi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
         if rec.get("status") == "blocked" and project.lock_path(a.id).exists():
@@ -801,6 +804,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--area")
     s.add_argument("--risk")
     s.add_argument("--gate", action="append")
+    s.add_argument("--lock", action="append", help="aynı anda tek işin tutabileceği kaynak adı")
     s.add_argument("--review", action="store_true", help="incelemeyi zorunlu kıl")
     s.add_argument("--approval", action="store_true", help="insan onayını zorunlu kıl")
     s.add_argument("--owner")

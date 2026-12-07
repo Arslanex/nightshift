@@ -126,6 +126,14 @@ class OpenTests(Base):
         self.assertIn("yol kesişimi", res.stderr)
         self.assertEqual(self.r.open("tests/t.py", title="ayrık").returncode, 0)
 
+    def test_resource_lock_blocks_disjoint_paths(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("    risk: C3\n", "    risk: C3\n    locks: [migration]\n"))
+        self.assertEqual(self.r.crew("open", "--title", "a", "--area", "db", "--file", "migrations/0001.py").returncode, 0)
+        res = self.r.crew("open", "--title", "b", "--area", "db", "--file", "migrations/0002.py")
+        self.assertEqual(res.returncode, 5)
+        self.assertIn("kaynak kilidi migration", res.stderr)
+
     def test_open_from_worktree_uses_main_records(self):
         self.r.open("src/a.py")
         res = self.r.crew("status", cwd=self.r.wt())
