@@ -18,8 +18,8 @@ claude plugin validate .
 | 2 | `bin/crew`, şemalar, testler | tamam |
 | 3 | Roller, koruma hook'ları | tamam |
 | 4 | `start` ve `work` skill'leri | tamam |
-| 5 | İlk projeye bağlama | bekliyor |
-| 6 | Ölçüm | bekliyor |
+| 5 | İlk projeye bağlama | tamam (kabul: crew status, mimari testler, kuru çalıştırma) |
+| 6 | Ölçüm | bekliyor (görev seti ve prompt gelecek) |
 
 ## Test
 ```bash
