@@ -51,10 +51,9 @@ def decide(payload: dict) -> tuple[bool, str]:
         return True, ""
     ident = wt.name
     crew = load_crew()
-    rc, common = crew.git(["rev-parse", "--path-format=absolute", "--git-common-dir"], wt)
-    if rc != 0:
-        return False, f"{wt} git worktree'si değil"
-    main = Path(common).parent
+    main = crew.job_root(wt)
+    if main is None:
+        return False, f"{wt} için proje kökü bulunamadı"
     try:
         rec = crew.Project(main).record(ident)
     except crew.Refuse as exc:

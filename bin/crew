@@ -234,14 +234,22 @@ def git(args: list[str], cwd: Path | str, check: bool = False) -> tuple[int, str
     return proc.returncode, proc.stdout.strip()
 
 
+def job_root(path: Path) -> Path | None:
+    """`<repo>-wt/W-xxxx` biçimli iş worktree'sinin ait olduğu proje kökü (`<repo>`), yoksa None."""
+    for parent in [path, *path.parents]:
+        if ID.match(parent.name) and parent.parent.name.endswith("-wt"):
+            root = parent.parent.parent / parent.parent.name[: -len("-wt")]
+            return root if root.exists() else None
+    return None
+
+
 def find_root() -> Path:
-    """Ana checkout: CLAUDE_PROJECT_DIR ya da cwd'den başlayıp git ortak dizininin üstü."""
-    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    rc, common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], start)
+    """Proje kökü: CLAUDE_PROJECT_DIR ya da cwd'nin git kökü; iş worktree'sindeyse onu açan proje."""
+    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
+    rc, top = git(["rev-parse", "--show-toplevel"], start)
     if rc != 0:
         raise Refuse(f"git deposu bulunamadı: {start}")
-    common_path = Path(common)
-    return common_path.parent if common_path.name == ".git" else Path(git(["rev-parse", "--show-toplevel"], start)[1])
+    return job_root(Path(top).resolve()) or Path(top).resolve()
 
 
 class Project:

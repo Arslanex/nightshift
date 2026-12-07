@@ -126,6 +126,17 @@ class OpenTests(Base):
         self.assertIn("yol kesişimi", res.stderr)
         self.assertEqual(self.r.open("tests/t.py", title="ayrık").returncode, 0)
 
+    def test_project_that_is_itself_a_worktree_keeps_its_own_records(self):
+        other = self.r.root.parent / "proj2"
+        self.r.git("worktree", "add", "-q", "-b", "feature", str(other))
+        env = {"CLAUDE_PROJECT_DIR": str(other)}
+        res = self.r.crew("open", "--title", "x", "--file", "src/a.py", "--area", "backend", cwd=other, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((other / ".claude/work/events.jsonl").exists())
+        self.assertFalse((self.r.root / ".claude/work/events.jsonl").exists())
+        self.assertTrue((self.r.root.parent / "proj2-wt" / "W-0001").exists())
+        self.assertIn("W-0001", self.r.crew("status", cwd=self.r.root.parent / "proj2-wt" / "W-0001", env={"CLAUDE_PROJECT_DIR": ""}).stdout)
+
     def test_resource_lock_blocks_disjoint_paths(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("    risk: C3\n", "    risk: C3\n    locks: [migration]\n"))
