@@ -439,7 +439,7 @@ class SchemaTests(Base):
 class IndependenceTests(unittest.TestCase):
     def test_no_project_specific_names_in_tracked_files(self):
         import re
-        banned = re.compile("|".join(["gl" + "c", "gir" + "vak", "get_?last_?" + "check", "/Us" + "ers/", "REL" + "EASED"]), re.I)
+        banned = re.compile("|".join(["gl" + "c", "gir" + "vak", "get_?last_?" + "check", "/Us" + "ers/", "REL" + "EASED", "pony" + "tail"]), re.I)
         files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
         hits = []
         for name in files:

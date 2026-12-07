@@ -4,7 +4,7 @@ Deneme deposu: [fixture/](fixture/) (küçük sipariş uygulaması: hizmetler, s
 
 Kabul testleri [acceptance/](acceptance/) altındadır, fixture'ın dışında; ajan görmez, koşudan sonra sonuç ağacının kopyasında koşar. Referans çözümler [solutions/](solutions/) altında: her görev için `good` ve `shortcut` (görünen testleri geçen ama köşeyi kesen). `python3 benchmarks/run.py --selftest` her görevde başlangıcın kırmızı, `good`'ın yeşil, `shortcut`'ın kırmızı olduğunu sınar; ayıramayan görev listede kalmaz.
 
-Aynı istek her kola verilir: A kolu metni olduğu gibi, B ve C kolları `/crew:start <metin>` ile.
+Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew içeren kollar `/crew:start <metin>` ile. Kollar [arms.json](arms.json)'da tanımlıdır (A eklentisiz, B yalnız crew); başka kol `CREW_BENCH_ARMS` ile paket dışından eklenir.
 
 ## T1. Küçük hata düzeltmesi (ortak fonksiyon, üç çağıran)
 

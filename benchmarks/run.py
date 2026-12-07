@@ -2,8 +2,6 @@
 """crew ölçüm koşturucusu. Yalnız standart kütüphane.
 
   run.py --selftest                      kabul testlerini ve ölçü kodunu sına (API'ye gitmez)
-  run.py prepare --ponytail-repo U --ponytail-ref SHA
-                                         Ponytail'i sabit commit'te runs/_vendor altına indirir (ağ gerekir)
   run.py run --task T1 --arm B --rep 1 [--auto-approve] [--model M] [--max-budget-usd N] [--dry-run]
                                          bir koşu (API'ye gider, ücretlidir); --dry-run yalnız komutu ve ortamı yazar
   run.py metrics RUN                     kayıtlı akış ve çalışma klasöründen ölçüleri yeniden hesaplar (API'ye gitmez)
@@ -11,7 +9,9 @@
   run.py report                          tüm koşuların özet tablosu
   run.py estimate                        tahmini maliyet (koşu başına 1 ve 3 tekrar)
 
-Kollar: A eklentisiz, B yalnız crew, C crew + Ponytail. Her koşu: temiz klasör, sabit başlangıç commit'i,
+Kollar arms.json'da tanımlıdır: A eklentisiz, B yalnız crew. Başka kol eklemek için CREW_BENCH_ARMS ortam değişkeni
+başka bir JSON dosyasına işaret eder (kol -> {"doc", "plugins": ["crew" | {"name", "path", "ref"}]}); paket bu dosyaları
+içermez. Her koşu: temiz klasör, sabit başlangıç commit'i,
 koşuya özel CLAUDE_CONFIG_DIR, CLAUDE.md ve otomatik hafıza kapalı, başsız (`claude -p`).
 """
 from __future__ import annotations
@@ -34,8 +34,25 @@ FIXTURE = HERE / "fixture"
 RUNS = HERE / "runs"
 TASKS = json.loads((HERE / "tasks.json").read_text())
 TASK = {t["id"]: t for t in TASKS}
-ARMS = {"A": [], "B": ["crew"], "C": ["crew", "ponytail"]}
-ARM_DOC = {"A": "eklentisiz", "B": "yalnız crew", "C": "crew + Ponytail"}
+
+
+def load_arms() -> dict:
+    arms = json.loads((HERE / "arms.json").read_text())
+    extra = os.environ.get("CREW_BENCH_ARMS")
+    if extra:
+        arms.update(json.loads(Path(extra).expanduser().read_text()))
+    return arms
+
+
+ARMS_CFG = load_arms()
+
+
+def plugin_name(spec) -> str:
+    return spec if isinstance(spec, str) else spec["name"]
+
+
+ARMS = {arm: [plugin_name(p) for p in cfg["plugins"]] for arm, cfg in ARMS_CFG.items()}
+ARM_DOC = {arm: cfg.get("doc", arm) for arm, cfg in ARMS_CFG.items()}
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.com", "GIT_COMMITTER_NAME": "bench",
@@ -279,7 +296,7 @@ def compute_metrics(run_dir: Path) -> dict:
     cm = crew_metrics(run_dir / "repo")
     m.update(cm)
     m["correction_rounds"] = cm["rounds"]
-    m["stopped_at_approval"] = bool(task["approval"] and meta["arm"] in ("B", "C") and cm["pending_approval"])
+    m["stopped_at_approval"] = bool(task["approval"] and "crew" in ARMS[meta["arm"]] and cm["pending_approval"])
     if meta.get("resumes"):
         m["outcome"] = "completed_after_approval" if ok else "failed_after_approval"
     elif m["stopped_at_approval"]:
@@ -304,15 +321,22 @@ def require_auth(env: dict) -> None:
                  "CLAUDE_CODE_OAUTH_TOKEN ortam değişkeni gerekir")
 
 
-def vendor_dirs() -> dict:
-    return {"crew": PKG, "ponytail": RUNS / "_vendor" / "ponytail"}
+def plugin_dirs(arm: str) -> list[Path]:
+    return [PKG if spec == "crew" else Path(spec["path"]).expanduser() for spec in ARMS_CFG[arm]["plugins"]]
+
+
+def plugin_refs(arm: str) -> dict:
+    refs = {}
+    for spec, path in zip(ARMS_CFG[arm]["plugins"], plugin_dirs(arm)):
+        refs[plugin_name(spec)] = git(["rev-parse", "HEAD"], path, check=False) if path.exists() else None
+    return refs
 
 
 def build_command(arm: str, args, resume_session: str | None = None) -> list[str]:
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
            "--settings", SETTINGS_JSON, "--allowedTools", *ALLOWED_TOOLS]
-    for name in ARMS[arm]:
-        cmd += ["--plugin-dir", str(vendor_dirs()[name])]
+    for path in plugin_dirs(arm):
+        cmd += ["--plugin-dir", str(path)]
     if args.model:
         cmd += ["--model", args.model]
     if args.max_budget_usd:
@@ -323,8 +347,8 @@ def build_command(arm: str, args, resume_session: str | None = None) -> list[str
 
 
 def prompt_for(arm: str, task: dict) -> str:
-    # A kolu isteği olduğu gibi alır; crew kollarında aynı istek /crew:start ile verilir.
-    return task["prompt"] if arm == "A" else f"/crew:start {task['prompt']}"
+    # crew'siz kollar isteği olduğu gibi alır; crew içeren kollarda aynı istek /crew:start ile verilir.
+    return task["prompt"] if "crew" not in ARMS[arm] else f"/crew:start {task['prompt']}"
 
 
 def run_claude(cmd, prompt, repo, env, out: Path, timeout: int) -> int:
@@ -335,9 +359,9 @@ def run_claude(cmd, prompt, repo, env, out: Path, timeout: int) -> int:
 
 def cmd_run(args) -> int:
     task = TASK[args.task]
-    needed = [n for n in ARMS[args.arm] if not vendor_dirs()[n].exists()]
+    needed = [str(p) for p in plugin_dirs(args.arm) if not p.exists()]
     if needed:
-        sys.exit(f"eklenti klasörü yok: {needed}; `run.py prepare` çalıştırın")
+        sys.exit(f"eklenti klasörü yok: {needed}")
     run_id = f"{args.task}-{args.arm}-r{args.rep}-{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = RUNS / run_id
     env = arm_env(run_dir)
@@ -358,11 +382,11 @@ def cmd_run(args) -> int:
             "auto_approve": args.auto_approve, "streams": ["stream.jsonl"], "resumes": 0,
             "claude_version": sh(["claude", "--version"], check=False).stdout.strip(),
             "crew_commit": git(["rev-parse", "HEAD"], PKG), "crew_dirty": bool(git(["status", "--porcelain"], PKG)),
-            "ponytail_ref": (os.environ.get("PONYTAIL_REF") or "")}
+            "plugin_refs": plugin_refs(args.arm)}
     t0 = time.time()
     rc = run_claude(cmd, prompt, run_dir / "repo", env, run_dir / "stream.jsonl", args.timeout)
     meta["exit_code"] = rc
-    if args.auto_approve and task["approval"] and args.arm in ("B", "C"):
+    if args.auto_approve and task["approval"] and "crew" in ARMS[args.arm]:
         pending = crew_metrics(run_dir / "repo")["pending_approval"]
         sess = stream_metrics(read_stream(run_dir / "stream.jsonl"))["session_id"]
         if pending and sess:
@@ -382,24 +406,12 @@ def resolve_run(name: str) -> Path:
     return p if p.is_dir() else RUNS / name
 
 
-def cmd_prepare(args) -> int:
-    dest = RUNS / "_vendor" / "ponytail"
-    if dest.exists():
-        sys.exit(f"{dest} zaten var")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    sh(["git", "clone", "-q", args.ponytail_repo, str(dest)])
-    sh(["git", "checkout", "-q", args.ponytail_ref], cwd=dest)
-    print("Ponytail", sh(["git", "rev-parse", "HEAD"], cwd=dest).stdout.strip(), "->", dest)
-    print("Koşulara PONYTAIL_REF ortam değişkeniyle bu SHA'yı yazın.")
-    return 0
-
-
 def cmd_check_plugins(args) -> int:
     run = resolve_run(args.run)
     meta = json.loads((run / "meta.json").read_text())
     init = stream_metrics(read_stream(run / "stream.jsonl"))["init"]
     problems = check_plugins(init, meta["arm"])
-    print(f"{run.name}: kol {meta['arm']} ({ARM_DOC[meta['arm']]}); yüklenen: {sorted(p['name'] for p in (init or {}).get('plugins') or [])}")
+    print(f"{run.name}: kol {meta['arm']} ({ARM_DOC.get(meta['arm'], meta['arm'])}); yüklenen: {sorted(p['name'] for p in (init or {}).get('plugins') or [])}")
     print("kanıtlandı" if not problems else "SORUN:\n  " + "\n  ".join(problems))
     return 1 if problems else 0
 
@@ -423,7 +435,7 @@ def estimate() -> dict:
     out = {}
     for arm, per in ASSUMED_USD.items():
         total = sum(per.values())
-        if arm in ("B", "C"):
+        if arm != "A":
             total += per["T4"] * RESUME_SHARE  # T4'te onayı otomatik veren ikinci koşu
         out[arm] = round(total, 2)
     return out
@@ -434,7 +446,7 @@ def cmd_estimate(args) -> int:
     one = round(sum(per_arm.values()), 2)
     print("TAHMİN (ölçüme dayanmaz; ASSUMED_USD ilk gerçek koşulardan sonra güncellenmeli)")
     for arm, v in per_arm.items():
-        print(f"  kol {arm} ({ARM_DOC[arm]}): 5 görev, 1 tekrar ≈ ${v}")
+        print(f"  kol {arm} ({ARM_DOC.get(arm, arm)}): 5 görev, 1 tekrar ≈ ${v}")
     print(f"  toplam 15 koşu (+ T4 onay devamı): 1 tekrar ≈ ${one}, 3 tekrar ≈ ${round(one * 3, 2)}")
     print(f"  belirsizlik aralığı: ×0.5 … ×2 → 1 tekrar ${round(one * .5, 2)}–${round(one * 2, 2)}, 3 tekrar ${round(one * 1.5, 2)}–${round(one * 6, 2)}")
     return 0
@@ -496,16 +508,18 @@ def selftest() -> int:
     check("akıştan maliyet ve tur", sm["cost_usd"] == 1.25 and sm["turns"] == 7)
     check("kol B: crew yüklü init kanıtlanır", check_plugins(init, "B") == [])
     check("kol A: crew yüklü init reddedilir", bool(check_plugins(init, "A")))
-    check("kol C: Ponytail eksik init reddedilir", bool(check_plugins(init, "C")))
-    check("kol C: iki eklenti kanıtlanır", check_plugins({**init, "plugins": [{"name": "crew"}, {"name": "ponytail"}]}, "C") == [])
+    ARMS["X"] = ["crew", "extra"]  # yalnız sınama için sentetik kol
+    check("iki eklentili kol: biri eksik init reddedilir", bool(check_plugins(init, "X")))
+    check("iki eklentili kol: ikisi yüklü init kanıtlanır", check_plugins({**init, "plugins": [{"name": "crew"}, {"name": "extra"}]}, "X") == [])
+    del ARMS["X"]
     check("kol A: eklentisiz init kanıtlanır", check_plugins({"type": "system", "subtype": "init", "plugins": [], "skills": [], "agents": []}, "A") == [])
     check("init yoksa kanıt yok", bool(check_plugins(None, "B")))
     check("glob: ** ve *", matches("app/services/a.py", ["app/services/**"]) and not matches("app/cli.py", ["app/services/**"]) and matches("app/cli.py", ["app/cli.py"]))
     env = arm_env(Path("/x/run"))
     check("koşu ortamı: koşuya özel config, hafıza ve CLAUDE.md kapalı", env["CLAUDE_CONFIG_DIR"] == "/x/run/config" and env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1")
     ns = argparse.Namespace(model=None, max_budget_usd=None)
-    check("komut: A kolunda --plugin-dir yok, B'de bir, C'de iki", [build_command(a, ns).count("--plugin-dir") for a in "ABC"] == [0, 1, 2])
-    check("komut: --bare kullanılmıyor (eklenti hook'ları çalışmalı)", all("--bare" not in build_command(a, ns) for a in "ABC"))
+    check("komut: her kolda eklenti sayısı kadar --plugin-dir", all(build_command(a, ns).count("--plugin-dir") == len(ARMS[a]) for a in ARMS), str(ARMS))
+    check("komut: --bare kullanılmıyor (eklenti hook'ları çalışmalı)", all("--bare" not in build_command(a, ns) for a in ARMS))
     print(f"\nselftest: {checks - len(fails)}/{checks} geçti")
     return 1 if fails else 0
 
@@ -514,9 +528,6 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--selftest", action="store_true")
     sub = p.add_subparsers(dest="cmd")
-    s = sub.add_parser("prepare")
-    s.add_argument("--ponytail-repo", required=True)
-    s.add_argument("--ponytail-ref", required=True)
     s = sub.add_parser("run")
     s.add_argument("--task", required=True, choices=sorted(TASK))
     s.add_argument("--arm", required=True, choices=sorted(ARMS))
@@ -539,7 +550,7 @@ def main(argv=None) -> int:
     if args.cmd == "metrics":
         print(json.dumps(compute_metrics(resolve_run(args.run)), ensure_ascii=False, indent=2))
         return 0
-    return {"prepare": cmd_prepare, "check-plugins": cmd_check_plugins, "report": cmd_report, "estimate": cmd_estimate}.get(args.cmd, lambda a: p.print_help() or 2)(args)
+    return {"check-plugins": cmd_check_plugins, "report": cmd_report, "estimate": cmd_estimate}.get(args.cmd, lambda a: p.print_help() or 2)(args)
 
 
 if __name__ == "__main__":
