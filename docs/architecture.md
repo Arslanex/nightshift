@@ -28,6 +28,8 @@ Akışı ana oturum yürütür; orkestratör ajanı yoktur.
 - `guard_scope.py`: writer'ın iş kaydı dışına yazmasını engeller.
 - `crew close`: kanıt commit'i HEAD ile aynı değilse ya da gereken inceleme/onay olayı yoksa kapatmaz.
 
+Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi alt ajan çağrısında `agent_type` taşır (`crew:tester` gibi); eklenti ajanları frontmatter'da hook tanımlayamaz. Bu yüzden korumalar `hooks/hooks.json`'dadır ve script `agent_type`'a göre süzer; ana oturuma karışmaz.
+
 ## Takılma önlemleri
 - 2 tur sınırı; aynı hata ikinci kez çıkarsa dur.
 - İş başına süre ve tur bütçesi.
