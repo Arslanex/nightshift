@@ -34,6 +34,44 @@ Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnek
 
 İş kaydı, kilit ve olay dosyaları `.claude/work/` altına yazılır; `crew cancel` yalnız insan içindir.
 
+## Mimari standardı
+
+Her projede aynı klasör iskeleti ve import yönü; değişen yalnız projenin `architecture.yaml` envanteri.
+
+```bash
+crew layout init backend --profile nosql     # ya da: init frontend
+crew layout scaffold features chat           # paketi doğru yerde aç, envantere yaz
+crew layout check                            # yerleşim, ad ve import kuralları
+```
+
+- `standards/backend/` ve `standards/frontend/`: çekirdek kurallar, profiller (`nosql`, `sql`), şablonlar.
+- Writer yeni dosyayı kapalı yerleşim dışına yazamaz (`guard_scope`); `crew close` aynı denetimi çalıştırır.
+- `architecture.yaml` değişirse iş onay ister (yapısal değişiklik).
+- Örnekler: `examples/architecture/` (sohbet botu, mesajlaşma, indirici, React arayüzü).
+
+Proje haritası (Python backend): elle tutulan yalnız `architecture.yaml` (`owns`, `tests`) ve `features/<x>/flows.yaml` (akış niyeti); geri kalanı koddan üretilir.
+
+```bash
+crew layout anchor [features/billing]     # tek ekran harita; paketin yüzeyi, kullananları, dosyaları, akışları, testleri
+crew layout plan identity.register        # niyette olup kodda olmayanlar, inşa sırasıyla
+crew layout verify identity --run         # akış kontrol listesi: giriş, servis, adımlar, dallar, her dalın testi
+crew layout impact --base main            # değişen paketler, yüzeyi değişenler, etkilenen akışlar ve testler
+crew layout baseline                      # var olan projede eski ihlalleri dondur (yalnız küçülür)
+```
+
+- `crew open --flow identity.register`: işe `flows` kapısı eklenir; kapanışta akış tam olmalı.
+- flows.yaml'ın değişmesi, taban listesinin büyümesi ya da bir akış testinin değişmesi insan onayı ister.
+- Örnekler: `examples/projects/identity/` (kayıt, giriş, çıkış), `examples/projects/downloader/` (YouTube indirici: HTTP, worker, iki feature; sıfırdan kuruldu).
+
+Sıfırdan: `init` → `scaffold` (amaç satırını yaz) → `flows.yaml` (niyet) → `plan` → kod ve testler → `verify --run`.
+Var olan projede:
+
+```bash
+crew layout init backend --discover       # envanter, feature sırası, profil, veri sahipliği koddan
+crew layout check && crew layout baseline # eski ihlaller donar; yenileri engellenir
+crew layout draft downloads               # dokunulan feature için akış taslağı; TODO'lar doldurulmadan geçmez
+```
+
 ## Ölçüm
 `benchmarks/` altında deneme deposu, beş görev, gizli kabul testleri ve koşturucu bulunur: [benchmarks/tasks.md](benchmarks/tasks.md). `python3 benchmarks/run.py --selftest` API'ye gitmeden her görevin kabul testini sınar.
 

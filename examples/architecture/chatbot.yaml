@@ -1,0 +1,13 @@
+# Sohbet botu (NoSQL): LLM motoru, tek belge deposu
+version: 1
+standard: backend
+profile: nosql
+root: src/app
+inventory:
+  infra: [store, llm]
+  lib: [chat_engine]
+  features: [chat, conversations]
+  interface: [http, api]
+exceptions: []
+allow_files: []
+confine: {}

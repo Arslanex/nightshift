@@ -1,0 +1,11 @@
+# Oynatıcı: rotadaki mediaId için bağlantıyı alır ve oynatır.
+calls:
+  link:
+    endpoint: GET /v1/library/{media_id}/link
+    errors:
+      media_not_found: {label: notFound, test: "video kitaplıkta yoksa bulunamadı der"}
+states:
+  loading:    {test: "bağlantı gelene kadar yükleniyor gösterir"}
+  ok:         {test: "videoyu gelen bağlantıyla oynatır"}
+  error:      {test: "ağ hatasında hata ve tekrar dene gösterir"}
+  unplayable: {test: "tarayıcı videoyu açamazsa oynatılamadı der"}

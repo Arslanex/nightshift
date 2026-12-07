@@ -1,0 +1,13 @@
+# Video indirici (NoSQL): çekici, dönüştürücü, nesne deposu, ağır iş worker'da
+version: 1
+standard: backend
+profile: nosql
+root: src/app
+inventory:
+  infra: [store, fetcher, transcoder, objects]
+  lib: [media_plan]
+  features: [downloads, library]
+  interface: [http, api]
+exceptions: []
+allow_files: []
+confine: {}

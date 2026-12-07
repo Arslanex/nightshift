@@ -1,0 +1,12 @@
+# Kitaplık listesi: videoları gösterir, izleme sayfasına bağlar.
+calls:
+  browse:
+    endpoint: GET /v1/library
+    errors: {}
+listens:
+  library.changed: {test: "kitaplık değişince listeyi yeniler"}
+states:
+  loading: {test: "liste gelene kadar yükleniyor gösterir"}
+  empty:   {test: "kitaplık boşsa yönlendiren mesaj gösterir"}
+  ok:      {test: "videoları izleme bağlantısıyla listeler"}
+  error:   {test: "yüklenemezse hata ve tekrar dene gösterir"}

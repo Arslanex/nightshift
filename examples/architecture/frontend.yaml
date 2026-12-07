@@ -1,0 +1,8 @@
+# React arayüzü: sayfa verisi + tembel widget + slotlu şablon
+version: 1
+standard: frontend
+root: src
+inventory: {}
+exceptions: []
+allow_files: []
+confine: {}

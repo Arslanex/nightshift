@@ -1,0 +1,19 @@
+# Proje mimari bildirimi. Paket eklemek bu dosyayı değiştirir: yapısal değişiklik, insan onayı ister.
+version: 1
+standard: backend
+profile: nosql
+root: src/app
+inventory:
+  infra: [store]
+  lib: [passwords]
+  features: [identity]
+  interface: [http, api]
+owns:                   # her veri tek feature'ındır; başkası yalnız o feature'ın yüzeyinden ulaşır
+  identity: [users, sessions]
+tests:
+  root: tests
+  groups: [unit]
+  run: "python -m pytest -q {ids}"
+exceptions: []
+allow_files: []
+confine: {}

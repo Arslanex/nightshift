@@ -1,0 +1,619 @@
+"""Proje haritası testleri: çapa, akış denetimi (verify), plan, etki, taban listesi, crew entegrasyonu.
+Çalıştır: python3 -m unittest discover tests"""
+import importlib.machinery
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parent.parent
+EXAMPLE = PKG / "examples" / "projects" / "identity"
+CREW = [sys.executable, str(PKG / "bin" / "crew")]
+SERVICE = "src/app/features/identity/service.py"
+FLOWS = "src/app/features/identity/flows.yaml"
+TEST = "tests/unit/features/identity/test_service.py"
+
+
+def load(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+lay = load("layout_lib2", PKG / "scripts" / "layout.py")
+ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+class Identity:
+    """Örnek kimlik projesinin git'li kopyası."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve() / "id"
+        shutil.copytree(EXAMPLE, self.root)
+        self.git("init", "-q", "-b", "main")
+        self.commit("i")
+
+    def __del__(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, env=ENV, capture_output=True, text=True, check=True).stdout
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+
+    def edit(self, rel, old, new):
+        path = self.root / rel
+        text = path.read_text()
+        assert old in text, old
+        path.write_text(text.replace(old, new))
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def rules(self):
+        return {r for r, _, _ in lay.check(self.root)[0]}
+
+    def project(self):
+        cfg = lay.load(self.root)
+        return lay.archmap().Project(cfg, lay.list_files(cfg))
+
+    def verify(self, ident, run=None):
+        p = self.project()
+        return {label: (ok, detail) for label, ok, detail in p.evaluate(p.flow(ident), run)}
+
+    def cli(self, *args):
+        return subprocess.run([*CREW, "layout", *args], cwd=self.root, env={**ENV, "CLAUDE_PROJECT_DIR": str(self.root)},
+                              capture_output=True, text=True)
+
+
+class Example(unittest.TestCase):
+    def test_example_is_clean_and_every_flow_complete(self):
+        p = Identity()
+        self.assertEqual(lay.check(p.root), ([], []))
+        res = p.cli("verify")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("verify: 3/3 akış tam", res.stdout)
+
+    def test_anchor_is_one_screen_and_points_to_files(self):
+        p = Identity()
+        top = p.cli("anchor").stdout.split("girişler")[0].splitlines()
+        self.assertEqual(len(top), 5)
+        self.assertTrue(any("features/identity" in line and "3 akış" in line and "users, sessions" in line for line in top))
+        detail = p.cli("anchor", "features/identity").stdout
+        self.assertIn("yüzey (1): IdentityService", detail)
+        self.assertIn("giriş   POST /v1/auth/register  interface/api/routes/identity.py:", detail)  # arayüz servise container ile ulaşır
+        self.assertIn("infra/store:users → lib/passwords → infra/store:sessions", detail)
+        self.assertIn("test_login_bad_password  tests/unit/features/identity/test_service.py:", detail)
+
+
+class Contradictions(unittest.TestCase):
+    def test_hidden_dependency_and_undeclared_branch(self):
+        p = Identity()
+        p.edit(SERVICE, "        if not await self.sessions.delete(token):",
+               "        await self.users.find_by_email(token)\n        if not await self.sessions.delete(token):")
+        p.edit(SERVICE, '        return SessionOut(token=await self.sessions.create(row["id"]))',
+               '        if row.get("locked"):\n            raise IdentityError(Code.locked)\n        return SessionOut(token=await self.sessions.create(row["id"]))')
+        p.edit("src/app/features/identity/errors.py", '    no_session = "no_session"', '    no_session = "no_session"\n    locked = "locked"')
+        errors = lay.check(p.root)[0]
+        self.assertIn(("F2", "features/identity/flows.yaml#logout"), {(r, path) for r, path, _ in errors})
+        self.assertIn(("F7", "features/identity/flows.yaml#login"), {(r, path) for r, path, _ in errors})
+        self.assertFalse(p.verify("identity.logout")["adımlar"][0])
+        self.assertFalse(p.verify("identity.login")["dallar"][0])
+
+    def test_declared_step_missing_from_code(self):
+        p = Identity()
+        p.edit(SERVICE, "        row = await self.users.insert(email, hash_password(password))",
+               "        row = await self.users.insert(email, password)")
+        row = p.verify("identity.register")["adımlar"]
+        self.assertFalse(row[0])
+        self.assertIn("kodda yok: lib/passwords", row[1])
+
+    def test_missing_branch_test_fails_verify_but_not_check(self):
+        p = Identity()
+        p.edit(TEST, "def test_logout_ok", "def test_logout_works")
+        self.assertEqual(lay.check(p.root)[0], [])
+        self.assertEqual(p.verify("identity.logout")["dal ok"], (False, "test_logout_ok yok"))
+
+    def test_route_must_call_the_service(self):
+        p = Identity()
+        p.edit("src/app/interface/api/routes/identity.py", "    await c.identity.logout(token)", "    return None")
+        ok, detail = p.verify("identity.logout")["giriş"]
+        self.assertFalse(ok)
+        self.assertIn("logout() çağırmıyor", detail)
+
+    def test_flow_schema(self):
+        p = Identity()
+        p.write(FLOWS, "x:\n  entry: GO /x\n  service: lower.case\n  steps:\n    - {do: a, uses: 'infra/nope'}\n"
+                       "  outcomes:\n    bad: {test: t}\n")
+        got = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
+        self.assertTrue(any("entry" in m for m in got))
+        self.assertTrue(any("service" in m for m in got))
+        self.assertTrue(any("infra/nope envanterde yok" in m for m in got))
+        self.assertTrue(any("ok dalı zorunlu" in m for m in got))
+        self.assertTrue(any("error ya da returns zorunlu" in m for m in got))
+
+    def test_silent_branch_returns_without_error(self):
+        p = Identity()
+        p.edit(FLOWS, "    taken: {error: email_taken, test: test_register_email_taken}",
+               "    taken: {error: email_taken, test: test_register_email_taken}\n    quiet: {returns: UserOut, test: test_register_ok}")
+        self.assertEqual(lay.check(p.root)[0], [])
+        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.register").values()))
+
+    def test_flow_writes_and_steps_respect_ownership(self):
+        p = Identity()
+        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users]\n  shared: [sessions]")
+        self.assertEqual(p.rules(), set())  # shared veri herkesin
+        p.edit("architecture.yaml", "  shared: [sessions]", "  shared: []")
+        msgs = {m for r, _, m in lay.check(p.root)[0]}
+        self.assertTrue(any("'sessions' bu feature'ın verisi değil" in m for m in msgs))
+        self.assertTrue(any("'sessions' hiçbir feature'a ait değil" in m for m in msgs))
+
+
+class RealWorld(unittest.TestCase):
+    def test_class_name_import_is_not_a_submodule_on_case_insensitive_fs(self):
+        p = Identity()
+        p.write("src/app/lib/passwords/hasher/__init__.py", "")
+        p.edit("src/app/lib/passwords/hashing.py", "import hashlib", "import hashlib\n\n\nclass Hasher:\n    pass")
+        p.edit("src/app/lib/passwords/__init__.py", "from .hashing import hash_password, verify_password",
+               "from .hashing import Hasher, hash_password, verify_password")
+        p.edit(SERVICE, "from app.lib.passwords import hash_password, verify_password",
+               "from app.lib.passwords import Hasher, hash_password, verify_password")
+        cfg = lay.load(p.root)
+        targets = {m for _, m in lay.py_imports(cfg, "features/identity/service.py", (p.root / SERVICE).read_text())}
+        self.assertIn("lib/passwords", targets)
+        self.assertNotIn("lib/passwords/Hasher", targets)
+
+    def test_nested_route_file_may_be_named_auth(self):
+        p = Identity()
+        p.write("src/app/interface/api/routes/admin/__init__.py", "")
+        p.write("src/app/interface/api/routes/admin/auth.py", "X = 1\n")
+        self.assertNotIn("A2", p.rules())
+
+
+class Ownership(unittest.TestCase):
+    def test_other_feature_cannot_touch_my_data(self):
+        p = Identity()
+        lay.scaffold(p.root, "features", "billing", None, "first")
+        p.edit("src/app/features/billing/__init__.py", lay.PURPOSE, "Faturalama.")
+        p.write("src/app/features/billing/service.py", "from app.infra.store import UsersRepo\n\n\nclass BillingService:\n    pass\n")
+        errors = [e for e in lay.check(p.root)[0] if e[0] == "O1"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("identity feature'ının verisi", errors[0][2])
+
+    def test_data_needs_single_owner(self):
+        p = Identity()
+        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  shared: [users]")
+        with self.assertRaises(lay.LayoutError):
+            lay.load(p.root)
+
+
+class Packages(unittest.TestCase):
+    def test_package_init_needs_purpose_and_surface(self):
+        p = Identity()
+        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        self.assertEqual(p.rules(), {"D1", "D2"})
+
+    def test_no_single_file_packages_in_any_package_layer(self):
+        p = Identity()
+        p.write("src/app/lib/clock.py", "X = 1\n")
+        self.assertIn("A3", p.rules())
+
+
+class Greenfield(unittest.TestCase):
+    def test_plan_builds_from_intent_in_order(self):
+        p = Identity()
+        lay.scaffold(p.root, "features", "billing", None, "first")
+        p.edit("src/app/features/billing/__init__.py", lay.PURPOSE, "Faturalama.")
+        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  billing: [invoices]")
+        p.write("src/app/features/billing/flows.yaml",
+                "charge:\n  entry: POST /v1/billing/charge\n  service: BillingService.charge\n  steps:\n"
+                "    - {do: kullanıcı, uses: features/identity}\n    - {do: fatura, uses: 'infra/store:invoices'}\n"
+                "  outcomes:\n    ok: {writes: [invoices], test: test_charge_ok}\n    no_user: {error: user_missing, test: test_charge_no_user}\n")
+        self.assertEqual(lay.check(p.root)[0], [])  # kod yokken çelişki yok
+        kinds = [k for _, k, _, _ in lay.archmap().plan(p.project(), "billing")]
+        self.assertEqual(kinds, ["infra", "servis", "servis", "giriş", "giriş", "test", "test"])  # giriş: rota + STATUS satırı
+        self.assertEqual(p.cli("verify", "billing").returncode, 1)
+
+
+class Impact(unittest.TestCase):
+    def test_surface_change_reaches_dependent_flows(self):
+        p = Identity()
+        p.edit("src/app/lib/passwords/hashing.py", "def verify_password(password: str, digest: str) -> bool:",
+               "def verify_password(password: str, digest: str, pepper: str = '') -> bool:")
+        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
+        self.assertEqual(res["surface_changed"], ["lib/passwords"])
+        self.assertIn("features/identity", res["affected"])
+        self.assertIn("identity.login", res["flows"])
+        self.assertIn("tests/unit/features/identity", res["tests"])
+
+    def test_internal_change_stays_local(self):
+        p = Identity()
+        p.edit("src/app/lib/passwords/hashing.py", "    return hashlib.sha256(password.encode()).hexdigest()",
+               "    data = password.encode()\n    return hashlib.sha256(data).hexdigest()")
+        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
+        self.assertEqual(res["surface_changed"], [])
+        self.assertEqual(res["affected"], ["lib/passwords"])
+
+
+class Baseline(unittest.TestCase):
+    def test_baseline_hides_old_and_only_shrinks(self):
+        p = Identity()
+        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        self.assertIn("baseline", lay.baseline(p.root, False) + "baseline")
+        self.assertEqual(lay.check(p.root)[0], [])
+        p.write("src/app/infra/store/__init__.py", "from .client import StoreClient\n")
+        self.assertEqual(p.rules(), {"D1", "D2"})
+        with self.assertRaises(lay.LayoutError):
+            lay.baseline(p.root, False)
+        p.write("src/app/lib/passwords/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
+        warns = lay.check(p.root)[1]
+        self.assertTrue(any(r == "BL" for r, _, _ in warns))
+
+
+class RunTests(unittest.TestCase):
+    def test_verify_run_uses_manifest_command(self):
+        p = Identity()
+        runner = p.root / "fake_runner.py"
+        runner.write_text("import sys\nsys.exit(1 if any('unknown' in a for a in sys.argv) else 0)\n")
+        p.edit("architecture.yaml", 'run: "python -m pytest -q {ids}"', f'run: "{sys.executable} fake_runner.py {{ids}}"')
+        rows = p.verify("identity.logout", run=f"{sys.executable} fake_runner.py {{ids}}")
+        self.assertEqual(rows["dal ok"][0], True)
+        self.assertEqual(rows["dal unknown"][0], False)
+        res = p.cli("verify", "identity.register", "--run")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("geçti", res.stdout)
+
+
+class CrewIntegration(unittest.TestCase):
+    def test_guard_bash_layout_subcommands(self):
+        sys.path.insert(0, str(PKG / "scripts"))
+        import guard_bash  # noqa: PLC0415
+        for role, cmd, allowed in (("tester", "crew layout verify identity --run", True),
+                                   ("reviewer", "crew layout impact --base HEAD", True),
+                                   ("tester", "crew layout baseline", False),
+                                   ("reviewer", "crew layout scaffold lib x", False),
+                                   ("writer", "crew layout scaffold lib x", True),
+                                   ("writer", "crew layout baseline --accept-growth", False),
+                                   ("writer", "crew layout init backend", False)):
+            if allowed:
+                guard_bash.check_segment(cmd, set(), role)
+            else:
+                with self.assertRaises(guard_bash.Deny, msg=f"{role}: {cmd}"):
+                    guard_bash.check_segment(cmd, set(), role)
+
+    def test_job_gate_checks_flows_and_flags_contract_changes(self):
+        p = Identity()
+        base = p.git("rev-parse", "HEAD").strip()
+        self.assertEqual(lay.job_gate(p.root, ["identity.login"], base), ([], []))
+        problems, _ = lay.job_gate(p.root, ["identity.nope"], base)
+        self.assertEqual(problems, ["akış yok: identity.nope (features/<x>/flows.yaml)"])
+        p.edit(FLOWS, "    bad: {error: bad_credentials, test: test_login_bad_password}\n", "")
+        p.edit(TEST, "        run(svc.login(\"a@x.io\", \"nope\"))", "        run(svc.login(\"a@x.io\", \"nope!\"))")
+        p.commit("change")
+        problems, reasons = lay.job_gate(p.root, ["identity.login"], base)
+        self.assertTrue(any("niyette yok: bad_credentials" in x for x in problems))
+        self.assertTrue(any("akış sözleşmesi değişti" in r for r in reasons))
+        self.assertTrue(any("akış testi değişti" in r and "test_login_bad_password" in r for r in reasons))
+
+    def test_open_records_flows_and_adds_gate(self):
+        p = Identity()
+        env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
+        bad = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "Login"], cwd=p.root, env=env,
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        ok = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"], cwd=p.root, env=env,
+                            capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("akışlar: identity.login", ok.stdout)
+        self.assertIn("flows", ok.stdout)
+        shutil.rmtree(p.root.parent / "id-wt", ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+DOWNLOADER = PKG / "examples" / "projects" / "downloader"
+
+
+class Downloader(Identity):
+    """Worker'lı örnek: video indirici."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve() / "dl"
+        shutil.copytree(DOWNLOADER, self.root)
+        self.git("init", "-q", "-b", "main")
+        self.commit("i")
+
+
+class WorkerAndCalls(unittest.TestCase):
+    def test_downloader_is_complete_with_tests_run(self):
+        p = Downloader()
+        self.assertEqual(lay.check(p.root), ([], []))
+        res = p.cli("verify", "--run")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("job download  worker/kinds.py:", res.stdout)
+        self.assertIn("call: LibraryService dışa açık; kullanan: features/downloads", res.stdout)
+
+    def test_missing_worker_registration_fails_entry(self):
+        p = Downloader()
+        p.edit("src/app/worker/kinds.py", '    "download": lambda c, ref: c.downloads.run(ref),\n', "")
+        ok, detail = p.verify("downloads.run")["giriş"]
+        self.assertFalse(ok)
+        self.assertIn("worker/kinds.py KINDS tablosunda 'download' yok", detail)
+
+    def test_extra_route_into_a_flow_service_needs_its_own_flow(self):
+        p = Downloader()
+        p.edit("src/app/interface/api/routes/downloads.py", '@router.post("/{download_id}/cancel"',
+               '@router.post("/{download_id}/retry")\nasync def retry(download_id: str, c: Container = Depends(container)):\n'
+               '    return await c.downloads.run(download_id)\n\n\n@router.post("/{download_id}/cancel"')
+        self.assertIn("F4", p.rules())
+
+    def test_change_in_one_feature_runs_flows_of_its_users(self):
+        p = Downloader()
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit("src/app/features/library/service.py", "    async def add(self, title: str, key: str, seconds: int) -> MediaOut:",
+               "    async def add(self, title: str, key: str) -> MediaOut:\n        seconds = 0")
+        res = p.cli("verify", "library.add", "--base", base, "--run")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("✗ downloads.run", res.stdout)
+        problems, _ = lay.job_gate(p.root, ["library.add"], base)
+        self.assertEqual(problems, [])  # statik olarak tam; kırılmayı --run'lı kapı yakalar
+
+
+class Init(unittest.TestCase):
+    def test_init_starts_clean_and_scaffold_asks_for_purpose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lay.init(root, "backend", "nosql", None)
+            self.assertEqual(lay.check(root)[0], [])
+            self.assertTrue((root / "src/app/worker/kinds.py").exists())
+            self.assertTrue((root / "tests/conftest.py").exists())
+            lay.scaffold(root, "infra", "fetcher", None, "first")
+            self.assertIn("infra: [store, fetcher]", (root / "architecture.yaml").read_text())
+            self.assertEqual({r for r, _, _ in lay.check(root)[0]}, {"D1"})
+
+
+class Adoption(unittest.TestCase):
+    """Var olan proje: mimari dosyası ve akışlar yokken koddan çıkarılır."""
+
+    def legacy(self):
+        p = Downloader()
+        (p.root / "architecture.yaml").unlink()
+        for f in p.root.rglob("flows.yaml"):
+            f.unlink()
+        return p
+
+    def test_discover_rebuilds_manifest(self):
+        p = self.legacy()
+        lines = lay.discover(p.root, None)
+        self.assertIn("profil nosql, kök src/app", lines[0])
+        text = (p.root / "architecture.yaml").read_text()
+        self.assertIn("features: [downloads, library]", text)  # kullanan solda
+        self.assertIn("downloads: [downloads]", text)
+        self.assertIn("library: [media]", text)
+        self.assertEqual(lay.check(p.root)[0], [])
+
+    def test_draft_finds_entries_steps_branches_and_tests(self):
+        p = self.legacy()
+        lay.discover(p.root, None)
+        cfg = lay.load(p.root)
+        text = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "downloads")
+        for want in ("entry: POST /v1/downloads\n", "entry: job download\n", "entry: GET /v1/downloads/{download_id}\n",
+                     'uses: "features/library"', "invalid_url: {error: invalid_url, test: test_request_rejects_non_youtube_url}",
+                     "not_found: {error: not_found, test: test_get_unknown_id}",
+                     "already_finished: {error: already_finished, test: test_cancel_finished_download}",
+                     "ok: {test: test_cancel_pending}"):
+            self.assertIn(want, text)
+        self.assertIn("sessiz dal", text)  # request ve run: iki ok adayı -> sessiz dal ipucu
+        lib = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "library")
+        self.assertIn("add:\n  entry: call\n", lib)
+
+    def test_unfinished_draft_cannot_pass(self):
+        p = self.legacy()
+        lay.discover(p.root, None)
+        cfg = lay.load(p.root)
+        text = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "downloads")
+        p.write("src/app/features/downloads/flows.yaml", text)
+        msgs = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
+        self.assertTrue(any("TODO" in m for m in msgs))
+
+    def test_route_decorator_is_not_a_service_call(self):
+        p = Downloader()
+        r = next(r for r in p.project().routes if r["path"] == "" and r["method"] == "GET")
+        self.assertNotIn("get", r["calls"])
+
+
+class Precision(unittest.TestCase):
+    """Yanlış alarm vermemeli."""
+
+    def test_same_method_name_in_two_features_is_attributed_by_type(self):
+        p = Downloader()
+        p.edit("src/app/features/library/service.py", "    async def add(",
+               "    async def get(self, media_id: str):\n        return await self.media.get(media_id)\n\n    async def add(")
+        p.edit("src/app/interface/api/routes/library.py", '@router.get("/{media_id}/link"',
+               '@router.get("/{media_id}")\nasync def one(media_id: str, c: Container = Depends(container)):\n'
+               '    return await c.library.get(media_id)\n\n\n@router.get("/{media_id}/link"')
+        f4 = [m for r, _, m in lay.check(p.root)[0] if r == "F4"]
+        self.assertEqual(len(f4), 1)
+        self.assertIn("library servisini", f4[0])
+
+    def test_error_code_through_local_variable(self):
+        p = Downloader()
+        p.edit("src/app/features/downloads/service.py", "            raise DownloadsError(Code.too_long)",
+               "            code = Code.too_long\n            raise DownloadsError(code)")
+        self.assertTrue(p.verify("downloads.request")["dallar"][0])
+
+    def test_untyped_dependency_is_reported_with_reason(self):
+        p = Downloader()
+        p.edit("src/app/features/downloads/service.py", "queue: JobQueue, fetcher: FetcherClient,", "queue: JobQueue, fetcher,")
+        ok, detail = p.verify("downloads.run")["adımlar"]
+        self.assertFalse(ok)
+        self.assertIn("tipsiz", detail)
+
+    def test_route_dependency_through_annotated_alias(self):
+        p = Identity()
+        route = "src/app/interface/api/routes/identity.py"
+        p.edit(route, "from fastapi import APIRouter, Depends", "from typing import Annotated\n\nfrom fastapi import APIRouter, Depends")
+        p.edit(route, 'router = APIRouter(prefix="/auth")', 'router = APIRouter(prefix="/auth")\nC = Annotated[Container, Depends(container)]')
+        p.edit(route, "async def logout(token: str, c: Container = Depends(container)):", "async def logout(token: str, c: C):")
+        r = next(r for r in p.project().routes if r["path"] == "/logout")
+        self.assertIn("IdentityService.logout", r["targets"])
+        self.assertTrue(p.verify("identity.logout")["giriş"][0])
+
+
+class LiveRunRegressions(unittest.TestCase):
+    """Gerçek ajan koşusunda çıkan hatalar."""
+
+    def test_allowlisted_gate_command_with_env_prefix_is_allowed(self):
+        sys.path.insert(0, str(PKG / "scripts"))
+        import guard_bash  # noqa: PLC0415
+        gate = "PYTHONDONTWRITEBYTECODE=1 python -m pytest -q tests"
+        guard_bash.check_segment(gate, {gate}, "tester")
+        with self.assertRaises(guard_bash.Deny):
+            guard_bash.check_segment("FOO=1 python -m pytest -q tests", {gate}, "tester")
+
+    def test_layout_runs_on_the_worktree_it_is_called_from(self):
+        p = Identity()
+        wt = p.root.parent / "wt"
+        p.git("worktree", "add", "-q", "-b", "job", str(wt))
+        (wt / "src/app/lib/passwords/__init__.py").write_text("from .hashing import hash_password\n")
+        env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
+        res = subprocess.run([*CREW, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("D1", res.stderr)
+        main = subprocess.run([*CREW, "layout", "check"], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(main.returncode, 0, main.stderr)
+
+
+class Surfaces(unittest.TestCase):
+    """Giriş yüzeyleri: http çekirdek + ayrı yüzey paketleri; birim şekli, kayıt listeleri, ince işleyici, durum tablosu."""
+
+    def surface(self, p, name):
+        lay.scaffold(p.root, "interface", name, None, "last")
+        return f"src/app/interface/{name}"
+
+    def entry(self, p, entry, service):
+        return p.project().entry_status({"spec": {"entry": entry, "service": service}, "feature": service.split("Service")[0].lower()})
+
+    def test_every_surface_scaffolds_clean_and_names_are_legal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lay.init(root, "backend", "nosql", None)
+            self.assertTrue((root / "src/app/interface/http/server.py").exists())
+            self.assertTrue((root / "src/app/interface/api/app.py").exists())
+            children = lay.read_yaml(lay.STANDARDS / "backend" / "core.yaml")["layers"]["interface"]["children"]
+            for name in children:
+                if name not in ("http", "api"):
+                    lay.scaffold(root, "interface", name, None, "last")
+            self.assertEqual(lay.check(root)[0], [])
+            with self.assertRaises(lay.LayoutError):
+                lay.scaffold(root, "interface", "grpc", None, "last")  # kapalı liste
+
+    def test_handler_file_carries_a_feature_name(self):
+        p = Downloader()
+        p.write("src/app/interface/api/routes/notes.py", "from fastapi import APIRouter\nrouter = APIRouter()\n")
+        self.assertIn("S1", p.rules())
+
+    def test_chain_and_handler_files_must_be_registered(self):
+        p = Downloader()
+        p.write("src/app/interface/http/middleware/audit.py", "class Middleware: ...\n")
+        self.assertIn("S2", p.rules())
+        p = Downloader()
+        p.write("src/app/worker/runtime/retry.py", "def wrap(fn): return fn\n")
+        self.assertIn("S2", p.rules())
+        p = Downloader()
+        p.edit("src/app/interface/api/app.py", "HANDLERS = [downloads, library]", "HANDLERS = [downloads]")
+        self.assertIn("S3", p.rules())
+
+    def test_surfaces_do_not_import_each_other_and_kernel_knows_none(self):
+        p = Downloader()
+        self.surface(p, "webhooks")
+        self.assertEqual(lay.check(p.root)[0], [])
+        p.edit("src/app/interface/webhooks/app.py", "from app.interface.http import Surface",
+               "from app.interface.http import Surface\nfrom app.interface.api import surface as api_surface")
+        self.assertIn("B2", p.rules())
+        p = Downloader()
+        p.edit("src/app/interface/http/server.py", "from . import errors", "from . import errors\nfrom app.interface import api")
+        self.assertIn("B2", p.rules())
+
+    def test_handlers_stay_thin(self):
+        p = Downloader()
+        p.edit("src/app/interface/api/routes/library.py", "from fastapi import", "try:\n    import os\nexcept ImportError:\n    pass\nfrom fastapi import")
+        self.assertIn("C1", p.rules())
+
+    def test_every_http_error_code_has_a_status(self):
+        p = Downloader()
+        p.edit("src/app/interface/http/errors.py", '    "already_finished": 409,\n', "")
+        errors = [e for e in lay.check(p.root)[0] if e[0] == "F8"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("already_finished", errors[0][2])
+
+    def test_route_path_is_surface_prefix_plus_router_prefix(self):
+        p = Downloader()
+        self.assertTrue(self.entry(p, "POST /v1/downloads", "DownloadsService.request")[0])
+        p.edit("src/app/interface/api/app.py", 'PREFIX = "/v1"', 'PREFIX = "/v2"')
+        ok, detail = self.entry(p, "POST /v1/downloads", "DownloadsService.request")
+        self.assertFalse(ok)
+        self.assertIn("rotası yok", detail)
+
+    def test_each_entry_kind_is_checked_against_its_table(self):
+        p = Downloader()
+        for name in ("webhooks", "realtime", "mcp", "events", "cli"):
+            self.surface(p, name)
+        p.write("src/app/interface/webhooks/providers/stripe.py",
+                'def verify(body, headers): return True\n\n\ndef event_type(p): return p["type"]\n\n\n'
+                'EVENTS = {"paid": lambda c, p: c.downloads.request(p["url"])}\n')
+        p.write("src/app/interface/realtime/channels/downloads.py", 'CHANNELS = {"progress": lambda c, q: c.downloads.get(q["id"])}\n')
+        p.write("src/app/interface/mcp/handlers/downloads.py", 'TOOLS = {"fetch": lambda c, a: c.downloads.request(a["url"])}\n')
+        p.write("src/app/interface/events/topics/downloads.py", 'TOPICS = {"media.removed": lambda c, p: c.downloads.cancel(p["id"])}\n')
+        p.write("src/app/interface/cli/commands/downloads.py", 'COMMANDS = {"downloads.get": lambda c, a: c.downloads.get(a["id"])}\n')
+        p.write("src/app/worker/schedules.py", 'SCHEDULES = {"sweep": lambda c: c.downloads.cancel("old")}\n')
+        for surface, folder, mod in [("webhooks", "providers", "stripe"), ("realtime", "channels", "downloads"), ("mcp", "handlers", "downloads"),
+                                     ("events", "topics", "downloads"), ("cli", "commands", "downloads")]:
+            p.edit(f"src/app/interface/{surface}/app.py", "HANDLERS: list = []", f"from .{folder} import {mod}\n\nHANDLERS = [{mod}]")
+        for entry, service in [("webhook stripe paid", "DownloadsService.request"), ("ws progress", "DownloadsService.get"),
+                               ("tool fetch", "DownloadsService.request"), ("event media.removed", "DownloadsService.cancel"),
+                               ("cli downloads.get", "DownloadsService.get"), ("job download", "DownloadsService.run"),
+                               ("schedule sweep", "DownloadsService.cancel")]:
+            with self.subTest(entry):
+                ok, detail = self.entry(p, entry, service)
+                self.assertTrue(ok, detail)
+                ok, _ = self.entry(p, entry, "DownloadsService.nope")  # kayıt var ama başka metodu çağırıyor
+                self.assertFalse(ok)
+        self.assertFalse(self.entry(p, "webhook github paid", "DownloadsService.request")[0])  # sağlayıcı dosyası yok
+        self.assertEqual(lay.check(p.root)[0], [])
+
+    def test_anchor_lists_every_entry_with_its_chain(self):
+        p = Downloader()
+        out = p.cli("anchor").stdout.split("girişler")[1]
+        self.assertIn("interface/http       çekirdek zincir: request_id · hata tablosu: 5 kod", out)
+        self.assertIn("interface/api        /v1 zincir: (çekirdek)", out)
+        self.assertIn("POST /v1/downloads → downloads.request", out)
+        self.assertIn("job download → downloads.run", out)
+
+    def test_surface_templates_run_on_fastapi(self):
+        py = os.environ.get("CREW_FASTAPI_PYTHON", sys.executable)
+        if subprocess.run([py, "-c", "import fastapi, httpx"], capture_output=True).returncode != 0:
+            self.skipTest("FastAPI yok (CREW_FASTAPI_PYTHON ile FastAPI'li bir python ver)")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lay.init(root, "backend", "nosql", None)
+            for name in ("admin", "webhooks", "realtime", "mcp", "events", "cli"):
+                lay.scaffold(root, "interface", name, None, "last")
+            res = subprocess.run([py, "-I", "-W", "ignore", str(PKG / "tests" / "surface_smoke.py"), str(root / "src")],
+                                 capture_output=True, text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertNotIn("FAIL", res.stdout)

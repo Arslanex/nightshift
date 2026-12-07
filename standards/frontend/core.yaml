@@ -1,0 +1,43 @@
+# Frontend evrensel çekirdek (React + TypeScript + Vite). Sayfa = veri, widget = tembel yüklenen parça, şablon = slotlu iskelet.
+version: 1
+language: ts
+exts: [".ts", ".tsx"]
+ignore: ["shared/api/generated/**"]
+root_files: ["main.tsx"]
+layers:
+  app:       {imports: [shared, widgets, templates, pages]}
+  shared:    {imports: [], children: [api, ui, lib, hooks, page, events]}
+  widgets:   {imports: [shared]}
+  templates: {imports: [shared]}
+  pages:     {imports: [shared]}
+isolated: [widgets, templates, pages]      # widget widget'ı bilmez; birleştirmeyi sayfa verisi yapar
+import_ignore: ["**/*.test.ts", "**/*.test.tsx"]
+names:
+  banned_dirs: [helpers, utils, util, common, misc, tools, managers]
+  banned_files: [utils, util, common, misc, tools, helpers, manager]
+  banned_patterns: ["*Manager", "*Helper", "*Helpers", "*Utils"]
+files:
+  widgets:
+    root: ["meta.ts", "View.tsx", "api.ts", "schema.ts", "labels.ts", "*.test.ts", "*.test.tsx"]
+    sub: ["*.tsx", "*.ts"]
+    dirs: [parts]
+    required: ["meta.ts", "View.tsx"]
+  templates:
+    root: ["meta.ts", "Template.tsx", "*.test.tsx"]
+    sub: []
+    required: ["meta.ts", "Template.tsx"]
+  pages:
+    root: ["page.ts", "*.test.ts"]
+    sub: []
+    required: ["page.ts"]
+confine:
+  lodash: []
+  moment: []
+  axios: [shared/api]
+content:
+  - {glob: "widgets/*/View.tsx", require: 'export\s+default', why: "View.tsx default export olmalı: tembel yüklenir"}
+  - {glob: "templates/*/Template.tsx", require: 'export\s+default', why: "Template.tsx default export olmalı: tembel yüklenir"}
+  - {glob: "widgets/*/meta.ts", forbid: 'from\s+["'']\./View', why: "meta.ts küçük kalır, hemen yüklenir: View'u import etmez"}
+  - {glob: "widgets/**/*.tsx", forbid: '\bfetch\(', why: "ağ çağrısı widget'ta olmaz: api.ts üzerinden shared/api istemcisi"}
+  - {glob: "widgets/*/api.ts", forbid: '\bfetch\(|XMLHttpRequest|axios', why: "api.ts ağa yalnız shared/api yardımcılarıyla çıkar (crew sözleşmeyi bu çağrılardan okur)"}
+  - {glob: "pages/*/page.ts", require: 'definePage', why: "sayfa yalnız definePage ile bildirilen veridir"}

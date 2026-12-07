@@ -1,0 +1,24 @@
+# Video ekleme: adresi gönderir, indirmeyi bitene kadar izler, beklerken iptal ettirir.
+calls:
+  request:
+    endpoint: POST /v1/downloads
+    errors:
+      invalid_url:    {test: "YouTube olmayan adreste uyarır"}
+      video_too_long: {test: "çok uzun videoda uyarır"}
+  status:
+    endpoint: GET /v1/downloads/{download_id}
+    errors:
+      download_not_found: {test: "takip edilen kayıt kaybolursa söyler"}
+  cancel:
+    endpoint: POST /v1/downloads/{download_id}/cancel
+    errors:
+      download_not_found: {test: "iptalde kayıt yoksa söyler"}
+      already_finished:   {test: "bitmiş indirme iptal edilemez der"}
+emits:
+  library.changed: {test: "indirme bitince kitaplığa haber verir"}
+states:
+  ok:        {test: "boş formla başlar"}
+  loading:   {test: "gönderirken düğmeyi kilitler"}
+  tracking:  {test: "indirme bitene kadar durumu izler ve izle bağlantısı verir"}
+  cancelled: {test: "bekleyen indirmeyi iptal eder"}
+  error:     {test: "ağ hatasında genel hata gösterir"}

@@ -1,0 +1,115 @@
+# Backend standardı
+
+Her backend projesi (sohbet botu, mesajlaşma, indirici…) aynı iskeleti kullanır. Değişen yalnız `architecture.yaml` envanteridir.
+
+## Üç katman
+
+| Katman | Dosya | Kim değiştirir |
+|---|---|---|
+| Evrensel çekirdek | `core.yaml` | Hiçbir proje; yalnız bu paket |
+| Profil | `profiles/nosql.yaml`, `profiles/sql.yaml` | Proje seçer |
+| Proje envanteri | projenin `architecture.yaml` dosyası | Yalnız insan onayıyla |
+
+## Katmanlar ve import yönü
+
+```
+main.py   ─▶ interface/*, worker, bootstrap  süreç seçimi; yüzeyleri burada birleştirir, iş mantığı yok
+interface ─▶ features ─▶ lib ─▶ core        interface yalnız features, core, config, bootstrap
+            (yüzey ─▶ interface/http)       yüzeyler birbirini bilmez; yalnız http çekirdeğini kullanır
+worker    ─▶ features                       worker motoru ve altyapıyı doğrudan çağırmaz
+features  ─▶ infra, lib, core, config
+infra     ─▶ core, config                   iş kuralı yok
+lib       ─▶ core                           saf karar; paketler birbirini import etmez
+bootstrap ─▶ infra, features                süreç ömürlü nesneleri bir kez kurar
+```
+
+## Bu kod nereye?
+
+| Soru | Cevap |
+|---|---|
+| Dış sisteme (DB, ağ, LLM, depo) açılıyor mu? | `infra/<ad>` |
+| Girdi alıp karar veriyor, I/O yok mu? | `lib/<ad>` |
+| Transaction, kilit, hak, kaydetme akışı mı? | `features/<ad>` servisi |
+| Dışarıdan biri mi başlatıyor (istemci, sağlayıcı, ajan, operatör, başka servis)? | `interface/<yüzey>` (aşağıdaki tablo) |
+| Biz mi başlatıyoruz (kuyruktaki iş, zamanlı iş)? | `worker` (`kinds.py`, `schedules.py`) |
+| Kimin çağırdığı belirsiz mi? | Çağıran katman belirler. Yalnız `interface` kullanıyorsa `infra`'da olamaz |
+
+## Zorunlu denetim
+
+`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok), S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu.
+
+Yeni paket elle açılmaz: `crew layout scaffold <katman> <ad> [--kind ...]`.
+Kinds: `features` flat | engine, `lib` engine | pure, `infra` client | store. `interface` için tür yoktur: ad yüzeyin adıdır ve şablon `surfaces/<ad>/` klasöründen kopyalanır (`crew layout scaffold interface webhooks`). `init` boş projede `http` ve `api` yüzeylerini açar.
+
+## NoSQL profili
+
+| SQL'de | NoSQL'de |
+|---|---|
+| `models/` + göç | `collections/` + tek `indexes.py` kaydı |
+| UnitOfWork | Çoklu belge transaction'ı yok: idempotency anahtarı + `outbox.py` |
+| RLS | Taban repo (`tenant.py`) her sorguya kiracı anahtarını ekler |
+| `SKIP LOCKED` kuyruk | İş = belge, `leases.py` ile koşullu güncellemeyle kira |
+
+## Giriş yüzeyleri (interface ve worker)
+
+`interface` dışarının başlattığı her girişi taşır; `worker` bizim başlattığımızı (kuyruk ve saat). Her ikisi de servisi çağırmaktan başka iş yapmaz.
+
+### Kararlar (birbiriyle çelişmez; çelişki gibi görünen sorular burada kapanır)
+
+| Soru | Karar | Neden |
+|---|---|---|
+| HTTP bir yüzey mi? | Hayır. `interface/http` **taşıma çekirdeğidir**: sunucu, ortak zincir, hata tablosu, `deps.py`. Rota taşımaz. | HTTP üstünden giren birden çok yüzey var (api, admin, webhooks, realtime, mcp); ortak olan tek yerde durur. |
+| Webhook'lar api'nin içinde mi? | Hayır. `interface/webhooks` **ayrı yüzey paketidir**, api'nin yanında durur ve aynı çekirdeği kullanır. | Kimlik doğrulaması (imza, oturum değil), zinciri (replay, dedupe), hata davranışı (hızlı 2xx) ve ölçeklenmesi farklı. |
+| Ayrı paketse ayrı süreç mi? | Küçükken **aynı süreç**: `main.py` bütün HTTP yüzeylerini tek uygulamada önekleriyle bağlar. Büyüyünce **ayrı süreç**: `python -m app.main http webhooks`. Kod değişmez, yalnız dağıtım. | Paket sınırı kodun sınırıdır, süreç sınırı dağıtımın. İkisi ayrı karar. |
+| Yüzeyler birbirini kullanabilir mi? | Hayır (B2). Yüzey yalnız `interface/http` çekirdeğini import eder; çekirdek hiçbir yüzeyi bilmez (B2). Birleştirme `main.py`'de. | Bir yüzeyi ayrı sürece taşırken diğerlerini sürüklememek için. |
+| `events` ile `worker` farkı? | `interface/events` başka bir servisin/aracının yayınladığı olayı tüketir (dışarı başlatır). `worker` bizim kuyruğa koyduğumuz işi (`job`) ve zamanlanmış işi (`schedule`) koşar. | Başlatan kim sorusu yeri belirler. |
+| `cli` ile `main.py` farkı? | `interface/cli` operatör komutlarıdır (servis çağırır). `main.py` yalnız hangi sürecin kalkacağını seçer, iş mantığı taşımaz. | |
+| Hatalar nerede HTTP durumuna çevrilir? | Tek yerde: `interface/http/errors.py` `STATUS` tablosu. HTTP'den giren (http, webhook, ws, tool) her akışın hata kodu orada olmalı (F8). İşleyici `try` yazmaz (C1). CLI ve events kendi `app.py`'sinde karar verir (çıkış kodu, yeniden deneme). | Aynı hata her yüzeyde aynı duruma düşer. |
+| Ajan araçları neden `mcp`? | `tools` yasak torba adıdır (A2). Yüzey adı kapalı listededir ve hiçbir ad kuralıyla çakışmaz (test bunu denetler). | |
+
+### Yüzeyler (kapalı liste)
+
+| Yüzey | Kim başlatır | Giriş dosyası | İşleyici klasörü (dosya adı) | Kayıt tablosu | Akış girişi (`flows.yaml`) |
+|---|---|---|---|---|---|
+| `http` | — (çekirdek) | `server.py` + `errors.py`, `deps.py` | — | `STATUS` | — |
+| `api` | tarayıcı, mobil, frontend | `app.py` (`PREFIX=/v1`) | `routes/<feature>.py` | `HANDLERS` | `POST /v1/downloads` |
+| `admin` | iç ekip paneli | `app.py` (`PREFIX=/admin`) | `routes/<feature>.py` | `HANDLERS` | `GET /admin/users` |
+| `webhooks` | ödeme, git, e-posta sağlayıcısı | `app.py` (`POST /webhooks/{provider}`) | `providers/<sağlayıcı>.py` | `EVENTS` | `webhook stripe paid` |
+| `realtime` | açık bağlantılı istemci | `app.py` (WebSocket `/{channel}`) | `channels/<feature>.py` | `CHANNELS` | `ws progress` |
+| `mcp` | yapay zekâ ajanı | `app.py` (katalog + `POST /{tool}`) | `handlers/<feature>.py` | `TOOLS` | `tool fetch` |
+| `events` | başka servis / mesaj aracı | `app.py` (`dispatch`) | `topics/<feature>.py` | `TOPICS` | `event media.removed` |
+| `cli` | operatör | `app.py` (`run`) | `commands/<feature>.py` | `COMMANDS` | `cli downloads.get` |
+| `worker` | biz (kuyruk, saat) | `app.py` (`RUNTIME`) | — | `kinds.py` `KINDS`, `schedules.py` `SCHEDULES` | `job download`, `schedule sweep` |
+
+Başka giriş: `call` (başka feature'ın çağırdığı servis; sınıf `__all__`'da olmalı).
+
+Her yüzey aynı şekildedir, başka dosya ya da klasör açılamaz (A4):
+
+```
+interface/<yüzey>/
+  __init__.py          amaç satırı; dışa yalnız `surface` (ya da dispatch/run)
+  app.py               PREFIX, MIDDLEWARE = [...], HANDLERS = [...]; tek giriş
+  middleware/<ad>.py   yalnız bu yüzeyin zinciri; MIDDLEWARE listesinde değilse S2
+  <işleyiciler>/<ad>.py ince: girdi al, servisi çağır, dön; HANDLERS'ta değilse S3, adı feature değilse S1
+```
+
+Yol tek kaynaktan kurulur: yüzey `PREFIX` + router `prefix` + uç yolu. `flows.yaml` tam yolu yazar (`/v1` + `/downloads` + `""` = `POST /v1/downloads`); öneki değiştirmek akışları kırar ve `verify` bunu gösterir.
+
+### Ara katman (middleware) üç seviyededir
+
+| Seviye | Yeri | Ne için | Örnek |
+|---|---|---|---|
+| Çekirdek | `interface/http/server.py` `MIDDLEWARE` + `http/middleware/` | Her HTTP isteği, yüzeyden bağımsız | request_id, erişim kaydı, gövde boyu sınırı |
+| Yüzey | `interface/<yüzey>/app.py` `MIDDLEWARE` + `<yüzey>/middleware/` | O yüzeyin kimliği ve korumaları | api: cors, oturum, kiracı, hız sınırı; webhooks: replay, dedupe; mcp: ajan anahtarı, bütçe |
+| Uç | `interface/http/deps.py` (FastAPI `Depends`) | Tek uca özel koşul | rol, kota, sahiplik |
+
+Sıra listede yazandır, dıştan içe; çekirdek önce, yüzey sonra. HTTP dışı zincirler (`worker` `RUNTIME`, `events` `MIDDLEWARE`) `wrap(işleyici) -> işleyici` biçimindedir (yeniden deneme, zaman aşımı, kiracı bağlamı). Çapa (`crew layout anchor`) her yüzeyin zincirini ve oradan giren akışları tek ekranda gösterir.
+
+### Küçük ve büyük dağıtım
+
+| | Küçük (tek ekip, erken ürün) | Büyük (SaaS, ayrı ölçeklenen trafik) |
+|---|---|---|
+| Süreçler | `app.main http` (bütün HTTP yüzeyleri) + `app.main worker` | yüzey başına süreç: `http api`, `http webhooks`, `http mcp`; ayrı worker havuzları |
+| Kod | aynı | aynı; `main.py` `SURFACES` listesinden seçer |
+| Ne değişir | — | dağıtım, ölçek, ağ kuralları (ör. webhooks yalnız sağlayıcı IP'lerine açık) |
+| Ne zaman ayır | — | trafik profili ya da güvenlik sınırı farklılaşınca; önce ölçüm |

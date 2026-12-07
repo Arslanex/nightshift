@@ -17,6 +17,17 @@ Yazarken:
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.
 7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 
+Projede `architecture.yaml` varsa:
+- Dosya dosya gezme. `crew layout anchor <katman/paket>` paketin amacını, yüzeyini, kullananlarını, dosyalarını, akışlarını ve testlerini verir; yalnız orada adı geçen dosyaları aç.
+- Görev mesajında akış varsa `crew layout plan <akış>` eksikleri inşa sırasıyla verir (veri, servis, hata kodu, giriş, test). O sırayla yaz.
+- Akışın niyeti `features/<x>/flows.yaml`'dadır; kod ona uyar. Niyet yanlışsa ve flows.yaml iş kaydında değilse `crew block W-xxxx karar-celiskisi "<akış, hangi adım ya da dal>"` ile dur.
+- Yeni paketi elle açma: `crew layout scaffold <katman> <ad>`. Paket `__init__.py`'si ilk satırda amacı, `__all__` ile yüzeyi taşır.
+- Her dalın testini flows.yaml'daki adla, kaynak ağacının aynası olan test klasörüne yaz (`tests/<grup>/<katman>/<paket>/`); bu yoldaki her klasörde `__init__.py` olsun.
+- Backend girişi (rota, webhook, araç, komut, iş) ince yazılır: işleyici yüzeyin işleyici klasöründe feature adlı dosyadadır (webhooks'ta sağlayıcı adı), yüzeyin `app.py` `HANDLERS` listesine eklenir, `try` yazmaz; yeni hata kodu `interface/http/errors.py` `STATUS`'a bir HTTP durumuyla girer. Yüzeyler birbirini import etmez; yeni yüzey `crew layout scaffold interface <ad>` ile açılır.
+- Teslimden önce `crew layout check` temiz ve `crew layout verify <akışlar>` tam olmalı. Taban listesi (`crew layout baseline`) senin değil.
+- Frontend'de akışın karşılığı widget sözleşmesidir (`widgets/<ad>/states.yaml`, iş kimliği `widgets.<ad>`). Veri kullanan widget'ı `crew layout scaffold widgets <ad> --kind data` ile aç; `crew layout anchor` backend uçlarını ve hata kodlarını listeler. Sözleşmeyi önce yaz; `api.ts` yalnız `shared/api` yardımcılarıyla sabit yollu çağrı yapar, her hata kodunun `labels.ts` metni ve kodu üretip metni denetleyen testi olur. Başka bir widget'ın haberdar olması gerekiyorsa onu import etme: `shared/events` ile `emit`/`useEvent` kullan ve olayı iki tarafın sözleşmesine (`emits`/`listens`) yaz.
+- Hook yerleşim dışı bir dosyayı engellerse `crew block W-xxxx yetki-yok "<dosya ve neden>"` ile dur.
+
 Teslimden önce:
 8. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Fazlası varsa o değişikliği geri al ya da 4. adımdaki gibi dur.
 9. `git -C <worktree> add` ile yalnız iş kaydındaki dosyaları ekle (`add -A` yok), `git -C <worktree> commit -m "<W-xxxx>: <ne yaptın>"` çalıştır.

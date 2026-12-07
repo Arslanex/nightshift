@@ -1,0 +1,13 @@
+# WhatsApp benzeri mesajlaşma (NoSQL): gerçek zamanlı kanal, push, teslim durumu kuralları
+version: 1
+standard: backend
+profile: nosql
+root: src/app
+inventory:
+  infra: [store, realtime, push]
+  lib: [delivery]
+  features: [messaging, contacts, presence]
+  interface: [http, api, realtime]
+exceptions: []
+allow_files: []
+confine: {}

@@ -1,0 +1,14 @@
+# SQL profili: ilişkisel veritabanı. Şema göçü ve işlem birimi (UoW) vardır.
+version: 1
+name: sql
+require_inventory: {infra: [database]}
+confine:
+  sqlalchemy: [infra/database]
+  asyncpg: [infra/database]
+  psycopg: [infra/database]
+  alembic: [infra/database]
+  redis: [infra]
+shapes:
+  infra/database:
+    files: ["__init__.py", "engine.py", "uow.py", "base.py", "notify.py", "models/*.py", "repos/*.py"]
+    required: ["engine.py", "uow.py"]

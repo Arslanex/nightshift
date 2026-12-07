@@ -8,16 +8,22 @@ disable-model-invocation: true
 
 Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `crew:tester`, `crew:reviewer` alt ajanlarıdır; ajan çağırırken görev mesajına aşağıdaki alanları yaz, çünkü ajan başka bağlam görmez.
 
-1. İsteği oku. Etkilenen dosyaları bul: kod tabanı haritası varsa onu oku, yoksa `grep`/`rg` ile ara. Dosya listesini yazılı çıkar.
+1. İsteği oku. Etkilenen dosyaları bul. Kökte `architecture.yaml` varsa dosya dosya gezme:
+   - `crew layout anchor` tek ekranlık haritayı verir (paketler, amaçları, bağımlılıklar, akış sayıları). İlgili paket için `crew layout anchor <katman/paket>`.
+   - İstek bir feature akışını ekliyor ya da değiştiriyorsa önce niyeti yaz: `features/<x>/flows.yaml` içinde akış (entry, service, steps, outcomes; her dalın testi). Bu dosyanın değişmesi insan onayı ister; flows.yaml'ı iş kaydının dosyalarına ekle.
+   - `crew layout plan <akış>` eksikleri inşa sırasıyla verir; dosya listesini oradan çıkar.
+   - Var olan kodu değiştiren istekte `crew layout impact <dosyalar>` etkilenen paketleri, akışları ve testleri verir. Etkilenen her akış işin akışıdır.
+   - İstek akışı olmayan bir feature'a dokunuyorsa (var olan proje) önce `crew layout draft <feature>` ile taslağı al; TODO'ları ve sessiz dalları kodu okuyarak doldur, flows.yaml'ı iş kaydına ekle (onay ister).
+   `architecture.yaml` yoksa kod tabanı haritasını oku ya da `grep`/`rg` ile ara; kullanıcıya `crew layout init backend --discover` ile benimsemeyi öner. Dosya listesini yazılı çıkar.
 2. `crew area <dosyalar...>` çalıştır. Çıktıdan alanı, kural dosyasını, kontrol dosyalarını, riski ve onay gereksinimini al.
    - `split: true` ise yolları ayrık alt işlere böl; her alt iş tek alanın dosyalarını alır.
    - `unowned` boş değilse ya da `risk` boşsa etkiyi hesaplayamadın: düşük risk sayma, dur ve kullanıcıya sor.
    - `--plan` verildiyse burada dur: alan, dosyalar, risk, hangi adımların inceleme ve onay gerektirdiğini yaz. Hiçbir komut çalıştırma, dosya yazma.
 3. Her alt iş için sırayla:
-   a. `crew open --title "<başlık>" --area <alan> --risk <sınıf> --file <dosya> ...` çalıştır. Çıktıdaki worktree yolunu ve iş kimliğini not al. Çıkış kodu 5 ise (yol kesişimi) dur ve kullanıcıya sor.
+   a. `crew open --title "<başlık>" --area <alan> --risk <sınıf> --file <dosya> ... [--flow <feature.akış> ...]` çalıştır. İşin teslim ettiği ya da etkilediği her akış için `--flow` yaz; crew `flows` kapısını ekler ve kapanışta akışın tam olmasını ister. Çıktıdaki worktree yolunu ve iş kimliğini not al. Çıkış kodu 5 ise (yol kesişimi) dur ve kullanıcıya sor.
    b. `crew:writer` çağır. Görev mesajı: iş kimliği, worktree yolu, dosyalar, kural dosyası, istek metni.
    c. `crew beat <W-xxxx>` çalıştır; ajanlar arasında her geçişte yinele.
-   d. `crew:tester` çağır. Görev mesajı: iş kimliği, worktree yolu, kapılar (ad ve komut; `ownership.yaml`'daki alanın `lint` ve `test` komutları).
+   d. `crew:tester` çağır. Görev mesajı: iş kimliği, worktree yolu, kapılar (ad ve komut; `ownership.yaml`'daki alanın `lint` ve `test` komutları; `flows` kapısı için `crew layout verify <akışlar> --base <base> --run`).
    e. İşin `requires.review` değeri true ise `crew:reviewer` çağır. Görev mesajı: iş kimliği, worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği, `base` commit'i.
 4. Reviewer "düzeltilmeli" derse `crew round <W-xxxx>` çalıştır; çıkış 0 ise bulguları görev mesajına koyup `crew:writer`'ı, sonra `crew:tester`'ı ve `crew:reviewer`'ı yeniden çağır. Çıkış 3 ise (sınır aşıldı) dur ve kullanıcıya sor.
 5. `requires.approval` true ise dur. Kullanıcıya neyi onayladığını tek cümleyle söyle ("W-xxxx: <değişikliğin özeti>, risk <sınıf>, commit <kısa kimlik>") ve cevabını bekle. "Evet" derse `crew approve <W-xxxx> --why "<kullanıcı sözü>"`, "hayır" derse `crew reject <W-xxxx> --why "<neden>"` çalıştır.

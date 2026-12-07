@@ -1,0 +1,66 @@
+# Backend evrensel çekirdek. Hiçbir proje bunu değiştirmez; proje yalnız architecture.yaml envanterini doldurur.
+version: 1
+language: python
+exts: [".py"]
+ignore: ["**/__pycache__/**"]
+root_files: ["__init__.py", "bootstrap.py", "main.py"]   # kökte yalnız bunlar; main.py süreç girişleri (hangi yüzeyler, worker)
+layers:
+  core:      {imports: []}
+  config:    {imports: [core]}
+  infra:     {imports: [core, config], inventory: true}
+  lib:       {imports: [core], inventory: true}
+  features:  {imports: [core, config, infra, lib], inventory: true}
+  interface: {imports: [core, config, features, bootstrap], inventory: true, children: [http, api, admin, webhooks, realtime, mcp, events, cli]}
+  worker:    {imports: [core, config, features, bootstrap]}
+  bootstrap: {imports: [core, config, infra, features]}
+isolated: [lib, interface]   # lib paketleri birbirini, interface yüzeyleri birbirini import etmez
+kernel: {interface: http}     # yalıtılmış katmanda herkesin kullanabildiği tek paket (HTTP taşıma çekirdeği); çekirdek kimseyi kullanmaz
+ordered: [features]      # envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder
+needs_user:              # bu katmanın her paketini şu katmanlardan biri kullanmalı
+  infra: [features, worker, infra]
+names:
+  banned_dirs: [helpers, utils, util, common, misc, tools, managers]
+  banned_files: [utils, util, common, misc, tools, manager]
+  banned_patterns: ["*_service", "*_services", "*_manager", "*_helper", "*_helpers", "*_utils"]
+  category_files: [auth, core, security]      # modül dosyası kategori adı taşımaz; paket adı olabilir
+  category_exempt: ["interface/*/routes/**", "interface/*/channels/**", "interface/*/handlers/**", "interface/*/topics/**", "interface/*/commands/**"]
+  layer_banned_files: {features: [base]}
+files:
+  features:
+    root: ["__init__.py", "errors.py", "wiring.py", "adapters.py", "helpers.py", "service.py", "schema.py", "runner.py", "flows.yaml"]
+    sub: ["__init__.py", "service.py", "schema.py", "errors.py", "helpers.py", "runner.py", "loading.py", "saving.py", "flows.yaml"]
+    required: ["__init__.py"]
+  infra:
+    required: ["__init__.py"]
+  lib:
+    required: ["__init__.py"]
+  interface:
+    required: ["__init__.py"]
+# Giriş yüzeyleri: interface = DIŞARININ başlattığı girişler; worker = BİZİM kuyruğumuz ve saatimiz.
+# HTTP bir taşımadır, yüzey değildir: interface/http çekirdektir (rota taşımaz); api, admin, webhooks, realtime, mcp
+# onun YANINDA ayrı paketlerdir, onu kullanır. Küçükken main.py hepsini tek süreçte bağlar, büyüyünce ayrı süreçler.
+# Her birim: tek giriş dosyası (entry), sıralı zincir (chain: klasör + listede kayıt), işleyici klasörü (handlers: klasör +
+# HANDLERS listesinde kayıt; dosya adı = feature adı, webhooks'ta sağlayıcı adı), kayıt tablosu (table: anahtar -> servis).
+units:
+  interface/http:     {entry: server.py, files: [errors.py, deps.py], required: [errors.py], chain: middleware}
+  interface/api:      {entry: app.py, chain: middleware, handlers: routes,    kind: http}
+  interface/admin:    {entry: app.py, chain: middleware, handlers: routes,    kind: http}
+  interface/webhooks: {entry: app.py, chain: middleware, handlers: providers, kind: webhook, table: EVENTS, named: provider}
+  interface/realtime: {entry: app.py, chain: middleware, handlers: channels,  kind: ws,      table: CHANNELS}
+  interface/mcp:      {entry: app.py, chain: middleware, handlers: handlers,  kind: tool,    table: TOOLS}
+  interface/events:   {entry: app.py, chain: middleware, handlers: topics,    kind: event,   table: TOPICS}
+  interface/cli:      {entry: app.py, handlers: commands, kind: cli, table: COMMANDS}
+  worker:             {entry: app.py, chain: runtime, files: [kinds.py, schedules.py], required: [kinds.py]}
+http_borne: [http, webhook, ws, tool]   # HTTP çekirdeğinden geçen girişler: hata kodları interface/http/errors.py STATUS tablosunda olmalı
+packages: [infra, lib, features, interface]   # bu katmanlarda her şey bir paket (klasör); katman kökünde .py dosyası olmaz
+package_init:            # paket __init__.py: ilk satır amaç (docstring), __all__ dışa açık yüzey. Çapa bunlardan üretilir.
+  layers: [infra, lib, features]
+  docstring: true
+  all: true
+confine:                 # üçüncü taraf paket -> yalnız bu yollarda import edilebilir
+  httpx: [infra]
+  requests: [infra]
+  aiohttp: [infra]
+  openai: [infra]
+  anthropic: [infra]
+  stripe: [infra]

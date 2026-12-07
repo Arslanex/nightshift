@@ -1,0 +1,25 @@
+# Proje mimari bildirimi. Yeni paket eklemek bu dosyayı değiştirir: yapısal değişikliktir, insan onayı ister.
+version: 1
+standard: backend
+profile: nosql          # nosql | sql
+root: src/app           # kaynak kökü; son klasör adı paket adıdır
+inventory:
+  infra: [store]
+  lib: []
+  features: []          # soldaki feature yalnız sağındakileri import edebilir
+  interface: [http, api]  # http = taşıma çekirdeği; yüzeyler: api, admin, webhooks, realtime, mcp, events, cli
+# Veri sahipliği: her koleksiyon/tablo tek feature'ındır; başkası yalnız o feature'ın yüzeyinden ulaşır. shared: herkesin.
+owns: {}
+# Testler kaynak ağacının aynasıdır: tests/<grup>/<katman>/<paket>/. run: tek tek test kimliklerini koşan komut.
+tests:
+  root: tests
+  groups: [unit, integration]
+  run: "python -m pytest -q {ids}"
+# Belgelenmiş istisnalar (gerekçeli). Örnek:
+# exceptions:
+#   - {from: worker, to: infra/store/leases, why: "iş kirası worker'ın kendi tablosudur"}
+exceptions: []
+# Kapalı yerleşimde adı geçen özel dosyalar (kök-göreli desen)
+allow_files: []
+# Ek SDK hapsi: paket -> yollar
+confine: {}

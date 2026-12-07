@@ -1,0 +1,22 @@
+# YouTube video indirici: HTTP istek alır, ağır iş worker'da koşar. Sıfırdan crew layout ile kuruldu.
+version: 1
+standard: backend
+profile: nosql          # nosql | sql
+root: src/app           # kaynak kökü; son klasör adı paket adıdır
+inventory:
+  infra: [store, fetcher, transcoder, objects]
+  lib: [media_plan]
+  features: [downloads, library]          # soldaki feature yalnız sağındakileri import edebilir
+  interface: [http, api]
+owns:
+  downloads: [downloads]
+  library: [media]
+tests:
+  root: tests
+  groups: [unit]
+  run: "python3 tests/runner.py {ids}"   # bağımlılıksız örnek koşucu; gerçek projede: python -m pytest -q {ids}
+exceptions: []
+# Kapalı yerleşimde adı geçen özel dosyalar (kök-göreli desen)
+allow_files: []
+# Ek SDK hapsi: paket -> yollar
+confine: {}

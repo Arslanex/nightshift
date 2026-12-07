@@ -1,0 +1,13 @@
+# Proje mimari bildirimi (frontend). Yeni katman klasörü ya da kural istisnası yapısal değişikliktir, insan onayı ister.
+version: 1
+standard: frontend
+root: src
+inventory: {}
+# Backend karşısı: widget'ların states.yaml'daki uçları ve hata kodları bu projenin flows.yaml'ından denetlenir.
+api: {backend: ../downloader}
+# Testler widget klasöründe (*.test.tsx). verify --run bunları koşar; {ids} dosyalar, {report} vitest JSON raporu.
+tests:
+  run: "node_modules/.bin/vitest run --reporter=json --outputFile={report} {ids}"
+exceptions: []
+allow_files: []
+confine: {}

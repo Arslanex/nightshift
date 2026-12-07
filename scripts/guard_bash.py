@@ -22,6 +22,8 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 CREW_READ = {"report", "beat", "block", "status", "scope", "area"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel"}
+LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft"}   # tester/reviewer: yalnız okuyan alt komutlar
+LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 SAFE_REDIRECTS = re.compile(r"\s*\d?>\s*/dev/null|\s*2>&1|\s*&>\s*/dev/null")
 
@@ -98,13 +100,19 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
     if not tokens:
         return
     cmd = tokens[0]
-    if "=" in cmd and not cmd.startswith(("-", "=")):
-        raise Deny(f"ortam değişkeni atamalı komut engelli: {cmd}")
     joined = " ".join(tokens)
     if any(joined == e or joined.startswith(e + " ") for e in extra):
-        return
+        return  # ownership.yaml'daki kapı komutu, ortam ataması dahil, olduğu gibi izinli
+    if "=" in cmd and not cmd.startswith(("-", "=")):
+        raise Deny(f"ortam değişkeni atamalı komut engelli: {cmd}")
     if cmd == "crew":
         sub = tokens[1] if len(tokens) > 1 else ""
+        if sub == "layout":
+            lsub = tokens[2] if len(tokens) > 2 else ""
+            allowed = LAYOUT_WRITER if role == "writer" else LAYOUT_READ
+            if lsub not in allowed:
+                raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
+            return
         if role == "writer":
             if sub in CREW_WRITER_DENIED:
                 raise Deny(f"crew {sub} yazara kapalı; işi ana oturum yürütür")

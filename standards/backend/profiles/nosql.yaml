@@ -1,0 +1,15 @@
+# NoSQL profili: belge veritabanı (MongoDB, DynamoDB, Firestore gibi). Şema göçü yok; indeksler tek kayıtta.
+version: 1
+name: nosql
+require_inventory: {infra: [store]}
+forbid_paths: ["**/migrations/**", "**/alembic/**", "infra/**/models/**"]
+confine:
+  pymongo: [infra/store]
+  motor: [infra/store]
+  beanie: [infra/store]
+  boto3: [infra]
+  redis: [infra]
+shapes:
+  infra/store:
+    files: ["__init__.py", "client.py", "indexes.py", "tenant.py", "outbox.py", "leases.py", "collections/*.py", "repos/*.py"]
+    required: ["client.py", "indexes.py", "tenant.py"]

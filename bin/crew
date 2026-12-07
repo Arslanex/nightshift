@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import fcntl
 import fnmatch
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -445,6 +447,12 @@ def cmd_open(project: Project, a) -> int:
     req["review"] = req["review"] or a.review
     req["approval"] = req["approval"] or a.approval
     gates = a.gate or [g for g in ("lint", "test") if (area_row or {}).get(g)]
+    flows = list(dict.fromkeys(a.flow or []))
+    for f in flows:
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+", f):
+            raise Refuse(f"geçersiz akış kimliği: {f} (backend feature.akış, ör. identity.register; frontend widgets.<ad>)", 2)
+    if flows and "flows" not in gates:
+        gates = [*gates, "flows"]
     locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
     with project.mutex():
         hits = active_overlap(project, files, locks=locks)
@@ -473,11 +481,12 @@ def cmd_open(project: Project, a) -> int:
             "worktree": str(wt), "opened": stamp(),
             "deadline": (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S"),
             "next": "writer", "updated": stamp(),
+            **({"flows": flows} if flows else {}),
             "_file": f"{ident}-{slugify(a.title)}.yaml",
         }
         project.save(rec)
         project.event(a.who, ident, "created", why=a.title, data={"files": files, "area": area, "risk": risk, "requires": req, "gates": gates})
-    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(gates) or '-'}")
+    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(gates) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else ""))
     return 0
 
 
@@ -616,6 +625,29 @@ def close_problems(project: Project, rec: dict) -> list[str]:
     if stray:
         problems.append("iş kaydı dışında değişiklik: " + ", ".join(stray))
     events = project.all_events(ident)
+    wt = project.worktree_of(rec)
+    approval_why: list[str] = []
+    if (wt / "architecture.yaml").exists():
+        lay = layout_module()
+        try:
+            errors, _ = lay.check(wt)
+            problems += [f"mimari [{r}] {path}: {msg}" for r, path, msg in errors[:10]]
+            if len(errors) > 10:
+                problems.append(f"mimari: {len(errors) - 10} ihlal daha")
+        except lay.LayoutError as exc:
+            problems.append(f"mimari bildirimi okunamadı: {exc}")
+        reasons = []
+        if rec.get("base") and "architecture.yaml" in git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines():
+            reasons.append("architecture.yaml değişti")
+        try:
+            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"))
+            problems += flow_problems
+            reasons += contract
+        except lay.LayoutError as exc:
+            problems.append(f"akış denetimi: {exc}")
+        if reasons:
+            rec = {**rec, "requires": {**(rec.get("requires") or requires_for(project, rec.get("risk"))), "approval": True}}
+            approval_why = reasons
     tester = latest_report(events, "tester")
     if not tester:
         problems.append("tester raporu yok")
@@ -640,7 +672,7 @@ def close_problems(project: Project, rec: dict) -> list[str]:
         verdicts = [e for e in events if e.get("event") in ("approved", "rejected")]
         last = verdicts[-1] if verdicts else None
         if not last or last["event"] == "rejected":
-            problems.append("insan onayı yok" + (" (son olay ret)" if last else ""))
+            problems.append("insan onayı yok" + (" (son olay ret)" if last else "") + (f" — gerekçe: {'; '.join(approval_why)}" if approval_why else ""))
         elif (last.get("data") or {}).get("commit") != head:
             problems.append("insan onayı bayat (onaydan sonra commit değişti)")
     return problems
@@ -824,6 +856,22 @@ def cmd_area(project: Project, a) -> int:
     return 0
 
 
+def layout_module():
+    loader = importlib.machinery.SourceFileLoader("crew_layout", str(Path(__file__).resolve().parent.parent / "scripts" / "layout.py"))
+    spec = importlib.util.spec_from_loader("crew_layout", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def cmd_layout(project: Project, a) -> int:
+    """Kapalı yerleşim denetçisi (scripts/layout.py): check, scaffold, init."""
+    # İş worktree'sinden çağrıldıysa o ağacı denetle (yazarın değişiklikleri oradadır), değilse proje kökünü.
+    here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
+    root = Path(here) if here and (Path(here) / "architecture.yaml").exists() else project.root
+    return layout_module().main(a.rest, root)
+
+
 # ── Giriş ────────────────────────────────────────────────────────────────────────────────────
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="crew", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -844,6 +892,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--risk")
     s.add_argument("--gate", action="append")
     s.add_argument("--lock", action="append", help="aynı anda tek işin tutabileceği kaynak adı")
+    s.add_argument("--flow", action="append", help="işin teslim edeceği akış (backend feature.akış, frontend widgets.<ad>; yinelenebilir); kapanışta verify zorunlu")
     s.add_argument("--review", action="store_true", help="incelemeyi zorunlu kıl")
     s.add_argument("--approval", action="store_true", help="insan onayını zorunlu kıl")
     s.add_argument("--owner")
@@ -882,6 +931,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=50)
     s = add("area", cmd_area, ident=False, help="yolları alana, kural dosyasına ve riske çöz")
     s.add_argument("paths", nargs="+")
+    s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
     return p
 
 

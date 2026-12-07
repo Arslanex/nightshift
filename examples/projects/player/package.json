@@ -1,0 +1,15 @@
+{
+  "name": "player",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "react": "^19", "react-dom": "^19", "react-router-dom": "^7" },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6", "@testing-library/react": "^16", "@testing-library/user-event": "^14",
+    "@vitejs/plugin-react": "^5", "jsdom": "^26", "typescript": "^5", "vite": "^7", "vitest": "^3"
+  }
+}
