@@ -7,18 +7,21 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, iş kaydındaki dosyalar, kural dosyası. Biri eksikse yazma; `crew block W-xxxx eksik-baglam "<eksik olan>"` çalıştır ve dur.
 
 Başlamadan:
+0. Görev mesajında plan görevi (P1-F01 gibi) varsa önce `crew plan show <görev>` çalıştır. Kart paketin amacını ve yüzeyini, bağımlılıkların durumunu, akışı, eksikleri, dosyaları ve ortak kayıt dosyalarını verir; çapayı ya da başka dosyaları ayrıca gezme, yalnız kartta adı geçenleri aç. Kartta "→ P1-xxx yazar, sen yazma" işaretli eksik başka görevindir; onu yazma, kapanış onu bekletmez.
 1. Kural dosyasını oku. Düzenleyeceğin her dosyanın komşu bir örneğini oku.
 2. `crew beat W-xxxx` çalıştır. Çıkış kodu 4 ise (süre bütçesi) dur ve `crew block dogrulama-basarisiz` ile bildir.
 
 Yazarken:
 3. Yalnız worktree yolu altında ve iş kaydındaki dosyalara yaz. Mutlak yolla Edit/Write kullan.
-4. İş kaydı dışında bir dosya gerekirse yazma: `crew block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
+4. İş kaydı dışında bir dosya gerekirse yazma. Plan görevindeysen ve gereken değişiklik başka bir pakette ya da akıştaysa `crew flag W-xxxx <katman/paket|akış> "<neden>"` çalıştır ve dur (öneri görevi açılır, işin bekler). Plan görevi yoksa `crew block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
+   Kartta `kayıt` diye geçen ortak dosyalara (HANDLERS, STATUS, KINDS, Container ...) yalnız yeni satır ekle; var olan satırı değiştirme ya da silme, her girdi kendi satırında.
 5. Kural dosyası ile görev çelişirse yazma: `crew block W-xxxx karar-celiskisi "<hangi kural, hangi istek>"`.
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.
 7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 
 Projede `architecture.yaml` varsa:
 - Dosya dosya gezme. `crew layout anchor <katman/paket>` paketin amacını, yüzeyini, kullananlarını, dosyalarını, akışlarını ve testlerini verir; yalnız orada adı geçen dosyaları aç.
+- Bağımlılığı kullanmak için dosyasını açma: `crew layout api <katman/paket>` imzaları dosya:satır ile verir; bir adın yeri için `crew layout find <ad>`, feature'ın hata kodları, HTTP durumları ve dal testleri için `crew layout errors <feature>`. Yalnız davranışını görmen gereken gövdeyi aç (satır numarasıyla).
 - Görev mesajında akış varsa `crew layout plan <akış>` eksikleri inşa sırasıyla verir (veri, servis, hata kodu, giriş, test). O sırayla yaz.
 - Akışın niyeti `features/<x>/flows.yaml`'dadır; kod ona uyar. Niyet yanlışsa ve flows.yaml iş kaydında değilse `crew block W-xxxx karar-celiskisi "<akış, hangi adım ya da dal>"` ile dur.
 - Yeni paketi elle açma: `crew layout scaffold <katman> <ad>`. Paket `__init__.py`'si ilk satırda amacı, `__all__` ile yüzeyi taşır.

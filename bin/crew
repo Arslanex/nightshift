@@ -2,6 +2,7 @@
 """crew: iş kaydı, atomik kilit, worktree ve kapanış kapıları. Yalnız standart kütüphane.
 
 Komutlar: open claim beat round block report approve reject close status scope area unowned
+          plan next take flag archive (fazlar ve görevler: scripts/plan.py)
 Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağrılırsa çağrılsın.
 Çıkış kodları: 0 tamam, 1 ret/hata, 2 kullanım, 3 tur sınırı, 4 bütçe aşıldı, 5 çakışma.
 """
@@ -24,7 +25,7 @@ from pathlib import Path
 ID = re.compile(r"^W-\d{4}$")
 CLOSED = {"done", "abandoned", "cancelled"}
 ACTIVE = {"in_progress", "awaiting_human", "awaiting_report", "awaiting_review", "awaiting_tests", "blocked"}
-BLOCK_STATES = ("eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz")
+BLOCK_STATES = ("eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz", "bagimlilik-bekliyor")
 ROLES = ("writer", "tester", "reviewer")
 VERDICTS = ("uygun", "düzeltilmeli")
 EXIT_LIMIT, EXIT_BUDGET, EXIT_CONFLICT = 3, 4, 5
@@ -297,7 +298,21 @@ class Project:
         for rec in self.records():
             if rec.get("id") == ident:
                 return rec
+        if ident in self.archived_ids():
+            raise Refuse(f"{ident} arşivde (.claude/work/archive/); kapanmış iş değiştirilemez")
         raise Refuse(f"iş kaydı yok: {ident}")
+
+    def archived_ids(self) -> set[str]:
+        out = set()
+        for path in sorted((self.work / "archive").glob("*.jsonl")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if ID.match(str(row.get("id", ""))):
+                    out.add(row["id"])
+        return out
 
     def save(self, rec: dict) -> None:
         rec["updated"] = stamp()
@@ -338,6 +353,7 @@ class Project:
     def next_id(self) -> str:
         used = [int(r["id"][2:]) for r in self.records() if ID.match(str(r.get("id", "")))]
         used += [int(e["item"][2:]) for e in self.all_events() if ID.match(str(e.get("item", "")))]
+        used += [int(i[2:]) for i in self.archived_ids()]
         return f"W-{(max(used) + 1 if used else 1):04d}"
 
     def worktree_of(self, rec: dict) -> Path:
@@ -414,7 +430,9 @@ def latest_report(events: list[dict], role: str) -> dict | None:
     return found[-1] if found else None
 
 
-def active_overlap(project: Project, files: list[str], skip: str | None = None, locks: list[str] | None = None) -> list[str]:
+def active_overlap(project: Project, files: list[str], skip: str | None = None, locks: list[str] | None = None,
+                   shared: list[str] | tuple = ()) -> list[str]:
+    """Açık işlerle yol kesişimi. İki işin de ortak kayıt dosyası (shared) saydığı dosya kesişim değildir: ikisi de yalnız satır ekler."""
     hits = []
     for rec in project.records():
         if rec.get("id") == skip or rec.get("status") not in ACTIVE:
@@ -423,6 +441,8 @@ def active_overlap(project: Project, files: list[str], skip: str | None = None, 
             hits.append(f"{rec['id']}: kaynak kilidi {name}")
         for mine in files:
             for theirs in rec.get("files") or []:
+                if mine == theirs and mine in shared and theirs in (rec.get("shared") or []):
+                    continue
                 if paths_overlap(mine, theirs):
                     hits.append(f"{rec['id']}: {theirs} ↔ {mine}")
     return hits
@@ -436,7 +456,8 @@ def create_lock(project: Project, ident: str, files: list[str]) -> None:
 
 # ── Komutlar ─────────────────────────────────────────────────────────────────────────────────
 def cmd_open(project: Project, a) -> int:
-    files = [clean_file(f) for f in (a.file or [])]
+    shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
+    files = list(dict.fromkeys([clean_file(f) for f in (a.file or [])] + shared))
     if not files:
         raise Refuse("en az bir --file gerekli", 2)
     own = project.ownership()
@@ -455,7 +476,7 @@ def cmd_open(project: Project, a) -> int:
         gates = [*gates, "flows"]
     locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
     with project.mutex():
-        hits = active_overlap(project, files, locks=locks)
+        hits = active_overlap(project, files, locks=locks, shared=shared)
         if hits:
             raise Refuse("yol kesişimi, iş açılmadı:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
         ident = a.id or project.next_id()
@@ -482,6 +503,8 @@ def cmd_open(project: Project, a) -> int:
             "deadline": (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S"),
             "next": "writer", "updated": stamp(),
             **({"flows": flows} if flows else {}),
+            **({"shared": shared} if shared else {}),
+            **({"task": a.task} if getattr(a, "task", None) else {}),
             "_file": f"{ident}-{slugify(a.title)}.yaml",
         }
         project.save(rec)
@@ -495,9 +518,11 @@ def cmd_claim(project: Project, a) -> int:
         rec = project.record(a.id)
         if rec.get("status") not in ("stalled", "blocked"):
             raise Refuse(f"{a.id} devralınamaz, durum: {rec.get('status')}")
-        hits = active_overlap(project, rec.get("files") or [], skip=a.id, locks=rec.get("locks") or [])
+        hits = active_overlap(project, rec.get("files") or [], skip=a.id, locks=rec.get("locks") or [], shared=rec.get("shared") or [])
         if hits:
             raise Refuse("yol kesişimi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+        if (rec.get("block") or {}).get("state") == "bagimlilik-bekliyor":
+            resume_dependency(project, rec)
         if rec.get("status") == "blocked" and project.lock_path(a.id).exists():
             os.utime(project.lock_path(a.id))  # engelli iş kilidini tutar; yalnız canlandır
         else:
@@ -507,8 +532,10 @@ def cmd_claim(project: Project, a) -> int:
                 raise Refuse(f"kilit zaten alınmış: {a.id}", EXIT_CONFLICT)
         previous = rec["status"]
         rec["status"], rec["block"] = "in_progress", None
+        rec.pop("waiting_on", None)
         project.save(rec)
         project.event(a.who, a.id, "status", **{"from": previous, "to": "in_progress", "why": a.why or "devralındı"})
+        plan_sync(project)
     print(f"{a.id} devralındı")
     return 0
 
@@ -554,6 +581,7 @@ def cmd_block(project: Project, a) -> int:
         rec["block"] = {"state": a.state, "question": a.question, "at": stamp()}
         project.save(rec)
         project.event(a.who, a.id, "status", **{"from": previous, "to": "blocked", "why": a.question}, data={"kind": "block", "state": a.state})
+        plan_sync(project)
     print(f"{a.id} engellendi ({a.state}): {a.question}")
     return 0
 
@@ -600,6 +628,7 @@ def cmd_reject(project: Project, a) -> int:
         rec["status"] = "in_progress"
         project.save(rec)
         project.event(a.who or "human", a.id, "rejected", why=a.why)
+        plan_sync(project)
     print(f"ret yazıldı: {a.id}")
     return 0
 
@@ -622,15 +651,19 @@ def close_problems(project: Project, rec: dict) -> list[str]:
     except Refuse as exc:
         problems.append(str(exc))
         stray = []
+    stray = [f for f in stray if not from_merged(wt_of(project, rec), rec, f)]
     if stray:
         problems.append("iş kaydı dışında değişiklik: " + ", ".join(stray))
+    problems += registry_problems(project, rec)
     events = project.all_events(ident)
     wt = project.worktree_of(rec)
     approval_why: list[str] = []
+    defer = plan_deferred(project, rec)
     if (wt / "architecture.yaml").exists():
         lay = layout_module()
         try:
             errors, _ = lay.check(wt)
+            errors = [e for e in errors if not (e[0] == "F8" and deferred_flow(e[1], defer))]
             problems += [f"mimari [{r}] {path}: {msg}" for r, path, msg in errors[:10]]
             if len(errors) > 10:
                 problems.append(f"mimari: {len(errors) - 10} ihlal daha")
@@ -640,7 +673,7 @@ def close_problems(project: Project, rec: dict) -> list[str]:
         if rec.get("base") and "architecture.yaml" in git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines():
             reasons.append("architecture.yaml değişti")
         try:
-            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"))
+            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"), defer)
             problems += flow_problems
             reasons += contract
         except lay.LayoutError as exc:
@@ -690,13 +723,19 @@ def cmd_close(project: Project, a) -> int:
         final = "abandoned" if a.abandon else "done"
         previous = rec["status"]
         rec["status"] = final
+        deferred = plan_deferred(project, rec) if final == "done" else {}
+        if deferred:
+            rec["deferred"] = [f"{owner} {key}" for key, owner in deferred.items()]
         project.save(rec)
         project.lock_path(a.id).unlink(missing_ok=True)
         project.event(a.who, a.id, "status", **{"from": previous, "to": final, "why": a.why or "kapandı"}, data={"kind": "closed"})
+        plan_sync(project)
         wt = rec.get("worktree")
         if a.remove_worktree and wt:
             git(["worktree", "remove", "--force", wt], project.root)
     print(f"{a.id} {final}; kilit bırakıldı")
+    for key, owner in deferred.items():
+        print(f"  ertelendi: {key} → {owner}")
     return 0
 
 
@@ -712,6 +751,7 @@ def cmd_cancel(project: Project, a) -> int:
         project.save(rec)
         project.lock_path(a.id).unlink(missing_ok=True)
         project.event(a.who, a.id, "status", **{"from": previous, "to": "cancelled", "why": a.note}, data={"kind": "cancelled"})
+        plan_sync(project)
         wt = rec.get("worktree")
         if a.remove_worktree and wt:
             git(["worktree", "remove", "--force", wt], project.root)
@@ -733,6 +773,8 @@ def drop_stale(project: Project) -> list[str]:
             project.save(rec)
             project.event("crew", rec["id"], "status", **{"from": "in_progress", "to": "stalled", "why": f"yaşam sinyali {int(age.total_seconds())} sn kesik; kilit düştü"}, data={"kind": "lock_dropped"})
             dropped.append(rec["id"])
+    if dropped:
+        plan_sync(project)
     return dropped
 
 
@@ -872,6 +914,277 @@ def cmd_layout(project: Project, a) -> int:
     return layout_module().main(a.rest, root)
 
 
+# ── Plan: fazlar, görevler, dağıtım (scripts/plan.py) ────────────────────────────────────────
+def plan_module():
+    loader = importlib.machinery.SourceFileLoader("crew_plan", str(Path(__file__).resolve().parent.parent / "scripts" / "plan.py"))
+    spec = importlib.util.spec_from_loader("crew_plan", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def arch_root(project: Project) -> Path:
+    """İş worktree'sinden çağrıldıysa mimari orada okunur (yazarın değişiklikleri oradadır)."""
+    here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
+    return Path(here) if here and (Path(here) / "architecture.yaml").exists() else project.root
+
+
+def the_plan(project: Project):
+    return plan_module().Plan(sys.modules[__name__], project, arch_root(project))
+
+
+def plan_sync(project: Project) -> None:
+    """İş kaydı durumu değişince görev satırlarını yazar (plan yoksa hiçbir şey yapmaz)."""
+    if (project.root / ".claude" / "plan" / "index.yaml").exists():
+        plan_module().Plan(sys.modules[__name__], project).sync()
+
+
+def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
+    """Plan görevi kapanırken, aynı fazda onu teslim edecek açık görevi olan eksikler (giriş, HTTP durumu, dal testi)."""
+    if not rec.get("task") or not (project.root / ".claude" / "plan" / "index.yaml").exists():
+        return {}
+    try:
+        return the_plan(project).deferred(rec["task"])
+    except Refuse:
+        return {}
+
+
+def deferred_flow(path: str, defer: dict[str, str]) -> bool:
+    """F8 ihlali (features/<x>/[..]/flows.yaml#<ad>) girişi ertelenmiş bir akışa mı ait?"""
+    feature = path.split("/")[1] if path.startswith("features/") else ""
+    name = path.rpartition("#")[2]
+    return any(k.startswith("giriş:") and k[6:].split(".")[0] == feature and k[6:].split(".")[-1] == name for k in defer)
+
+
+def wt_of(project: Project, rec: dict) -> Path:
+    return project.worktree_of(rec)
+
+
+def from_merged(wt: Path, rec: dict, path: str) -> bool:
+    """Dosya, işin ortasında birleştirilen bir bağımlılık dalından mı geldi (HEAD'deki hali o dalın ucuyla aynı)?"""
+    return any(git(["diff", "--quiet", tip, "HEAD", "--", path], wt)[0] == 0 for tip in rec.get("merged") or [])
+
+
+def registry_problems(project: Project, rec: dict) -> list[str]:
+    """Ortak kayıt dosyasında yalnız satır eklenir; var olan satır değişirse ya da silinirse birleştirme bozulur."""
+    out = []
+    base = rec.get("base")
+    if not base:
+        return out
+    wt = project.worktree_of(rec)
+    for f in rec.get("shared") or []:
+        _, diff = git(["diff", "-U0", "--no-renames", base, "HEAD", "--", f], wt)
+        removed = [ln[1:].strip() for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---")]
+        if removed:
+            out.append(f"kayıt dosyasında yalnız ekleme yapılır: {f} ({len(removed)} satır değişti/silindi, ilki: {removed[0][:60]!r})")
+    return out
+
+
+def merge_branches(wt: Path, branches: list[str]) -> list[str]:
+    """Bağımlılık dallarını worktree'ye birleştirir; birleşen uçları döner. Çakışmada geri alır ve reddeder."""
+    tips = []
+    for b in branches:
+        rc, tip = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{b}"], wt)
+        if rc != 0 or not tip:
+            continue
+        if git(["merge-base", "--is-ancestor", tip, "HEAD"], wt)[0] == 0:
+            continue
+        rc, out = git(["merge", "--no-edit", "-m", f"crew: bağımlılık {b}", tip], wt)
+        if rc != 0:
+            git(["merge", "--abort"], wt)
+            raise Refuse(f"bağımlılık dalı {b} birleşmedi (çakışma):\n{out[-400:]}", EXIT_CONFLICT)
+        tips.append(tip)
+    return tips
+
+
+def dependency_branches(pl, skip: str) -> list[str]:
+    rows = []
+    for ph in pl.live().values():
+        for tid, t in ph["tasks"].items():
+            if tid != skip and t.get("status") == "done" and t.get("work"):
+                rows.append((pl.tiers(t)[0], tid, f"crew/{t['work']}"))
+    return [b for _, _, b in sorted(rows)]
+
+
+def resume_dependency(project: Project, rec: dict) -> None:
+    dep = rec.get("waiting_on")
+    pl = plan_module().Plan(sys.modules[__name__], project)
+    state = pl.status_of(dep) if dep else None
+    if state != "done":
+        raise Refuse(f"{rec['id']} hâlâ {dep} görevini bekliyor (durum: {state or '?'})")
+    _, _, t = pl.find(dep)
+    tips = merge_branches(project.worktree_of(rec), [f"crew/{t['work']}"]) if t.get("work") else []
+    if tips:
+        rec["merged"] = [*(rec.get("merged") or []), *tips]
+        print(f"{dep} dalı birleştirildi ({len(tips)} uç)")
+
+
+def cmd_plan(project: Project, a) -> int:
+    return plan_module().main(sys.modules[__name__], project, a.rest, a.who, arch_root(project))
+
+
+def cmd_next(project: Project, a) -> int:
+    pl = the_plan(project)
+    pl.require()
+    with project.mutex():
+        drop_stale(project)
+    res = pl.schedule(a.phase)
+    if a.json:
+        print(json.dumps({k: [{"id": tid, "touches": t.get("touches"), "title": t.get("title"), "why": why} for tid, t, why in v]
+                          for k, v in res.items()}, ensure_ascii=False, indent=2))
+        return 0
+    titles = {"ready": "başlatılabilir (aynı anda):", "waiting": "bekliyor:", "proposed": "onay bekleyen öneri:", "running": "sürüyor:"}
+    for key in ("ready", "running", "waiting", "proposed"):
+        if res[key]:
+            print(titles[key])
+            for tid, t, why in res[key]:
+                print(f"  {pl.task_line(tid, t)}" if key == "ready" else f"  {tid:8} {'; '.join(why)}")
+    if not any(res.values()):
+        print("dağıtılacak görev yok")
+    return 0
+
+
+def cmd_take(project: Project, a) -> int:
+    """Görevi işe çevirir: iş kaydı, kilit, worktree; tamamlanmış alt katman dallarını worktree'ye birleştirir."""
+    pl = the_plan(project)
+    pl.require()
+    with project.mutex():
+        pid, ph, t = pl.find(a.task)
+        if ph.get("status") != "active":
+            raise Refuse(f"{pid} aktif değil (durum {ph.get('status')}): crew plan phase {pid} --activate")
+        if t.get("status") not in ("todo", "failed"):
+            raise Refuse(f"{a.task} alınamaz, durum: {t.get('status')}")
+        busy = pl.busy(pl.live())
+        reasons = pl.blockers(ph, a.task, t, busy)
+        if reasons:
+            raise Refuse(f"{a.task} şimdi başlatılamaz:\n  " + "\n  ".join(reasons), EXIT_CONFLICT)
+        files, shared = pl.task_files(t, a.task)
+        areas = project.ownership().get("areas") or {}
+        matched = sorted({n for f in files + shared for n in areas_of(areas, f)})
+        unowned = [f for f in files + shared if not areas_of(areas, f)]
+        area = matched[0] if len(matched) == 1 and not unowned else None
+        risk = (areas.get(area) or {}).get("risk") if area else None
+        branches = dependency_branches(pl, a.task)
+    ns = argparse.Namespace(title=f"{a.task} {t.get('title', '')}", file=files, shared=shared, area=area, risk=risk, gate=None,
+                            lock=None, flow=sorted({f.split("#")[0] for f in t.get("flows") or []}) or None, review=False,
+                            approval=t.get("kind") == "arch", owner=None, base=None, id=None, who=a.who, task=a.task)
+    cmd_open(project, ns)
+    with project.mutex():
+        rec = next(r for r in project.records() if r.get("task") == a.task and r.get("status") == "in_progress")
+        wt = project.worktree_of(rec)
+        try:
+            tips = merge_branches(wt, branches)
+        except Refuse:
+            rec["status"] = "abandoned"
+            project.save(rec)
+            project.lock_path(rec["id"]).unlink(missing_ok=True)
+            git(["worktree", "remove", "--force", str(wt)], project.root)
+            project.event(a.who, rec["id"], "status", **{"to": "abandoned", "why": "bağımlılık dalı birleşmedi"}, data={"kind": "closed"})
+            pl.set_task(a.task, work=rec["id"])
+            plan_sync(project)
+            raise
+        if tips:
+            rec["base"] = git(["rev-parse", "HEAD"], wt, check=True)[1]
+            project.save(rec)
+            print(f"  birleştirilen bağımlılık dalı: {len(tips)} (taban: {rec['base'][:10]})")
+        pl.set_task(a.task, work=rec["id"])
+        project.event(a.who, a.task, "plan", why=f"alındı: {rec['id']}")
+        plan_sync(project)
+    print(f"  kart: crew plan show {a.task}")
+    return 0
+
+
+def cmd_flag(project: Project, a) -> int:
+    """Kendi paketinin dışında değişiklik gerekiyor: öneri görevi aç, işi beklet (ya da --backlog ile birikime yaz)."""
+    pm = plan_module()
+    pl = the_plan(project)
+    pl.require()
+    with project.mutex():
+        rec = project.record(a.id)
+        if a.backlog:
+            pm.backlog_add(sys.modules[__name__], pl, {"title": a.why, "target": a.target, "from": rec.get("task") or a.id, "by": a.who, "at": stamp()})
+            project.event(a.who, a.id, "note", why=f"birikime: {a.target}: {a.why}", data={"kind": "backlog"})
+            print(f"birikime yazıldı: {a.target} — {a.why}")
+            return 0
+        src = rec.get("task")
+        if not src:
+            raise Refuse(f"{a.id} bir plan görevine bağlı değil; crew block kullan")
+        if rec.get("status") in CLOSED:
+            raise Refuse(f"{a.id} kapalı")
+        pid, ph, _ = pl.find(src)
+        target, new = pm.flag_target(sys.modules[__name__], pl, pid, ph, src, a.target, a.why)
+        previous = rec.get("status")
+        rec["status"] = "blocked"
+        rec["block"] = {"state": "bagimlilik-bekliyor", "question": f"{target}: {a.why}", "at": stamp()}
+        rec["waiting_on"] = target
+        project.save(rec)
+        project.event(a.who, a.id, "status", **{"from": previous, "to": "blocked", "why": f"{target}: {a.why}"},
+                      data={"kind": "block", "state": "bagimlilik-bekliyor", "on": target})
+        plan_sync(project)
+    state = pl.status_of(target)
+    print(f"{target} {'önerildi' if new else 'bağlandı'} ({state}); {a.id} bekliyor.")
+    if state == "proposed":
+        print(f"  ana oturum: kullanıcıya sor, onaylarsa crew plan approve {target} --why \"<kullanıcının sözü>\"")
+    return 0
+
+
+def _event_item(line: str) -> str | None:
+    try:
+        return json.loads(line).get("item")
+    except ValueError:
+        return None
+
+
+def cmd_archive(project: Project, a) -> int:
+    """Biten fazları ve kapanmış iş kayıtlarını arşive taşır; hiçbir şey silinmez (tam geçmiş git'te)."""
+    limit = timedelta(days=a.days)
+    moved_phases, moved_work = [], []
+    with project.mutex():
+        pl = plan_module().Plan(sys.modules[__name__], project)
+        live_tasks: set[str] = set()
+        if pl.ready():
+            index = pl.index()
+            for pid, row in list(index.items()):
+                if row.get("archive") or row.get("status") != "done":
+                    continue
+                ph = pl.load(pid)
+                rel = f"archive/{pid}.yaml"
+                plan_module().write_atomic(pl.dir / rel, plan_module().render_phase(sys.modules[__name__], pid, ph))
+                (pl.dir / f"{pid}.yaml").unlink(missing_ok=True)
+                index[pid] = {"title": ph.get("title"), "status": "done", "tasks": len(ph["tasks"]), "archive": rel}
+                moved_phases.append(pid)
+            pl.write_index(index)
+            live_tasks = {tid for ph in pl.live().values() for tid in ph["tasks"]}
+        now = datetime.now()
+        out_dir = project.work / "archive"
+        events = project.all_events()
+        for rec in project.records():
+            old = rec.get("updated") and now - parse_stamp(rec["updated"]) >= limit
+            if rec.get("status") not in CLOSED or not old or rec.get("task") in live_tasks:
+                continue
+            row = {"id": rec["id"], "title": rec.get("title"), "status": rec.get("status"), "task": rec.get("task"),
+                   "branch": rec.get("branch"), "base": rec.get("base"), "flows": rec.get("flows") or [], "closed": rec.get("updated"),
+                   "events": [e for e in events if e.get("item") == rec["id"]]}
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with open(out_dir / f"{str(rec.get('updated'))[:4]}.jsonl", "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            (project.work / rec["_file"]).unlink()
+            moved_work.append(rec["id"])
+        if moved_work and project.events.exists():
+            gone = set(moved_work)
+            with open(project.events, "r+", encoding="utf-8") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                try:
+                    lines = [ln for ln in handle.read().splitlines() if _event_item(ln) not in gone]
+                    handle.seek(0)
+                    handle.truncate()
+                    handle.write("\n".join(lines) + ("\n" if lines else ""))
+                finally:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+    print(f"arşivlenen faz: {', '.join(moved_phases) or '-'}; arşivlenen iş: {len(moved_work)}" + (f" ({moved_work[0]} … {moved_work[-1]})" if moved_work else ""))
+    return 0
+
+
 # ── Giriş ────────────────────────────────────────────────────────────────────────────────────
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="crew", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -933,6 +1246,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("paths", nargs="+")
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
     s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("next", cmd_next, ident=False, help="şimdi aynı anda başlatılabilecek görevler ve bekleyenler")
+    s.add_argument("phase", nargs="?")
+    s.add_argument("--json", action="store_true")
+    s = add("take", cmd_take, ident=False, help="görevi işe çevir (iş kaydı, worktree, bağımlılık dalları)")
+    s.add_argument("task")
+    s = add("flag", cmd_flag, help="paket dışı değişiklik ihtiyacı: öneri görevi aç, işi beklet")
+    s.add_argument("target", help="katman/paket ya da akış")
+    s.add_argument("why")
+    s.add_argument("--backlog", action="store_true", help="işi bekletme, birikime yaz (reviewer)")
+    s = add("archive", cmd_archive, ident=False, help="biten fazları ve kapanmış işleri arşive taşı")
+    s.add_argument("--days", type=int, default=0, help="yalnız bu kadar gün önce kapanmış işler")
     return p
 
 

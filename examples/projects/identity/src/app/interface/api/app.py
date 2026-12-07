@@ -4,7 +4,11 @@ from app.interface.http import Surface
 from .routes import identity
 
 PREFIX = "/v1"
-MIDDLEWARE: list = []   # bu yüzeye özel, çekirdekten sonra koşar (ör. cors, auth, tenant, rate_limit, idempotency): middleware/<ad>.py
-HANDLERS = [identity]    # routes/<feature>.py modülleri (her biri 'router' taşır)
+# bu yüzeye özel, çekirdekten sonra koşar (ör. cors, auth, tenant): middleware/<ad>.py. Her girdi kendi satırında.
+MIDDLEWARE: list = [
+]
+HANDLERS = [   # routes/<feature>.py modülleri
+    identity,
+]
 
 surface = Surface("api", PREFIX, [h.router for h in HANDLERS], MIDDLEWARE)

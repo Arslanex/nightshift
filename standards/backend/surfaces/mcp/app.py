@@ -7,8 +7,12 @@ from app.interface.http import Surface
 from app.interface.http.deps import container
 
 PREFIX = "/mcp"
-MIDDLEWARE: list = []   # ör. agent_key, scope, budget, audit: middleware/<ad>.py
-HANDLERS: list = []     # handlers/<feature>.py modülleri
+# ör. agent_key, scope, budget, audit: middleware/<ad>.py
+MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
+# handlers/<feature>.py modülleri
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 router = APIRouter()
 

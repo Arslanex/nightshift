@@ -1,0 +1,767 @@
+"""crew plan: fazlar ve görevler (.claude/plan/), katman sıralı çakışmasız dağıtım, görev kartı, arşiv.
+
+bin/crew yükler ve kendini (`c`) verir: mini YAML, iş kayıtları ve Refuse oradan gelir. Yalnız standart kütüphane.
+
+Dosyalar:
+  .claude/plan/index.yaml     fazlar, her biri tek satır
+  .claude/plan/P<n>.yaml      faz: başlık, amaç, çıkış akışları, görevler (her görev tek satır)
+  .claude/plan/backlog.yaml   fazsız öneriler (reviewer'ın mimari borç bulguları)
+  .claude/plan/archive/       biten fazlar
+Görev durumunu (status, work, on) yalnız crew yazar; asıl kaynak iş kaydıdır (W-xxxx).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+PHASE = re.compile(r"^P(\d+)$")
+TASK = re.compile(r"^(P\d+)-([A-Z])(\d+)$")
+KINDS = ("build", "test", "fix", "arch")
+FINISHED = {"done", "dropped"}
+HELD = {"taken", "blocked", "waiting"}          # paketi tutan görev durumları
+TASK_KEYS = ("kind", "title", "touches", "flows", "after", "from", "status", "on", "work", "note")
+WAIT_STATE = "bagimlilik-bekliyor"
+MAX_TASKS = 40
+CARD_LINES = 40
+UNKNOWN_TIER = 9
+
+
+# ── Yazım: görev başına tek satır ────────────────────────────────────────────────────────────
+def emit(c, v) -> str:
+    if isinstance(v, list):
+        return "[" + ", ".join(emit(c, x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}: {emit(c, x)}" for k, x in v.items() if x not in (None, [], "")) + "}"
+    if v is True or v is False:
+        return "true" if v else "false"
+    return c._emit_scalar(v) if v != "" else '""'
+
+
+def render_index(c, phases: dict) -> str:
+    lines = ["# crew plan: fazlar (her faz .claude/plan/<P>.yaml; biten faz archive/ altında).",
+             "# Yapıyı yalnız ana oturum crew plan komutlarıyla değiştirir; durum alanlarını crew yazar."]
+    lines.append("phases:" if phases else "phases: {}")
+    lines += [f"  {pid}: {emit(c, row)}" for pid, row in phases.items()]
+    return "\n".join(lines) + "\n"
+
+
+def render_phase(c, pid: str, ph: dict) -> str:
+    lines = [f"# {pid} fazı. Görev satırlarının status, work ve on alanlarını yalnız crew yazar; elle düzenleme."]
+    lines.append(f"title: {emit(c, ph.get('title') or '')}")
+    lines.append(f"goal: {emit(c, ph.get('goal') or '')}")
+    lines.append(f"exit: {emit(c, ph.get('exit') or [])}   # faz ancak bu akışlar tamamlanmış görevlerle verify edilince biter")
+    lines.append(f"status: {ph.get('status') or 'planned'}")
+    tasks = ph.get("tasks") or {}
+    lines.append("tasks:" if tasks else "tasks: {}")
+    for tid, t in tasks.items():
+        lines.append(f"  {tid}: {emit(c, {k: t.get(k) for k in TASK_KEYS})}")
+    return "\n".join(lines) + "\n"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def flow_id(f: str) -> str:
+    return f.split("#", 1)[0]
+
+
+class Plan:
+    def __init__(self, c, project, arch_root: Path | None = None):
+        self.c, self.project = c, project
+        self.dir = project.root / ".claude" / "plan"
+        self.arch_root = arch_root or project.root
+        self._std = None
+
+    # ── dosyalar ──
+    @property
+    def index_path(self) -> Path:
+        return self.dir / "index.yaml"
+
+    def ready(self) -> bool:
+        return self.index_path.exists()
+
+    def require(self) -> None:
+        if not self.ready():
+            raise self.c.Refuse("plan yok: önce crew plan init")
+
+    def index(self) -> dict:
+        data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}
+        return dict(data.get("phases") or {})
+
+    def write_index(self, phases: dict) -> None:
+        write_atomic(self.index_path, render_index(self.c, phases))
+
+    def phase_path(self, pid: str) -> Path:
+        row = self.index().get(pid) or {}
+        return self.dir / row["archive"] if row.get("archive") else self.dir / f"{pid}.yaml"
+
+    def load(self, pid: str) -> dict:
+        path = self.phase_path(pid)
+        if not path.exists():
+            raise self.c.Refuse(f"faz yok: {pid}")
+        ph = self.c.parse_yaml(path.read_text(encoding="utf-8")) or {}
+        ph["tasks"] = dict(ph.get("tasks") or {})
+        for t in ph["tasks"].values():
+            for key in ("touches", "flows", "after"):
+                t[key] = list(t.get(key) or [])
+        return ph
+
+    def save(self, pid: str, ph: dict) -> None:
+        write_atomic(self.phase_path(pid), render_phase(self.c, pid, ph))
+
+    def live(self) -> dict:
+        """Arşivlenmemiş fazlar: pid -> faz."""
+        return {pid: self.load(pid) for pid, row in self.index().items() if not row.get("archive")}
+
+    def find(self, tid: str) -> tuple[str, dict, dict]:
+        m = TASK.match(tid)
+        if not m:
+            raise self.c.Refuse(f"geçersiz görev kimliği: {tid} (ör. P1-F01)", 2)
+        pid = m.group(1)
+        if pid not in self.index():
+            raise self.c.Refuse(f"faz yok: {pid}")
+        ph = self.load(pid)
+        if tid not in ph["tasks"]:
+            raise self.c.Refuse(f"görev yok: {tid}")
+        return pid, ph, ph["tasks"][tid]
+
+    def status_of(self, tid: str) -> str | None:
+        try:
+            return self.find(tid)[2].get("status")
+        except self.c.Refuse:
+            return None
+
+    # ── standart: katman kodu, sırası, kayıt dosyaları ──
+    def std(self):
+        if self._std is None:
+            lay = self.c.layout_module()
+            try:
+                cfg = lay.load(self.arch_root)
+            except lay.LayoutError:
+                cfg = None
+            self._std = (lay, cfg, ((cfg.core.get("plan") if cfg else None) or {}))
+        return self._std
+
+    def layer_of(self, pkg: str) -> str:
+        return pkg.split("/", 1)[0]
+
+    def tier(self, pkg: str) -> int:
+        _, cfg, pc = self.std()
+        if cfg is None:
+            return 0
+        return int((pc.get("tiers") or {}).get(self.layer_of(pkg), UNKNOWN_TIER))
+
+    def deferred(self, tid: str) -> dict[str, str]:
+        """Bu görevin kapanışında ertelenebilecek eksikler -> onları teslim edecek açık görev.
+        "giriş:<akış>": aynı akışı üst katmanda taşıyan açık görev girişi ve HTTP durumunu yazar.
+        "dal:<akış>#<dal>": o dalı adıyla taşıyan başka açık görev testini yazar.
+        O görevlerin kapanışı akışı tam ister; faz da onlar bitmeden bitmez, yani hiçbir şey kaybolmaz."""
+        pid, ph, t = self.find(tid)
+        top = self.tiers(t)[1]
+        out: dict[str, str] = {}
+        for oid, o in ph["tasks"].items():
+            if oid == tid or o.get("status") in FINISHED:
+                continue
+            for f in o.get("flows") or []:
+                fid, _, branch = f.partition("#")
+                if branch:
+                    out.setdefault(f"dal:{fid}#{branch}", oid)
+                elif self.tiers(o)[1] > top:
+                    out.setdefault(f"giriş:{fid}", oid)
+        return out
+
+    def tiers(self, t: dict) -> tuple[int, int]:
+        ts = [self.tier(p) for p in t.get("touches") or []] or [0]
+        return min(ts), max(ts)
+
+    def code(self, touches: list[str]) -> str:
+        _, _, pc = self.std()
+        layers = {self.layer_of(p) for p in touches}
+        if len(layers) != 1:
+            return "X"
+        return str((pc.get("codes") or {}).get(layers.pop(), "X"))
+
+    def tier_names(self) -> dict[int, list[str]]:
+        _, _, pc = self.std()
+        out: dict[int, list[str]] = {}
+        for layer, n in (pc.get("tiers") or {}).items():
+            out.setdefault(int(n), []).append(layer)
+        return out
+
+    def validate_touch(self, pkg: str) -> None:
+        _, cfg, _ = self.std()
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)?", pkg):
+            raise self.c.Refuse(f"geçersiz paket: {pkg} (katman/ad, ör. infra/store)", 2)
+        if cfg is not None and self.layer_of(pkg) not in cfg.layers:
+            raise self.c.Refuse(f"katman yok: {self.layer_of(pkg)} (katmanlar: {', '.join(cfg.layers)})", 2)
+
+    # ── görevin dosyaları ──
+    def task_files(self, t: dict, tid: str | None = None) -> tuple[list[str], list[str]]:
+        """İş kaydının dosyaları ve ortak kayıt dosyaları (yalnız ekleme).
+        Feature görevi girişini de yazar; aynı akışın girişini üst katmanda açık bir görev taşıyorsa yazmaz."""
+        lay, cfg, pc = self.std()
+        files: list[str] = []
+        shared: list[str] = []
+        kind = t.get("kind")
+        if cfg is None:
+            return [f"{p}/" for p in t.get("touches") or []], []
+        root = cfg.src.relative_to(cfg.project).as_posix()
+        tests = cfg.manifest.get("tests") or {}
+        troot, groups = str(tests.get("root") or "tests"), list(tests.get("groups") or [])
+        entry_later = bool(tid) and any(k.startswith("giriş:") for k in self.deferred(tid))
+        for pkg in t.get("touches") or []:
+            layer, _, name = pkg.partition("/")
+            if kind != "test":
+                files.append(f"{root}/{pkg}/" if name else f"{root}/{layer}/")
+            if layer == "features" and name:
+                if kind == "test":
+                    files.append(f"{root}/{pkg}/flows.yaml")
+                elif not entry_later:
+                    for unit, u in (cfg.units or {}).items():
+                        if u.get("handlers") and (cfg.src / unit).is_dir():
+                            files.append(f"{root}/{unit}/{u['handlers']}/{name}.py")
+            files += [f"{troot}/{g}/{pkg}/" for g in groups]
+        if kind == "arch":
+            files.append("architecture.yaml")
+        if kind != "test":
+            for pattern in pc.get("registries") or []:
+                if entry_later and pattern.startswith("interface/"):
+                    continue  # giriş ve HTTP durumu üst katmandaki görevin
+                for f in sorted(cfg.src.glob(pattern)):
+                    rel = f"{root}/{f.relative_to(cfg.src).as_posix()}"
+                    if f.is_file() and rel not in shared:
+                        shared.append(rel)
+        return list(dict.fromkeys(files)), shared
+
+    def union_attributes(self) -> list[str]:
+        _, cfg, pc = self.std()
+        if cfg is None:
+            return []
+        root = cfg.src.relative_to(cfg.project).as_posix()
+        return [f"{root}/{p} merge=union" for p in pc.get("registries") or []]
+
+    # ── değişiklikler ──
+    def next_task_id(self, pid: str, ph: dict, code: str) -> str:
+        used = [int(m.group(3)) for tid in ph["tasks"] if (m := TASK.match(tid)) and m.group(2) == code]
+        return f"{pid}-{code}{(max(used) + 1 if used else 1):02d}"
+
+    def add(self, pid: str, kind: str, title: str, touches: list[str], flows: list[str], after: list[str],
+            frm: str | None = None, status: str | None = None) -> str:
+        if kind not in KINDS:
+            raise self.c.Refuse(f"tür şunlardan biri: {', '.join(KINDS)}", 2)
+        if not touches:
+            raise self.c.Refuse("en az bir --touch (katman/paket) gerekli", 2)
+        for p in touches:
+            self.validate_touch(p)
+        ph = self.load(pid)
+        if self.index()[pid].get("archive"):
+            raise self.c.Refuse(f"{pid} arşivde; görev eklenemez")
+        for a in after:
+            if self.status_of(a) is None:
+                raise self.c.Refuse(f"after: görev yok: {a}", 2)
+        tid = self.next_task_id(pid, ph, self.code(touches))
+        ph["tasks"][tid] = {"kind": kind, "title": title, "touches": touches, "flows": flows, "after": after,
+                            "from": frm, "status": status or ("proposed" if kind == "arch" else "todo")}
+        self.save(pid, ph)
+        return tid
+
+    def set_task(self, tid: str, **fields) -> None:
+        pid, ph, t = self.find(tid)
+        for k, v in fields.items():
+            if v is None:
+                t.pop(k, None)
+            else:
+                t[k] = v
+        self.save(pid, ph)
+
+    # ── durum aynası ──
+    def task_status(self, rec: dict) -> str:
+        s = rec.get("status")
+        if s == "done":
+            return "done"
+        if s in ("abandoned", "cancelled"):
+            return "failed"
+        if s == "blocked":
+            return "waiting" if (rec.get("block") or {}).get("state") == WAIT_STATE else "blocked"
+        return "taken"
+
+    def sync(self) -> list[str]:
+        """İş kayıtlarından görev durumlarını yazar; bitmiş fazı kapatır. Değişenleri döner."""
+        if not self.ready():
+            return []
+        recs = {r.get("id"): r for r in self.project.records()}
+        changed: list[str] = []
+        index = self.index()
+        for pid, row in index.items():
+            if row.get("archive"):
+                continue
+            ph = self.load(pid)
+            dirty = False
+            for tid, t in ph["tasks"].items():
+                rec = recs.get(t.get("work"))
+                if rec is None:
+                    continue
+                st = self.task_status(rec)
+                on = rec.get("waiting_on") if st == "waiting" else None
+                if t.get("status") != st or t.get("on") != on:
+                    t["status"] = st
+                    if on:
+                        t["on"] = on
+                    else:
+                        t.pop("on", None)
+                    dirty = True
+                    changed.append(f"{tid} {st}")
+            if ph.get("status") == "active" and ph["tasks"] and self.phase_complete(ph):
+                ph["status"] = "done"
+                row["status"] = "done"
+                dirty = True
+                changed.append(f"{pid} done")
+            if dirty:
+                self.save(pid, ph)
+        self.write_index(index)
+        return changed
+
+    def phase_complete(self, ph: dict) -> bool:
+        tasks = ph["tasks"].values()
+        if not all(t.get("status") in FINISHED for t in tasks):
+            return False
+        if self.orphaned(ph):
+            return False
+        verified = {flow_id(f) for t in tasks if t.get("status") == "done" for f in t.get("flows") or []}
+        return all(flow_id(f) in verified for f in ph.get("exit") or [])
+
+    def orphaned(self, ph: dict) -> list[str]:
+        """Kapanışta ertelenen eksiklerden teslim edecek görevi düşürülmüş olanlar: faz bunlarla bitmiş sayılmaz."""
+        recs = {r.get("id"): r for r in self.project.records()}
+        out = []
+        for tid, t in ph["tasks"].items():
+            for owner, _, key in (row.partition(" ") for row in (recs.get(t.get("work")) or {}).get("deferred") or []):
+                st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
+                if st != "done":
+                    out.append(f"{tid}: {key} ertelenmişti, {owner} {st}")
+        return out
+
+    # ── dağıtım ──
+    def busy(self, phases: dict) -> dict[str, str]:
+        """Paket -> onu tutan görev (alınmış, engelli ya da bekleyen)."""
+        out: dict[str, str] = {}
+        for ph in phases.values():
+            for tid, t in ph["tasks"].items():
+                if t.get("status") in HELD:
+                    for p in t.get("touches") or []:
+                        out[p] = f"{tid}" + (f" {t['work']}" if t.get("work") else "")
+        return out
+
+    def blockers(self, ph: dict, tid: str, t: dict, busy: dict[str, str]) -> list[str]:
+        reasons = []
+        lo, hi = self.tiers(t)
+        lower = sorted(uid for uid, u in ph["tasks"].items()
+                       if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi)
+        if lower:
+            reasons.append("katman sırası: alt katman bitmedi (" + ", ".join(lower) + ")")
+        waits = [a for a in t.get("after") or [] if self.status_of(a) != "done"]
+        if waits:
+            reasons.append("after: " + ", ".join(waits))
+        for p in t.get("touches") or []:
+            if p in busy and not busy[p].startswith(tid + " ") and busy[p] != tid:
+                reasons.append(f"paket meşgul: {p} ({busy[p]})")
+        return reasons
+
+    def schedule(self, only: str | None = None) -> dict:
+        phases = self.live()
+        busy = self.busy(phases)
+        out = {"ready": [], "waiting": [], "proposed": [], "running": []}
+        claimed: dict[str, str] = {}
+        for pid, ph in phases.items():
+            if only and pid != only:
+                continue
+            for tid, t in ph["tasks"].items():
+                st = t.get("status")
+                if st in HELD:
+                    out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
+                elif st == "proposed":
+                    out["proposed"].append((tid, t, [f"onay bekliyor (from {t['from']})" if t.get("from") else "onay bekliyor"]))
+            if ph.get("status") != "active":
+                continue
+            todo = sorted(((tid, t) for tid, t in ph["tasks"].items() if t.get("status") in ("todo", "failed")),
+                          key=lambda x: (self.tiers(x[1])[0], x[0]))
+            for tid, t in todo:
+                reasons = self.blockers(ph, tid, t, busy)
+                reasons += [f"aynı turda {claimed[p]} ile aynı paket: {p}" for p in t.get("touches") or [] if p in claimed]
+                if reasons:
+                    out["waiting"].append((tid, t, reasons))
+                else:
+                    out["ready"].append((tid, t, []))
+                    for p in t.get("touches") or []:
+                        claimed[p] = tid
+        return out
+
+    # ── okuma araçları (kısa çıktı) ──
+    def task_line(self, tid: str, t: dict) -> str:
+        extra = (f" [{t['work']}]" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")
+        return f"{tid:8} {t.get('status', '?'):8} {t.get('kind', '?'):5} {', '.join(t.get('touches') or []):26} {t.get('title', '')}{extra}"
+
+    def board(self) -> list[str]:
+        lines = []
+        names = self.tier_names()
+        for pid, row in self.index().items():
+            if row.get("archive"):
+                lines.append(f"{pid:4} done     {row.get('title', '')}  ({row.get('tasks', 0)} görev, {row['archive']})")
+                continue
+            ph = self.load(pid)
+            tasks = ph["tasks"]
+            lines.append(f"{pid:4} {ph.get('status', 'planned'):8} {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else ""))
+            if not tasks:
+                lines.append("     görev yok")
+                continue
+            by_tier: dict[int, list[dict]] = {}
+            for t in tasks.values():
+                by_tier.setdefault(self.tiers(t)[0], []).append(t)
+            parts = []
+            for n in sorted(by_tier):
+                ts = [t for t in by_tier[n] if t.get("status") != "dropped"]
+                if ts:
+                    label = ", ".join(names.get(n, [])) or f"sıra {n}"
+                    parts.append(f"{label}: {sum(t.get('status') == 'done' for t in ts)}/{len(ts)}")
+            exit_flows = [flow_id(f) for f in ph.get("exit") or []]
+            done_flows = {flow_id(f) for t in tasks.values() if t.get("status") == "done" for f in t.get("flows") or []}
+            if exit_flows:
+                parts.append(f"çıkış akışı {sum(f in done_flows for f in exit_flows)}/{len(exit_flows)}")
+            lines.append("     " + " · ".join(parts))
+            counts: dict[str, int] = {}
+            for t in tasks.values():
+                counts[t.get("status", "?")] = counts.get(t.get("status", "?"), 0) + 1
+            lines.append("     " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        return lines or ["faz yok: crew plan phase P1 --title \"...\" --activate"]
+
+    def select(self, phase: str | None, layer: str | None, kind: str | None, status: str | None, flow: str | None) -> list[str]:
+        _, _, pc = self.std()
+        codes = pc.get("codes") or {}
+        index = self.index()
+        pids = [phase] if phase else [p for p, r in index.items() if r.get("status") == "active" and not r.get("archive")]
+        statuses = set(status.split(",")) if status else None
+        out = []
+        for pid in pids:
+            if pid not in index:
+                raise self.c.Refuse(f"faz yok: {pid}")
+            for tid, t in self.load(pid)["tasks"].items():
+                layers = {self.layer_of(p) for p in t.get("touches") or []}
+                if layer and layer not in layers and layer.upper() != TASK.match(tid).group(2) \
+                        and not any(codes.get(x) == layer.upper() for x in layers):
+                    continue
+                if kind and t.get("kind") != kind:
+                    continue
+                if statuses and t.get("status") not in statuses:
+                    continue
+                if flow and not any(flow_id(f) == flow or flow_id(f).startswith(flow + ".") for f in t.get("flows") or []):
+                    continue
+                out.append(self.task_line(tid, t))
+        return out
+
+    def card(self, tid: str) -> list[str]:
+        """Görev kartı: writer'ın işe başlamak için okuyacağı tek çıktı."""
+        pid, ph, t = self.find(tid)
+        lay, cfg, _ = self.std()
+        later = self.deferred(tid) if t.get("status") not in FINISHED else {}
+        lines = [f"{tid} {t.get('kind')}  {t.get('title', '')}" + (f"   (faz {pid}: {ph['goal']})" if ph.get("goal") else "")]
+        lines.append(f"durum   {t.get('status')}" + (f"  iş {t['work']}" if t.get("work") else "") + (f"  bekliyor → {t['on']}" if t.get("on") else "")
+                     + (f"  kaynak {t['from']}" if t.get("from") else ""))
+        ap = None
+        if cfg is not None and cfg.std == "backend":
+            try:
+                ap = lay.archmap().Project(cfg, lay.list_files(cfg))
+            except Exception:  # noqa: BLE001 — harita kurulamazsa kart yine verilir
+                ap = None
+        owners = {}
+        for opid, oph in self.live().items():
+            for uid, u in oph["tasks"].items():
+                for p in u.get("touches") or []:
+                    owners.setdefault(p, []).append(f"{uid} {u.get('status')}")
+        uses = ap.graph()[0] if ap else {}
+        for pkg in t.get("touches") or []:
+            purpose = (ap.purpose(pkg) if ap else "") or "yeni paket"
+            surface = ap.surface(pkg) if ap else []
+            lines.append(f"paket   {pkg} — {purpose}" + (f"  yüzey: {', '.join(surface)}" if surface else ""))
+            deps = sorted(uses.get(pkg, ()))
+            if deps:
+                lines.append("kullanır " + ", ".join(f"{d}" + (f" ({'; '.join(owners[d])})" if d in owners else "") for d in deps))
+        if t.get("after"):
+            lines.append("sonra   " + ", ".join(f"{a} {self.status_of(a)}" for a in t["after"]))
+        for f in t.get("flows") or []:
+            fid, _, branch = f.partition("#")
+            flow = ap.flow(fid) if ap else None
+            if flow is None:
+                lines.append(f"akış    {fid}: flows.yaml'da yok (önce arch görevi ya da niyeti yaz)" if ap else f"akış    {fid}")
+                continue
+            spec = flow["spec"] if isinstance(flow["spec"], dict) else {}
+            lines.append(f"akış    {fid}  {spec.get('entry', '?')} → {spec.get('service', '?')}")
+            if branch:
+                oc = (spec.get("outcomes") or {}).get(branch) or {}
+                lines.append(f"dal     {branch}: " + (f"hata {oc['error']}, " if oc.get("error") else "") + f"test {oc.get('test', '?')}")
+            for _, kind, what, _ in lay.archmap().plan(ap, fid)[:8]:
+                owner = later.get(f"giriş:{fid}") if kind == "giriş" else \
+                    next((o for k, o in later.items() if k.startswith(f"dal:{fid}#") and f"({k.rpartition('#')[2]})" in what), None)
+                lines.append(f"eksik   {kind}: {what}" + (f"  → {owner} yazar, sen yazma" if owner else ""))
+        deps = sorted({d for pkg in t.get("touches") or [] for d in uses.get(pkg, ())})
+        feats = sorted({flow_id(f).split(".")[0] for f in t.get("flows") or []})
+        tools = ([f"imza crew layout api {' '.join(deps[:3])}"] if deps else []) + \
+                [f"hata kodları crew layout errors {x}" for x in feats[:1]] + ["yer crew layout find <ad>"]
+        lines.append("araç    " + "; ".join(tools))
+        files, shared = self.task_files(t, tid)
+        lines += [f"dosya   {f}" for f in files]
+        lines += [f"kayıt   {f}  (yalnız satır ekle)" for f in shared]
+        rule = {"test": "yalnız test yaz; kodda değişiklik gerekirse crew flag",
+                "arch": "mimari değişiklik: kapanışta insan onayı",
+                "fix": "hatayı önce kırmızı bir testle göster, sonra düzelt"}.get(str(t.get("kind")), "")
+        work = t.get("work") or "<W-xxxx>"
+        lines.append(f"kural   başka pakete dokunma; gerekirse: crew flag {work} <paket|akış> \"<neden>\"" + (f"; {rule}" if rule else ""))
+        if t.get("flows"):
+            rest: dict[str, set] = {}
+            for k, o in later.items():
+                rest.setdefault(o, set()).add(k.split(":")[0])
+            lines.append(f"bitti   crew layout verify {' '.join(sorted({flow_id(f) for f in t['flows']}))} tam"
+                         + (" (ertelenen: " + ", ".join(f"{o} {'/'.join(sorted(v))}" for o, v in sorted(rest.items()))
+                            + "; crew close bunları beklemez)" if rest else "")
+                         + ", crew layout check temiz")
+        else:
+            lines.append("bitti   crew layout check temiz, kapılar yeşil")
+        if len(lines) > CARD_LINES:
+            lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (crew layout anchor <paket>)"]
+        return lines
+
+    def check(self, only: str | None = None) -> tuple[list[str], list[str]]:
+        lay, cfg, _ = self.std()
+        errors, warnings = [], []
+        flows_known = None
+        flow_specs = {}
+        if cfg is not None and cfg.std == "backend":
+            try:
+                ap = lay.archmap().Project(cfg, lay.list_files(cfg))
+                flows_known = {f["id"] for f in ap.flows}
+                flow_specs = {f["id"]: f["spec"] for f in ap.flows if isinstance(f["spec"], dict)}
+            except Exception:  # noqa: BLE001
+                flows_known = None
+        all_ids = {tid: (pid, t) for pid, ph in self.live().items() for tid, t in ph["tasks"].items()}
+        for pid, ph in self.live().items():
+            if only and pid != only:
+                continue
+            tasks = ph["tasks"]
+            live = {tid: t for tid, t in tasks.items() if t.get("status") != "dropped"}
+            if len(live) > MAX_TASKS:
+                warnings.append(f"{pid}: {len(live)} görev (> {MAX_TASKS}): fazı böl")
+            arch_pkgs = {p for t in live.values() if t.get("kind") == "arch" for p in t.get("touches") or []}
+            covered = {flow_id(f) for t in live.values() for f in t.get("flows") or []}
+            for f in ph.get("exit") or []:
+                if flow_id(f) not in covered:
+                    errors.append(f"{pid}: çıkış akışı {f} hiçbir görevde yok")
+            errors += [f"{pid}: {o} (yeni görev ekle ya da geri al)" for o in self.orphaned(ph)]
+            for tid, t in live.items():
+                for p in t.get("touches") or []:
+                    layer, _, name = p.partition("/")
+                    if cfg is not None and layer not in cfg.layers:
+                        errors.append(f"{tid}: katman yok: {layer}")
+                        continue
+                    inv = (cfg.inventory.get(layer) if cfg is not None else None)
+                    if inv is not None and name and name not in inv and p not in arch_pkgs:
+                        errors.append(f"{tid}: {p} envanterde yok ve fazda onu açan arch görevi yok")
+                if len({self.layer_of(p) for p in t.get("touches") or []}) > 1:
+                    warnings.append(f"{tid}: birden çok katmana dokunuyor; paralellik düşer, bölmeyi düşün")
+                for a in t.get("after") or []:
+                    if a not in all_ids:
+                        errors.append(f"{tid}: after {a} yok")
+                    elif self.tiers(all_ids[a][1])[0] > self.tiers(t)[1]:
+                        warnings.append(f"{tid}: after {a} üst katmanda (katman sırası ters)")
+                for f in t.get("flows") or []:
+                    fid = flow_id(f)
+                    feat = f"features/{fid.split('.')[0]}"
+                    if flows_known is not None and fid not in flows_known and feat not in arch_pkgs and not fid.startswith("widgets."):
+                        warnings.append(f"{tid}: akış {fid} flows.yaml'da yok (niyet önce yazılmalı)")
+                    for step in (flow_specs.get(fid) or {}).get("steps") or []:
+                        used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
+                        if used.startswith("features/") and used != feat:
+                            others = [uid for uid, u in live.items() if uid != tid and used in (u.get("touches") or [])]
+                            missing = [o for o in others if o not in (t.get("after") or [])]
+                            if missing:
+                                warnings.append(f"{tid}: {fid} {used} kullanıyor; aynı fazdaki {', '.join(missing)} için after yok")
+            seen: set[str] = set()
+
+            def visit(tid: str, path: tuple[str, ...]) -> None:
+                if tid in path:
+                    errors.append("after döngüsü: " + " → ".join((*path, tid)))
+                    return
+                if tid in seen or tid not in all_ids:
+                    return
+                seen.add(tid)
+                for a in all_ids[tid][1].get("after") or []:
+                    visit(a, (*path, tid))
+            for tid in live:
+                visit(tid, ())
+        return sorted(set(errors)), sorted(set(warnings))
+
+
+# ── Komut satırı: crew plan ... ─────────────────────────────────────────────────────────────
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="crew plan", description="fazlar ve görevler; okuma: (boş) | tasks | show | check")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("tasks", help="süzülmüş görev listesi, satır başına bir görev")
+    s.add_argument("phase", nargs="?")
+    s.add_argument("--layer", help="katman adı ya da kodu (F, infra ...)")
+    s.add_argument("--kind", choices=KINDS)
+    s.add_argument("--status", help="virgüllü: todo,taken,waiting,done ...")
+    s.add_argument("--flow")
+    s = sub.add_parser("show", help="görev kartı")
+    s.add_argument("task")
+    s = sub.add_parser("check", help="planı mimariye karşı doğrula")
+    s.add_argument("phase", nargs="?")
+    sub.add_parser("init", help="plan klasörü ve union birleştirme kuralları (ana oturum)")
+    s = sub.add_parser("phase", help="faz aç ya da güncelle (ana oturum)")
+    s.add_argument("id")
+    s.add_argument("--title")
+    s.add_argument("--goal")
+    s.add_argument("--exit", action="append", help="fazın bitiş akışı (yinelenebilir)")
+    s.add_argument("--activate", action="store_true")
+    s = sub.add_parser("add", help="göreve ekle (ana oturum); kimliği yazar")
+    s.add_argument("phase")
+    s.add_argument("--kind", choices=KINDS, default="build")
+    s.add_argument("--title", required=True)
+    s.add_argument("--touch", action="append", default=[], help="katman/paket (yinelenebilir)")
+    s.add_argument("--flow", action="append", default=[], help="akış ya da akış#dal (yinelenebilir)")
+    s.add_argument("--after", action="append", default=[])
+    s = sub.add_parser("approve", help="önerilen görevi onayla (kullanıcının sözüyle)")
+    s.add_argument("task")
+    s.add_argument("--why", required=True)
+    s = sub.add_parser("drop", help="görevi düşür")
+    s.add_argument("task")
+    s.add_argument("--why", required=True)
+    return p
+
+
+def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -> int:
+    a = parser().parse_args(argv)
+    pl = Plan(c, project, arch_root)
+    if a.cmd == "init":
+        return cmd_init(c, pl, who)
+    pl.require()
+    if a.cmd is None:
+        print("\n".join(pl.board()))
+        return 0
+    if a.cmd == "tasks":
+        rows = pl.select(a.phase, a.layer, a.kind, a.status, a.flow)
+        print("\n".join(rows) if rows else "görev yok")
+        return 0
+    if a.cmd == "show":
+        print("\n".join(pl.card(a.task)))
+        return 0
+    if a.cmd == "check":
+        errors, warnings = pl.check(a.phase)
+        for e in errors:
+            print(f"HATA   {e}")
+        for w in warnings:
+            print(f"uyarı  {w}")
+        print(f"plan check: {len(errors)} hata, {len(warnings)} uyarı")
+        return 1 if errors else 0
+    with project.mutex():
+        if a.cmd == "phase":
+            if not PHASE.match(a.id):
+                raise c.Refuse(f"geçersiz faz kimliği: {a.id} (P1, P2 ...)", 2)
+            index = pl.index()
+            row = index.get(a.id)
+            if row and row.get("archive"):
+                raise c.Refuse(f"{a.id} arşivde")
+            ph = pl.load(a.id) if row else {"title": "", "goal": "", "exit": [], "status": "planned", "tasks": {}}
+            if not row and not a.title:
+                raise c.Refuse("yeni faz --title ister", 2)
+            ph["title"] = a.title or ph.get("title")
+            ph["goal"] = a.goal if a.goal is not None else ph.get("goal")
+            if a.exit:
+                ph["exit"] = list(dict.fromkeys([*(ph.get("exit") or []), *a.exit]))
+            if a.activate:
+                ph["status"] = "active"
+            index[a.id] = {"title": ph["title"], "status": ph["status"]}
+            pl.write_index(index)
+            pl.save(a.id, ph)
+            project.event(who, a.id, "plan", why=f"faz {ph['status']}: {ph['title']}")
+            print(f"{a.id} {ph['status']}: {ph['title']}")
+            return 0
+        if a.cmd == "add":
+            tid = pl.add(a.phase, a.kind, a.title, a.touch, a.flow, a.after)
+            project.event(who, tid, "plan", why=f"görev eklendi: {a.title}")
+            print(pl.task_line(tid, pl.find(tid)[2]))
+            return 0
+        if a.cmd == "approve":
+            _, _, t = pl.find(a.task)
+            if t.get("status") != "proposed":
+                raise c.Refuse(f"{a.task} önerilmiş değil (durum {t.get('status')})")
+            pl.set_task(a.task, status="todo")
+            project.event(who, a.task, "plan", why=f"onaylandı: {a.why}")
+            print(f"{a.task} todo")
+            return 0
+        if a.cmd == "drop":
+            _, _, t = pl.find(a.task)
+            if t.get("status") in HELD:
+                raise c.Refuse(f"{a.task} üzerinde iş var ({t.get('work')}); önce işi kapat ya da iptal et")
+            pl.set_task(a.task, status="dropped", note=a.why)
+            project.event(who, a.task, "plan", why=f"düşürüldü: {a.why}")
+            pl.sync()
+            print(f"{a.task} dropped")
+            return 0
+    return 2
+
+
+def cmd_init(c, pl: Plan, who: str) -> int:
+    made = []
+    if not pl.ready():
+        pl.write_index({})
+        made.append(".claude/plan/index.yaml")
+    backlog = pl.dir / "backlog.yaml"
+    if not backlog.exists():
+        write_atomic(backlog, "# Fazsız öneriler (crew flag --backlog). Faza almak: crew plan add ...\nitems: []\n")
+        made.append(".claude/plan/backlog.yaml")
+    lines = pl.union_attributes()
+    if lines:
+        attrs = pl.project.root / ".gitattributes"
+        have = attrs.read_text(encoding="utf-8").splitlines() if attrs.exists() else []
+        new = [ln for ln in lines if ln not in have]
+        if new:
+            header = [] if any(ln.startswith("# crew") for ln in have) else ["# crew: ortak kayıt dosyaları yalnız satır ekler; iki dalın eklemeleri yan yana birleşir"]
+            attrs.write_text("\n".join([*have, *header, *new]) + "\n", encoding="utf-8")
+            made.append(f".gitattributes ({len(new)} union kuralı)")
+    print("\n".join(made) if made else "plan zaten kurulu")
+    if made:
+        print("commit et: .gitattributes ve .claude/plan (worktree'ler birleştirme kurallarını tabandan alır)")
+    return 0
+
+
+# ── Bayrak ve birikim ───────────────────────────────────────────────────────────────────────
+def backlog_add(c, pl: Plan, row: dict) -> None:
+    path = pl.dir / "backlog.yaml"
+    data = c.parse_yaml(path.read_text(encoding="utf-8")) if path.exists() else {}
+    items = list((data or {}).get("items") or [])
+    items.append(row)
+    body = "\n".join(f"  - {emit(c, it)}" for it in items)
+    write_atomic(path, "# Fazsız öneriler (crew flag --backlog). Faza almak: crew plan add ...\nitems:\n" + body + "\n")
+
+
+def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str) -> tuple[str, bool]:
+    """Bayrağın hedefini fazda bir göreve bağlar ya da önerilmiş görev açar. (görev, yeni mi)"""
+    _, cfg, _ = pl.std()
+    if "/" in target:
+        pl.validate_touch(target)
+        touches, flows = [target], []
+        layer, _, name = target.partition("/")
+        inv = cfg.inventory.get(layer) if cfg is not None else None
+        kind = "arch" if inv is not None and name and name not in inv else "build"
+    elif "." in target:
+        touches, flows, kind = [f"features/{flow_id(target).split('.')[0]}"], [target], "arch"
+    else:
+        raise c.Refuse(f"hedef katman/paket ya da akış olmalı: {target}", 2)
+    for uid, u in ph["tasks"].items():
+        if uid != src and u.get("status") not in FINISHED and set(touches) & set(u.get("touches") or []) and u.get("kind") == kind:
+            return uid, False
+    return pl.add(pid, kind, why, touches, flows, [], frm=src, status="proposed"), True

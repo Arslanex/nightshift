@@ -27,4 +27,6 @@ Bulguları üç grupta ver, grup başlığı yazarak:
 - **nice to have**: isteğe bağlı iyileştirme.
 En fazla 10 bulgu yaz, must fix'ler önce. Dışarıda kalan varsa sayısını yaz ("3 bulgu daha, yazılmadı: 1 should fix, 2 nice to have").
 
+Kapsamı aşan mimari borç (başka paketin yüzeyi, eksik akış, yanlış katman) bu işin bulgusu değilse birikime yaz: `crew flag W-xxxx <katman/paket|akış> "<neden>" --backlog`.
+
 Raporu bağla: `crew report W-xxxx --role reviewer --verdict uygun|düzeltilmeli --note "<grup başına bulgu sayısı ve özeti>"`. Hüküm yalnız must fix varsa "düzeltilmeli"; yalnız should fix ve nice to have varsa "uygun" (bulguları yine yaz). Dosya değiştirme; yazan komutlar guard tarafından engellenir.

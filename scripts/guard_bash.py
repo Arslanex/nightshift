@@ -20,9 +20,10 @@ READONLY = {"grep", "rg", "cat", "ls", "find", "head", "tail", "wc", "pwd", "cd"
 GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "blame", "cat-file", "describe",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
-CREW_READ = {"report", "beat", "block", "status", "scope", "area"}
-CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel"}
-LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft"}   # tester/reviewer: yalnız okuyan alt komutlar
+CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
+CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive"}
+PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
+LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft", "api", "find", "errors"}   # tester/reviewer: yalnız okuyan alt komutlar
 LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 SAFE_REDIRECTS = re.compile(r"\s*\d?>\s*/dev/null|\s*2>&1|\s*&>\s*/dev/null")
@@ -113,6 +114,17 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             if lsub not in allowed:
                 raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
             return
+        if sub == "plan":
+            psub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
+            if psub not in PLAN_READ:
+                raise Deny(f"crew plan {psub} yalnız ana oturumun (koordinatör); okuma: crew plan [tasks|show|check]")
+            return
+        if sub == "flag":
+            if role == "tester":
+                raise Deny("tester bayrak açmaz; kırmızı kapıyı raporla")
+            if role == "reviewer" and "--backlog" not in tokens:
+                raise Deny("reviewer yalnız crew flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
+            return
         if role == "writer":
             if sub in CREW_WRITER_DENIED:
                 raise Deny(f"crew {sub} yazara kapalı; işi ana oturum yürütür")
@@ -183,6 +195,11 @@ def self_test() -> int:
         ("crew:tester", "grep a f 2>&1", True), ("crew:tester", "grep a f 2>/tmp/e", False),
         ("crew:tester", "find . -name x -delete", False), ("crew:tester", "find . -name x", True),
         ("crew:tester", "crew report W-0001 --role tester", True), ("crew:tester", "crew close W-0001", False),
+        ("crew:writer", "crew plan show P1-F01", True), ("crew:writer", "crew plan add P1 --title x", False),
+        ("crew:writer", "crew flag W-0001 infra/store neden", True), ("crew:writer", "crew take P1-F01", False),
+        ("crew:tester", "crew plan tasks P1 --kind test", True), ("crew:tester", "crew flag W-0001 infra/store x", False),
+        ("crew:reviewer", "crew flag W-0001 infra/store x", False), ("crew:reviewer", "crew flag W-0001 infra/store x --backlog", True),
+        ("crew:reviewer", "crew plan approve P1-I01 --why x", False), ("crew:reviewer", "crew next", True),
         ("crew:tester", "FOO=1 ls", False), ("crew:tester", "git branch -D x", False), ("crew:tester", "git branch -a", True),
         ("crew:tester", "git diff --output=x", False), ("crew:tester", "curl http://x", False),
         ("crew:tester", "ls &", False), ("crew:tester", 'echo "$(id)"', False), ("crew:tester", "git stash", False),

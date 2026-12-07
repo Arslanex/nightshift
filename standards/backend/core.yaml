@@ -13,6 +13,16 @@ layers:
   interface: {imports: [core, config, features, bootstrap], inventory: true, children: [http, api, admin, webhooks, realtime, mcp, events, cli]}
   worker:    {imports: [core, config, features, bootstrap]}
   bootstrap: {imports: [core, config, infra, features]}
+plan:                    # crew plan: görev kimliğinin katman kodu, katman sırası, ortak kayıt dosyaları
+  codes: {core: C, config: C, lib: L, infra: I, features: F, interface: E, worker: W, bootstrap: B}
+  tiers: {core: 0, config: 0, lib: 1, infra: 1, features: 2, interface: 3, worker: 3, bootstrap: 3}   # fazda alt sıra bitmeden üst sıra başlamaz
+  registries:            # birçok görevin satır eklediği dosyalar: aynı anda açılabilir, yalnız ekleme yapılır, git union birleştirir
+    - "interface/*/app.py"
+    - "interface/http/errors.py"
+    - "worker/kinds.py"
+    - "worker/schedules.py"
+    - "bootstrap.py"
+    - "main.py"
 isolated: [lib, interface]   # lib paketleri birbirini, interface yüzeyleri birbirini import etmez
 kernel: {interface: http}     # yalıtılmış katmanda herkesin kullanabildiği tek paket (HTTP taşıma çekirdeği); çekirdek kimseyi kullanmaz
 ordered: [features]      # envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder

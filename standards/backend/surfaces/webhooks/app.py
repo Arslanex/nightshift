@@ -7,8 +7,12 @@ from app.interface.http import Surface
 from app.interface.http.deps import container
 
 PREFIX = "/webhooks"
-MIDDLEWARE: list = []   # ör. replay (zaman damgası penceresi), dedupe (olay kimliği): middleware/<ad>.py
-HANDLERS: list = []     # providers/<sağlayıcı>.py modülleri
+# ör. replay (zaman damgası penceresi), dedupe (olay kimliği): middleware/<ad>.py
+MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
+# providers/<sağlayıcı>.py modülleri
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 router = APIRouter()
 

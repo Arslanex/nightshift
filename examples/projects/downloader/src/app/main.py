@@ -11,7 +11,9 @@ from app.bootstrap import build
 from app.interface import api
 from app.interface.http import build as build_http
 
-SURFACES = {"api": api.surface}
+SURFACES = {   # her yüzey kendi satırında (kayıt dosyası: yalnız satır eklenir)
+    "api": api.surface,
+}
 
 
 def http_app(names: list[str] | None = None):

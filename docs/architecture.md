@@ -75,6 +75,7 @@ Denetimler:
 - `verify` (işin akışları için, kapanışta): yukarıdakilere ek olarak her adım kodda, her dal kodda, her dalın testi var (`--run` ile koşar).
 - Bağımlılıklar tip ek açıklamalarından çözülür (kurucu parametreleri, alanlar, yerel atamalar), paket `__init__` yeniden dışa aktarımları izlenir. Tipsiz bağımlılık görünmez.
 - `impact`: değişen paketin `__all__` imzaları tabana göre değiştiyse kullananlar da etkilenir; değişen paketi adım olarak kullanan akışların dal testleri her durumda koşar.
+- Okuma araçları (dosya açmadan; ajanlar ve guard izinli): `anchor [<paket>]` harita ve paket kartı; `api <paket>` dışa açık yüzey imzalarıyla (kurucu, açık metotlar, alanlar, enum üyeleri; dosya:satır); `find <ad>` sınıf, fonksiyon, `Sınıf.metot`, uç yolu, akış, hata kodu, kayıt anahtarı ya da test nerede (en çok 20 satır); `errors <feature>` her hata kodu için değer → HTTP durumu → atıldığı satır → akış dalı → test.
 - Taban listesi (`.claude/arch/baseline.json`): var olan projede eski ihlaller dondurulur; liste yalnız küçülür, büyütmek `--accept-growth` ve kapanışta onay ister. Writer bu komutu çalıştıramaz.
 
 Akış girişleri, her biri kendi kayıt tablosunda doğrulanır (kayıt var ve servisin metodunu çağırıyor):
@@ -98,3 +99,17 @@ Benimseme (var olan proje):
 1. `crew layout init backend --discover`: kaynak kökü, envanter, feature sırası (kullanan solda; döngü varsa bildirir), profil (sqlalchemy/alembic → sql) ve veri sahipliği (birden çok kullanan → shared ve not) koddan çıkar.
 2. `crew layout check` → `crew layout baseline`: eski ihlaller donar.
 3. Akışlar tembel eklenir: bir feature'a dokunan iş önce `crew layout draft <feature>` alır. Taslak girişleri, adımları ve hata dallarını koddan, hata dalı testlerini test gövdesindeki kod adından/değerinden bulur. "ok" dalında birden çok aday kalırsa biri büyük olasılıkla sessiz daldır. TODO kalan taslak şemadan geçmez.
+
+## Plan: fazlar ve görevler (`crew plan`, `scripts/plan.py`)
+
+Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `P<n>.yaml` (amaç, çıkış akışları, görev başına tek satır), `backlog.yaml` (fazsız öneriler), `archive/` (biten fazlar). Görev kimliği `P<faz>-<katman kodu><sıra>` (ör. `P1-I01`); katman kodu ve sırası standardın `plan:` bloğundadır.
+
+- **Durum tek kaynaktan:** görev satırındaki `status`, `work`, `on` alanlarını yalnız crew yazar; kaynak iş kaydıdır (`take` → taken, `block` → blocked, `flag` → waiting, `close` → done, iptal → failed). Faz, görevleri bitip çıkış akışlarının hepsi tamamlanmış görevlerce verify edilince kendiliğinden `done` olur.
+- **Katman sırası:** fazda alt sıra (core/config → lib, infra → features → interface, worker) bitmeden üst sıranın görevi başlamaz; aynı sıradaki farklı paketler paralel yürür. Aynı pakete iki görev aynı anda dokunmaz; `after` açık bağımlılıktır. `crew next` başlatılabilecekleri ve bekleyenleri gerekçesiyle verir.
+- **Katmanlı akış ve erteleme:** bir akış birden çok katmanın görevine bölünebilir (servis + dal testleri feature görevinde, uç üst katmanda, ayrı bir dal testi ayrı görevde). Alt katman görevinin kartı, üst görevin yazacağı eksikleri "→ P1-E01 yazar, sen yazma" diye işaretler; giriş dosyası ve `interface/` kayıtları o görevin dosyalarına girmez. `crew close` bu eksikleri (giriş, HTTP durumu, adıyla başka göreve verilmiş dal testi) teslim edecek açık görev varsa bekletmez, iş kaydına `deferred` olarak yazar. O görevlerin kapanışı akışı tam ister; teslim edecek görev düşürülürse faz `done` olmaz ve `crew plan check` hata verir.
+- **Ortak kayıt dosyaları** (`HANDLERS`, `STATUS`, `KINDS`, `Container`, `SURFACES`): birçok görev aynı anda açabilir; her girdi kendi satırındadır, iş yalnız satır ekler (`crew close` değişen ya da silinen satırı reddeder), `.gitattributes` `merge=union` iki dalın eklemelerini yan yana birleştirir.
+- **Bağımlılık dalları:** `crew take` tamamlanmış görevlerin dallarını yeni worktree'ye birleştirir ve tabanı oraya taşır; `crew claim` bekleyen işe beklediği görevin dalını birleştirir.
+- **Bayrak:** writer kendi paketinin dışındaki değişikliği yazmaz; `crew flag W-xxxx <paket|akış> "<neden>"` önerilmiş bir görev açar (ya da fazdaki açık göreve bağlar) ve işi bekletir. Öneri ancak insan onayıyla (`crew plan approve`) dağıtıma girer. Reviewer `--backlog` ile birikime yazar.
+- **Okuma araçları (kısa çıktı):** `crew plan`, `crew plan tasks [P] [--layer] [--kind] [--status] [--flow]`, `crew plan show <görev>` (görev kartı: paketin amacı ve yüzeyi, bağımlılık durumu, akış ve eksikleri, dosyalar, kayıt dosyaları, bitme ölçütü; en fazla 40 satır), `crew plan check`, `crew next`.
+- **Yetki:** okuma herkese; `plan init|phase|add|approve|drop`, `take`, `archive` ana oturumun; `flag` writer'ın (reviewer yalnız `--backlog`); guard zorlar.
+- **Arşiv:** `crew archive [--days N]` biten fazı `archive/` altına, kapanmış iş kayıtlarını olaylarıyla `.claude/work/archive/<yıl>.jsonl`'e taşır; kimlikler yeniden kullanılmaz.

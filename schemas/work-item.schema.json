@@ -30,7 +30,7 @@
       "type": ["object", "null"],
       "required": ["state", "question"],
       "properties": {
-        "state": {"enum": ["eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz"]},
+        "state": {"enum": ["eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basarisiz", "bagimlilik-bekliyor"]},
         "question": {"type": "string"},
         "at": {"type": "string"}
       }
@@ -51,6 +51,10 @@
     "overlaps_with": {"type": "array", "items": {"type": "string", "pattern": "^W-\\d{4}$"}},
     "decisions": {"type": "array", "items": {"type": "string", "pattern": "^D-\\d{4}$"}},
     "plan": {"type": ["string", "null"]},
-    "unverified": {"type": "array", "items": {"type": "string", "minLength": 1}}
+    "unverified": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "task": {"type": "string", "pattern": "^P\\d+-[A-Z]\\d+$"},
+    "shared": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "merged": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}},
+    "deferred": {"type": "array", "items": {"type": "string", "pattern": "^P\\d+-[A-Z]\\d+ (giriş|dal):"}}
   }
 }

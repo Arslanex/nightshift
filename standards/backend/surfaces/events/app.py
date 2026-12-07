@@ -2,8 +2,11 @@
 Zincir dosyaları middleware/<ad>.py: wrap(işleyici) -> işleyici (ör. dedupe, tenant bağlamı)."""
 from app.bootstrap import Container
 
-MIDDLEWARE: list = []
-HANDLERS: list = []     # topics/<feature>.py modülleri
+MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
+# topics/<feature>.py modülleri
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 
 async def dispatch(c: Container, topic: str, payload: dict) -> int:

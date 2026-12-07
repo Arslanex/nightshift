@@ -97,6 +97,36 @@ class Example(unittest.TestCase):
         self.assertIn("test_login_bad_password  tests/unit/features/identity/test_service.py:", detail)
 
 
+class ReadTools(unittest.TestCase):
+    """api / find / errors: ajan dosya açmadan imza, yer ve hata kodu bilgisini alır."""
+
+    def test_api_gives_signatures_with_locations(self):
+        p = Identity()
+        out = p.cli("api", "features/identity").stdout
+        self.assertIn("IdentityService(users: UsersRepo, sessions: SessionsRepo)  features/identity/service.py:", out)
+        self.assertIn("  async .login(email: str, password: str) -> SessionOut  :", out)
+        self.assertIn("verify_password(password: str, digest: str) -> bool  lib/passwords/hashing.py:", p.cli("api", "lib/passwords").stdout)
+        self.assertIn("AppError(code: str)  core/errors.py:", p.cli("api", "core").stdout)  # __all__ yok: alt modüllerden
+        self.assertIn("paket yok", p.cli("api", "features/nope").stdout)
+
+    def test_find_names_routes_flows_and_codes(self):
+        p = Identity()
+        self.assertIn("metot     features/identity/service.py:", p.cli("find", "IdentityService.login").stdout)
+        self.assertIn("sınıf     features/identity/schema.py:", p.cli("find", "UserOut").stdout)
+        self.assertIn("uç        interface/api/routes/identity.py:", p.cli("find", "/v1/auth/login").stdout)
+        self.assertIn("akış      features/identity/flows.yaml  identity.login", p.cli("find", "identity.login").stdout)
+        self.assertIn("hata kodu features/identity/errors.py:", p.cli("find", "bad_credentials").stdout)
+        self.assertIn("test      tests/unit/features/identity/test_service.py:", p.cli("find", "test_login_bad_password").stdout)
+        self.assertIn("bulunamadı", p.cli("find", "nothing_here").stdout)
+
+    def test_errors_ties_code_status_raise_branch_and_test(self):
+        p = Identity()
+        out = p.cli("errors", "identity").stdout
+        self.assertIn("bad_credentials = bad_credentials → 401; atan features/identity/service.py:", out)
+        self.assertIn("identity.login#bad → test_login_bad_password  tests/unit/features/identity/test_service.py:", out)
+        p.edit("src/app/interface/http/errors.py", '"bad_credentials"', '"bad_credentials_x"')
+        self.assertIn("bad_credentials = bad_credentials → HTTP yok", p.cli("errors", "identity").stdout)
+
 class Contradictions(unittest.TestCase):
     def test_hidden_dependency_and_undeclared_branch(self):
         p = Identity()
@@ -285,7 +315,10 @@ class CrewIntegration(unittest.TestCase):
                                    ("reviewer", "crew layout scaffold lib x", False),
                                    ("writer", "crew layout scaffold lib x", True),
                                    ("writer", "crew layout baseline --accept-growth", False),
-                                   ("writer", "crew layout init backend", False)):
+                                   ("writer", "crew layout init backend", False),
+                                   ("tester", "crew layout api features/identity", True),
+                                   ("reviewer", "crew layout find IdentityService.login", True),
+                                   ("writer", "crew layout errors identity", True)):
             if allowed:
                 guard_bash.check_segment(cmd, set(), role)
             else:
@@ -535,7 +568,7 @@ class Surfaces(unittest.TestCase):
         p.write("src/app/worker/runtime/retry.py", "def wrap(fn): return fn\n")
         self.assertIn("S2", p.rules())
         p = Downloader()
-        p.edit("src/app/interface/api/app.py", "HANDLERS = [downloads, library]", "HANDLERS = [downloads]")
+        p.edit("src/app/interface/api/app.py", "    library,\n]", "]")
         self.assertIn("S3", p.rules())
 
     def test_surfaces_do_not_import_each_other_and_kernel_knows_none(self):
@@ -583,7 +616,8 @@ class Surfaces(unittest.TestCase):
         p.write("src/app/worker/schedules.py", 'SCHEDULES = {"sweep": lambda c: c.downloads.cancel("old")}\n')
         for surface, folder, mod in [("webhooks", "providers", "stripe"), ("realtime", "channels", "downloads"), ("mcp", "handlers", "downloads"),
                                      ("events", "topics", "downloads"), ("cli", "commands", "downloads")]:
-            p.edit(f"src/app/interface/{surface}/app.py", "HANDLERS: list = []", f"from .{folder} import {mod}\n\nHANDLERS = [{mod}]")
+            p.edit(f"src/app/interface/{surface}/app.py", "HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)\n",
+                   f"from .{folder} import {mod}\n\nHANDLERS: list = [\n    {mod},\n")
         for entry, service in [("webhook stripe paid", "DownloadsService.request"), ("ws progress", "DownloadsService.get"),
                                ("tool fetch", "DownloadsService.request"), ("event media.removed", "DownloadsService.cancel"),
                                ("cli downloads.get", "DownloadsService.get"), ("job download", "DownloadsService.run"),

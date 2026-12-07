@@ -10,4 +10,7 @@ class Container:
 
 
 def build(settings: Settings | None = None) -> Container:
-    return Container(settings=settings or Settings())
+    settings = settings or Settings()
+    return Container(   # her alan kendi satırında (kayıt dosyası: yalnız satır eklenir)
+        settings=settings,
+    )

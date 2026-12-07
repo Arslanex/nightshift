@@ -11,6 +11,7 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
 1. İsteği oku. Etkilenen dosyaları bul. Kökte `architecture.yaml` varsa dosya dosya gezme:
    - `crew layout anchor` tek ekranlık haritayı verir (paketler, amaçları, bağımlılıklar, akış sayıları). İlgili paket için `crew layout anchor <katman/paket>`.
    - İstek bir feature akışını ekliyor ya da değiştiriyorsa önce niyeti yaz: `features/<x>/flows.yaml` içinde akış (entry, service, steps, outcomes; her dalın testi). Bu dosyanın değişmesi insan onayı ister; flows.yaml'ı iş kaydının dosyalarına ekle.
+   - İmza, yer ve hata kodu için dosya açma: `crew layout api <paket>`, `crew layout find <ad>`, `crew layout errors <feature>`.
    - `crew layout plan <akış>` eksikleri inşa sırasıyla verir; dosya listesini oradan çıkar.
    - Var olan kodu değiştiren istekte `crew layout impact <dosyalar>` etkilenen paketleri, akışları ve testleri verir. Etkilenen her akış işin akışıdır.
    - İstek akışı olmayan bir feature'a dokunuyorsa (var olan proje) önce `crew layout draft <feature>` ile taslağı al; TODO'ları ve sessiz dalları kodu okuyarak doldur, flows.yaml'ı iş kaydına ekle (onay ister).
@@ -33,5 +34,14 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
 Dur ve sor: production'a dokunan istek, onay gerektiren risk sınıfı (5. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `crew block` durumu. Bir ajan `crew block` yazdıysa `crew status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `crew claim <W-xxxx>` ile işi geri al.
 
 Yolları kesişmeyen alt işleri paralel yürüt: a–e adımlarını aynı mesajda ayrı ajan çağrılarıyla başlat.
+
+## Plan varsa (`.claude/plan/index.yaml`)
+
+Fazlı işte dosya okumazsın; araçların kısa çıktısıyla yürütürsün:
+- Durum: `crew plan` (fazlar tek satır), `crew plan tasks [P1] [--layer F] [--kind test] [--status todo]`, `crew plan show <görev>` (görev kartı).
+- **Faz planlama** ("P2'yi planla", "şu özelliği plana al"): `crew layout anchor` ve faz amacından görevleri çıkar. Katman sırası: önce lib ve infra, sonra features, sonra interface. Her görev tek pakete dokunsun. Yeni akış ya da yeni paket gerekiyorsa önce `--kind arch` görevi (insan onayı ister). Taslağı kullanıcıya görev başına tek satırla göster; onaylarsa `crew plan phase P<n> --title .. --goal .. --exit <akış> ...` ve `crew plan add P<n> --kind .. --title .. --touch <katman/paket> [--flow ..] [--after ..]`, sonra `crew plan check P<n>`; hata kalmayınca `crew plan phase P<n> --activate`.
+- **Yürütme**: `crew next`. "Başlatılabilir" listesindekileri aynı anda başlat: her biri için `crew take <görev>` (iş açar, alt katman dallarını birleştirir), sonra 3b–6. adımlar. Writer'ın görev mesajına iş kimliği ve worktree'nin yanında görev kimliğini yaz; writer kartı kendisi okur. Bir iş kapanınca `crew next`'i yeniden çalıştır.
+- **Bayrak**: writer `crew flag` çalıştırdıysa `crew next` "onay bekleyen öneri" gösterir. Öneriyi kullanıcıya tek cümleyle sor; "evet" derse `crew plan approve <görev> --why "<kullanıcının sözü>"`. Öneri görevi bitince bekleyen işi `crew claim W-xxxx` ile devral (bağımlılık dalı birleşir) ve writer'ı yeniden çağır.
+- Faz bitince (`crew plan` fazı `done` gösterir) kullanıcıya dalların birleştirilmesini ve `crew archive`'ı öner. Plan dosyalarını elle düzenleme; yapıyı `crew plan` komutları, durumu crew yazar.
 
 `crew cancel` yalnız insan içindir. Hiçbir ajan ve bu skill onu çağırmaz; işi bırakmak gerekirse kullanıcıya "iptal için `crew cancel <W-xxxx> <not>` yaz" de ve dur.

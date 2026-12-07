@@ -10,6 +10,10 @@ layers:
   widgets:   {imports: [shared]}
   templates: {imports: [shared]}
   pages:     {imports: [shared]}
+plan:                    # crew plan; kayıt defteri klasörden doğar (app/registry.ts), ortak kayıt dosyası yok
+  codes: {shared: S, widgets: U, templates: T, pages: G, app: A}
+  tiers: {shared: 1, widgets: 2, templates: 2, pages: 3, app: 3}
+  registries: []
 isolated: [widgets, templates, pages]      # widget widget'ı bilmez; birleştirmeyi sayfa verisi yapar
 import_ignore: ["**/*.test.ts", "**/*.test.tsx"]
 names:

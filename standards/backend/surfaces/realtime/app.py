@@ -4,8 +4,12 @@ from fastapi import APIRouter, WebSocket
 from app.interface.http import Surface
 
 PREFIX = "/realtime"
-MIDDLEWARE: list = []   # ör. handshake_auth, conn_limit: middleware/<ad>.py
-HANDLERS: list = []     # channels/<feature>.py modülleri
+# ör. handshake_auth, conn_limit: middleware/<ad>.py
+MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
+# channels/<feature>.py modülleri
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 router = APIRouter()
 

@@ -25,4 +25,8 @@ def build(settings: Settings | None = None, fetcher: FetcherClient | None = None
     queue = JobQueue(store)
     downloads = DownloadsService(settings, DownloadsRepo(store), queue, fetcher or FetcherClient(), TranscoderClient(),
                                  objects, library)
-    return Container(downloads=downloads, library=library, queue=queue)
+    return Container(   # her alan kendi satırında (kayıt dosyası: yalnız satır eklenir)
+        downloads=downloads,
+        library=library,
+        queue=queue,
+    )

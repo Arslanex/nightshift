@@ -883,7 +883,7 @@ TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("li
                               ("infra", "client"), ("infra", "store"), ("interface", "surface")]}
 
 
-def job_gate(project: Path, flows: list[str], base: str | None) -> tuple[list[str], list[str]]:
+def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """crew close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
     cfg = load(project)
     if cfg.ts:
@@ -903,6 +903,9 @@ def job_gate(project: Path, flows: list[str], base: str | None) -> tuple[list[st
             problems.append(f"akış yok: {ident} (features/<x>/flows.yaml)")
             continue
         for label, ok, detail in proj.evaluate(f):
+            if ok is False and defer and (label == "giriş" and f"giriş:{ident}" in defer
+                                          or label.startswith("dal ") and f"dal:{ident}#{label[4:]}" in defer):
+                continue
             if ok is False:
                 why = "" if ident in flows else " (değişiklikten etkilenen akış)"
                 problems.append(f"akış {ident}{why} [{label}] {detail}")
@@ -976,6 +979,10 @@ def code_command(project: Path, args) -> int:
     try:
         if args.cmd == "anchor":
             print("\n".join(am.anchor(proj, args.target)))
+            return 0
+        if args.cmd in ("api", "find", "errors"):
+            fn = {"api": am.api, "find": am.find, "errors": am.errors_of}[args.cmd]
+            print("\n".join(fn(proj, args.target)))
             return 0
         if args.cmd == "plan":
             rows = am.plan(proj, args.target)
@@ -1060,6 +1067,11 @@ def main(argv: list[str], project: Path) -> int:
     i.add_argument("--profile")
     i.add_argument("--root")
     i.add_argument("--discover", action="store_true", help="var olan projeden envanter, sıra, profil ve sahiplik çıkar")
+    for name, helptext in (("api", "paketin dışa açık yüzeyi imzalarıyla (dosya açmadan kullanmak için)"),
+                           ("find", "bir ad nerede: sınıf, metot, uç, akış, hata kodu, kayıt anahtarı, test -> dosya:satır"),
+                           ("errors", "feature'ın hata kodları: değer, HTTP durumu, atıldığı yer, akış dalı ve testi")):
+        x = sub.add_parser(name, help=helptext)
+        x.add_argument("target")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (flows.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature")
     args = p.parse_args(argv)
@@ -1075,7 +1087,7 @@ def main(argv: list[str], project: Path) -> int:
                     print(f"HATA   [{r}] {path}: {msg}", file=sys.stderr)
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı")
             return 1 if errors else 0
-        if args.cmd in ("anchor", "verify", "plan", "impact"):
+        if args.cmd in ("anchor", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)
         if args.cmd == "baseline":
             print(baseline(project, args.accept_growth))

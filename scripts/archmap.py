@@ -1210,8 +1210,9 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
             need("giriş", detail, f["id"])
         if p.entry_kind(str(spec.get("entry") or "")) in set(p.cfg.core.get("http_borne") or []):
             status = p.http_status() or {}
+            values = _code_values(p.idx, f["feature"])
             for oc in spec["outcomes"].values():
-                if oc.get("error") and str(oc["error"]) not in status:
+                if oc.get("error") and values.get(str(oc["error"]), str(oc["error"])) not in status:
                     need("giriş", f"interface/http/errors.py STATUS: {oc['error']} -> HTTP durumu", f["id"])
         for name, oc in spec["outcomes"].items():
             if not p.tests.get(str(oc["test"])):
@@ -1390,3 +1391,134 @@ def _test_bodies(text: str) -> dict[str, str]:
     except SyntaxError:
         return {}
     return {n.name: ast.dump(n) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")}
+
+
+# ── Ajan okuma araçları: dosya açmadan imza, yer ve hata kodu ──────────────────────────────────
+def _sig(fn, drop_self: bool) -> str:
+    args = fn.args
+    if drop_self and args.args and args.args[0].arg in ("self", "cls"):
+        args = ast.arguments(posonlyargs=args.posonlyargs, args=args.args[1:], vararg=args.vararg, kwonlyargs=args.kwonlyargs,
+                             kw_defaults=args.kw_defaults, kwarg=args.kwarg, defaults=args.defaults[-(len(args.args) - 1):] if len(args.defaults) >= len(args.args) else args.defaults)
+    ret = f" -> {ast.unparse(fn.returns)}" if fn.returns and ast.unparse(fn.returns) != "None" or fn.name != "__init__" and fn.returns else ""
+    return f"({ast.unparse(args)}){ret}"
+
+
+def _named(fn, drop_self: bool, prefix: str = "") -> str:
+    return ("async " if isinstance(fn, ast.AsyncFunctionDef) else "") + prefix + fn.name + _sig(fn, drop_self)
+
+
+def _class_lines(cls: ast.ClassDef, rel: str) -> list[str]:
+    bases = [ast.unparse(b) for b in cls.bases]
+    if any(b.endswith("Enum") for b in bases):
+        members = [t.id for n in cls.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)]
+        return [f"{cls.name} (enum): {', '.join(members)}  {rel}:{cls.lineno}"]
+    methods = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    fields = [f"{n.target.id}: {ast.unparse(n.annotation)}" for n in cls.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
+    init = next((m for m in methods if m.name == "__init__"), None)
+    head = f"{cls.name}{_sig(init, True) if init else ''}" + (f" ({', '.join(bases)})" if bases and not init else "")
+    out = [f"{head}  {rel}:{cls.lineno}"]
+    if fields:
+        out.append("  alanlar: " + ", ".join(fields))
+    for m in methods:
+        if not m.name.startswith("_"):
+            out.append(f"  {_named(m, True, '.')}  :{m.lineno}")
+    return out
+
+
+CAP = 40
+
+
+def api(p: Project, pkg: str) -> list[str]:
+    """Paketin dışa açık yüzeyi (__all__) imzalarıyla: kullanmak için dosyasını açmak gerekmez."""
+    pkg = pkg.rstrip("/")
+    mod = p.idx.by_path.get(pkg)
+    if mod is None:
+        near = sorted(k for k, m in p.idx.by_path.items() if m.is_pkg and k.count("/") == 1 and pkg.split("/")[-1][:4] in k)
+        return [f"{pkg}: paket yok" + (f"; yakın: {', '.join(near[:5])}" if near else "; liste: crew layout anchor")]
+    out = [f"{pkg}  {mod.doc or '(amaç yok)'}"]
+    if not mod.all:
+        # __all__ bildirmeyen paket (core gibi): alt modüllerin açık adları
+        for sub in sorted((m for k, m in p.idx.by_path.items() if k.startswith(pkg + "/") and not m.is_pkg), key=lambda m: m.rel):
+            for node in [*sub.classes.values(), *sub.funcs.values()]:
+                if not node.name.startswith("_"):
+                    out += _class_lines(node, sub.rel) if isinstance(node, ast.ClassDef) else [f"{_named(node, False)}  {sub.rel}:{node.lineno}"]
+        return out[:CAP] if len(out) > 1 else out + ["  __all__ yok ve açık ad yok"]
+    for name in mod.all:
+        path, sym = p.idx.resolve(pkg, name)
+        target = p.idx.by_path.get(path)
+        node = (target.classes.get(sym) or target.funcs.get(sym)) if target and sym else None
+        if isinstance(node, ast.ClassDef):
+            out += _class_lines(node, target.rel)
+        elif node is not None:
+            out.append(f"{_named(node, False)}  {target.rel}:{node.lineno}")
+        else:
+            out.append(f"{name}  ({path})")
+    return out
+
+
+def find(p: Project, name: str, limit: int = 20) -> list[str]:
+    """Bir ad nerede: sınıf, fonksiyon, metot, rota, akış, hata kodu, kayıt tablosu anahtarı -> dosya:satır."""
+    cls_name, _, meth = name.partition(".")
+    hits: list[str] = []
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        if name in mod.classes:
+            hits.append(f"sınıf     {mod.rel}:{mod.classes[name].lineno}")
+        if name in mod.funcs:
+            hits.append(f"fonksiyon {mod.rel}:{mod.funcs[name].lineno}")
+        if meth and cls_name in mod.classes:
+            for m in mod.classes[cls_name].body:
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name == meth:
+                    hits.append(f"metot     {mod.rel}:{m.lineno}")
+        for n in mod.tree.body:
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
+            tname = next((t.id for t in targets if isinstance(t, ast.Name)), None)
+            if tname and tname.isupper() and isinstance(n.value, ast.Dict):
+                for k in n.value.keys:
+                    if isinstance(k, ast.Constant) and k.value == name:
+                        hits.append(f"kayıt     {mod.rel}:{k.lineno}  {tname}")
+            if isinstance(n, ast.ClassDef) and any(ast.unparse(b).endswith("Enum") for b in n.bases):
+                for m in n.body:
+                    if isinstance(m, ast.Assign) and (any(isinstance(t, ast.Name) and t.id == name for t in m.targets)
+                                                      or (isinstance(m.value, ast.Constant) and m.value.value == name)):
+                        hits.append(f"hata kodu {mod.rel}:{m.lineno}  {n.name}")
+    for r in p.routes:
+        full = (r["prefix"] or "") + r["path"]
+        if name in (full, f"{r['method']} {full}") or (name.startswith("/") and full.startswith(name)):
+            hits.append(f"uç        {r['file']}:{r['line']}  {r['method']} {full}")
+    for f in p.flows:
+        if f["id"] == name or f["id"].startswith(name + "."):
+            hits.append(f"akış      {f['file']}  {f['id']}")
+    for test, rows in p.tests.items():
+        if test == name:
+            hits += [f"test      {rel}:{line}" for rel, _, line in rows]
+    hits = list(dict.fromkeys(hits))
+    if not hits:
+        return [f"{name}: bulunamadı"]
+    return hits[:limit] + ([f"... {len(hits) - limit} sonuç daha"] if len(hits) > limit else [])
+
+
+def errors_of(p: Project, feature: str) -> list[str]:
+    """Feature'ın hata kodları: değer, HTTP durumu, atıldığı satır, hangi akış dalı ve testi."""
+    feature = feature.removeprefix("features/")
+    values = _code_values(p.idx, feature)
+    if not values:
+        return [f"features/{feature}: hata kodu yok (errors.py)"]
+    status = p.http_status() or {}
+    raised: dict[str, list[str]] = {}
+    for mod in p.idx.mods.values():
+        if mod.path.startswith(f"features/{feature}/"):
+            for i, line in enumerate(mod.text.splitlines(), 1):
+                for name in values:
+                    if re.search(rf"\b(Code|\w*ErrorCode)\.{re.escape(name)}\b", line):
+                        raised.setdefault(name, []).append(f"{mod.rel}:{i}")
+    out = [f"features/{feature} hata kodları (ad = değer → HTTP; atan; akış dalı → test)"]
+    for name, value in values.items():
+        http = status.get(value)
+        out.append(f"{name} = {value} → {http if http is not None else 'HTTP yok (STATUS dışı)'}" + (f"; atan {', '.join(raised[name][:3])}" if raised.get(name) else "; atılmıyor"))
+        for f in (f for f in p.flows if f["id"].startswith(feature + ".")):
+            spec = f["spec"] if isinstance(f["spec"], dict) else {}
+            for branch, oc in (spec.get("outcomes") or {}).items():
+                if isinstance(oc, dict) and str(oc.get("error")) in (name, value):
+                    rows = p.tests.get(str(oc.get("test")))
+                    out.append(f"    {f['id']}#{branch} → {oc.get('test')}" + (f"  {rows[0][0]}:{rows[0][2]}" if rows else "  (test yok)"))
+    return out

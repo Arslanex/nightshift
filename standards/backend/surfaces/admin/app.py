@@ -2,7 +2,11 @@
 from app.interface.http import Surface
 
 PREFIX = "/admin"
-MIDDLEWARE: list = []   # bu yüzeye özel, çekirdekten sonra koşar (ör. sso, role, audit, ip_allow): middleware/<ad>.py
-HANDLERS: list = []     # routes/<feature>.py modülleri (her biri 'router' taşır)
+# bu yüzeye özel, çekirdekten sonra koşar (ör. sso, role, audit, ip_allow): middleware/<ad>.py
+MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
+# routes/<feature>.py modülleri (her biri 'router' taşır)
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 surface = Surface("admin", PREFIX, [h.router for h in HANDLERS], MIDDLEWARE)

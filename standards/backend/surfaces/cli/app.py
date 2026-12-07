@@ -4,7 +4,9 @@ import json
 
 from app.bootstrap import Container
 
-HANDLERS: list = []     # commands/<feature>.py modülleri
+# commands/<feature>.py modülleri
+HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)
+]
 
 
 async def run(c: Container, argv: list[str]):
