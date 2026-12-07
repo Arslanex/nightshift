@@ -12,7 +12,8 @@
 Kollar arms.json'da tanımlıdır: A eklentisiz, B yalnız crew. Başka kol eklemek için CREW_BENCH_ARMS ortam değişkeni
 başka bir JSON dosyasına işaret eder (kol -> {"doc", "plugins": ["crew" | {"name", "path", "ref"}]}); paket bu dosyaları
 içermez. Her koşu: temiz klasör, sabit başlangıç commit'i,
-koşuya özel CLAUDE_CONFIG_DIR, CLAUDE.md ve otomatik hafıza kapalı, başsız (`claude -p`).
+`--setting-sources project,local` (kullanıcı düzeyindeki eklenti ve ayarlar yüklenmez; oturum açma korunur, ayrı API anahtarı gerekmez),
+CLAUDE.md ve otomatik hafıza kapalı, başsız (`claude -p`). Yerleşik (@builtin) eklentiler her kolda aynıdır ve sayılmaz.
 """
 from __future__ import annotations
 
@@ -178,12 +179,17 @@ def stream_metrics(messages: list[dict]) -> dict:
     }
 
 
+def user_plugins(init: dict | None) -> list[dict]:
+    """Yerleşik (@builtin) eklentiler her kolda aynıdır; kolu ayıran yalnız kullanıcı/--plugin-dir eklentileridir."""
+    return [p for p in (init or {}).get("plugins") or [] if p.get("path") != "builtin" and not str(p.get("source", "")).endswith("@builtin")]
+
+
 def check_plugins(init: dict | None, arm: str) -> list[str]:
     """Kolun yüklemesi gereken eklentilerle init mesajı birebir aynı mı? Sorun listesi döndürür (boş = kanıtlandı)."""
     if not init:
         return ["init mesajı yok: akış bozuk ya da koşu başlamadı"]
     problems = []
-    loaded = sorted(p.get("name") for p in init.get("plugins") or [])
+    loaded = sorted(p.get("name") for p in user_plugins(init))
     want = sorted(ARMS[arm])
     if loaded != want:
         problems.append(f"yüklenen eklentiler {loaded}, kol {arm} için beklenen {want}")
@@ -284,7 +290,7 @@ def compute_metrics(run_dir: Path) -> dict:
     m = {"run": run_dir.name, "task": meta["task"], "arm": meta["arm"], "rep": meta["rep"], "auto_approve": meta.get("auto_approve", False),
          "wall_s": meta.get("wall_seconds"), "interventions": meta.get("resumes", 0), **sm}
     m["plugin_problems"] = check_plugins(init, meta["arm"])
-    m["loaded_plugins"] = sorted(p.get("name") for p in (init or {}).get("plugins") or [])
+    m["loaded_plugins"] = sorted(p.get("name") for p in user_plugins(init))
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp) / "tree"
         info = final_tree(run_dir, scratch)
@@ -311,14 +317,7 @@ def compute_metrics(run_dir: Path) -> dict:
 def arm_env(run_dir: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in SCRUB}
     env.update(FORCE)
-    env["CLAUDE_CONFIG_DIR"] = str(run_dir / "config")
     return env
-
-
-def require_auth(env: dict) -> None:
-    if not (env.get("ANTHROPIC_API_KEY") or env.get("CLAUDE_CODE_OAUTH_TOKEN")):
-        sys.exit("kimlik yok: koşuya özel boş CLAUDE_CONFIG_DIR kullanıldığı için ANTHROPIC_API_KEY ya da `claude setup-token` ile "
-                 "CLAUDE_CODE_OAUTH_TOKEN ortam değişkeni gerekir")
 
 
 def plugin_dirs(arm: str) -> list[Path]:
@@ -334,7 +333,7 @@ def plugin_refs(arm: str) -> dict:
 
 def build_command(arm: str, args, resume_session: str | None = None) -> list[str]:
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-           "--settings", SETTINGS_JSON, "--allowedTools", *ALLOWED_TOOLS]
+           "--settings", SETTINGS_JSON, "--setting-sources", "project,local", "--allowedTools", *ALLOWED_TOOLS]
     for path in plugin_dirs(arm):
         cmd += ["--plugin-dir", str(path)]
     if args.model:
@@ -369,14 +368,11 @@ def cmd_run(args) -> int:
     cmd = build_command(args.arm, args)
     if args.dry_run:
         print("cwd:", run_dir / "repo")
-        print("CLAUDE_CONFIG_DIR:", env["CLAUDE_CONFIG_DIR"])
         print("env:", {k: env.get(k) for k in FORCE})
         print("komut:", " ".join(cmd))
         print("girdi:", prompt)
         return 0
-    require_auth(env)
     run_dir.mkdir(parents=True)
-    (run_dir / "config").mkdir()
     start = make_start_repo(run_dir / "repo")
     meta = {"task": args.task, "arm": args.arm, "arm_doc": ARM_DOC[args.arm], "rep": args.rep, "start_sha": start, "command": cmd, "prompt": prompt,
             "auto_approve": args.auto_approve, "streams": ["stream.jsonl"], "resumes": 0,
@@ -411,7 +407,7 @@ def cmd_check_plugins(args) -> int:
     meta = json.loads((run / "meta.json").read_text())
     init = stream_metrics(read_stream(run / "stream.jsonl"))["init"]
     problems = check_plugins(init, meta["arm"])
-    print(f"{run.name}: kol {meta['arm']} ({ARM_DOC.get(meta['arm'], meta['arm'])}); yüklenen: {sorted(p['name'] for p in (init or {}).get('plugins') or [])}")
+    print(f"{run.name}: kol {meta['arm']} ({ARM_DOC.get(meta['arm'], meta['arm'])}); yüklenen: {sorted(p['name'] for p in user_plugins(init))}")
     print("kanıtlandı" if not problems else "SORUN:\n  " + "\n  ".join(problems))
     return 1 if problems else 0
 
@@ -516,7 +512,11 @@ def selftest() -> int:
     check("init yoksa kanıt yok", bool(check_plugins(None, "B")))
     check("glob: ** ve *", matches("app/services/a.py", ["app/services/**"]) and not matches("app/cli.py", ["app/services/**"]) and matches("app/cli.py", ["app/cli.py"]))
     env = arm_env(Path("/x/run"))
-    check("koşu ortamı: koşuya özel config, hafıza ve CLAUDE.md kapalı", env["CLAUDE_CONFIG_DIR"] == "/x/run/config" and env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1")
+    check("koşu ortamı: hafıza ve CLAUDE.md kapalı, config dizini sabitlenmemiş (oturum açma korunur)", "CLAUDE_CONFIG_DIR" not in env and env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1")
+    check("komut: kullanıcı düzeyi ayarlar yüklenmiyor", "--setting-sources" in build_command("A", argparse.Namespace(model=None, max_budget_usd=None)) and "project,local" in build_command("A", argparse.Namespace(model=None, max_budget_usd=None)))
+    check("yerleşik eklentiler sayılmıyor, kullanıcı eklentisi sayılıyor", [p["name"] for p in user_plugins({"plugins": [{"name": "b", "path": "builtin", "source": "b@builtin"}, {"name": "feature-dev", "path": "/x"}]})] == ["feature-dev"])
+    check("kol A: yerleşik eklentili ama kullanıcı eklentisiz init kanıtlanır", check_plugins({"type": "system", "subtype": "init", "plugins": [{"name": "b", "path": "builtin"}], "skills": [], "agents": []}, "A") == [])
+    check("kol A: sızan kullanıcı eklentisi reddedilir", bool(check_plugins({"type": "system", "subtype": "init", "plugins": [{"name": "feature-dev", "path": "/x"}], "skills": [], "agents": []}, "A")))
     ns = argparse.Namespace(model=None, max_budget_usd=None)
     check("komut: her kolda eklenti sayısı kadar --plugin-dir", all(build_command(a, ns).count("--plugin-dir") == len(ARMS[a]) for a in ARMS), str(ARMS))
     check("komut: --bare kullanılmıyor (eklenti hook'ları çalışmalı)", all("--bare" not in build_command(a, ns) for a in ARMS))
