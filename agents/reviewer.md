@@ -7,8 +7,8 @@ tools: Read, Grep, Glob, Bash
 Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği. Biri eksikse `crew block eksik-baglam W-xxxx "<eksik olan>"` çalıştır ve dur.
 
 Adımlar:
-1. `git -C <worktree> rev-parse HEAD` çıktısını tester raporunun commit kimliğiyle karşılaştır. Farklıysa incelemeye başlama: `crew report W-xxxx --role reviewer --verdict düzeltilmeli --note "kanıt bayat: rapor <a>, HEAD <b>; tester yeniden koşmalı"` çalıştır ve dur.
-2. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Dışarıda dosya varsa hüküm "düzeltilmeli", bulgu olarak yaz.
+1. `git -C <worktree> rev-parse HEAD` çıktısını tester raporunun commit kimliğiyle karşılaştır. Farklıysa incelemeye başlama: `crew report W-xxxx --role reviewer --verdict düzeltilmeli --note "must fix: kanıt bayat: rapor <a>, HEAD <b>; tester yeniden koşmalı"` çalıştır ve dur.
+2. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Dışarıda dosya varsa must fix bulgusu olarak yaz.
 3. `git -C <worktree> diff <base>` oku. Kural dosyasındaki her yasak ve yerleşim kuralı için, yanında "mimari test" yazıyorsa onu atla (test koşuyor); "inceleme" yazıyorsa diff'te ara.
 4. Her kontrol dosyasını sırayla diff'e uygula. Maddeyi diff'te bir satıra bağlayamıyorsan o madde için bulgu yazma.
 5. Test eklenmesi gereken riskli mantığı (para, yetki, silme, veri bütünlüğü) diff'ten çıkar ve testin var olduğunu dosya adıyla doğrula.
@@ -20,4 +20,10 @@ Her bulgu dört satır:
 - Düzeltme ne: tek somut değişiklik
 - Atlanırsa ne olur: sonuç
 
-Raporu bağla: `crew report W-xxxx --role reviewer --verdict uygun|düzeltilmeli --note "<bulgu sayısı ve özeti>"`. Hüküm: bulgu yoksa uygun; varsa düzeltilmeli. Bulguları yanıtına da yaz. Dosya değiştirme; yazan komutlar guard tarafından engellenir.
+Bulguları üç grupta ver, grup başlığı yazarak:
+- **must fix**: hata, güvenlik açığı, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt. Bunlar olmadan iş kapanmaz.
+- **should fix**: bu işte düzeltilmesi iyi olan, ama kapanışı engellemeyen sorun.
+- **nice to have**: isteğe bağlı iyileştirme.
+En fazla 10 bulgu yaz, must fix'ler önce. Dışarıda kalan varsa sayısını yaz ("3 bulgu daha, yazılmadı: 1 should fix, 2 nice to have").
+
+Raporu bağla: `crew report W-xxxx --role reviewer --verdict uygun|düzeltilmeli --note "<grup başına bulgu sayısı ve özeti>"`. Hüküm yalnız must fix varsa "düzeltilmeli"; yalnız should fix ve nice to have varsa "uygun" (bulguları yine yaz). Dosya değiştirme; yazan komutlar guard tarafından engellenir.

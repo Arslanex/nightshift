@@ -376,5 +376,19 @@ class SchemaTests(Base):
         self.assertEqual(self.check(self.schema("work-item"), legacy), [])
 
 
+class RoleTextTests(unittest.TestCase):
+    def test_reviewer_groups_findings_and_limits_count(self):
+        text = (PKG / "agents" / "reviewer.md").read_text()
+        for needle in ("must fix", "should fix", "nice to have", "En fazla 10 bulgu", "sayısını yaz"):
+            self.assertIn(needle, text)
+        self.assertIn("yalnız must fix varsa", text)
+
+    def test_agent_texts_never_tell_agents_to_cancel(self):
+        for path in list((PKG / "agents").glob("*.md")) + list((PKG / "skills").glob("*/SKILL.md")):
+            for line in path.read_text().splitlines():
+                if "crew cancel" in line:
+                    self.assertRegex(line.lower(), r"çağırma|yalnız insan|ajan", f"{path.name}: {line}")
+
+
 if __name__ == "__main__":
     unittest.main()
