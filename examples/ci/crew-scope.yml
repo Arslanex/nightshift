@@ -21,6 +21,6 @@ jobs:
           repository: ${{ vars.CREW_REPOSITORY }}
           ref: ${{ vars.CREW_REF }}
           path: .crew-package
-          token: ${{ secrets.CREW_READ_TOKEN }}   # paket özel depodaysa; genelse bu satırı sil
+          ssh-key: ${{ secrets.CREW_DEPLOY_KEY }}   # paket özel depodaysa salt okunur deploy key; genelse bu satırı sil
           persist-credentials: false
       - run: python3 .crew-package/bin/crew scope --base "origin/${{ github.base_ref }}"
