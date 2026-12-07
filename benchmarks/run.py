@@ -32,7 +32,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent
 FIXTURE = HERE / "fixture"
-RUNS = HERE / "runs"
+# Koşular paket ağacının DIŞINDA tutulur: paket deposunun içindeki klasörlerde Claude Code alt ajanın Write/Edit çağrısını
+# dontAsk kipinde reddediyordu (aynı koşu /tmp altında geçiyor). Değiştirmek için CREW_BENCH_RUNS.
+RUNS = Path(os.environ.get("CREW_BENCH_RUNS") or Path.home() / ".crew-bench" / "runs").expanduser().resolve()
 TASKS = json.loads((HERE / "tasks.json").read_text())
 TASK = {t["id"]: t for t in TASKS}
 
@@ -333,7 +335,7 @@ def plugin_refs(arm: str) -> dict:
 
 def build_command(arm: str, args, resume_session: str | None = None, extra_dir: Path | None = None) -> list[str]:
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-           "--settings", SETTINGS_JSON, "--setting-sources", "project,local", "--allowedTools", *ALLOWED_TOOLS]
+           "--settings", SETTINGS_JSON, "--setting-sources", "project,local", "--strict-mcp-config", "--allowedTools", *ALLOWED_TOOLS]
     for path in plugin_dirs(arm):
         cmd += ["--plugin-dir", str(path)]
     if extra_dir:  # crew iş worktree'leri çalışma klasörünün yanında (<repo>-wt) açılır; dontAsk kipinde yazmaya izin gerekir
@@ -523,6 +525,7 @@ def selftest() -> int:
     check("kol A: sızan kullanıcı eklentisi reddedilir", bool(check_plugins({"type": "system", "subtype": "init", "plugins": [{"name": "feature-dev", "path": "/x"}], "skills": [], "agents": []}, "A")))
     ns = argparse.Namespace(model=None, max_budget_usd=None)
     check("komut: her kolda eklenti sayısı kadar --plugin-dir", all(build_command(a, ns).count("--plugin-dir") == len(ARMS[a]) for a in ARMS), str(ARMS))
+    check("komut: kullanıcı MCP sunucuları ve bağlayıcılar yüklenmiyor (--strict-mcp-config)", all("--strict-mcp-config" in build_command(a, ns) for a in ARMS))
     check("komut: --bare kullanılmıyor (eklenti hook'ları çalışmalı)", all("--bare" not in build_command(a, ns) for a in ARMS))
     print(f"\nselftest: {checks - len(fails)}/{checks} geçti")
     return 1 if fails else 0
