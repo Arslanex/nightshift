@@ -21,6 +21,19 @@ claude plugin validate .
 | 5 | Bir projeye bağlama | tamam (bkz. aşağıda) |
 | 6 | Ölçüm | bekliyor |
 
+## Bir projeye bağlama
+Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnekler [examples/](examples/) altındadır.
+
+1. **Kurulum.** Projenin `.claude/settings.json` dosyasında eklentiyi aç (`enabledPlugins`) ve paketin bulunduğu katalogu `extraKnownMarketplaces` ile tanıt.
+2. **`.claude/ownership.yaml`.** Alanlar (yollar, kural dosyası, kontrol dosyaları, risk, test ve lint komutları, kaynak kilitleri), `unowned` listesi ve risk tablosu. Örnek: [examples/.claude/ownership.yaml](examples/.claude/ownership.yaml). Kontrol: `crew area <yol>...` ve `crew unowned` (her izlenen dosya bir alanda ya da `unowned` içinde olmalı).
+3. **Kural dosyaları** (`.claude/rules/*.md`): yerleşim, yasaklar, test kuralı. Her yasağın yanında onu zorlayan testin adı ya da `inceleme` yazar. Örnek: [examples/.claude/rules/api.md](examples/.claude/rules/api.md).
+4. **Kontrol dosyaları** (`.claude/rules/checks/*.md`): reviewer'ın diff'e uyguladığı maddeler. Örnek: [examples/.claude/rules/checks/security.md](examples/.claude/rules/checks/security.md).
+5. **`AGENTS.md` satırları:** ownership, kural ve kontrol dosyalarının yeri ile `crew status`. Örnek: [examples/AGENTS.snippet.md](examples/AGENTS.snippet.md).
+6. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` çalıştırır; iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
+7. **Deneme:** `/crew:start <istek> --plan` hiçbir şey yazmadan planı gösterir.
+
+İş kaydı, kilit ve olay dosyaları `.claude/work/` altına yazılır; `crew cancel` yalnız insan içindir.
+
 ## Test
 ```bash
 python3 -m unittest discover tests

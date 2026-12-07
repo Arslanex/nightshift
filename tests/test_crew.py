@@ -451,6 +451,30 @@ class IndependenceTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
 
+class ExampleTests(unittest.TestCase):
+    def test_example_ownership_matches_schema_and_files_exist(self):
+        crew = load_crew()
+        own = crew.parse_yaml((PKG / "examples/.claude/ownership.yaml").read_text())
+        checker = SchemaTests()
+        self.assertEqual(checker.check(checker.schema("ownership"), own), [])
+        for row in own["areas"].values():
+            for ref in [row["rules"], *(row.get("checks") or [])]:
+                self.assertTrue((PKG / "examples" / ref).exists(), ref)
+        self.assertTrue(set(own["areas"]["db"]["locks"]))
+
+    def test_example_resolves_areas_with_crew_area(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "p"
+            (root / ".claude").mkdir(parents=True)
+            (root / ".claude" / "ownership.yaml").write_text((PKG / "examples/.claude/ownership.yaml").read_text())
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
+            out = json.loads(subprocess.run([sys.executable, str(CREW), "area", "app/routes/a.py", "migrations/0001.py", "migrations/FROZEN"],
+                                            cwd=root, env=env, capture_output=True, text=True).stdout)
+            self.assertEqual(sorted(out["areas"]), ["api", "db"])
+            self.assertEqual(out["unowned"], ["migrations/FROZEN"])
+
+
 class RoleTextTests(unittest.TestCase):
     def test_reviewer_groups_findings_and_limits_count(self):
         text = (PKG / "agents" / "reviewer.md").read_text()

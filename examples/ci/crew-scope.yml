@@ -1,0 +1,26 @@
+# PR'da değişen dosyaların iş kaydı kapsamında olduğunu denetler. crew paketi bu depoda değilse
+# CREW_REPOSITORY (sahip/ad) ve CREW_REF (sabit commit SHA) depo değişkenleri tanımlı olmalı.
+name: crew-scope
+on: pull_request
+jobs:
+  crew-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: require-crew-package
+        env:
+          CREW_REPOSITORY: ${{ vars.CREW_REPOSITORY }}
+          CREW_REF: ${{ vars.CREW_REF }}
+        run: test -n "$CREW_REPOSITORY" && test -n "$CREW_REF" || { echo "::error::CREW_REPOSITORY ve CREW_REF tanımlı değil"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.CREW_REPOSITORY }}
+          ref: ${{ vars.CREW_REF }}
+          path: .crew-package
+          token: ${{ secrets.CREW_READ_TOKEN }}   # paket özel depodaysa; genelse bu satırı sil
+          persist-credentials: false
+      - run: python3 .crew-package/bin/crew scope --base "origin/${{ github.base_ref }}"

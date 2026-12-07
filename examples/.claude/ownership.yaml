@@ -1,0 +1,32 @@
+# Örnek sahiplik dosyası. Kendi projenin yollarına göre uyarla.
+version: 1
+max_rounds: 2          # writer-reviewer düzeltme turu üst sınırı
+budget_minutes: 60     # işin süre bütçesi
+areas:
+  api:
+    paths: ["app/**", "tests/**"]
+    exclude: ["app/db/**", "tests/db/**"]
+    rules: .claude/rules/api.md
+    checks: [.claude/rules/checks/security.md]
+    risk: C2
+    test: ["python3 -m pytest -q"]
+    lint: ["python3 -m ruff check ."]
+  db:
+    paths: ["app/db/**", "tests/db/**", "migrations/**"]
+    exclude: ["migrations/FROZEN"]   # alanın dışında tutulan dosya; aşağıda unowned olarak açıkça işaretli
+    rules: .claude/rules/api.md
+    checks: [.claude/rules/checks/security.md]
+    risk: C3
+    locks: [migrations]          # aynı anda tek iş bu kaynağı tutar
+    test: ["python3 -m pytest -q tests/db"]
+  docs:
+    paths: ["docs/**", "*.md"]
+    rules: .claude/rules/api.md
+    risk: C0
+# Hiçbir alana ait olmayan ve ajanların yazmaması gereken dosyalar.
+unowned: ["migrations/FROZEN"]
+# Risk sınıfı hangi kapıları ister. Bilinmeyen sınıf hem inceleme hem onay ister.
+risk:
+  C0: {review: false, approval: false, note: "belge, yorum"}
+  C2: {review: true, approval: false, note: "uygulama kodu"}
+  C3: {review: true, approval: true, note: "veri modeli, göç, yetki"}
