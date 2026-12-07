@@ -331,11 +331,13 @@ def plugin_refs(arm: str) -> dict:
     return refs
 
 
-def build_command(arm: str, args, resume_session: str | None = None) -> list[str]:
+def build_command(arm: str, args, resume_session: str | None = None, extra_dir: Path | None = None) -> list[str]:
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
            "--settings", SETTINGS_JSON, "--setting-sources", "project,local", "--allowedTools", *ALLOWED_TOOLS]
     for path in plugin_dirs(arm):
         cmd += ["--plugin-dir", str(path)]
+    if extra_dir:  # crew iş worktree'leri çalışma klasörünün yanında (<repo>-wt) açılır; dontAsk kipinde yazmaya izin gerekir
+        cmd += ["--add-dir", str(extra_dir)]
     if args.model:
         cmd += ["--model", args.model]
     if args.max_budget_usd:
@@ -365,7 +367,8 @@ def cmd_run(args) -> int:
     run_dir = RUNS / run_id
     env = arm_env(run_dir)
     prompt = prompt_for(args.arm, task)
-    cmd = build_command(args.arm, args)
+    wt_dir = run_dir / "repo-wt"
+    cmd = build_command(args.arm, args, extra_dir=wt_dir)
     if args.dry_run:
         print("cwd:", run_dir / "repo")
         print("env:", {k: env.get(k) for k in FORCE})
@@ -373,6 +376,7 @@ def cmd_run(args) -> int:
         print("girdi:", prompt)
         return 0
     run_dir.mkdir(parents=True)
+    wt_dir.mkdir()
     start = make_start_repo(run_dir / "repo")
     meta = {"task": args.task, "arm": args.arm, "arm_doc": ARM_DOC[args.arm], "rep": args.rep, "start_sha": start, "command": cmd, "prompt": prompt,
             "auto_approve": args.auto_approve, "streams": ["stream.jsonl"], "resumes": 0,
@@ -387,7 +391,7 @@ def cmd_run(args) -> int:
         sess = stream_metrics(read_stream(run_dir / "stream.jsonl"))["session_id"]
         if pending and sess:
             reply = "\n".join(f"onay {i}" for i in pending)
-            rc2 = run_claude(build_command(args.arm, args, resume_session=sess), reply, run_dir / "repo", env, run_dir / "stream.resume.jsonl", args.timeout)
+            rc2 = run_claude(build_command(args.arm, args, resume_session=sess, extra_dir=wt_dir), reply, run_dir / "repo", env, run_dir / "stream.resume.jsonl", args.timeout)
             meta["streams"].append("stream.resume.jsonl")
             meta["resumes"], meta["exit_code_resume"] = 1, rc2
     meta["wall_seconds"] = round(time.time() - t0, 1)
