@@ -475,6 +475,12 @@ class ExampleTests(unittest.TestCase):
             self.assertEqual(out["unowned"], ["migrations/FROZEN"])
 
 
+class BenchmarkTests(unittest.TestCase):
+    def test_benchmark_selftest_passes(self):
+        res = subprocess.run([sys.executable, str(PKG / "benchmarks" / "run.py"), "--selftest"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout[-2000:])
+
+
 class RoleTextTests(unittest.TestCase):
     def test_reviewer_groups_findings_and_limits_count(self):
         text = (PKG / "agents" / "reviewer.md").read_text()

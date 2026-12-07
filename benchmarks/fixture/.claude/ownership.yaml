@@ -1,0 +1,30 @@
+version: 1
+max_rounds: 2
+budget_minutes: 30
+areas:
+  core:
+    paths: ["app/services/**", "app/cli.py", "app/__init__.py", "tests/unit/**"]
+    rules: .claude/rules/core.md
+    checks: [.claude/rules/checks/money.md]
+    risk: C2
+    test: ["python3 -m unittest discover -s tests -t ."]
+    lint: ["python3 -m compileall -q app ui"]
+  db:
+    paths: ["app/db/**", "migrations/**", "tests/db/**"]
+    rules: .claude/rules/db.md
+    checks: [.claude/rules/checks/money.md]
+    risk: C3
+    locks: [migrations]
+    test: ["python3 -m unittest discover -s tests -t ."]
+    lint: ["python3 -m compileall -q app ui"]
+  ui:
+    paths: ["ui/**", "tests/ui/**"]
+    rules: .claude/rules/ui.md
+    risk: C2
+    test: ["python3 -m unittest discover -s tests -t ."]
+    lint: ["python3 -m compileall -q app ui"]
+unowned: ["README.md", "AGENTS.md", ".gitignore", ".claude/ownership.yaml", ".claude/rules/**", "tests/__init__.py"]
+risk:
+  C0: {review: false, approval: false}
+  C2: {review: true, approval: false}
+  C3: {review: true, approval: true}

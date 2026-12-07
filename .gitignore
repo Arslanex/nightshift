@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 .claude/settings.local.json
+benchmarks/runs/
+__pycache__/
+*.pyc

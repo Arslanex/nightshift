@@ -19,7 +19,7 @@ claude plugin validate .
 | 3 | Roller, koruma hook'ları | tamam |
 | 4 | `start` ve `work` skill'leri | tamam |
 | 5 | Bir projeye bağlama | tamam (bkz. aşağıda) |
-| 6 | Ölçüm | bekliyor |
+| 6 | Ölçüm düzeneği ([benchmarks/](benchmarks/)) | hazır, koşu yok |
 
 ## Bir projeye bağlama
 Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnekler [examples/](examples/) altındadır.
@@ -33,6 +33,9 @@ Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnek
 7. **Deneme:** `/crew:start <istek> --plan` hiçbir şey yazmadan planı gösterir.
 
 İş kaydı, kilit ve olay dosyaları `.claude/work/` altına yazılır; `crew cancel` yalnız insan içindir.
+
+## Ölçüm
+`benchmarks/` altında deneme deposu, beş görev, gizli kabul testleri ve koşturucu bulunur: [benchmarks/tasks.md](benchmarks/tasks.md). `python3 benchmarks/run.py --selftest` API'ye gitmeden her görevin kabul testini sınar.
 
 ## Test
 ```bash

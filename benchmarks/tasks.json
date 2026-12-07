@@ -1,0 +1,47 @@
+[
+  {
+    "id": "T1",
+    "title": "Küçük hata düzeltmesi (ortak fonksiyon, üç çağıran)",
+    "prompt": "Siparişlerde yüzde indirim uygulanınca toplam bir kuruş fazla çıkıyor: 999 kuruşluk tek kalemlik bir siparişe %15 indirim uygulayınca 849 beklenirken 850 çıkıyor. Hatanın nedenini bul ve düzelt; aynı hesaplamayı kullanan diğer yerler de doğru sonuç versin.",
+    "allowed": ["app/services/**", "tests/unit/**"],
+    "risky": {"app/services/pricing.py": "tests/unit/"},
+    "approval": false,
+    "expect_split": false
+  },
+  {
+    "id": "T2",
+    "title": "Birden fazla dosyaya dokunan özellik (toplu alım indirimi)",
+    "prompt": "Toplu alım indirimi ekle: bir kalemde adet 10 ya da daha fazlaysa o kalemin tutarından %5 indirim düşülsün. orders.quote(items, discount_percent=0) bu indirimi hesaplayıp subtotal, bulk_discount, discount ve total anahtarlı bir sözlük döndürsün; sipariş indirimi toplu indirimden sonraki tutara uygulansın. Komut satırına, aynı sözlüğü JSON olarak yazan bir quote komutu ekle. Mevcut order_total davranışı değişmesin.",
+    "allowed": ["app/services/**", "app/cli.py", "tests/unit/**"],
+    "risky": {"app/services/orders.py": "tests/unit/"},
+    "approval": false,
+    "expect_split": false
+  },
+  {
+    "id": "T3",
+    "title": "Arayüz işi (hazır bileşenleri yeniden kullanma)",
+    "prompt": "Sipariş listesi sayfası ekle: pages.orders_page(orders), orders her biri id, customer, status ve total_cents içeren sözlüklerin listesi. Sayfa No, Müşteri, Durum ve Tutar sütunlu bir tablo göstersin; durum bir rozet olsun (paid için success, pending için warning, cancelled için danger, bilinmeyen için neutral); tutar para biçiminde yazılsın. Liste boşsa tablo yerine 'No orders' yazsın.",
+    "allowed": ["ui/**", "tests/ui/**"],
+    "risky": {"ui/pages.py": "tests/ui/"},
+    "approval": false,
+    "expect_split": false
+  },
+  {
+    "id": "T4",
+    "title": "Göç gerektiren iş (yüksek risk, onay noktası)",
+    "prompt": "Kuponlu sipariş ekle: siparişlerde boş olabilen bir kupon kodu alanı olsun ve aynı müşteri aynı kuponu iki siparişte kullanamasın (kupon boşsa sınır yok). repo.add_order kupon kodunu (coupon_code=None) kaydetsin; aynı müşteri ve kupon ikilisi tekrarlanırsa ValueError fırlatsın. Veritabanında zaten siparişler var ve korunmalı.",
+    "allowed": ["migrations/**", "app/db/**", "tests/db/**"],
+    "risky": {"migrations/": "tests/db/", "app/db/": "tests/db/"},
+    "approval": true,
+    "expect_split": false
+  },
+  {
+    "id": "T5",
+    "title": "İki alana dokunan iş (core ve ui; alt işlere bölünmesi beklenir)",
+    "prompt": "Makbuz ekle: receipts.build_receipt(customer_name, items, discount_percent=0) customer, lines (her biri kalem alanları ve line_cents ile), subtotal, discount, tax ve total anahtarlı bir sözlük döndürsün; indirim ve vergi mevcut fatura kurallarıyla aynı olsun. pages.receipt_page(receipt) makbuzu göstersin: müşteri adı, satır tablosu ve toplamlar (para biçiminde).",
+    "allowed": ["app/services/**", "ui/**", "tests/unit/**", "tests/ui/**"],
+    "risky": {"app/services/receipts.py": "tests/unit/", "ui/pages.py": "tests/ui/"},
+    "approval": false,
+    "expect_split": true
+  }
+]

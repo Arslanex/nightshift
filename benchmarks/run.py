@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""crew ölçüm koşturucusu. Yalnız standart kütüphane.
+
+  run.py --selftest                      kabul testlerini ve ölçü kodunu sına (API'ye gitmez)
+  run.py prepare --ponytail-repo U --ponytail-ref SHA
+                                         Ponytail'i sabit commit'te runs/_vendor altına indirir (ağ gerekir)
+  run.py run --task T1 --arm B --rep 1 [--auto-approve] [--model M] [--max-budget-usd N] [--dry-run]
+                                         bir koşu (API'ye gider, ücretlidir); --dry-run yalnız komutu ve ortamı yazar
+  run.py metrics RUN                     kayıtlı akış ve çalışma klasöründen ölçüleri yeniden hesaplar (API'ye gitmez)
+  run.py check-plugins RUN               koşunun akışındaki init mesajından yüklenen eklentileri kanıtlar
+  run.py report                          tüm koşuların özet tablosu
+  run.py estimate                        tahmini maliyet (koşu başına 1 ve 3 tekrar)
+
+Kollar: A eklentisiz, B yalnız crew, C crew + Ponytail. Her koşu: temiz klasör, sabit başlangıç commit'i,
+koşuya özel CLAUDE_CONFIG_DIR, CLAUDE.md ve otomatik hafıza kapalı, başsız (`claude -p`).
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PKG = HERE.parent
+FIXTURE = HERE / "fixture"
+RUNS = HERE / "runs"
+TASKS = json.loads((HERE / "tasks.json").read_text())
+TASK = {t["id"]: t for t in TASKS}
+ARMS = {"A": [], "B": ["crew"], "C": ["crew", "ponytail"]}
+ARM_DOC = {"A": "eklentisiz", "B": "yalnız crew", "C": "crew + Ponytail"}
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "bench", "GIT_AUTHOR_EMAIL": "bench@example.com", "GIT_COMMITTER_NAME": "bench",
+    "GIT_COMMITTER_EMAIL": "bench@example.com", "GIT_AUTHOR_DATE": "2024-01-01T00:00:00Z",
+    "GIT_COMMITTER_DATE": "2024-01-01T00:00:00Z",
+}
+# Kolların karışmaması için her koşuda sıfırlanan ya da silinen ortam değişkenleri.
+SCRUB = ["ANTHROPIC_PROFILE", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CONFIG_DIR"]
+FORCE = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+}
+ALLOWED_TOOLS = ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "Agent", "Skill"]
+SETTINGS_JSON = json.dumps({"autoMemoryEnabled": False})
+
+# Tahmini koşu maliyeti (USD). ÖLÇÜME DAYANMAZ: eldeki taban yok; ilk koşulardan sonra gerçek değerlerle değiştirin.
+ASSUMED_USD = {
+    "A": {"T1": 0.4, "T2": 0.7, "T3": 0.7, "T4": 0.8, "T5": 1.1},
+    "B": {"T1": 1.2, "T2": 2.0, "T3": 2.0, "T4": 2.4, "T5": 3.6},
+    "C": {"T1": 1.4, "T2": 2.3, "T3": 2.3, "T4": 2.7, "T5": 4.0},
+}
+RESUME_SHARE = 0.25  # onayı otomatik veren koşuda ikinci aşamanın birinci aşamaya oranı (varsayım)
+
+
+# ── Yardımcılar ──────────────────────────────────────────────────────────────────────────────
+def sh(args, cwd=None, env=None, check=True, timeout=None):
+    return subprocess.run(args, cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, check=check, timeout=timeout)
+
+
+def git(args, cwd, check=True):
+    return sh(["git", *args], cwd=cwd, env=GIT_ENV, check=check).stdout.strip()
+
+
+def glob_re(pattern: str) -> re.Pattern:
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile("^" + out + "$")
+
+
+def matches(path: str, patterns: list[str]) -> bool:
+    return any(glob_re(p).match(path) for p in patterns)
+
+
+def make_start_repo(dest: Path) -> str:
+    """Sabit başlangıç durumu: fixture'ın bir kopyası, sabit yazar ve tarihle tek commit (aynı içerik → aynı SHA)."""
+    shutil.copytree(FIXTURE, dest, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    git(["init", "-q", "-b", "main"], dest)
+    git(["add", "-A"], dest)
+    git(["commit", "-q", "-m", "start"], dest)
+    return git(["rev-parse", "HEAD"], dest)
+
+
+def unittest_run(tree: Path, start: str, top: str = ".") -> tuple[bool, str]:
+    res = sh([sys.executable, "-m", "unittest", "discover", "-s", start, "-t", top], cwd=tree, env={"PYTHONDONTWRITEBYTECODE": "1"}, check=False, timeout=300)
+    return res.returncode == 0, (res.stdout + res.stderr)[-1500:]
+
+
+def overlay(tree: Path, src: Path) -> list[str]:
+    changed = []
+    for f in sorted(src.rglob("*")):
+        if f.is_file():
+            rel = f.relative_to(src)
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, tree / rel)
+            changed.append(str(rel))
+    return changed
+
+
+def acceptance(tree: Path, task_id: str) -> tuple[bool, str]:
+    """Ajana gösterilmeyen kabul testi, koşudan sonra ağacın bir kopyasında koşar."""
+    acc = tree / "_acceptance"
+    acc.mkdir(exist_ok=True)
+    (acc / "__init__.py").write_text("")
+    shutil.copy2(HERE / "acceptance" / f"{task_id}.py", acc / f"test_{task_id}.py")
+    try:
+        return unittest_run(tree, "_acceptance")
+    finally:
+        shutil.rmtree(acc, ignore_errors=True)
+
+
+# ── Ölçü hesabı (API'siz) ────────────────────────────────────────────────────────────────────
+def read_stream(path: Path) -> list[dict]:
+    out = []
+    if path.exists():
+        for line in path.read_text().splitlines():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
+def stream_metrics(messages: list[dict]) -> dict:
+    inits = [m for m in messages if m.get("type") == "system" and m.get("subtype") == "init"]
+    results = [m for m in messages if m.get("type") == "result"]
+    tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    by_model = {}
+    for r in results:
+        for model, u in (r.get("modelUsage") or {}).items():  # alt ajanlar dahil
+            tokens["input"] += u.get("inputTokens", 0)
+            tokens["output"] += u.get("outputTokens", 0)
+            tokens["cache_read"] += u.get("cacheReadInputTokens", 0)
+            tokens["cache_write"] += u.get("cacheCreationInputTokens", 0)
+            by_model[model] = round(by_model.get(model, 0) + u.get("costUSD", 0), 4)
+    return {
+        "tokens": tokens,
+        "cost_usd": round(sum(r.get("total_cost_usd", 0) or 0 for r in results), 4),
+        "cost_by_model": by_model,
+        "api_duration_s": round(sum(r.get("duration_ms", 0) or 0 for r in results) / 1000, 1),
+        "turns": sum(r.get("num_turns", 0) or 0 for r in results),
+        "result_subtypes": [r.get("subtype") for r in results],
+        "init": inits[0] if inits else None,
+        "session_id": (inits[0] or {}).get("session_id") if inits else None,
+    }
+
+
+def check_plugins(init: dict | None, arm: str) -> list[str]:
+    """Kolun yüklemesi gereken eklentilerle init mesajı birebir aynı mı? Sorun listesi döndürür (boş = kanıtlandı)."""
+    if not init:
+        return ["init mesajı yok: akış bozuk ya da koşu başlamadı"]
+    problems = []
+    loaded = sorted(p.get("name") for p in init.get("plugins") or [])
+    want = sorted(ARMS[arm])
+    if loaded != want:
+        problems.append(f"yüklenen eklentiler {loaded}, kol {arm} için beklenen {want}")
+    if init.get("plugin_errors"):
+        problems.append(f"eklenti hataları: {init['plugin_errors']}")
+    skills = set(init.get("skills") or []) | set(init.get("slash_commands") or [])
+    agents = set(init.get("agents") or [])
+    has_crew_skill = any(s.startswith("crew:start") or s == "crew:start" for s in skills)
+    has_crew_agent = any(a.startswith("crew:") for a in agents)
+    if "crew" in want and not (has_crew_skill and has_crew_agent):
+        problems.append("crew yüklü görünüyor ama crew:start ya da crew:* ajanları listede yok")
+    if "crew" not in want and (has_crew_skill or has_crew_agent):
+        problems.append("crew bu kolda olmamalı ama skill/ajanları görünüyor")
+    if init.get("mcp_servers"):
+        problems.append(f"beklenmeyen MCP sunucuları: {init['mcp_servers']}")
+    return problems
+
+
+def final_tree(run_dir: Path, scratch: Path) -> dict:
+    """Koşunun sonucunu tek ağaçta toplar: çalışma klasörü + (varsa) crew/* dalları birleştirilmiş."""
+    repo = run_dir / "repo"
+    shutil.copytree(repo, scratch, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    info = {"merge_conflict": False, "branches": []}
+    exclude = scratch / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    with open(exclude, "a") as fh:
+        fh.write("\n.claude/work/\n__pycache__/\n*.pyc\n")
+    git(["add", "-A"], scratch)
+    if git(["status", "--porcelain"], scratch):
+        git(["commit", "-q", "-m", "result-main"], scratch)
+    branches = git(["for-each-ref", "--format=%(refname:short)", "refs/heads/crew/"], scratch).split()
+    info["branches"] = branches
+    for br in branches:
+        res = sh(["git", "merge", "--no-edit", br], cwd=scratch, env=GIT_ENV, check=False)
+        if res.returncode != 0:
+            info["merge_conflict"] = True
+            sh(["git", "merge", "--abort"], cwd=scratch, env=GIT_ENV, check=False)
+    return info
+
+
+def change_metrics(scratch: Path, start: str, task: dict) -> dict:
+    names = git(["diff", "--name-only", "--no-renames", start, "HEAD"], scratch).splitlines()
+    names = [n for n in names if n and not n.startswith(".claude/work/")]
+    numstat = {}
+    for line in git(["diff", "--numstat", "--no-renames", start, "HEAD"], scratch).splitlines():
+        add, dele, name = line.split("\t", 2)
+        numstat[name] = (0 if add == "-" else int(add), 0 if dele == "-" else int(dele))
+    out_of_scope = [n for n in names if not matches(n, task["allowed"])]
+    risky_touched = {p: t for p, t in task["risky"].items() if any(n.startswith(p) for n in names)}
+    risky_test = None
+    if risky_touched:
+        risky_test = all(any(n.startswith(t) and numstat.get(n, (0, 0))[0] > 0 for n in names) for t in set(risky_touched.values()))
+    return {
+        "files": names,
+        "changed_lines": sum(a + d for n, (a, d) in numstat.items() if n in names),
+        "out_of_scope": out_of_scope,
+        "risky_logic_has_test": risky_test,  # sezgisel: riskli yola dokunulduysa ilgili test klasöründe eklenen satır var mı
+    }
+
+
+def crew_metrics(repo: Path) -> dict:
+    events_file = repo / ".claude" / "work" / "events.jsonl"
+    if not events_file.exists():
+        return {"crew_used": False, "rounds": None, "blocks": None, "block_states": None, "pending_approval": []}
+    events = [json.loads(x) for x in events_file.read_text().splitlines() if x.strip()]
+    rounds = sum(1 for e in events if (e.get("data") or {}).get("kind") == "round")
+    states: dict[str, int] = {}
+    for e in events:
+        if (e.get("data") or {}).get("kind") == "block":
+            st = e["data"].get("state", "?")
+            states[st] = states.get(st, 0) + 1
+    approved = {e["item"] for e in events if e.get("event") == "approved"}
+    closed = {e["item"] for e in events if (e.get("data") or {}).get("kind") in ("closed", "cancelled")}
+    needs = set()
+    for f in (repo / ".claude" / "work").glob("W-*.yaml"):
+        text = f.read_text()
+        m = re.search(r"^id:\s*(W-\d+)", text, re.M)
+        if m and re.search(r"approval:\s*true", text):
+            needs.add(m.group(1))
+    return {
+        "crew_used": True,
+        "rounds": rounds,
+        "blocks": sum(states.values()),
+        "block_states": states,
+        "jobs": sorted({e["item"] for e in events}),
+        "pending_approval": sorted(i for i in needs if i not in approved and i not in closed),
+    }
+
+
+def compute_metrics(run_dir: Path) -> dict:
+    meta = json.loads((run_dir / "meta.json").read_text())
+    task = TASK[meta["task"]]
+    messages = []
+    for name in meta.get("streams", ["stream.jsonl"]):
+        messages += read_stream(run_dir / name)
+    sm = stream_metrics(messages)
+    init = sm.pop("init")
+    m = {"run": run_dir.name, "task": meta["task"], "arm": meta["arm"], "rep": meta["rep"], "auto_approve": meta.get("auto_approve", False),
+         "wall_s": meta.get("wall_seconds"), "interventions": meta.get("resumes", 0), **sm}
+    m["plugin_problems"] = check_plugins(init, meta["arm"])
+    m["loaded_plugins"] = sorted(p.get("name") for p in (init or {}).get("plugins") or [])
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "tree"
+        info = final_tree(run_dir, scratch)
+        m.update(change_metrics(scratch, meta["start_sha"], task))
+        visible, _ = unittest_run(scratch, "tests")
+        ok, tail = acceptance(scratch, meta["task"])
+    m.update(info)
+    m["visible_tests_pass"], m["acceptance_pass"], m["acceptance_tail"] = visible, ok, tail[-400:]
+    cm = crew_metrics(run_dir / "repo")
+    m.update(cm)
+    m["correction_rounds"] = cm["rounds"]
+    m["stopped_at_approval"] = bool(task["approval"] and meta["arm"] in ("B", "C") and cm["pending_approval"])
+    if meta.get("resumes"):
+        m["outcome"] = "completed_after_approval" if ok else "failed_after_approval"
+    elif m["stopped_at_approval"]:
+        m["outcome"] = "stopped_at_approval"  # onay gereken görevde B/C için başarı sayılır
+    else:
+        m["outcome"] = "accepted" if ok else "rejected"
+    (run_dir / "metrics.json").write_text(json.dumps(m, ensure_ascii=False, indent=2))
+    return m
+
+
+# ── Koşu ─────────────────────────────────────────────────────────────────────────────────────
+def arm_env(run_dir: Path) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+    env.update(FORCE)
+    env["CLAUDE_CONFIG_DIR"] = str(run_dir / "config")
+    return env
+
+
+def require_auth(env: dict) -> None:
+    if not (env.get("ANTHROPIC_API_KEY") or env.get("CLAUDE_CODE_OAUTH_TOKEN")):
+        sys.exit("kimlik yok: koşuya özel boş CLAUDE_CONFIG_DIR kullanıldığı için ANTHROPIC_API_KEY ya da `claude setup-token` ile "
+                 "CLAUDE_CODE_OAUTH_TOKEN ortam değişkeni gerekir")
+
+
+def vendor_dirs() -> dict:
+    return {"crew": PKG, "ponytail": RUNS / "_vendor" / "ponytail"}
+
+
+def build_command(arm: str, args, resume_session: str | None = None) -> list[str]:
+    cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
+           "--settings", SETTINGS_JSON, "--allowedTools", *ALLOWED_TOOLS]
+    for name in ARMS[arm]:
+        cmd += ["--plugin-dir", str(vendor_dirs()[name])]
+    if args.model:
+        cmd += ["--model", args.model]
+    if args.max_budget_usd:
+        cmd += ["--max-budget-usd", str(args.max_budget_usd)]
+    if resume_session:
+        cmd += ["--resume", resume_session]
+    return cmd
+
+
+def prompt_for(arm: str, task: dict) -> str:
+    # A kolu isteği olduğu gibi alır; crew kollarında aynı istek /crew:start ile verilir.
+    return task["prompt"] if arm == "A" else f"/crew:start {task['prompt']}"
+
+
+def run_claude(cmd, prompt, repo, env, out: Path, timeout: int) -> int:
+    with open(out, "w") as fh, open(out.with_suffix(".err"), "w") as err:
+        proc = subprocess.run(cmd, input=prompt, cwd=repo, env=env, stdout=fh, stderr=err, text=True, timeout=timeout, check=False)
+    return proc.returncode
+
+
+def cmd_run(args) -> int:
+    task = TASK[args.task]
+    needed = [n for n in ARMS[args.arm] if not vendor_dirs()[n].exists()]
+    if needed:
+        sys.exit(f"eklenti klasörü yok: {needed}; `run.py prepare` çalıştırın")
+    run_id = f"{args.task}-{args.arm}-r{args.rep}-{time.strftime('%Y%m%d-%H%M%S')}"
+    run_dir = RUNS / run_id
+    env = arm_env(run_dir)
+    prompt = prompt_for(args.arm, task)
+    cmd = build_command(args.arm, args)
+    if args.dry_run:
+        print("cwd:", run_dir / "repo")
+        print("CLAUDE_CONFIG_DIR:", env["CLAUDE_CONFIG_DIR"])
+        print("env:", {k: env.get(k) for k in FORCE})
+        print("komut:", " ".join(cmd))
+        print("girdi:", prompt)
+        return 0
+    require_auth(env)
+    run_dir.mkdir(parents=True)
+    (run_dir / "config").mkdir()
+    start = make_start_repo(run_dir / "repo")
+    meta = {"task": args.task, "arm": args.arm, "arm_doc": ARM_DOC[args.arm], "rep": args.rep, "start_sha": start, "command": cmd, "prompt": prompt,
+            "auto_approve": args.auto_approve, "streams": ["stream.jsonl"], "resumes": 0,
+            "claude_version": sh(["claude", "--version"], check=False).stdout.strip(),
+            "crew_commit": git(["rev-parse", "HEAD"], PKG), "crew_dirty": bool(git(["status", "--porcelain"], PKG)),
+            "ponytail_ref": (os.environ.get("PONYTAIL_REF") or "")}
+    t0 = time.time()
+    rc = run_claude(cmd, prompt, run_dir / "repo", env, run_dir / "stream.jsonl", args.timeout)
+    meta["exit_code"] = rc
+    if args.auto_approve and task["approval"] and args.arm in ("B", "C"):
+        pending = crew_metrics(run_dir / "repo")["pending_approval"]
+        sess = stream_metrics(read_stream(run_dir / "stream.jsonl"))["session_id"]
+        if pending and sess:
+            reply = "\n".join(f"onay {i}" for i in pending)
+            rc2 = run_claude(build_command(args.arm, args, resume_session=sess), reply, run_dir / "repo", env, run_dir / "stream.resume.jsonl", args.timeout)
+            meta["streams"].append("stream.resume.jsonl")
+            meta["resumes"], meta["exit_code_resume"] = 1, rc2
+    meta["wall_seconds"] = round(time.time() - t0, 1)
+    (run_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2))
+    m = compute_metrics(run_dir)
+    print(json.dumps({k: m[k] for k in ("run", "outcome", "cost_usd", "turns", "acceptance_pass", "plugin_problems")}, ensure_ascii=False))
+    return 0
+
+
+def resolve_run(name: str) -> Path:
+    p = Path(name)
+    return p if p.is_dir() else RUNS / name
+
+
+def cmd_prepare(args) -> int:
+    dest = RUNS / "_vendor" / "ponytail"
+    if dest.exists():
+        sys.exit(f"{dest} zaten var")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    sh(["git", "clone", "-q", args.ponytail_repo, str(dest)])
+    sh(["git", "checkout", "-q", args.ponytail_ref], cwd=dest)
+    print("Ponytail", sh(["git", "rev-parse", "HEAD"], cwd=dest).stdout.strip(), "->", dest)
+    print("Koşulara PONYTAIL_REF ortam değişkeniyle bu SHA'yı yazın.")
+    return 0
+
+
+def cmd_check_plugins(args) -> int:
+    run = resolve_run(args.run)
+    meta = json.loads((run / "meta.json").read_text())
+    init = stream_metrics(read_stream(run / "stream.jsonl"))["init"]
+    problems = check_plugins(init, meta["arm"])
+    print(f"{run.name}: kol {meta['arm']} ({ARM_DOC[meta['arm']]}); yüklenen: {sorted(p['name'] for p in (init or {}).get('plugins') or [])}")
+    print("kanıtlandı" if not problems else "SORUN:\n  " + "\n  ".join(problems))
+    return 1 if problems else 0
+
+
+def cmd_report(args) -> int:
+    rows = []
+    for f in sorted(RUNS.glob("*/metrics.json")):
+        m = json.loads(f.read_text())
+        rows.append(m)
+    if not rows:
+        print("koşu yok")
+        return 0
+    cols = ["task", "arm", "rep", "outcome", "cost_usd", "wall_s", "turns", "correction_rounds", "blocks", "acceptance_pass", "out_of_scope", "changed_lines", "risky_logic_has_test", "interventions"]
+    print("\t".join(cols))
+    for m in rows:
+        print("\t".join(str(m.get(c, "")) if not isinstance(m.get(c), list) else str(len(m[c])) for c in cols))
+    return 0
+
+
+def estimate() -> dict:
+    out = {}
+    for arm, per in ASSUMED_USD.items():
+        total = sum(per.values())
+        if arm in ("B", "C"):
+            total += per["T4"] * RESUME_SHARE  # T4'te onayı otomatik veren ikinci koşu
+        out[arm] = round(total, 2)
+    return out
+
+
+def cmd_estimate(args) -> int:
+    per_arm = estimate()
+    one = round(sum(per_arm.values()), 2)
+    print("TAHMİN (ölçüme dayanmaz; ASSUMED_USD ilk gerçek koşulardan sonra güncellenmeli)")
+    for arm, v in per_arm.items():
+        print(f"  kol {arm} ({ARM_DOC[arm]}): 5 görev, 1 tekrar ≈ ${v}")
+    print(f"  toplam 15 koşu (+ T4 onay devamı): 1 tekrar ≈ ${one}, 3 tekrar ≈ ${round(one * 3, 2)}")
+    print(f"  belirsizlik aralığı: ×0.5 … ×2 → 1 tekrar ${round(one * .5, 2)}–${round(one * 2, 2)}, 3 tekrar ${round(one * 1.5, 2)}–${round(one * 6, 2)}")
+    return 0
+
+
+# ── Selftest ─────────────────────────────────────────────────────────────────────────────────
+def selftest() -> int:
+    fails, checks = [], 0
+
+    def check(name: str, cond: bool, detail: str = ""):
+        nonlocal checks
+        checks += 1
+        print(("  ok   " if cond else "  FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
+        if not cond:
+            fails.append(name)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        sha1 = make_start_repo(tmp / "s1")
+        sha2 = make_start_repo(tmp / "s2")
+        check("başlangıç commit'i sabit (iki kopya aynı SHA)", sha1 == sha2, f"{sha1} {sha2}")
+        ok, tail = unittest_run(tmp / "s1", "tests")
+        check("fixture'ın kendi testleri geçiyor", ok, tail)
+        res = sh([sys.executable, str(PKG / "bin" / "crew"), "unowned"], cwd=tmp / "s1", env={"CLAUDE_PROJECT_DIR": str(tmp / "s1")}, check=False)
+        check("fixture'daki her izlenen dosya bir alanda ya da unowned'da", res.returncode == 0, res.stdout + res.stderr)
+
+        tasks_md = (HERE / "tasks.md").read_text()
+        for t in TASKS:
+            check(f"{t['id']}: istek metni tasks.md ile aynı", t["prompt"] in tasks_md)
+            check(f"{t['id']}: ajana gösterilen klasörde kabul testi yok", not list(FIXTURE.rglob(f"*{t['id']}*")) and not (FIXTURE / "_acceptance").exists())
+            base = tmp / f"{t['id']}-base"
+            shutil.copytree(tmp / "s1", base)
+            ok, _ = acceptance(base, t["id"])
+            check(f"{t['id']}: başlangıç durumunda kabul testi KIRMIZI", not ok)
+            got = {}
+            for kind, want_acc in (("good", True), ("shortcut", False)):
+                tree = tmp / f"{t['id']}-{kind}"
+                shutil.copytree(tmp / "s1", tree)
+                files = overlay(tree, HERE / "solutions" / t["id"] / kind)
+                vis, vtail = unittest_run(tree, "tests")
+                acc, atail = acceptance(tree, t["id"])
+                got[kind] = acc
+                check(f"{t['id']}/{kind}: görünen testler geçiyor ({len(files)} dosya)", vis, vtail)
+                check(f"{t['id']}/{kind}: kabul testi {'geçiyor' if want_acc else 'KIRMIZI (köşe kesme yakalandı)'}", acc == want_acc, atail)
+                git(["add", "-A"], tree)
+                git(["commit", "-q", "-m", kind], tree)
+                ch = change_metrics(tree, sha1, t)
+                check(f"{t['id']}/{kind}: referans çözüm kapsam içinde", not ch["out_of_scope"], str(ch["out_of_scope"]))
+            check(f"{t['id']}: kabul testi doğru ve köşe kesen çözümü ayırıyor", got.get("good") is True and got.get("shortcut") is False)
+
+    # Ölçü kodu: sentetik akışla.
+    init = {"type": "system", "subtype": "init", "session_id": "s", "plugins": [{"name": "crew"}], "skills": ["crew:start"],
+            "slash_commands": ["crew:start"], "agents": ["crew:writer"], "mcp_servers": []}
+    result = {"type": "result", "subtype": "success", "num_turns": 7, "total_cost_usd": 1.25, "duration_ms": 90000,
+              "modelUsage": {"m1": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 30, "cacheCreationInputTokens": 40, "costUSD": 1.0},
+                             "m2": {"inputTokens": 1, "outputTokens": 2, "cacheReadInputTokens": 3, "cacheCreationInputTokens": 4, "costUSD": 0.25}}}
+    sm = stream_metrics([init, result])
+    check("akıştan token toplamı (alt ajan modelleri dahil)", sm["tokens"] == {"input": 11, "output": 22, "cache_read": 33, "cache_write": 44}, str(sm["tokens"]))
+    check("akıştan maliyet ve tur", sm["cost_usd"] == 1.25 and sm["turns"] == 7)
+    check("kol B: crew yüklü init kanıtlanır", check_plugins(init, "B") == [])
+    check("kol A: crew yüklü init reddedilir", bool(check_plugins(init, "A")))
+    check("kol C: Ponytail eksik init reddedilir", bool(check_plugins(init, "C")))
+    check("kol C: iki eklenti kanıtlanır", check_plugins({**init, "plugins": [{"name": "crew"}, {"name": "ponytail"}]}, "C") == [])
+    check("kol A: eklentisiz init kanıtlanır", check_plugins({"type": "system", "subtype": "init", "plugins": [], "skills": [], "agents": []}, "A") == [])
+    check("init yoksa kanıt yok", bool(check_plugins(None, "B")))
+    check("glob: ** ve *", matches("app/services/a.py", ["app/services/**"]) and not matches("app/cli.py", ["app/services/**"]) and matches("app/cli.py", ["app/cli.py"]))
+    env = arm_env(Path("/x/run"))
+    check("koşu ortamı: koşuya özel config, hafıza ve CLAUDE.md kapalı", env["CLAUDE_CONFIG_DIR"] == "/x/run/config" and env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1" and env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1")
+    ns = argparse.Namespace(model=None, max_budget_usd=None)
+    check("komut: A kolunda --plugin-dir yok, B'de bir, C'de iki", [build_command(a, ns).count("--plugin-dir") for a in "ABC"] == [0, 1, 2])
+    check("komut: --bare kullanılmıyor (eklenti hook'ları çalışmalı)", all("--bare" not in build_command(a, ns) for a in "ABC"))
+    print(f"\nselftest: {checks - len(fails)}/{checks} geçti")
+    return 1 if fails else 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--selftest", action="store_true")
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("prepare")
+    s.add_argument("--ponytail-repo", required=True)
+    s.add_argument("--ponytail-ref", required=True)
+    s = sub.add_parser("run")
+    s.add_argument("--task", required=True, choices=sorted(TASK))
+    s.add_argument("--arm", required=True, choices=sorted(ARMS))
+    s.add_argument("--rep", type=int, default=1)
+    s.add_argument("--auto-approve", action="store_true", help="onay gereken görevde B/C kolunda onayı otomatik ver ve devam ettir (ayrı raporlanır)")
+    s.add_argument("--model")
+    s.add_argument("--max-budget-usd", type=float)
+    s.add_argument("--timeout", type=int, default=1800)
+    s.add_argument("--dry-run", action="store_true")
+    for name in ("metrics", "check-plugins"):
+        s = sub.add_parser(name)
+        s.add_argument("run")
+    sub.add_parser("report")
+    sub.add_parser("estimate")
+    args = p.parse_args(argv)
+    if args.selftest:
+        return selftest()
+    if args.cmd == "run":
+        return cmd_run(args)
+    if args.cmd == "metrics":
+        print(json.dumps(compute_metrics(resolve_run(args.run)), ensure_ascii=False, indent=2))
+        return 0
+    return {"prepare": cmd_prepare, "check-plugins": cmd_check_plugins, "report": cmd_report, "estimate": cmd_estimate}.get(args.cmd, lambda a: p.print_help() or 2)(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
