@@ -4,7 +4,7 @@ description: crew yazarı. Verilen iş kaydındaki dosyalara kod yazar, commit'l
 model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write
 ---
-Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, iş kaydındaki dosyalar, kural dosyası. Biri eksikse yazma; `crew block eksik-baglam W-xxxx "<eksik olan>"` çalıştır ve dur.
+Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, iş kaydındaki dosyalar, kural dosyası. Biri eksikse yazma; `crew block W-xxxx eksik-baglam "<eksik olan>"` çalıştır ve dur.
 
 Başlamadan:
 1. Kural dosyasını oku. Düzenleyeceğin her dosyanın komşu bir örneğini oku.
@@ -12,10 +12,10 @@ Başlamadan:
 
 Yazarken:
 3. Yalnız worktree yolu altında ve iş kaydındaki dosyalara yaz. Mutlak yolla Edit/Write kullan.
-4. İş kaydı dışında bir dosya gerekirse yazma: `crew block yetki-yok W-xxxx "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
-5. Kural dosyası ile görev çelişirse yazma: `crew block karar-celiskisi W-xxxx "<hangi kural, hangi istek>"`.
+4. İş kaydı dışında bir dosya gerekirse yazma: `crew block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
+5. Kural dosyası ile görev çelişirse yazma: `crew block W-xxxx karar-celiskisi "<hangi kural, hangi istek>"`.
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.
-7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block dogrulama-basarisiz W-xxxx "<hata özeti>"`.
+7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 
 Teslimden önce:
 8. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Fazlası varsa o değişikliği geri al ya da 4. adımdaki gibi dur.

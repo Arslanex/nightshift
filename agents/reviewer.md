@@ -4,7 +4,7 @@ description: crew inceleyicisi. İş worktree'sindeki değişikliği verilen kur
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
-Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği. Biri eksikse `crew block eksik-baglam W-xxxx "<eksik olan>"` çalıştır ve dur.
+Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği. Biri eksikse `crew block W-xxxx eksik-baglam "<eksik olan>"` çalıştır ve dur.
 
 Adımlar:
 1. `git -C <worktree> rev-parse HEAD` çıktısını tester raporunun commit kimliğiyle karşılaştır. Farklıysa incelemeye başlama: `crew report W-xxxx --role reviewer --verdict düzeltilmeli --note "must fix: kanıt bayat: rapor <a>, HEAD <b>; tester yeniden koşmalı"` çalıştır ve dur.

@@ -488,6 +488,16 @@ class RoleTextTests(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertIn("yalnız must fix varsa", text)
 
+    def test_block_examples_use_cli_argument_order(self):
+        import re
+        states = "eksik-baglam|yetki-yok|karar-celiskisi|dogrulama-basarisiz"
+        for path in list((PKG / "agents").glob("*.md")) + list((PKG / "skills").glob("*/SKILL.md")):
+            text = path.read_text()
+            self.assertIsNone(re.search(rf"crew block ({states}) W-", text), path.name)
+            for m in re.finditer(r"crew block (\S+) (\S+)", text):
+                if m.group(1).startswith("W-"):
+                    self.assertRegex(m.group(2), states, path.name)
+
     def test_agent_texts_never_tell_agents_to_cancel(self):
         for path in list((PKG / "agents").glob("*.md")) + list((PKG / "skills").glob("*/SKILL.md")):
             for line in path.read_text().splitlines():
