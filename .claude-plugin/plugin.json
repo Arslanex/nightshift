@@ -1,0 +1,8 @@
+{
+  "name": "crew",
+  "version": "0.1.0",
+  "description": "Rol tabanlı iş akışı: writer, tester, reviewer. İş kaydı, kilit, worktree ve kapanış kapıları.",
+  "author": {
+    "name": "Arslanex"
+  }
+}

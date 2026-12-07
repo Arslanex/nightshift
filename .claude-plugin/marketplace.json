@@ -1,0 +1,14 @@
+{
+  "name": "crew-local",
+  "owner": {
+    "name": "Arslanex"
+  },
+  "description": "crew eklentisinin yerel kurulum kataloğu.",
+  "plugins": [
+    {
+      "name": "crew",
+      "source": "./",
+      "description": "Rol tabanlı iş akışı: writer, tester, reviewer."
+    }
+  ]
+}
