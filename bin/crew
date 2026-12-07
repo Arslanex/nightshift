@@ -697,7 +697,7 @@ def cmd_status(project: Project, a) -> int:
                "lock": project.lock_path(rec["id"]).exists(), "files": rec.get("files") or []}
         info["open"].append(row)
         if rec.get("status") == "blocked":
-            info["blocked"].append({**row, **(rec.get("block") or {})})
+            info["blocked"].append({**row, **(rec.get("block") or {"state": "eski-kayıt", "question": f"{rec.get('waiting_on') or '?'}: {rec.get('next') or ''}"})})
         if rec.get("status") == "stalled":
             info["stalled"].append(row)
         if (rec.get("requires") or {}).get("approval") and rec.get("worktree") and rec.get("status") == "in_progress":
@@ -724,20 +724,28 @@ def cmd_status(project: Project, a) -> int:
 
 
 def cmd_scope(project: Project, a) -> int:
+    """Değişen dosyalar iş kaydının dosyalarının dışına çıkıyor mu? Kimlik: argüman, dal/dizin adındaki W-xxxx ya da kaydın `branch` alanı."""
+    branch = os.environ.get("GITHUB_HEAD_REF") or git(["rev-parse", "--abbrev-ref", "HEAD"], os.getcwd())[1]
     ident = a.id
     if not ident:
-        for source in (os.environ.get("GITHUB_HEAD_REF", ""), git(["rev-parse", "--abbrev-ref", "HEAD"], os.getcwd())[1], Path(os.getcwd()).name):
+        for source in (branch, Path(os.getcwd()).name):
             m = re.search(r"W-\d{4}", source)
             if m:
                 ident = m.group(0)
                 break
     if not ident:
-        raise Refuse("iş kimliği bulunamadı; W-xxxx verin", 2)
+        found = [r["id"] for r in project.records() if r.get("branch") == branch]
+        ident = found[0] if found else None
+    if not ident:
+        raise Refuse(f"'{branch}' dalının iş kaydı yok: crew open ile iş açın ya da kaydın `branch` alanına bu dalı yazın", 1)
     rec = project.record(ident)
-    wt = project.worktree_of(rec) if Path(rec.get("worktree") or "/nonexistent").exists() else Path(os.getcwd())
+    wt = Path(rec["worktree"]) if rec.get("worktree") and Path(rec["worktree"]).exists() else Path(os.getcwd())
     base = a.base or rec.get("base")
     if not base:
         raise Refuse("karşılaştırma tabanı yok; --base verin", 2)
+    if a.base:
+        rc, merge_base = git(["merge-base", a.base, "HEAD"], wt)
+        base = merge_base if rc == 0 else a.base
     _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
     files = rec.get("files") or []
     stray = [f for f in diff.splitlines() if f and not any(paths_overlap(f, x) or glob_match(x, f) for x in files)]

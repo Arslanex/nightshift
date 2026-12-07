@@ -213,6 +213,30 @@ class CloseTests(Base):
         self.assertEqual(self.r.crew("scope", "W-0001").returncode, 1)
 
 
+class ScopeTests(Base):
+    def test_scope_finds_record_by_branch_field_and_base(self):
+        self.r.git("checkout", "-q", "-b", "feature-x")
+        work = self.r.root / ".claude" / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "W-0005-x.yaml").write_text('id: W-0005\ntitle: x\nstatus: in_progress\nowner: o\nbranch: feature-x\nfiles:\n  - src/a.py\nnext: n\nupdated: 2026-01-01T00:00\n')
+        (self.r.root / "src" / "a.py").write_text("x = 5\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "a")
+        self.assertEqual(self.r.crew("scope", "--base", "main").returncode, 0)
+        (self.r.root / "src" / "b.py").write_text("y = 5\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "b")
+        res = self.r.crew("scope", "--base", "main")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("src/b.py", res.stderr)
+
+    def test_scope_without_record_fails(self):
+        self.r.git("checkout", "-q", "-b", "kayitsiz")
+        res = self.r.crew("scope", "--base", "main")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("iş kaydı yok", res.stderr)
+
+
 class RoundBlockTests(Base):
     def test_round_limit(self):
         self.r.open("src/a.py")
