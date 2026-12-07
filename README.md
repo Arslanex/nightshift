@@ -17,7 +17,7 @@ claude plugin validate .
 | 1 | İskelet, mimari notu | tamam |
 | 2 | `bin/crew`, şemalar, testler | tamam |
 | 3 | Roller, koruma hook'ları | tamam |
-| 4 | `start` ve `work` skill'leri | bekliyor |
+| 4 | `start` ve `work` skill'leri | tamam |
 | 5 | İlk projeye bağlama | bekliyor |
 | 6 | Ölçüm | bekliyor |
 

@@ -1,0 +1,29 @@
+---
+name: start
+description: Bir isteği crew akışıyla yürütür: iş aç, yaz, test et, gerekirse incele ve onaya götür, kapat. İstek metnini argüman olarak alır; sonuna --plan eklenirse hiçbir şey yazmadan planı gösterir.
+argument-hint: <istek> [--plan]
+disable-model-invocation: true
+---
+İstek: $ARGUMENTS
+
+Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `crew:tester`, `crew:reviewer` alt ajanlarıdır; ajan çağırırken görev mesajına aşağıdaki alanları yaz, çünkü ajan başka bağlam görmez.
+
+1. İsteği oku. Etkilenen dosyaları bul: kod tabanı haritası varsa onu oku, yoksa `grep`/`rg` ile ara. Dosya listesini yazılı çıkar.
+2. `crew area <dosyalar...>` çalıştır. Çıktıdan alanı, kural dosyasını, kontrol dosyalarını, riski ve onay gereksinimini al.
+   - `split: true` ise yolları ayrık alt işlere böl; her alt iş tek alanın dosyalarını alır.
+   - `unowned` boş değilse ya da `risk` boşsa etkiyi hesaplayamadın: düşük risk sayma, dur ve kullanıcıya sor.
+   - `--plan` verildiyse burada dur: alan, dosyalar, risk, hangi adımların inceleme ve onay gerektirdiğini yaz. Hiçbir komut çalıştırma, dosya yazma.
+3. Her alt iş için sırayla:
+   a. `crew open --title "<başlık>" --area <alan> --risk <sınıf> --file <dosya> ...` çalıştır. Çıktıdaki worktree yolunu ve iş kimliğini not al. Çıkış kodu 5 ise (yol kesişimi) dur ve kullanıcıya sor.
+   b. `crew:writer` çağır. Görev mesajı: iş kimliği, worktree yolu, dosyalar, kural dosyası, istek metni.
+   c. `crew beat <W-xxxx>` çalıştır; ajanlar arasında her geçişte yinele.
+   d. `crew:tester` çağır. Görev mesajı: iş kimliği, worktree yolu, kapılar (ad ve komut; `ownership.yaml`'daki alanın `lint` ve `test` komutları).
+   e. İşin `requires.review` değeri true ise `crew:reviewer` çağır. Görev mesajı: iş kimliği, worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği, `base` commit'i.
+4. Reviewer "düzeltilmeli" derse `crew round <W-xxxx>` çalıştır; çıkış 0 ise bulguları görev mesajına koyup `crew:writer`'ı, sonra `crew:tester`'ı ve `crew:reviewer`'ı yeniden çağır. Çıkış 3 ise (sınır aşıldı) dur ve kullanıcıya sor.
+5. `requires.approval` true ise dur. Kullanıcıya neyi onayladığını tek cümleyle söyle ("W-xxxx: <değişikliğin özeti>, risk <sınıf>, commit <kısa kimlik>") ve cevabını bekle. "Evet" derse `crew approve <W-xxxx> --why "<kullanıcı sözü>"`, "hayır" derse `crew reject <W-xxxx> --why "<neden>"` çalıştır.
+6. `crew close <W-xxxx>` çalıştır. Reddederse çıktıdaki her eksiği gider (rapor bayatsa tester'ı yeniden çağır) ya da kullanıcıya sor.
+7. Kapanan işlerin commit kimliklerini ve dal adlarını (`crew/W-xxxx`) kullanıcıya bildir. Birleştirme, push ve PR kullanıcının kararıdır.
+
+Dur ve sor: production'a dokunan istek, onay gerektiren risk sınıfı (5. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `crew block` durumu. Bir ajan `crew block` yazdıysa `crew status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `crew claim <W-xxxx>` ile işi geri al.
+
+Yolları kesişmeyen alt işleri paralel yürüt: a–e adımlarını aynı mesajda ayrı ajan çağrılarıyla başlat.
