@@ -4,7 +4,7 @@ Claude Code için rol tabanlı iş akışı eklentisi. Üç rol (writer, tester,
 
 ## Deneme
 ```bash
-claude --plugin-dir /Users/girvak/Products/crew
+claude --plugin-dir /path/to/crew
 ```
 Düzenlemeden sonra oturumda `/reload-plugins`. Doğrulama:
 ```bash
@@ -18,8 +18,8 @@ claude plugin validate .
 | 2 | `bin/crew`, şemalar, testler | tamam |
 | 3 | Roller, koruma hook'ları | tamam |
 | 4 | `start` ve `work` skill'leri | tamam |
-| 5 | İlk projeye bağlama | tamam (kabul: crew status, mimari testler, kuru çalıştırma) |
-| 6 | Ölçüm | bekliyor (görev seti ve prompt gelecek) |
+| 5 | Bir projeye bağlama | tamam (bkz. aşağıda) |
+| 6 | Ölçüm | bekliyor |
 
 ## Test
 ```bash

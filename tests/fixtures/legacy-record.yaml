@@ -1,28 +1,28 @@
 id: W-0002
-title: Tur izinde kullanım puanı kolonları (göç 0034_turn_usage)
+title: Siparişe kullanım sayacı kolonu ekle (göç 0002_order_usage)
 status: awaiting_human
 owner: main-session
-reviewer: backend-lead
+reviewer: lead
 waiting_on: human
-ask: "0034 işini (yalnız bu dosyalar, dosya adıyla) commit edeyim mi?"
-branch: v2/odeme-izlenebilirlik
+ask: "0002 işini (yalnız bu dosyalar, dosya adıyla) commit edeyim mi?"
+branch: feature/order-usage
 files:
-  - backend/migrations/versions/0034_turn_usage.py
-  - backend/migrations/RELEASED
-  - backend/src/app/infra/database/models/advisor.py
-  - backend/src/app/features/billing/metering/service.py
-  - backend/src/app/features/advisor/chat/saving.py
-  - backend/tests/support/billing_fakes.py
-  - backend/tests/unit/features/advisor/chat/test_saving.py
-  - backend/tests/unit/features/billing/metering/test_service.py
-  - backend/tests/integration/features/advisor/test_chat.py
-  - backend/tests/integration/infra/database/test_advisor_schema.py
+  - app/migrations/versions/0002_order_usage.py
+  - app/migrations/FROZEN
+  - app/db/models/order.py
+  - app/orders/metering.py
+  - app/orders/saving.py
+  - tests/support/fakes.py
+  - tests/unit/test_saving.py
+  - tests/unit/test_metering.py
+  - tests/integration/test_orders.py
+  - tests/integration/test_order_schema.py
 locks: []
 overlaps_with: [W-0001]
 decisions: []
 plan:
 unverified:
-  - "Gerçek Postgres'te gerçek rezervasyonla uçtan uca test yok; iz değerleri sahte Metering ile sınandı"
-  - "Bağımsız backend-lead incelemesi yapılmadı (yalnız architecture-reviewer diff'i temiz buldu)"
-next: Commit onayı (yalnız bu dosyalar, dosya adıyla git add) ve backend-lead incelemesi
+  - "Gerçek veritabanında uçtan uca test yok; değerler sahte sayaçla sınandı"
+  - "Bağımsız inceleme yapılmadı"
+next: Commit onayı (yalnız bu dosyalar, dosya adıyla git add) ve inceleme
 updated: 2026-12-07T03:04

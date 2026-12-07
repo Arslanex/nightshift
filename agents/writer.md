@@ -15,7 +15,7 @@ Yazarken:
 4. İş kaydı dışında bir dosya gerekirse yazma: `crew block yetki-yok W-xxxx "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
 5. Kural dosyası ile görev çelişirse yazma: `crew block karar-celiskisi W-xxxx "<hangi kural, hangi istek>"`.
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.
-7. Kural dosyasında yazılı mimari testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block dogrulama-basarisiz W-xxxx "<hata özeti>"`.
+7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block dogrulama-basarisiz W-xxxx "<hata özeti>"`.
 
 Teslimden önce:
 8. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Fazlası varsa o değişikliği geri al ya da 4. adımdaki gibi dur.

@@ -347,8 +347,8 @@ class AreaAndYamlTests(Base):
         out = json.loads(self.r.crew("area", "src/a.py", "migrations/0001.py").stdout)
         self.assertEqual(sorted(out["areas"]), ["backend", "db"])
         self.assertTrue(out["split"])
-        out = json.loads(self.r.crew("area", "src/a.py", "RELEASED").stdout)
-        self.assertEqual(out["unowned"], ["RELEASED"])
+        out = json.loads(self.r.crew("area", "src/a.py", "FROZEN").stdout)
+        self.assertEqual(out["unowned"], ["FROZEN"])
         self.assertIsNone(out["risk"])
         self.assertTrue(out["requires"]["approval"])
 
@@ -378,7 +378,7 @@ class AreaAndYamlTests(Base):
         out = self.r.crew("status").stdout
         self.assertIn("W-0002 [awaiting_human]", out)
         # eski kaydın dosyalarıyla kesişen yeni iş reddedilir
-        self.assertEqual(self.r.crew("open", "--title", "y", "--file", "backend/migrations/RELEASED").returncode, 5)
+        self.assertEqual(self.r.crew("open", "--title", "y", "--file", "app/migrations/FROZEN").returncode, 5)
 
 
 class SchemaTests(Base):
@@ -434,6 +434,21 @@ class SchemaTests(Base):
         self.assertEqual(self.check(self.schema("ownership"), own), [])
         legacy = crew.parse_yaml((PKG / "tests/fixtures/legacy-record.yaml").read_text())
         self.assertEqual(self.check(self.schema("work-item"), legacy), [])
+
+
+class IndependenceTests(unittest.TestCase):
+    def test_no_project_specific_names_in_tracked_files(self):
+        import re
+        banned = re.compile("|".join(["gl" + "c", "gir" + "vak", "get_?last_?" + "check", "/Us" + "ers/", "REL" + "EASED"]), re.I)
+        files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
+        hits = []
+        for name in files:
+            try:
+                text = (PKG / name).read_text()
+            except (UnicodeDecodeError, FileNotFoundError):
+                continue
+            hits += [f"{name}:{n}" for n, line in enumerate(text.splitlines(), 1) if banned.search(line)]
+        self.assertEqual(hits, [])
 
 
 class RoleTextTests(unittest.TestCase):
