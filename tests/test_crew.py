@@ -213,6 +213,29 @@ class CloseTests(Base):
         self.assertEqual(self.r.crew("scope", "W-0001").returncode, 1)
 
 
+    def test_close_lists_every_stray_file_including_renamed_and_deleted(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        wt = self.r.wt()
+        (wt / "src" / "b.py").write_text("y = 1\n")
+        (wt / "src" / "c.py").write_text("z = 1\n")
+        self.r.git("add", "-A", cwd=wt)
+        self.r.git("commit", "-q", "-m", "w", cwd=wt)
+        self.r.git("mv", "src/b.py", "src/d.py", cwd=wt)
+        self.r.git("rm", "-q", "src/c.py", cwd=wt)
+        self.r.git("commit", "-q", "-m", "w2", cwd=wt)
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        err = self.r.crew("close", "W-0001").stderr
+        self.assertIn("kaydı dışında", err)
+        self.assertIn("src/d.py", err)
+
+    def test_close_refuses_when_record_has_no_base(self):
+        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.full_pass(reviewer=False)
+        rec_file = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
+        rec_file.write_text("".join(l for l in rec_file.read_text().splitlines(True) if not l.startswith("base:")))
+        self.assertIn("taban commit yok", self.r.crew("close", "W-0001").stderr)
+
+
 class ScopeTests(Base):
     def test_scope_finds_record_by_branch_field_and_base(self):
         self.r.git("checkout", "-q", "-b", "feature-x")

@@ -393,8 +393,8 @@ def out_of_scope(project: Project, rec: dict, base: str | None = None) -> list[s
     wt = project.worktree_of(rec)
     base = base or rec.get("base")
     if not base:
-        return []
-    _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
+        raise Refuse(f"{rec['id']} kaydında taban commit yok; kapsam doğrulanamaz")
+    _, diff = git(["diff", "--name-only", "--no-renames", base, "HEAD"], wt, check=True)
     files = rec.get("files") or []
     return [f for f in diff.splitlines() if f and not any(paths_overlap(f, allowed) or glob_match(allowed, f) for allowed in files)]
 
@@ -608,7 +608,11 @@ def close_problems(project: Project, rec: dict) -> list[str]:
         return problems + [str(exc)]
     if dirty:
         problems.append(f"çalışma ağacı temiz değil ({dirty} dosya)")
-    stray = out_of_scope(project, rec)
+    try:
+        stray = out_of_scope(project, rec)
+    except Refuse as exc:
+        problems.append(str(exc))
+        stray = []
     if stray:
         problems.append("iş kaydı dışında değişiklik: " + ", ".join(stray))
     events = project.all_events(ident)
