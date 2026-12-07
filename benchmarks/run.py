@@ -72,11 +72,11 @@ FORCE = {
 ALLOWED_TOOLS = ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "Agent", "Skill"]
 SETTINGS_JSON = json.dumps({"autoMemoryEnabled": False})
 
-# Tahmini koşu maliyeti (USD). ÖLÇÜME DAYANMAZ: eldeki taban yok; ilk koşulardan sonra gerçek değerlerle değiştirin.
-ASSUMED_USD = {
-    "A": {"T1": 0.4, "T2": 0.7, "T3": 0.7, "T4": 0.8, "T5": 1.1},
-    "B": {"T1": 1.2, "T2": 2.0, "T3": 2.0, "T4": 2.4, "T5": 3.6},
-    "C": {"T1": 1.4, "T2": 2.3, "T3": 2.3, "T4": 2.7, "T5": 4.0},
+# Tahmini koşu maliyeti (USD): tek örneğe dayanır, görev çarpanları varsayımdır.
+ASSUMED_USD = {  # 1. deneme ölçümünden (T1: A $0.078, C $1.68 tam akış) görev çarpanlarıyla ölçeklendi; B tam akış ölçülmedi
+    "A": {"T1": 0.08, "T2": 0.14, "T3": 0.14, "T4": 0.16, "T5": 0.22},
+    "B": {"T1": 1.5, "T2": 2.6, "T3": 2.6, "T4": 3.0, "T5": 4.1},
+    "C": {"T1": 1.7, "T2": 3.0, "T3": 3.0, "T4": 3.4, "T5": 4.7},
 }
 RESUME_SHARE = 0.25  # onayı otomatik veren koşuda ikinci aşamanın birinci aşamaya oranı (varsayım)
 
@@ -446,7 +446,7 @@ def estimate() -> dict:
 def cmd_estimate(args) -> int:
     per_arm = estimate()
     one = round(sum(per_arm.values()), 2)
-    print("TAHMİN (ölçüme dayanmaz; ASSUMED_USD ilk gerçek koşulardan sonra güncellenmeli)")
+    print("TAHMİN (T1 deneme koşusundan ölçeklendi; tek örnek, görev çarpanları varsayım)")
     for arm, v in per_arm.items():
         print(f"  kol {arm} ({ARM_DOC.get(arm, arm)}): 5 görev, 1 tekrar ≈ ${v}")
     print(f"  toplam 15 koşu (+ T4 onay devamı): 1 tekrar ≈ ${one}, 3 tekrar ≈ ${round(one * 3, 2)}")
