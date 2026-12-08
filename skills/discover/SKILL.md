@@ -54,4 +54,5 @@ Yazmadan önce ne yazılacağını söyle ve onay al: `arch/` (envanter, veri sa
 Üç şey söyle:
 - **Akışlar taslaktır.** Koddan çıkarıldılar: kod ne yapıyorsa niyet diye yazıldı, koddaki hata da. Doğrulamanın yeşil olması davranışın doğru olduğunu göstermez; `/crew:health` özellik özellik geçer.
 - **Risk alanları tahmindir.** Paket adlarından çıkarıldı; ilk `/crew:shape` kullanımında kullanıcıyla doğrulanır. Haritanın dışında kalan klasörler (seçilmeyen kök, dağıtım, CI) hiçbir alanda değildir.
+- **Dağıtım.** `deploy/` klasörü varsa `crew layout deploy` dosyalardan senaryo tahminini ve standarda taşıma önerilerini verir; kaç dosyanın yerinde olduğunu ve en büyük üç taşımayı tek cümleyle söyle. Senaryoyu keşif seçmez: `/crew:shape` sorar.
 - **Sıradaki adım:** dosyaları gözden geçirip commit'lemek kullanıcının işidir; ardından `/crew:shape <ilk istek>` (bir kerelik bağlama adımıyla başlar) ya da `/crew:health`.

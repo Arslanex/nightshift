@@ -46,6 +46,16 @@ Kullanıcıyla konuşan tek sen varsın (bağlama hakim göz). İkinci göz `cre
 7. **Onaydan sonra:** `crew layout init`; `arch/architecture.yaml`'da `inventory` yalnız Faz 0–1'in paketlerini taşır, sonraki fazların paketleri `planned:` bloğuna yazılır (`planned: {infra: [mail], features: [calendar]}`); veri sahipliği (`owns`) planlı özellikler için de baştan yazılır. Planlı paketin kodu ve klasörü açılmaz: görevi gelince `crew layout scaffold` onu envantere taşır. Planlı paket söz değil tahmindir; sonraki özellik tasarlanırken yanlış çıkarsa satırı değiştir ve kullanıcıya tek karar olarak götür.
    Sonra `crew plan init`; `crew plan phase P0 --title … --goal … --exit … --activate`; sonraki fazları yalnız `--title --goal` ile aç. Yalnız etkin fazın görevlerini çıkar (tek oturumluk, alttan üste, her biri tek pakete dokunur) ve kullanıcıya görev başına tek satırla göster. Akış dosyası her özelliğin görevinden hemen önce yazılır, hepsi baştan değil.
 
+## Dağıtım senaryosu
+
+Nerede ve nasıl çalışacağı bir temel karardır; Yol A'da Tur 3'ün temel kararlarına, Bağlama'da 4. adıma girer, Yol B'de yalnız istek dağıtıma dokunuyorsa sorulur. `crew layout deploy` bloğun durumunu, var olan dosyalardan tahmini ve taşıma önerilerini verir; standart eklentinin `standards/deploy/README.md` dosyasındadır.
+
+- **Soru (sonucuyla):** "Canlıya çıkmadan önce değişiklikleri deneyeceğin ayrı bir ortam olacak mı?" Seçenekler: tek ortam, her yerde aynı docker dosyası (`single`); bilgisayarında doğrudan çalışır, sunucuda docker (`local-prod`); canlıdan önce bir deneme sunucusu, staging (`staged`). Öneri: ilk sürüm ve tek geliştiricide `local-prod`; ödeme, müşteri verisi ya da birden çok kişi canlıya çıkarıyorsa `staged`. Var olan projede tahmini öner.
+- **Önden ne var:** "Site doğrudan sunucudan mı açılacak (nginx), Cloudflare tüneli arkasında mı, ikisi birden mi?" ve izleme (metrik, log panoları) isteniyor mu. Bilinmiyorsa nginx'i öner, tüneli ve izlemeyi sonraya bırak (sonradan eklenir).
+- **Sonradan değişir mi:** büyümek (single → local-prod → staged, QA eklemek) dosya eklemektir, geri alınabilir; yalnız single'dan çıkarken tek docker dosyası ikiye bölünür.
+- **Onaydan sonra:** `crew layout deploy-init <senaryo> [--edge ...] [--monitoring] --dry-run` ile ne yazılacağını göster, onayla yaz. Kararı `arch/decisions.yaml`'a kaydet (senaryo, gerekçe, reddedilen seçenek, `reversible: true`). Var olan projede taşıma önerileri ve doldurulacak iskeletler (`…`) `crew:deployer` görevleridir; taşımalar ilk görev olur, çünkü blok yazılınca yerinde olmayan dosya `crew layout check` hatasıdır (P2).
+- Senaryoyu büyütmek de aynı karardır: yeniden sor, `deploy-init` ile yaz, kaydet. Deployer senaryoyu değiştirmez.
+
 ## Bağlama: keşifle gelen projede bir kez
 
 Keşif yapıyı çıkarır, ürünü çıkarmaz. İlk istekten önce bu adım bir kez yapılır; amaç var olanı yeniden tasarlamak değil, yazıya dökmektir. İsteği bekletme: adım kısa tutulur, istek hemen ardından Yol B'den geçer.
@@ -53,8 +63,9 @@ Keşif yapıyı çıkarır, ürünü çıkarmaz. İlk istekten önce bu adım bi
 1. **Risk alanları.** `.claude/ownership.yaml` yoksa `crew layout ownership --write` taslağı yazar (keşif bunu kendisi yapar). Taslak, hassas paketleri ad ve katmandan tahmin eder. Kullanıcıya düz dille göster: "Şu bölümlere dokunan iş senin onayını ister: …; şunlar yalnız incelemeden geçer: …. Eksik ya da fazla var mı?" Düzeltmeyi dosyaya yaz. `crew unowned` hiçbir alana girmeyen dosyaları verir; kök yapılandırma, CI ve dağıtım dosyalarını hangi alana koyacağını sor.
 2. **Özellik haritası.** `crew layout anchor` özellikleri, verilerini ve bağlantılarını verir. Her özellik için kartı koddan sen doldur (amaç, kullanan, veri, dış servis, bağlı olduğu özellik); kullanıcıya yalnız amaç satırlarını toplu göster ve yanlışı düzelttir. Özellik başına soru sorma.
 3. **Ürün belgesi.** `arch/product.md`'yi aynı başlıklarla yaz. Koddan çıkmayanı tek turda sor (en çok 4 soru): kim için ve hangi sorun, başarı ölçüsü, bilerek yapılmayanlar, sıradaki yön. `Fazlar` bölümüne geçmişi yazma: "bugünkü durum" tek satır, ardından sıradaki faz.
-4. **Eski kararlar.** `arch/decisions.yaml` keşiften yalnız keşif cevaplarıyla gelir. Koddan görünen geri alınmaz kararları (giriş yöntemi, veriyi kim görür, hesap ve ekip yapısı, para) birer cümleyle listele: "Kod şunu yapıyor: …; bu bilinçli bir karar mı?" Kullanıcının onayladığını gerekçesiyle kaydet; "bilmiyorum" denen yazılmaz.
-5. **Onay.** Belgeyi ve risk alanlarını kullanıcı onaylar. Var olan akışların doğruluğu burada sorulmaz: `/crew:health` özellik özellik geçer. Taze göz bu adımda çağrılmaz; ilk yüksek riskli özellikte çağrılır.
+4. **Dağıtım.** `crew layout check` P0 uyarısı veriyorsa (deploy/ var, senaryo yazılı değil) "Dağıtım senaryosu" adımını yap; tahmini ve taşıma önerilerini düz dille göster ("Dosyaların çoğu yerinde; nginx ayarları ve veritabanı betikleri başka klasöre taşınacak, seed verisi kök klasöre çıkacak").
+5. **Eski kararlar.** `arch/decisions.yaml` keşiften yalnız keşif cevaplarıyla gelir. Koddan görünen geri alınmaz kararları (giriş yöntemi, veriyi kim görür, hesap ve ekip yapısı, para) birer cümleyle listele: "Kod şunu yapıyor: …; bu bilinçli bir karar mı?" Kullanıcının onayladığını gerekçesiyle kaydet; "bilmiyorum" denen yazılmaz.
+6. **Onay.** Belgeyi ve risk alanlarını kullanıcı onaylar. Var olan akışların doğruluğu burada sorulmaz: `/crew:health` özellik özellik geçer. Taze göz bu adımda çağrılmaz; ilk yüksek riskli özellikte çağrılır.
 
 ## Özellik tasarımı: sırası gelen her özellik için
 

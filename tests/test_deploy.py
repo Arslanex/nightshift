@@ -1,0 +1,416 @@
+"""Dağıtım standardı (deploy/) testleri. Çalıştır: python3 -m unittest discover tests"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parent.parent
+
+
+def load(name: str, rel: str):
+    loader = importlib.machinery.SourceFileLoader(name, str(PKG / rel))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+dm = load("deploy_lib", "scripts/deploymap.py")
+lay = load("layout_lib_deploy", "scripts/layout.py")
+guard = load("guard_bash_deploy", "scripts/guard_bash.py")
+
+STAGED = {"scenario": "staged", "edge": ["nginx", "cloudflare"], "monitoring": True, "apps": ["backend"]}
+
+
+class Proj:
+    def __init__(self, block: str = ""):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.root, check=True)
+        lay.init(self.root, "backend", None, "src/app")
+        if block:
+            path = self.root / "arch/architecture.yaml"
+            path.write_text(path.read_text() + block)
+
+    def __del__(self):
+        self.tmp.cleanup()
+
+    def write(self, rel: str, text: str = "x\n") -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def deploy_rows(self):
+        errors, warns = lay.check(self.root)
+        return [e for e in errors if e[0].startswith("P")], [w for w in warns if w[0].startswith("P")]
+
+    def cli(self, *args):
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}
+        return subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", *args], cwd=self.root, env=env,
+                              capture_output=True, text=True)
+
+
+class SpecTests(unittest.TestCase):
+    def test_scenario_defaults_and_order(self):
+        spec = dm.parse_spec({"scenario": "staged", "environments": ["production", "qa", "development", "staging"]})
+        self.assertEqual(spec.envs, ("development", "qa", "staging", "production"))
+        self.assertEqual(spec.deployed, ("qa", "staging", "production"))
+        self.assertEqual(dm.parse_spec({"scenario": "single"}).envs, ("development", "production"))
+
+    def test_invalid_blocks_say_why(self):
+        cases = [({"scenario": "big"}, "scenario"), ({"scenario": "local-prod", "environments": ["development", "production", "qa"]}, "qa"),
+                 ({"scenario": "staged", "environments": ["development", "staging", "production", "test"]}, "test ayrı ortam değil"),
+                 ({"scenario": "staged", "environments": ["development", "production"]}, "staging"),
+                 ({"scenario": "single", "edge": ["traefik"]}, "edge"), ({"scenario": "single", "monitoring": "yes"}, "monitoring"),
+                 ({"scenario": "single", "apps": ["../x"]}, "apps"), ({"scenario": "single", "root": "x"}, "bilinmeyen alan"), ("x", "sözlük")]
+        for block, needle in cases:
+            with self.assertRaises(ValueError, msg=block) as ctx:
+                dm.parse_spec(block)
+            self.assertIn(needle, str(ctx.exception), block)
+
+    def test_required_files_follow_scenario(self):
+        single = dm.required(dm.parse_spec({"scenario": "single"}))
+        self.assertIn("deploy/docker/compose.yaml", single)
+        self.assertNotIn("deploy/docker/compose.production.yaml", single)
+        self.assertNotIn(".github/workflows/production.yml", single)
+        local = dm.required(dm.parse_spec({"scenario": "local-prod", "edge": ["nginx"]}))
+        for rel in ("deploy/docker/compose.development.yaml", "deploy/docker/compose.production.yaml", ".github/workflows/production.yml",
+                    "deploy/edge/nginx/conf.d/production.conf", "deploy/scripts/dev/start-services.sh", ".github/workflows/test.yml"):
+            self.assertIn(rel, local)
+        self.assertNotIn("deploy/docker/compose.base.yaml", local)
+        self.assertNotIn("deploy/edge/nginx/conf.d/development.conf", local)
+        staged = dm.required(dm.parse_spec(STAGED))
+        for rel in ("deploy/docker/compose.base.yaml", ".github/workflows/deploy.yml", ".github/workflows/staging.yml",
+                    "deploy/edge/cloudflare/tunnel.staging.yaml", "deploy/docker/compose.monitoring.yaml", "backend/Dockerfile"):
+            self.assertIn(rel, staged)
+        self.assertTrue(all(dm.purpose(r) for r in staged), [r for r in staged if not dm.purpose(r)])
+
+    def test_staged_commands_use_one_file_per_environment(self):
+        cmds = dict(dm.commands(dm.parse_spec(STAGED)))
+        self.assertEqual(cmds["doğrula (staging)"], "docker compose --env-file .env.example -f deploy/docker/compose.staging.yaml config --quiet")
+        self.assertIn("ingress validate", cmds["doğrula (tünel production)"])
+        self.assertEqual(cmds["test servisleri"], "bash deploy/scripts/dev/start-services.sh")
+
+
+class ClassifyTests(unittest.TestCase):
+    def codes(self, rel, block=STAGED):
+        return [c for c, _ in dm.classify(rel, dm.parse_spec(block) if block else None)]
+
+    def test_closed_layout(self):
+        ok = ["deploy/README.md", "deploy/docker/compose.base.yaml", "deploy/docker/compose.staging.yaml", "deploy/docker/compose.monitoring.yaml",
+              "deploy/edge/nginx/nginx.conf", "deploy/edge/nginx/conf.d/staging.conf", "deploy/edge/nginx/conf.d/api-upstream.conf",
+              "deploy/edge/nginx/snippets/security-headers.conf", "deploy/edge/cloudflare/tunnel.production.yaml", "deploy/data/init.sql",
+              "deploy/monitoring/grafana/dashboards/x.json", "deploy/scripts/dev/start-services.sh", "deploy/scripts/load/k6/lib/flows.js",
+              "deploy/scripts/dev/README.md", "backend/x.py"]
+        for rel in ok:
+            self.assertEqual(self.codes(rel), [], rel)
+        bad = {"deploy/nginx/nginx.conf": "P2", "deploy/docker/alloy/core.alloy": "P2", "deploy/docker/compose.yaml": "P2",
+               "deploy/docker/compose.test.yaml": "P2", "deploy/docker/compose.qa.yaml": "P3", "deploy/docker/Dockerfile": "P2",
+               "deploy/edge/nginx/conf.d/qa.conf": "P3", "deploy/edge/traefik/x.yml": "P2", "deploy/edge/cloudflare/tunnel.qa.yaml": "P3",
+               "deploy/scripts/deploy/server/deploy-release.sh": "P2", "deploy/scripts/dev/start-test-services.sh": "P2",
+               "deploy/scripts/dev/Seed_Dev.py": "P6", "deploy/.env": "P4", "deploy/docker/.env.production": "P4",
+               "deploy/seed/legal/terms.md": "P5", "deploy/notes.txt": "P2", "deploy/.env.example": "P2"}
+        for rel, code in bad.items():
+            self.assertEqual(self.codes(rel), [code], rel)
+
+    def test_scenario_specific_files(self):
+        single = {"scenario": "single"}
+        self.assertEqual(self.codes("deploy/docker/compose.yaml", single), [])
+        self.assertEqual(self.codes("deploy/docker/compose.production.yaml", single), ["P2"])
+        local = {"scenario": "local-prod"}
+        self.assertEqual(self.codes("deploy/docker/compose.base.yaml", local), ["P2"])
+        self.assertEqual(self.codes("deploy/docker/compose.staging.yaml", local), ["P3"])
+        self.assertEqual(self.codes("deploy/monitoring/x.yml", local), ["P3"])
+        self.assertEqual(self.codes("deploy/edge/nginx/nginx.conf", local), ["P3"])
+
+    def test_without_block_only_secrets_and_seed(self):
+        self.assertEqual(self.codes("deploy/nginx/nginx.conf", None), [])
+        self.assertEqual(self.codes("deploy/.env", None), ["P4"])
+        self.assertEqual(self.codes("deploy/seed/x.json", None), ["P5"])
+
+    def test_move_suggestions(self):
+        cases = {"nginx/nginx.conf": "edge/nginx/nginx.conf", "nginx/conf.d/site-staging.conf": "edge/nginx/conf.d/staging.conf",
+                 "postgres/init.sql": "data/init.sql", "seed/legal/a.md": "../seed/legal/a.md",
+                 "scripts/deploy/runner/render-env-file.py": "scripts/ci/render-env-file.py",
+                 "scripts/deploy/server/deploy-release.sh": "scripts/server/deploy-release.sh",
+                 "scripts/dev/start-test-services.sh": "scripts/dev/start-services.sh", "docker/alloy/core.alloy": "monitoring/alloy/core.alloy",
+                 "docker-compose.prod.yml": "docker/compose.production.yaml", "docker/compose.dev.yml": "docker/compose.development.yaml",
+                 "docker-compose.yml": "docker/compose.yaml"}
+        for old, new in cases.items():
+            self.assertEqual(dm.suggest(old), new, old)
+        for same in ("docker/compose.staging.yaml", "edge/nginx/conf.d/staging.conf", "scripts/dev/start-dev.sh", "data/init.sql"):
+            self.assertIsNone(dm.suggest(same), same)
+
+    def test_group_moves_keeps_folders_honest(self):
+        present = ["deploy/docker/compose.base.yaml", "deploy/docker/alloy/a.alloy", "deploy/docker/alloy/b.alloy",
+                   "deploy/seed/x/a.md", "deploy/seed/y/b.md", "deploy/nginx/nginx.conf", "deploy/nginx/conf.d/site-staging.conf"]
+        rows = [(r, n) for r in present for n in [dm.suggest(r[len("deploy/"):])] if n]
+        rows = [(o, n[3:] if n.startswith("../") else "deploy/" + n) for o, n in rows]
+        got = dm.group_moves(rows, present)
+        self.assertIn(("deploy/docker/alloy/", "deploy/monitoring/alloy/", 2), got)
+        self.assertIn(("deploy/seed/", "seed/", 2), got)
+        self.assertNotIn("deploy/docker/", [o for o, _, _ in got])          # compose dosyaları yerinde kalır
+        self.assertIn(("deploy/nginx/conf.d/site-staging.conf", "deploy/edge/nginx/conf.d/staging.conf", 1), got)
+        self.assertIn(("deploy/nginx/nginx.conf", "deploy/edge/nginx/nginx.conf", 1), got)
+
+    def test_set_block_replaces_in_place(self):
+        spec = dm.parse_spec({"scenario": "local-prod"})
+        text = "version: 1\ndeploy:\n  scenario: single\n  apps: [x]\n\nconfine: {}\n"
+        new, old = dm.set_block(text, spec)
+        self.assertIn("scenario: single", old)
+        self.assertTrue(new.startswith("version: 1\ndeploy:"))
+        self.assertIn("scenario: local-prod", new)
+        self.assertTrue(new.endswith("\nconfine: {}\n"))
+        self.assertNotIn("single", new)
+        appended, none = dm.set_block("version: 1", spec)
+        self.assertIsNone(none)
+        self.assertTrue(appended.startswith("version: 1\ndeploy:"))
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_single_with_monitoring_accepts_its_required_file(self):
+        spec = dm.parse_spec({"scenario": "single", "monitoring": True})
+        self.assertIn("deploy/docker/compose.monitoring.yaml", dm.required(spec))
+        self.assertEqual(dm.classify("deploy/docker/compose.monitoring.yaml", spec), [])
+
+    def test_odd_yaml_values_are_value_errors(self):
+        for block in ({"scenario": ["a"]}, {"scenario": {"a": 1}}, {1: "x", "foo": "y"}, {"scenario": "single", "apps": ["."]},
+                      {"scenario": "single", "apps": ["deploy/x"]}):
+            with self.assertRaises(ValueError, msg=block):
+                dm.parse_spec(block)
+
+    def test_unicode_names_are_seen(self):
+        p = Proj()
+        p.write("deploy/nginx/çatı.conf")
+        self.assertIn("deploy/nginx/çatı.conf", dm.files(p.root))
+
+    def test_yaml_aliases_and_monitoring_only_moves(self):
+        self.assertEqual(dm.suggest("docker/compose.prod.yaml"), "docker/compose.production.yaml")
+        self.assertEqual(dm.suggest("docker/compose.dev.yaml"), "docker/compose.development.yaml")
+        self.assertEqual(dm.suggest("docker/postgres/init.sql"), "data/init.sql")
+        self.assertIsNone(dm.suggest("docker/app/Dockerfile"))
+        self.assertIsNone(dm.suggest("edge/nginx/conf.d/site-staging.conf"))   # doğru yerde: ad önerisi yok
+
+    def test_colliding_moves_are_not_suggested(self):
+        p = Proj()
+        p.write("deploy/nginx/conf.d/api-staging.conf")
+        p.write("deploy/nginx/conf.d/web-staging.conf")
+        p.write("deploy/postgres/init.sql")
+        p.write("deploy/data/init.sql")
+        targets = [n for _, n in dm.moves(p.root)]
+        self.assertNotIn("deploy/edge/nginx/conf.d/staging.conf", targets)
+        self.assertNotIn("deploy/data/init.sql", targets)
+        clash = "\n".join(dm.move_conflicts(p.root))
+        self.assertIn("aynı hedef", clash)
+        self.assertIn("hedef zaten var", clash)
+
+    def test_init_rerun_keeps_previous_choices(self):
+        p = Proj()
+        p.write("backend/Dockerfile", "FROM x\n")
+        self.assertEqual(p.cli("deploy-init", "staged", "--edge", "nginx", "--monitoring").returncode, 0)
+        p.write("deploy/README.md", "elle\n")
+        res = p.cli("deploy-init", "staged")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        text = (p.root / "arch/architecture.yaml").read_text()
+        for must in ("edge: [nginx]", "monitoring: true", "apps: [backend]"):
+            self.assertIn(must, text)
+        self.assertEqual((p.root / "deploy/README.md").read_text(), "elle\n")
+        self.assertEqual(p.cli("deploy-init", "staged", "--edge", "none", "--no-monitoring").returncode, 0)
+        self.assertNotIn("edge:", (p.root / "arch/architecture.yaml").read_text())
+        self.assertNotIn("monitoring", (p.root / "arch/architecture.yaml").read_text())
+
+    def test_set_block_edge_cases(self):
+        spec = dm.parse_spec({"scenario": "single"})
+        text = "a: 1\ndeploy:\n  scenario: staged\n# yorum\n  edge: [nginx]\nb: 2\n"
+        new, _ = dm.set_block(text, spec)
+        self.assertEqual(new, "a: 1\n" + dm.block_text(spec) + "b: 2\n")
+        new, old = dm.set_block("deployments: 1\n", spec)
+        self.assertIsNone(old)
+        self.assertIn("deployments: 1\ndeploy:", new)
+        new, old = dm.set_block('"deploy":\n  scenario: x\n', spec)
+        self.assertIsNotNone(old)
+        self.assertEqual(new.count("deploy"), 1 + dm.block_text(spec).count("deploy") - 1)
+
+    def test_development_message_and_junk_files(self):
+        spec = dm.parse_spec({"scenario": "local-prod", "edge": ["nginx"]})
+        self.assertIn("sunucuya kurulmaz", dm.classify("deploy/edge/nginx/conf.d/development.conf", spec)[0][1])
+        self.assertEqual(dm.classify("deploy/scripts/dev/Makefile".lower(), spec), [])
+        self.assertEqual(dm.classify("deploy/docker/README.md", spec), [])
+        p = Proj()
+        p.write("deploy/.DS_Store")
+        p.write("deploy/scripts/dev/.gitkeep")
+        self.assertEqual(dm.files(p.root), [])
+
+    def test_baseline_file_holds_no_deploy_codes(self):
+        p = Proj("deploy:\n  scenario: single\n")
+        p.write("src/app/bad.py")   # bir backend ihlali taban listesine girsin
+        self.assertEqual(p.cli("baseline", "--accept-growth").returncode, 0, p.cli("baseline").stderr)
+        base = (p.root / "arch/baseline.json").read_text() if (p.root / "arch/baseline.json").exists() else "[]"
+        self.assertNotRegex(base, r'"P\d"')
+
+
+class CheckTests(unittest.TestCase):
+    def test_no_deploy_folder_is_silent(self):
+        p = Proj()
+        self.assertEqual(p.deploy_rows(), ([], []))
+
+    def test_folder_without_block_warns_and_guesses(self):
+        p = Proj()
+        p.write("deploy/docker/compose.staging.yaml")
+        p.write("deploy/seed/a.json")
+        p.write("deploy/seed/b/c.json")
+        p.write("deploy/.env.production", "SECRET=1\n")
+        errors, warns = p.deploy_rows()
+        self.assertEqual([e[0] for e in errors], ["P4"])
+        self.assertIn("tahmin: staged", next(w[2] for w in warns if w[0] == "P0"))
+        seed = [w for w in warns if w[0] == "P5"]
+        self.assertEqual(len(seed), 1)
+        self.assertIn("(2 dosya) (uyarı)", seed[0][2])
+
+    def test_block_requires_files_and_flags_skeletons(self):
+        p = Proj("deploy:\n  scenario: single\n  apps: [backend]\n")
+        errors, _ = p.deploy_rows()
+        missing = {e[1] for e in errors if e[0] == "P1"}
+        self.assertEqual(missing, set(dm.required(dm.parse_spec({"scenario": "single", "apps": ["backend"]}))))
+        res = p.cli("deploy-init", "single", "--app", "backend")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        errors, warns = p.deploy_rows()
+        self.assertEqual(errors, [])
+        self.assertTrue(warns and all(w[0] == "P8" for w in warns))
+        self.assertTrue(os.access(p.root / "deploy/scripts/dev/start-services.sh", os.X_OK))
+
+    def test_invalid_block_is_one_error_and_not_a_crash(self):
+        p = Proj("deploy:\n  scenario: huge\n")
+        errors, _ = p.deploy_rows()
+        self.assertEqual([e[0] for e in errors], ["P9"])
+        self.assertEqual(p.cli("anchor").returncode, 0)
+
+    def test_path_problems_cover_deploy_paths(self):
+        p = Proj("deploy:\n  scenario: local-prod\n")
+        self.assertEqual(lay.path_problems(p.root, p.root / "deploy/docker/compose.production.yaml"), [])
+        self.assertIn("[P3]", lay.path_problems(p.root, p.root / "deploy/docker/compose.staging.yaml")[0])
+        self.assertIn("[P4]", lay.path_problems(p.root, p.root / "deploy/.env")[0])
+        q = Proj()
+        self.assertEqual(lay.path_problems(q.root, q.root / "deploy/anything.txt"), [])
+
+
+class InitAndReportTests(unittest.TestCase):
+    def test_init_dry_run_writes_nothing(self):
+        p = Proj()
+        before = (p.root / "arch/architecture.yaml").read_text()
+        res = p.cli("deploy-init", "staged", "--edge", "nginx", "--dry-run")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("yazılacak", res.stdout)
+        self.assertEqual((p.root / "arch/architecture.yaml").read_text(), before)
+        self.assertFalse((p.root / "deploy").exists())
+
+    def test_init_never_overwrites_and_skips_incoming_moves(self):
+        p = Proj()
+        p.write("deploy/README.md", "elle yazıldı\n")
+        p.write("deploy/scripts/dev/start-test-services.sh", "echo eski\n")
+        p.write("deploy/nginx/nginx.conf", "events {}\n")
+        p.write("backend/pyproject.toml", "[project]\nname='b'\n")
+        p.write("backend/Dockerfile.prod", "FROM x\n")
+        res = p.cli("deploy-init", "local-prod", "--edge", "nginx")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((p.root / "deploy/README.md").read_text(), "elle yazıldı\n")
+        self.assertFalse((p.root / "deploy/scripts/dev/start-services.sh").exists())
+        self.assertFalse((p.root / "deploy/edge/nginx/nginx.conf").exists())
+        self.assertFalse((p.root / "backend/Dockerfile").exists())
+        self.assertIn("taşınınca gelir: deploy/scripts/dev/start-test-services.sh -> deploy/scripts/dev/start-services.sh", res.stdout)
+        self.assertIn("Dockerfile.prod", res.stdout)
+        self.assertIn("apps: [backend]", (p.root / "arch/architecture.yaml").read_text())
+        again = p.cli("deploy-init", "local-prod", "--edge", "nginx")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual((p.root / "arch/architecture.yaml").read_text().count("\ndeploy:"), 1)
+
+    def test_init_rejects_impossible_environment(self):
+        p = Proj()
+        res = p.cli("deploy-init", "local-prod", "--env", "qa")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("qa", res.stderr)
+
+    def test_report_lists_status_commands_and_moves(self):
+        p = Proj("deploy:\n  scenario: local-prod\n  edge: [nginx]\n")
+        p.write("deploy/docker/compose.production.yaml", "services: {}\n")
+        p.write("deploy/postgres/init.sql", "select 1;\n")
+        out = p.cli("deploy").stdout
+        self.assertIn("deploy: local-prod", out)
+        self.assertIn("✓ deploy/docker/compose.production.yaml", out)
+        self.assertIn("✗ deploy/docker/compose.development.yaml", out)
+        self.assertIn("docker compose --env-file .env.example -f deploy/docker/compose.production.yaml config --quiet", out)
+        self.assertIn("[P2] deploy/postgres/init.sql", out)
+        self.assertIn("deploy/postgres/ -> deploy/data/", out)
+        bare = Proj()
+        bare.write("deploy/docker-compose.yml", "services: {}\n")
+        out = bare.cli("deploy").stdout
+        self.assertIn("tahmin: single", out)
+        self.assertIn("deploy/docker-compose.yml -> deploy/docker/compose.yaml", out)
+
+
+class DeployerGuardTests(unittest.TestCase):
+    def allowed(self, cmd):
+        return guard.decide({"agent_type": "crew:deployer", "cwd": "/p/dl-wt/W-0001", "tool_input": {"command": cmd}}, extra=set())[0]
+
+    def test_validators_open_servers_closed(self):
+        crew_bin = str(PKG / "bin" / "crew")
+        for cmd in ("docker compose --env-file .env.example -f deploy/docker/compose.production.yaml config --quiet",
+                    "shellcheck deploy/scripts/dev/start-services.sh", "crew layout deploy", "crew report W-0001 --role writer",
+                    f"python3 {crew_bin} layout check", "bash -n deploy/scripts/dev/start-dev.sh", "cat .env.example", "grep -r KEY deploy"):
+            self.assertTrue(self.allowed(cmd), cmd)
+        for cmd in ("docker compose -f deploy/docker/compose.development.yaml up -d postgres", "nginx -t -c /w/deploy/edge/nginx/nginx.conf",
+                    "docker compose -f deploy/docker/compose.staging.yaml config", "ssh deploy@host", "cat .env", "cat .env*",
+                    "bash deploy/scripts/server/deploy-release.sh", "bash -n +n x.sh", "crew layout deploy-init staged",
+                    "gh workflow run production.yml", "git push", "DOCKER_HOST=ssh://h docker compose -f compose.yaml ps",
+                    "python3 -c \"x\"/crew status", "git -c alias.x='!sh' x", "cat /p/proj/.env", "cat .{env,}", "crew report W-0001 --role writer --role reviewer"):
+            self.assertFalse(self.allowed(cmd), cmd)
+
+    def test_read_guard_blocks_secrets_for_deployer_only(self):
+        rg = load("guard_read_deploy", "scripts/guard_read.py")
+        dec = lambda agent, tool, inp: rg.decide({"agent_type": agent, "cwd": "/p/dl-wt/W-0001", "tool_name": tool, "tool_input": inp})[0]
+        self.assertFalse(dec("crew:deployer", "Read", {"file_path": "/p/proj/.env"}))
+        self.assertFalse(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/tmp"}))
+        self.assertTrue(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/p/dl-wt/W-0001/deploy"}))
+        self.assertTrue(dec("crew:writer", "Read", {"file_path": "/w/.env"}))
+        hooks = json.loads((PKG / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        self.assertTrue(any(h["matcher"] == "Read|Grep|Glob" and "guard_read.py" in h["hooks"][0]["command"] for h in hooks))
+
+    def test_scope_kind(self):
+        for rel in ("deploy/x.sh", ".github/workflows/x.yml", "backend/Dockerfile", ".dockerignore", ".env.example"):
+            self.assertTrue(dm.is_deploy_file(rel), rel)
+        for rel in ("deploy/.env", "deploy/.env.production", "src/Dockerfile.py", "src/app.py", ".env"):
+            self.assertFalse(dm.is_deploy_file(rel), rel)
+
+    def test_self_tests_pass(self):
+        for script in ("guard_bash.py", "guard_scope.py", "guard_read.py"):
+            res = subprocess.run([sys.executable, str(PKG / "scripts" / script), "--self-test"], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+
+class TextTests(unittest.TestCase):
+    def test_deployer_agent_and_routing(self):
+        agent = (PKG / "agents" / "deployer.md").read_text()
+        tools = next(line for line in agent.splitlines() if line.startswith("tools:"))
+        self.assertIn("mcp__plugin_crew_context7__*", tools)
+        for must in ("--role writer", "crew layout deploy", "config --quiet", "nginx -t", "ingress validate", "extends",
+                     "docs.docker.com", "nginx.org", "developers.cloudflare.com", "docs.github.com", "shellcheck", "crew:todo"):
+            self.assertIn(must, agent, must)
+        self.assertIn("crew:deployer", (PKG / "skills/start/SKILL.md").read_text())
+        shape = (PKG / "skills/shape/SKILL.md").read_text()
+        for must in ("## Dağıtım senaryosu", "crew layout deploy-init", "--dry-run", "reversible: true"):
+            self.assertIn(must, shape, must)
+        self.assertIn("crew layout deploy", (PKG / "skills/discover/SKILL.md").read_text())
+        std = (PKG / "standards/deploy/README.md").read_text()
+        for code in ("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"):
+            self.assertIn(f"| {code} |", std)
+        ctx = load("session_ctx_deploy", "scripts/session_context.py").table()
+        self.assertIn("crew layout deploy-init", ctx)
+
+
+if __name__ == "__main__":
+    unittest.main()

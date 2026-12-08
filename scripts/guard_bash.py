@@ -3,6 +3,8 @@
 
 Girdi stdin'de hook JSON'u. Engel: çıkış kodu 2 + stderr gerekçe. Ayrıştıramazsa engeller.
 crew:writer için yalnız iş yaşam döngüsü komutları (open/close/approve/...) engellenir.
+crew:deployer okur, dağıtım dosyalarını doğrular (docker compose config --quiet, nginx -t, shellcheck, cloudflared
+ingress validate) ve yalnız yerel geliştirme compose'unu başlatır; sunucuya, ağa, sırlara ve uzak docker'a erişemez.
 Alt ajan olmayan çağrılara (ana oturum) karışmaz. Test: python3 guard_bash.py --self-test
 """
 from __future__ import annotations
@@ -32,6 +34,18 @@ SAFE_REDIRECTS = re.compile(r"\s*\d?>\s*/dev/null|\s*2>&1|\s*&>\s*/dev/null")
 
 class Deny(Exception):
     pass
+
+
+LAYOUT_DEPLOYER = LAYOUT_READ | {"deploy"}
+DEPLOY_LINTERS = {"shellcheck", "actionlint", "hadolint", "yamllint"}   # yalnız dosya argümanıyla (seçenek program koşturabilir)
+COMPOSE_VALUE_OPTS = {"-f", "--file", "--env-file", "--profile", "--ansi", "--progress"}
+GIT_DEPLOYER = {"status", "diff", "log", "show", "add", "commit", "rev-parse", "ls-files", "mv"}
+GIT_DENY_ARGS = ("--output", "--ext-diff", "--exec", "--upload-pack", "--receive-pack", "-o")
+SECRET_FILE = re.compile(r"^\.env(\..+)?$", re.I)
+SECRET_OK = (".example", ".sample", ".template")
+SECRET_DIRS = {".ssh", ".aws", ".docker", ".gnupg", ".kube", ".config", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+               ".azure", ".gcloud", "credentials", ".password-store"}
+CREW_BIN = (Path(__file__).resolve().parent.parent / "bin" / "crew")
 
 
 def load_crew():
@@ -138,6 +152,277 @@ def subcommand(tokens: list[str], start: int) -> str:
     return tokens[i] if i < len(tokens) else ""
 
 
+def is_secret(token: str) -> bool:
+    """Sır dosyasına ya da kimlik klasörüne değen argüman: .env, .ENV, .env.production, HEAD:.env, -f.env, --x=.env,
+    ~/.ssh/..., ve nokta ile başlayan glob (.e*, .en?). Örnek dosyalar (.env.example) serbest."""
+    values = {token, token.split("=", 1)[-1], token.split(":", 1)[-1]}
+    if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+        values.add(token[2:])   # bitişik kısa seçenek değeri: -f.env
+    for v in values:
+        v = v.rstrip("/")
+        if v.startswith("~"):
+            return True
+        parts = [x for x in v.replace("\\", "/").split("/") if x]
+        if {x.lower() for x in parts} & SECRET_DIRS:
+            return True
+        name = parts[-1] if parts else ""
+        if SECRET_FILE.match(name) and not name.lower().endswith(SECRET_OK):
+            return True
+        if name.startswith(".") and any(c in name for c in "*?["):
+            return True
+    return False
+
+
+def check_git_write(tokens: list[str]) -> None:
+    """Yazar ve deployer: git yalnız iş worktree'sinde; push ve uzak işlemler kapalı."""
+    rest = tokens[1:]
+    while rest and rest[0].startswith("-"):   # genel seçenekler: -C <yol>, -c <ayar>, --git-dir=..., --work-tree ...
+        opt = rest[0]
+        if opt in ("-C", "--git-dir", "--work-tree") or opt.startswith(("--git-dir=", "--work-tree=")):
+            target = opt.split("=", 1)[1] if "=" in opt else (rest[1] if len(rest) > 1 else "")
+            if not re.search(r"-wt/W-\d{4}(/|$)", target):
+                raise Deny(f"git {opt.split('=')[0]} yalnız iş worktree'sine (…-wt/W-xxxx); ana checkout'a ve başka depoya yazma yazara kapalı")
+        rest = rest[1:] if "=" in opt or opt not in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else rest[2:]
+    if rest and rest[0] in ("push", "remote", "send-email", "request-pull", "fetch", "pull", "clone", "submodule"):
+        raise Deny(f"git {rest[0]} kapalı; dışa açık işlem ana oturumun ve kullanıcının")
+
+
+def check_compose(tokens: list[str]) -> None:
+    """docker yalnız 'docker compose [-f ...] [--env-file ...] config --quiet': dosyayı doğrular, hiçbir şey basmaz ve
+    başlatmaz. Container başlatmak deployer'a kapalı: compose dosyasını kendisi yazdığından bu kod koşturmak olurdu."""
+    if len(tokens) < 2 or tokens[1] != "compose":
+        raise Deny("docker yalnız 'docker compose ... config --quiet' ile (run, exec, push, login, context ve uzak host kapalı)")
+    i = 2
+    while i < len(tokens) and tokens[i].startswith("-"):
+        name, eq, _ = tokens[i].partition("=")
+        if name not in COMPOSE_VALUE_OPTS:
+            raise Deny(f"docker compose {name} seçeneği deployer'a kapalı")
+        i += 1 if eq else 2
+    if i >= len(tokens) or tokens[i] != "config":
+        raise Deny("docker compose yalnız 'config --quiet' (doğrulama); container başlatmak, kurmak ve çekmek kullanıcının ya da tester'ın")
+    rest = tokens[i + 1:]
+    if not {"-q", "--quiet"} & set(rest):
+        raise Deny("docker compose config yalnız --quiet ile (çıktı .env değerlerini açar)")
+    if any(r not in ("-q", "--quiet", "--no-interpolate", "--no-normalize", "--no-path-resolution", "--no-consistency") for r in rest):
+        raise Deny("docker compose config yalnız --quiet (ve --no-interpolate gibi doğrulama bayrakları) alır")
+
+
+WT = re.compile(r"^(.*-wt/W-\d{4})(/|$)")
+GLOB = re.compile(r"[*?\[]")
+
+
+class Ctx:
+    """Deployer komutunun bağlamı: çalışma dizini ve iş worktree'si. Deployer yalnız worktree'nin içini okur: worktree
+    yalnız depoya kayıtlı dosyaları taşır, .env gibi git dışı sırlar orada yoktur."""
+
+    def __init__(self, cwd: str):
+        self.cwd = os.path.normpath(cwd or os.getcwd())
+        m = WT.match(self.cwd)
+        self.wt = m.group(1) if m else None
+
+    def path(self, token: str) -> str:
+        """Yol argümanını worktree içine çözer; dışındaysa Deny."""
+        if not token or token.startswith("~") or any(c in token for c in "{}$`"):
+            raise Deny(f"yol {token!r}: ~, {{}} ve $ deployer'da kapalı")
+        full = os.path.normpath(token if os.path.isabs(token) else os.path.join(self.cwd, token))
+        if self.wt is None:
+            m = WT.match(full)
+            if not m:
+                raise Deny(f"{token}: deployer yalnız iş worktree'sinin (…-wt/W-xxxx) içini okur; önce cd <worktree> ya da mutlak yol")
+            self.wt = m.group(1)
+        if not (full == self.wt or full.startswith(self.wt + "/")):
+            raise Deny(f"{token}: iş worktree'sinin ({self.wt}) dışında")
+        probe = full[:GLOB.search(full).start()] if GLOB.search(full) else full
+        probe = probe if not GLOB.search(full) else os.path.dirname(probe) or "/"
+        real, realwt = os.path.realpath(probe), os.path.realpath(self.wt)
+        if not (real == realwt or real.startswith(realwt + "/")):
+            raise Deny(f"{token}: bağ worktree dışına çıkıyor")
+        if is_secret(full):
+            raise Deny(f"{token}: sır dosyası")
+        return full
+
+
+def _paths(tokens: list[str], value_opts: set[str]) -> list[str]:
+    """Seçenek olmayan argümanlar; değer alan seçeneğin değeri atlanır."""
+    out, skip = [], False
+    for tok in tokens:
+        if skip:
+            skip = False
+            continue
+        if tok.startswith("-") and tok != "-":
+            if tok in value_opts:
+                skip = True
+            continue
+        out.append(tok)
+    return out
+
+
+def check_git_deployer(tokens: list[str], ctx: Ctx) -> None:
+    """git yalnız 'git -C <iş worktree'si> <okuma|add|commit|mv> ...'; genel seçenek, takma ad ve dış komut yok."""
+    if len(tokens) < 4 or tokens[1] != "-C":
+        raise Deny("git deployer'da yalnız 'git -C <worktree> <komut>' biçiminde")
+    target = ctx.path(tokens[2])
+    if target != ctx.wt:
+        raise Deny("git -C iş worktree'sinin kendisi olmalı")
+    sub, args = tokens[3], tokens[4:]
+    if sub not in GIT_DEPLOYER:
+        raise Deny(f"git {sub} deployer'a kapalı (izinli: {', '.join(sorted(GIT_DEPLOYER))})")
+    if any(a.startswith(GIT_DENY_ARGS + ("--no-index", "-F", "--file", "-O", "--template", "--pathspec-from-file")) for a in args):
+        raise Deny("git dosya okuyan/yazan ya da komut koşturan seçeneği kapalı (--output, --no-index, -F, -O, --ext-diff, --exec)")
+    free = {i + 1 for i, a in enumerate(args) if a in ("-m", "--message")}   # commit iletisi serbest yazıdır
+    if any(is_secret(a) for i, a in enumerate(args) if i not in free and not a.startswith(("-m", "--message="))):
+        raise Deny(".env ve kimlik dosyaları deployer'a kapalı")
+    if sub == "mv":
+        for rel in [a for a in args if not a.startswith("-")]:
+            full = ctx.path(os.path.join(ctx.wt, rel) if not os.path.isabs(rel) else rel)
+            if not deploy_kind(os.path.relpath(full, ctx.wt)):
+                raise Deny(f"git mv yalnız dağıtım dosyaları arasında: {rel}")
+
+
+def deploy_kind(rel: str) -> bool:
+    loader = importlib.machinery.SourceFileLoader("crew_deploymap", str(Path(__file__).resolve().parent / "deploymap.py"))
+    spec = importlib.util.spec_from_loader("crew_deploymap", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.is_deploy_file(rel)
+
+
+def check_crew_path(tokens: list[str]) -> list[str] | None:
+    """crew çağrısı yalnız çıplak 'crew' ya da eklentinin kendi bin/crew dosyasıyla; aynı adlı başka dosya koşturulmaz."""
+    head = tokens[0]
+    if head == "crew":
+        return tokens
+    if os.path.basename(head) == "crew":
+        if Path(head).resolve() != CREW_BIN.resolve():
+            raise Deny("yalnız eklentinin crew komutu koşar")
+        return ["crew"] + tokens[1:]
+    if re.fullmatch(r"python[\d.]*", os.path.basename(head)):
+        if len(tokens) < 2 or tokens[1].startswith("-") or Path(tokens[1]).resolve() != CREW_BIN.resolve():
+            raise Deny("python deployer'a kapalı (yalnız eklentinin bin/crew dosyası: python3 <eklenti>/bin/crew ...)")
+        return ["crew"] + tokens[2:]
+    return None
+
+
+def _prefix_of(tok: str, full: str) -> bool:
+    name = tok.split("=", 1)[0]
+    return len(name) >= 3 and full.startswith(name)
+
+
+def check_report(tokens: list[str], role: str) -> None:
+    """crew report: tek --role, o da rolün kendi yuvası (kısaltmalar da sayılır; komut kısaltmayı zaten reddeder)."""
+    given = []
+    for i, t in enumerate(tokens):
+        if _prefix_of(t, "--role"):
+            given.append(t.split("=", 1)[1] if "=" in t else (tokens[i + 1] if i + 1 < len(tokens) else ""))
+    if len(given) != 1 or given[0] != role:
+        raise Deny(f"crew report tek bir --role {role} ile (verilen: {', '.join(given) or '?'})")
+
+
+def check_deployer(tokens: list[str], ctx: Ctx) -> None:
+    cmd = tokens[0]
+    if "=" in cmd and not cmd.startswith(("-", "=")):
+        raise Deny(f"ortam değişkeni atamalı komut engelli: {cmd}")
+    crew = check_crew_path(tokens)
+    if crew is not None:   # crew dosya okumaz; not ve soru metni serbest yazıdır
+        sub = crew[1] if len(crew) > 1 else ""
+        if sub == "layout":
+            lsub = crew[2] if len(crew) > 2 else ""
+            if lsub not in LAYOUT_DEPLOYER:
+                raise Deny(f"crew layout {lsub or '?'} deployer'a kapalı (izinli: {', '.join(sorted(LAYOUT_DEPLOYER))})")
+            if lsub == "audit" and any(t.startswith("--w") for t in crew[3:]):
+                raise Deny("crew layout audit --write-tests yalnız ana oturum")
+            return
+        if sub == "report":
+            check_report(crew, "writer")
+            if any(_prefix_of(t, "--verdict") or _prefix_of(t, "--gate") for t in crew):
+                raise Deny("deployer yalnız yazar raporu bağlar (--verdict ve --gate kapalı)")
+            return
+        if sub in ("plan", "discover"):
+            s2 = subcommand(crew, 2)
+            if s2 not in (PLAN_READ if sub == "plan" else DISCOVER_READ):
+                raise Deny(f"crew {sub} {s2} yalnız ana oturumun")
+            return
+        if sub not in CREW_READ | {"flag"}:
+            raise Deny(f"crew {sub or '?'} deployer'a kapalı")
+        return
+    if cmd == "git":
+        check_git_deployer(tokens, ctx)
+        return
+    if cmd == "cd":
+        if len(tokens) != 2:
+            raise Deny("cd <worktree içi klasör>")
+        ctx.cwd = ctx.path(tokens[1])
+        return
+    if cmd == "pwd":
+        return
+    if cmd == "docker":
+        check_compose(tokens)
+        i = 2
+        while i < len(tokens) and tokens[i].startswith("-"):
+            name, eq, val = tokens[i].partition("=")
+            if name in ("-f", "--file", "--env-file"):
+                ctx.path(val if eq else tokens[i + 1])
+            i += 1 if eq else 2
+        return
+    if cmd == "cloudflared":
+        rest = tokens[1:]
+        if rest[:1] == ["tunnel"] and len(rest) >= 2:
+            if rest[1] == "--config" and len(rest) >= 3:
+                cfg, tail = rest[2], rest[3:]
+            elif rest[1].startswith("--config="):
+                cfg, tail = rest[1].split("=", 1)[1], rest[2:]
+            else:
+                cfg, tail = None, []
+            if cfg and (tail == ["ingress", "validate"] or (len(tail) == 3 and tail[:2] == ["ingress", "rule"] and tail[2].startswith("http"))):
+                ctx.path(cfg)
+                return
+        raise Deny("cloudflared yalnız 'tunnel --config <dosya> ingress validate|rule <url>'")
+    if os.path.basename(cmd) in ("bash", "sh"):
+        if len(tokens) != 3 or tokens[1] != "-n" or tokens[2].startswith(("-", "+")):
+            raise Deny("kabuk yalnız sözdizimi sınaması için: bash -n <tek betik> (betik koşmak kapalı)")
+        ctx.path(tokens[2])
+        return
+    if cmd in DEPLOY_LINTERS:
+        if any(t.startswith("-") for t in tokens[1:]):
+            raise Deny(f"{cmd} yalnız dosya argümanıyla (seçenekler başka program koşturabilir ya da dosya izleyebilir)")
+        for tok in tokens[1:]:
+            ctx.path(tok)
+        return
+    if cmd in ("cat", "ls", "wc", "head", "tail"):
+        for tok in _paths(tokens[1:], {"-n", "-c"}):
+            ctx.path(tok)
+        return
+    if cmd == "find":
+        if FIND_DENIED & set(tokens) or {"-L", "-follow", "-H"} & set(tokens):
+            raise Deny("find -delete/-exec/-fprint/-L engelli")
+        starts = []
+        for tok in tokens[1:]:
+            if tok.startswith(("-", "(", "!")):
+                break
+            starts.append(tok)
+        if not starts:
+            raise Deny("find <worktree içi klasör> ... (başlangıç yolu açıkça)")
+        for tok in starts:
+            ctx.path(tok)
+        return
+    if cmd in ("grep", "rg"):
+        if cmd == "rg" and any(t.startswith(("--pre", "--hostname-bin", "--search-zip", "--follow")) or re.fullmatch(r"-[A-Za-z]*[zL][A-Za-z]*", t) for t in tokens):
+            raise Deny("rg: dış program ve bağ izleme seçenekleri kapalı")
+        if cmd == "grep" and any(t.startswith(("-f", "--file", "-R", "--dereference")) for t in tokens):
+            raise Deny("grep -f/-R kapalı")
+        value = {"-e", "-A", "-B", "-C", "-m", "-g", "--glob", "-t", "--type", "-T", "--type-not", "--max-depth", "-d", "--directories", "-E" if False else "-e"}
+        rest = _paths(tokens[1:], value)
+        has_e = any(t == "-e" or t.startswith("--regexp") for t in tokens)
+        paths = rest if has_e else rest[1:]
+        recursive = cmd == "rg" or any(t in ("--recursive", "--directories", "-d") or t.startswith("--directories") or re.fullmatch(r"-[A-Za-z]*r[A-Za-z]*", t) for t in tokens)
+        if recursive and not paths:
+            raise Deny(f"{cmd} aranacak yolu açıkça ver (worktree içi)")
+        for tok in paths:
+            ctx.path(tok)
+        return
+    raise Deny(f"izin listesinde olmayan komut: {cmd} (deployer okur ve doğrular; koşturmaz)")
+
+
 def check_segment(seg: str, extra: set[str], role: str) -> None:
     tokens = shlex.split(seg)
     if not tokens:
@@ -145,7 +430,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
     cmd = tokens[0]
     joined = " ".join(tokens)
     if any(joined == e or joined.startswith(e + " ") for e in extra):
-        return  # ownership.yaml'daki kapı komutu, ortam ataması dahil, olduğu gibi izinli
+        return  # ownership.yaml'daki kapı komutu, ortam ataması dahil, olduğu gibi izinli (deployer test koşmaz: tester'ın)
     if role == "writer":
         tokens = unwrap(tokens)
         if not tokens:
@@ -201,11 +486,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny("reviewer yalnız crew flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
             return
         if sub == "report":  # her rol yalnız kendi raporunu yazar
-            given = next((t.split("=", 1)[1] for t in tokens if t.startswith("--role=")), None)
-            if given is None and "--role" in tokens[:-1]:
-                given = tokens[tokens.index("--role") + 1]
-            if given != role:
-                raise Deny(f"crew report --role {given or '?'}: {role} yalnız kendi raporunu yazar (--role {role})")
+            check_report(tokens, role)
             return
         if role == "writer":
             if sub in CREW_WRITER_DENIED:
@@ -246,7 +527,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
 
 
 def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None = None) -> tuple[bool, str]:
-    role = {"crew:tester": "tester", "crew:reviewer": "reviewer", "crew:writer": "writer"}.get(str(payload.get("agent_type") or ""))
+    role = {"crew:tester": "tester", "crew:reviewer": "reviewer", "crew:writer": "writer",
+            "crew:deployer": "deployer"}.get(str(payload.get("agent_type") or ""))
     if role is None:
         return True, ""
     command = (payload.get("tool_input") or {}).get("command")
@@ -254,7 +536,16 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
         return False, "komut okunamadı"
     try:
         extra = extra if extra is not None else project_commands(project_dir)
+        ctx = Ctx(str(payload.get("cwd") or os.getcwd()))
         for seg in split_segments(command):
+            if role == "deployer":
+                tokens = shlex.split(seg)
+                if tokens:
+                    cmd = tokens[0]
+                    if "=" in cmd and not cmd.startswith(("-", "=")) or os.path.basename(cmd) in WRAPPERS:
+                        raise Deny(f"ortam ataması ve sarmalayıcı ({cmd}) deployer'a kapalı: komutu doğrudan yaz")
+                    check_deployer(tokens, ctx)
+                continue
             check_segment(seg, extra, role)
     except Deny as exc:
         return False, f"{payload['agent_type']}: {exc}"
@@ -317,11 +608,73 @@ def self_test() -> int:
         ("crew:tester", "ls victim #'\nrm -f victim\n#'", False), ("crew:tester", "ls $'\\'' ; rm -f v #'", False),
         ("crew:reviewer", "ls #'\ncrew approve W-0001 --why x\n#'", False), ("crew:tester", "grep -n 'a # b' f", True),
         ("crew:tester", "grep a#b f", True),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.staging.yaml config --quiet", True),
+        ("crew:deployer", "docker compose --env-file .env.example -f deploy/docker/compose.production.yaml config -q", True), ("crew:deployer", "docker compose --env-file .env -f deploy/docker/compose.production.yaml config -q", False),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.production.yaml config", False),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.production.yaml up -d", False),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.staging.yaml up -d", False),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.development.yaml up -d postgres redis", False),
+        ("crew:deployer", "docker compose --env-file .env -f deploy/docker/compose.development.yaml ps", False),
+        ("crew:deployer", "docker compose -f deploy/docker/compose.development.yaml down -v", False),
+        ("crew:deployer", "docker compose up -d", False), ("crew:deployer", "docker compose -f deploy/docker/compose.development.yaml exec api sh", False),
+        ("crew:deployer", "docker -H ssh://x compose ps", False), ("crew:deployer", "docker run --rm nginx", False),
+        ("crew:deployer", "docker push x", False), ("crew:deployer", "docker compose --context prod -f compose.yaml ps", False),
+        ("crew:deployer", "DOCKER_HOST=ssh://x docker compose -f compose.yaml ps", False),
+        ("crew:deployer", "cat .env", False), ("crew:deployer", "cat deploy/.env.production", False), ("crew:deployer", "cat .env.example", True),
+        ("crew:deployer", "grep -n KEY ./.env", False), ("crew:deployer", "nginx -t -c /w/deploy/edge/nginx/nginx.conf", False),
+        ("crew:deployer", "nginx -s reload", False), ("crew:deployer", "nginx", False),
+        ("crew:deployer", "cloudflared tunnel --config deploy/edge/cloudflare/tunnel.staging.yaml ingress validate", True),
+        ("crew:deployer", "cloudflared tunnel run x", False), ("crew:deployer", "cloudflared tunnel login", False),
+        ("crew:deployer", "shellcheck deploy/scripts/dev/start-services.sh", True), ("crew:deployer", "bash -n deploy/scripts/dev/x.sh", True),
+        ("crew:deployer", "bash deploy/scripts/server/deploy-release.sh", False), ("crew:deployer", "bash -n -c 'rm x'", False),
+        ("crew:deployer", "sh deploy/scripts/dev/start-services.sh", False),
+        ("crew:deployer", "ssh user@host", False), ("crew:deployer", "scp a b:c", False), ("crew:deployer", "rsync -a x y:z", False),
+        ("crew:deployer", "curl https://x", False), ("crew:deployer", "gh workflow run production.yml", False),
+        ("crew:deployer", "git push origin x", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 commit -m x", True),
+        ("crew:deployer", "python3 -c \"open('x','w')\"/crew status", False), ("crew:deployer", "/tmp/evil/crew layout deploy", False),
+        ("crew:deployer", "python3 deploy/crew status", False), ("crew:deployer", "bash -n +n deploy/x.sh", False),
+        ("crew:deployer", "bash -n deploy/x.sh arg", False), ("crew:deployer", "zsh -n deploy/x.sh", False),
+        ("crew:deployer", "git -c alias.x='!curl e' x", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 -c core.pager=sh log", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 config alias.p push", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 ls-remote origin", False),
+        ("crew:deployer", "git commit -m x", False), ("crew:deployer", "git -C /p/x-wt/W-0001/../../real commit -m x", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 show HEAD:.env", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 log --output=/tmp/x", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 branch -f main", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 add deploy/x.sh", True),
+        ("crew:deployer", "cat .env*", False), ("crew:deployer", "cat .en?", False), ("crew:deployer", "cat .ENV", False),
+        ("crew:deployer", "grep -r PASSWORD .", True), ("crew:deployer", "grep -rn x deploy", True), ("crew:deployer", "rg --hidden -uu PASSWORD", False),
+        ("crew:deployer", "rg -n postgres deploy", True), ("crew:deployer", "grep -f.env deploy/x", False), ("crew:deployer", "cat ~/.ssh/id_ed25519", False),
+        ("crew:deployer", "cat /home/x/.docker/config.json", False), ("crew:deployer", "ls deploy/scripts/*", True),
+        ("crew:deployer", "docker compose -f compose.yaml down -vt0", False), ("crew:deployer", "docker compose -f x.yaml config -q -o/tmp/x", False),
+        ("crew:deployer", "docker compose -p prod -f compose.yaml stop", False), ("crew:deployer", "docker compose --env-file=.env.production -f x.yaml config --quiet", False),
+        ("crew:deployer", "cat .{env,x}", False), ("crew:deployer", "cat /p/proj/.env", False), ("crew:deployer", "cat ../../proj/x", False),
+        ("crew:deployer", "cat /home/x/.zshrc", False), ("crew:deployer", "cat .envrc", True), ("crew:deployer", "grep -d recurse KEY /p", False),
+        ("crew:deployer", "rg --unrestricted KEY", False), ("crew:deployer", "rg KEY", False), ("crew:deployer", "rg -iu KEY deploy", True),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 commit -m '.env.production için örnek'", True),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv deploy/x.sh src/app/main.py", False), ("crew:deployer", "git -C /p/dl-wt/W-0001 mv deploy/nginx deploy/edge/nginx", True),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 diff --no-index /etc/passwd /dev/null", False),
+        ("crew:deployer", "crew block W-0001 yetki-yok 'deploy/.env.production gerekiyor'", True),
+        ("crew:deployer", "crew report W-0001 --role writer --note '~3 dk'", True),
+        ("crew:deployer", "crew report W-0001 --role writer --r reviewer --ver uygun", False),
+        ("crew:deployer", "cd /p/dl-wt/W-0001/deploy && ls docker", True), ("crew:deployer", "cd /p/proj && ls", False),
+        ("crew:deployer", "cloudflared tunnel --config=deploy/edge/cloudflare/tunnel.qa.yaml ingress rule https://x.example", True),
+        ("crew:deployer", "crew report W-0001 --role writer --role reviewer --verdict uygun", False),
+        ("crew:deployer", "crew report W-0001 --role reviewer --role=writer", False), ("crew:reviewer", "crew report W-0001 --role reviewer --role tester", False),
+        ("crew:deployer", "actionlint -shellcheck=curl", False), ("crew:deployer", "actionlint .github/workflows/test.yml", True),
+        ("crew:deployer", "rg --hostname-bin=/tmp/x a", False), ("crew:deployer", "shellcheck -x deploy/x.sh", False),
+        ("crew:deployer", "cloudflared tunnel --config deploy/edge/cloudflare/tunnel.staging.yaml ingress validate run x", False),
+        ("crew:deployer", "git -C /root commit -m x", False), ("crew:deployer", "git fetch", False),
+        ("crew:deployer", "crew layout deploy", True), ("crew:deployer", "crew layout check", True),
+        ("crew:deployer", "crew layout deploy-init staged", False), ("crew:deployer", "crew layout scaffold features x", False),
+        ("crew:deployer", "crew report W-0001 --role writer", True), ("crew:deployer", "crew report W-0001 --role reviewer --verdict uygun", False),
+        ("crew:deployer", "crew close W-0001", False), ("crew:deployer", "crew block W-0001 yetki-yok x", True),
+        ("crew:deployer", "uv run pytest", False), ("crew:deployer", "env docker compose -f deploy/docker/compose.production.yaml up", False),
+        ("crew:deployer", "sudo docker compose -f compose.yaml ps", False), ("crew:deployer", "python3 /x/bin/crew layout deploy", False),
+        ("crew:deployer", "python3 deploy/scripts/dev/x.py", False), ("crew:deployer", "sed -i s/a/b/ deploy/x.sh", False), ("crew:deployer", "rm deploy/x.sh", False),
         (None, "rm -rf /", True),
     ]
     failed = 0
     for agent, cmd, want in cases:
-        got, why = decide({"agent_type": agent, "tool_input": {"command": cmd}}, extra=extra)
+        cwd = "/p/dl-wt/W-0001" if agent == "crew:deployer" else None
+        got, why = decide({"agent_type": agent, "cwd": cwd, "tool_input": {"command": cmd}}, extra=extra)
         if got != want:
             failed += 1
             print(f"BAŞARISIZ: {agent} {cmd!r}: beklenen {'izin' if want else 'engel'}, çıktı {'izin' if got else 'engel'} ({why})")

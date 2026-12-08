@@ -261,6 +261,20 @@ def archaudit():
     return _ARCHAUDIT
 
 
+_DEPLOY = None
+
+
+def deploymap():
+    """Dağıtım standardı (deploy/ yerleşimi, senaryo, taşıma önerileri)."""
+    global _DEPLOY
+    if _DEPLOY is None:
+        loader = importlib.machinery.SourceFileLoader("crew_deploymap", str(PKG / "scripts" / "deploymap.py"))
+        spec = importlib.util.spec_from_loader("crew_deploymap", loader)
+        _DEPLOY = importlib.util.module_from_spec(spec)
+        loader.exec_module(_DEPLOY)
+    return _DEPLOY
+
+
 def archfacts():
     """arch/ altındaki türetilmiş dosyalar (entries, auth, tests, runtime)."""
     global _ARCHFACTS
@@ -299,7 +313,7 @@ def load(project: Path) -> Cfg:
     manifest = read_yaml(path)
     std = manifest.get("standard")
     if not std or not (STANDARDS / str(std) / "core.yaml").exists():
-        raise LayoutError(f"{MANIFEST}: standard geçersiz: {std!r} (olanlar: {', '.join(sorted(p.name for p in STANDARDS.iterdir() if p.is_dir()))})")
+        raise LayoutError(f"{MANIFEST}: standard geçersiz: {std!r} (olanlar: {', '.join(sorted(p.name for p in STANDARDS.iterdir() if (p / 'core.yaml').exists()))})")
     if not manifest.get("root"):
         raise LayoutError(f"{MANIFEST}: root yok")
     core = read_yaml(STANDARDS / std / "core.yaml")
@@ -872,8 +886,9 @@ def test_tree_warnings(cfg: Cfg) -> list[Violation]:
 def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     """Taban listesindeki (bilinen, eski) ihlaller düşülür; yenileri hata."""
     cfg, errors, warns = raw_check(project)
+    d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"))  # taban listesine girmez: blok bir tercihtir
     if cfg.ts:
-        return errors, warns
+        return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
     base = archmap().load_baseline(cfg)
     if base:
@@ -882,7 +897,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
         gone = len(base - now)
         if gone:
             warns.append(("BL", archmap().BASELINE, f"{gone} eski ihlal düzelmiş: crew layout baseline ile listeyi küçült (uyarı)"))
-    return errors, warns
+    return errors + d_errors, warns + d_warns
 
 
 def baseline(project: Path, accept_growth: bool) -> str:
@@ -902,6 +917,18 @@ def baseline(project: Path, accept_growth: bool) -> str:
 def path_problems(project: Path, abs_path: Path) -> list[str]:
     """Tek bir (henüz var olmayabilen) dosya yolunun yerleşim ve ad kuralları; guard_scope kullanır."""
     cfg = load(project)
+    try:
+        top = abs_path.relative_to(cfg.project).as_posix()
+    except ValueError:
+        top = ""
+    dm = deploymap()
+    if top.startswith(dm.ROOT + "/"):   # dağıtım dosyası: deploy standardının kapalı yerleşimi
+        block = cfg.manifest.get("deploy")
+        try:
+            spec = dm.parse_spec(block) if block is not None else None
+        except ValueError as exc:
+            return [f"[P9] deploy bloğu geçersiz: {exc}"]
+        return [f"[{c}] {top}: {m}" for c, m in dm.classify(top, spec)]
     try:
         rel = abs_path.relative_to(cfg.src).as_posix()
     except ValueError:
@@ -1556,6 +1583,109 @@ def code_command(project: Path, args) -> int:
         raise LayoutError(str(exc))
 
 
+# ── Dağıtım ──────────────────────────────────────────────────────────────────────────────────
+def deploy_report(project: Path) -> list[str]:
+    """crew layout deploy: senaryo, zorunlu dosyaların durumu, komutlar, kurala uymayanlar ve taşıma önerileri."""
+    dm = deploymap()
+    path = manifest_path(project)
+    block = read_yaml(path).get("deploy") if path.exists() else None
+    lines: list[str] = []
+    if block is None:
+        g = dm.guess(project)
+        lines.append("deploy: bloğu yok. Senaryo kullanıcıyla seçilir (single | local-prod | staged)"
+                     + (f"; var olan dosyalardan tahmin: {g}" if g else "") + "; kurmak: crew layout deploy-init <senaryo>")
+    else:
+        try:
+            spec = dm.parse_spec(block)
+        except ValueError as exc:
+            raise LayoutError(f"deploy bloğu geçersiz: {exc}")
+        lines.append(f"deploy: {spec.scenario} · ortamlar: {', '.join(spec.envs)} · kenar: {', '.join(spec.edge) or 'yok'} · "
+                     f"izleme: {'var' if spec.monitoring else 'yok'} · uygulamalar: {', '.join(spec.apps) or 'bildirilmemiş'}")
+        lines.append("dosyalar (✓ var, ✗ yok, … iskelet doldurulmamış):")
+        for rel in dm.required(spec):
+            p = project / rel
+            mark = "✗" if not p.is_file() else ("…" if dm.TODO in dm._head(p) else "✓")
+            why = dm.purpose(rel)
+            lines.append(f"  {mark} {rel}" + (f"  {why}" if why else ""))
+        lines.append("komutlar:")
+        lines += [f"  {k}: {v}" for k, v in dm.commands(spec)]
+    errors, _ = dm.check(project, block)
+    other = [e for e in errors if e[0] != "P1"]
+    if other:
+        lines.append(f"kurala uymayan {len(other)} dosya:")
+        lines += [f"  [{c}] {rel}: {m}" for c, rel, m in other]
+    mv = dm.group_moves(dm.moves(project), dm.files(project))
+    if mv:
+        lines.append("taşıma önerileri (klasör satırında içindeki dosyalar aynı alt yollarla taşınır; betik ve workflow içindeki yol atıfları ayrıca güncellenir):")
+        lines += [f"  {o} -> {n}" + (f"  ({c} dosya)" if c > 1 else "") for o, n, c in mv]
+    clash = dm.move_conflicts(project)
+    if clash:
+        lines.append("önerilemeyen taşımalar (insan karar verir):")
+        lines += [f"  {c}" for c in clash]
+    return lines
+
+
+def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] | None, monitoring: bool | None,
+                apps: list[str] | None, dry: bool) -> list[str]:
+    """deploy: bloğunu yazar (insan kararı) ve eksik zorunlu dosyaların iskeletini açar; var olan dosyaya dokunmaz."""
+    dm = deploymap()
+    path = manifest_path(project)
+    if not path.exists():
+        raise LayoutError(f"{MANIFEST} yok; önce crew layout init ya da /crew:discover")
+    prev = read_yaml(path).get("deploy")
+    prev = prev if isinstance(prev, dict) else {}
+    # verilmeyen seçenek eski bloktan gelir: yeniden koşmak önceki kararları silmez
+    if not envs:
+        envs = [e for e in (prev.get("environments") or []) if isinstance(e, str) and e not in dm.SCENARIOS[scenario]
+                and e in dm.OPTIONAL_ENVS.get(scenario, ())]
+    if edge is None:
+        edge = list(prev.get("edge") or [])
+    if monitoring is None:
+        monitoring = bool(prev.get("monitoring"))
+    if apps is None:
+        apps = list(prev.get("apps") or []) or dm.detect_apps(project)
+        root_top = str(read_yaml(path).get("root") or "").split("/")[0]
+        if not prev.get("apps") and root_top and root_top not in apps and (project / root_top).is_dir() and root_top not in ("src", dm.ROOT):
+            apps.append(root_top)
+    try:
+        spec = dm.parse_spec({"scenario": scenario, "environments": list(dm.SCENARIOS[scenario]) + envs,
+                              "edge": edge, "monitoring": monitoring, "apps": sorted(apps)})
+    except ValueError as exc:
+        raise LayoutError(str(exc))
+    text, old = dm.set_block(path.read_text(encoding="utf-8"), spec)
+    incoming = {new: old_ for old_, new in dm.moves(project)}   # taşınınca gelecek dosyaya iskelet açılmaz
+    head = "yazılacak" if dry else "yazıldı"
+    out = [f"{path.relative_to(project)}: deploy bloğu {head}" + (" (eski blok değişti)" if old and old != dm.block_text(spec) else "")]
+    missing = []
+    for rel in dm.required(spec):
+        if (project / rel).exists():
+            continue
+        if rel in incoming:
+            out.append(f"taşınınca gelir: {incoming[rel]} -> {rel}")
+            continue
+        variants = sorted((project / rel).parent.glob("Dockerfile.*")) if rel.endswith("/Dockerfile") and (project / rel).parent.is_dir() else []
+        if variants:
+            out.append(f"iskelet açılmadı: {rel} (var olan {', '.join(v.name for v in variants)} tek Dockerfile'a çevrilir; P7)")
+            continue
+        missing.append(rel)
+    for rel in missing:
+        out.append(f"iskelet{' (yazılacak)' if dry else ''}: {rel}")
+        if not dry:
+            target = project / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(dm.skeleton(rel, spec), encoding="utf-8")
+            if rel.endswith(".sh"):
+                target.chmod(0o755)
+    if not dry:
+        path.write_text(text, encoding="utf-8")
+    if old and old != dm.block_text(spec):
+        out.append("eski blok:\n" + "".join("  " + ln for ln in old.splitlines(keepends=True)).rstrip("\n"))
+    out.append(f"uygulamalar (Dockerfile zorunlu): {', '.join(spec.apps) or 'yok'}; yanlışsa --app ile ver")
+    out.append("var olan dosyalara dokunulmadı" + (f"; {len(dm.moves(project))} dosya için taşıma önerisi var: crew layout deploy" if dm.moves(project) else ""))
+    out.append("sonra: crew layout check (P1 eksik, P8 doldurulmamış iskelet); içerik crew:deployer işidir")
+    return out
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────────────────────
 def main(argv: list[str], project: Path) -> int:
     p = argparse.ArgumentParser(prog="crew layout", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1617,6 +1747,14 @@ def main(argv: list[str], project: Path) -> int:
     sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl, "
                                          "iç içe klasörleri noktalı dosya adına (<kavram>.<alt>.yaml) taşı; "
                                          "değişen kimlikleri basar, taban listesini yeni yollara çevirir")
+    sub.add_parser("deploy", help="dağıtım haritası: senaryo, ortamlar, dosyaların durumu, komutlar, kurala uymayanlar ve taşıma önerileri (yazmaz)")
+    di = sub.add_parser("deploy-init", help="deploy: bloğunu yaz ve eksik zorunlu dosyaların iskeletini aç (insan kararı; var olan dosyaya dokunmaz)")
+    di.add_argument("scenario", choices=["single", "local-prod", "staged"])
+    di.add_argument("--env", action="append", default=[], help="isteğe bağlı ortam (staged: qa)")
+    di.add_argument("--edge", action="append", choices=["nginx", "cloudflare", "none"], help="verilmezse eski bloktaki kalır; none: kenar yok")
+    di.add_argument("--monitoring", action=argparse.BooleanOptionalAction, default=None, help="verilmezse eski bloktaki kalır")
+    di.add_argument("--app", action="append", help="Dockerfile'ı olan uygulama klasörü (boşsa kökte paket tanımı olan klasörler)")
+    di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature")
     args = p.parse_args(argv)
@@ -1750,6 +1888,14 @@ def main(argv: list[str], project: Path) -> int:
             nxt = next((pkg for pkg, st, _ in states if st != "onaylandı"), None)
             for pkg, st, at in states:
                 print(f"  {'→' if pkg == nxt else ' '} {pkg:32} {st}{' ' + at if at else ''}  {af.card_path(pkg)}")
+            return 0
+        if args.cmd == "deploy":
+            print("\n".join(deploy_report(project)))
+            return 0
+        if args.cmd == "deploy-init":
+            edge = None if args.edge is None else [e for e in args.edge if e != "none"]
+            for line in deploy_init(project, args.scenario, args.env, edge, args.monitoring, args.app, args.dry_run):
+                print(line)
             return 0
         if args.cmd == "draft":
             cfg = load(project)

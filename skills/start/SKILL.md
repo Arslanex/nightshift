@@ -6,7 +6,7 @@ disable-model-invocation: true
 ---
 İstek: $ARGUMENTS
 
-Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `crew:tester`, `crew:reviewer` alt ajanlarıdır; ajan çağırırken görev mesajına aşağıdaki alanları yaz, çünkü ajan başka bağlam görmez.
+Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer` (dağıtım dosyalarında `crew:deployer`), `crew:tester`, `crew:reviewer` alt ajanlarıdır; ajan çağırırken görev mesajına aşağıdaki alanları yaz, çünkü ajan başka bağlam görmez.
 
 0. İstek yeni bir ürün, yeni bir özellik ya da müşteri verisi, ödeme, yetki, veri şeması gibi geri alınması pahalı bir değişiklikse ve henüz şekillendirilmediyse (onaylı `arch/product.md` ya da akışın `intent`'i yok) yazmaya başlama: kullanıcıya `/crew:shape <istek>` öner. Küçük ve düşük riskli işte bu adımı atla.
 1. İsteği oku. Etkilenen dosyaları bul. Projede `arch/architecture.yaml` varsa dosya dosya gezme:
@@ -24,11 +24,11 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
    - `--plan` verildiyse burada dur: alan, dosyalar, risk, hangi adımların inceleme ve onay gerektirdiğini yaz. Hiçbir komut çalıştırma, dosya yazma.
 3. Her alt iş için sırayla:
    a. `crew open --title "<başlık>" --area <alan> --file <dosya> ... (sınıfı crew dosyalardan çıkarır; `--risk` ancak yükseltir) [--flow <feature.kavram.ad> ...]` çalıştır. İşin teslim ettiği ya da etkilediği her akış için `--flow` yaz; crew `flows` kapısını ekler ve kapanışta akışın tam olmasını ister. Çıktıdaki worktree yolunu ve iş kimliğini not al. Çıkış kodu 5 ise (yol kesişimi) dur ve kullanıcıya sor.
-   b. `crew:writer` çağır. Görev mesajı: iş kimliği, worktree yolu, dosyalar, kural dosyası, istek metni.
+   b. `crew:writer` çağır. Görev mesajı: iş kimliği, worktree yolu, dosyalar, kural dosyası, istek metni. İşin bütün dosyaları dağıtım dosyasıysa (`deploy/`, `.github/workflows/`, `Dockerfile`, `.dockerignore`, `.env.example`) aynı görev mesajıyla `crew:deployer` çağır; dağıtım ve uygulama dosyaları karışıksa 2. adımdaki gibi iki alt işe böl. Deployer yalnız dosyaları doğrular; container başlatmak ve `nginx -t` tester kapısıdır, kurulum, sunucu ve workflow tetiklemek kullanıcının işidir. Senaryo (`crew layout deploy`) yoksa ya da iş onu değiştiriyorsa önce kullanıcıya `/crew:shape` öner.
    c. `crew beat <W-xxxx>` çalıştır; ajanlar arasında her geçişte yinele.
    d. `crew:tester` çağır. Görev mesajı: iş kimliği, worktree yolu, kapılar (ad ve komut; `ownership.yaml`'daki alanın `lint` ve `test` komutları; `flows` kapısı için `crew layout verify <akışlar> --base <base> --run`; çıktı yalnız eksikleri basar).
    e. İşin `requires.review` ya da `requires.approval` değeri true ise `crew:reviewer` çağır (plan onayıyla kapanan riskli iş de inceleme ister). Görev mesajı: iş kimliği, worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği, `base` commit'i.
-4. Reviewer "düzeltilmeli" derse `crew round <W-xxxx>` çalıştır; çıkış 0 ise bulguları görev mesajına koyup `crew:writer`'ı, sonra `crew:tester`'ı ve `crew:reviewer`'ı yeniden çağır. Çıkış 3 ise (sınır aşıldı) dur ve kullanıcıya sor.
+4. Reviewer "düzeltilmeli" derse `crew round <W-xxxx>` çalıştır; çıkış 0 ise bulguları görev mesajına koyup `crew:writer`'ı (dağıtım işinde `crew:deployer`'ı), sonra `crew:tester`'ı ve `crew:reviewer`'ı yeniden çağır. Çıkış 3 ise (sınır aşıldı) dur ve kullanıcıya sor.
 5. `requires.approval` true ise dur. Kullanıcıya neyi onayladığını tek cümleyle söyle ("W-xxxx: <değişikliğin özeti>, risk <sınıf>, commit <kısa kimlik>") ve cevabını bekle. "Evet" derse `crew approve <W-xxxx> --why "<kullanıcı sözü>"`, "hayır" derse `crew reject <W-xxxx> --why "<neden>"` çalıştır.
 6. `crew close <W-xxxx>` çalıştır. Reddederse çıktıdaki her eksiği gider (rapor bayatsa tester'ı yeniden çağır) ya da kullanıcıya sor.
 7. Kapanan işlerin commit kimliklerini ve dal adlarını (`crew/W-xxxx`) kullanıcıya bildir. Plansız işte birleştirme, push ve PR kullanıcının kararıdır; onaylı plan yürütülürken iş yerelde birleşir (aşağıda), push ve PR yine kullanıcının.

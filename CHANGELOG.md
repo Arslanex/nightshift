@@ -1,5 +1,22 @@
 # Değişiklik günlüğü
 
+## 0.6.0 — 2026-12-09
+
+### Eklendi
+- Dağıtım standardı (`standards/deploy/README.md`). `deploy/` klasörü kapalı yerleşimdir: dosya adları her senaryoda aynıdır, senaryo yalnız hangi dosyaların zorunlu olduğunu söyler. Üç senaryo var: `single` (tek `compose.yaml`, yerelde ve sunucuda aynı), `local-prod` (yerelde uygulama doğrudan çalışır, sunucuda docker) ve `staged` (development, staging, production; ortam dosyaları servisleri `extends` ile `compose.base.yaml`'dan alır; isteğe bağlı qa). Kenar olarak nginx ve Cloudflare Tunnel, ayrıca izleme seçilebilir. Seed verisi kökteki `seed/` klasöründe durur. Test ayrı bir ortam değildir: testler development servislerini `deploy/scripts/dev/start-services.sh` ile kullanır.
+- `arch/architecture.yaml` içinde `deploy:` bloğu (scenario, environments, edge, monitoring, apps). Bu bir mimari karardır: `/crew:shape` "Dağıtım senaryosu" adımında sonucuyla sorar ve kararı `arch/decisions.yaml`'a yazar.
+- `crew layout check` dağıtımı P0–P9 kodlarıyla denetler: zorunlu dosya yok (P1), kapalı yerleşimin dışında (P2, doğru yer biliniyorsa `→` ile), bildirilmemiş ortam (P3), depoda sır dosyası (P4), deploy/ altında seed (P5), betik adı (P6), `Dockerfile.<x>` (P7, uyarı), doldurulmamış iskelet (P8, uyarı), geçersiz blok (P9). Dağıtım hataları taban listesine girmez. Blok yoksa yalnız uyarı verir (P0); sır dosyası her durumda hatadır.
+- `crew layout deploy`: senaryoyu, zorunlu dosyaların durumunu (✓ var, ✗ yok, … iskelet), ortam başına doğrulama komutlarını, kurala uymayanları ve standarda taşıma önerilerini klasör başına toplu basar. Blok yoksa var olan dosyalardan senaryo tahmini verir. Hiçbir şey yazmaz.
+- `crew layout deploy-init <senaryo> [--env qa] [--edge nginx|cloudflare] [--monitoring] [--app X] [--dry-run]`: bloğu yazar ya da değiştirir ve eksik zorunlu dosyaların iskeletini açar. İskeletler amaç cümlesi ve `crew:todo` işaretiyle açılır. Var olan dosyaya, taşınınca gelecek dosyaya ve `Dockerfile.<x>` olan uygulamanın Dockerfile'ına dokunmaz.
+- `crew:deployer` ajanı. Dağıtım dosyalarını (deploy/, `.github/workflows/`, Dockerfile, `.dockerignore`, `.env.example`) resmi dokümanla yazar: Docker, nginx, Cloudflare, GitHub Actions, ShellCheck, Context7 üzerinden. Yerelde doğrular ve işin yazar yuvasını doldurur (`crew report --role writer`). `/crew:start` işin bütün dosyaları dağıtım dosyasıysa onu çağırır.
+- Deployer'ın korumaları yerle sınırlar: Bash, Read, Grep ve Glob yalnız kendi iş worktree'sinin içini okur. Her yol gerçek yola çözülür; `~`, `{}`, `$` ve dışarı çıkan bağ reddedilir. Worktree yalnız depoya kayıtlı dosyaları taşıdığından `.env` ve ev klasöründeki kimlik dosyaları orada yoktur. Sırlar, her yazımı yakalayamayacak bir ad listesiyle değil, bu yer sınırıyla korunur. Bash'te açık olanlar: okuma; `git -C <worktree>` ile okuma, add, commit ve mv (mv yalnız dağıtım dosyaları arasında); `docker compose ... --env-file .env.example config --quiet`; `cloudflared tunnel --config <f> ingress validate|rule`; `bash -n`; seçeneksiz shellcheck, actionlint, hadolint ve yamllint; çıplak `crew`. Kapalı olanlar: container başlatmak ve `nginx -t` (deployer bu dosyaları kendisi yazdığından kod koşturmak ya da sır okutmak olurdu; tester ya da kullanıcı koşar), betik ve test koşmak, ssh, uzak docker, sarmalayıcı ve ortam ataması, `gh`, git'te genel seçenek, takma ad ve ağ. Yeni `guard_read.py` kancası Read, Grep ve Glob'u denetler. Dosya koruması deployer'ı dağıtım dosyalarına ve senaryoya uyan yollara bırakır; sır dosyası yazamaz.
+
+### Düzeltildi
+- `crew report`: birden çok `--role` (ya da `--r` gibi kısaltması) verilince koruma ilkine, komut ise sonuncusuna bakıyordu; bir rol başkasının raporunu yazabiliyordu. Artık her rolde tek `--role` kabul edilir ve komut seçenek kısaltmasını reddeder.
+
+### Not
+- Var olan projede `crew layout check` deploy/ klasörü için P0 uyarısı ve deploy/ altındaki seed için P5 uyarısı verebilir; ikisi de hata değildir. `crew layout deploy` taşıma önerilerini verir. Senaryo seçilince (`deploy-init`) yerinde olmayan dosyalar P2 hatası olur; bu yüzden taşımalar ilk deployer görevi olmalı.
+
 ## 0.5.3 — 2026-12-08
 
 ### Eklendi

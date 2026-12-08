@@ -1536,6 +1536,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("state")
     s.add_argument("question")
     s = add("report", cmd_report)
+    s.allow_abbrev = False   # --r/--ver kısaltmaları rol ve hükmü korumadan kaçırmasın
     s.add_argument("--role", required=True)
     s.add_argument("--gate", action="append")
     s.add_argument("--verdict")

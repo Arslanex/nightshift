@@ -4,7 +4,7 @@ Claude Code için bir eklenti: bir fikri ya da var olan bir projeyi, konuşarak 
 
 - **Önce sorar, sonra yazar.** İstek, kod yazılmadan önce sorularla ürün ya da özellik tanımına ve fazlara çevrilir; onayın olmadan dosya açılmaz.
 - **Mimari bilgisi projede kalır.** Envanter, akışlar, kararlar ve paket kartları projenin `arch/` klasöründe durur; ajanlar dosya gezmek yerine haritayı okur.
-- **Roller ayrıdır.** Yazan (writer), koşan (tester), inceleyen (reviewer) ve belgeye yabancı gözle bakan (outsider) ayrı ajanlardır.
+- **Roller ayrıdır.** Yazan (writer; dağıtım dosyalarında deployer), koşan (tester), inceleyen (reviewer) ve belgeye yabancı gözle bakan (outsider) ayrı ajanlardır.
 - **Kurallar metinde kalmaz.** Dosya kilidi, kapsam sınırı, katman sırası, faz sırası ve kapanış kapıları script ve hook'larla zorlanır.
 
 Adım adım kullanım: [docs/guide.md](docs/guide.md) · İç yapı: [docs/architecture.md](docs/architecture.md) · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
@@ -98,6 +98,8 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew layout verify [akış] [--run]` | Akış, kod ve testler birbirini tutuyor mu |
 | `crew layout impact <dosyalar>` | Değişikliğin etkilediği paketler, akışlar ve testler |
 | `crew layout ownership [--write]` | Haritadan risk alanları taslağı |
+| `crew layout deploy` | Dağıtım senaryosu, zorunlu dosyaların durumu, doğrulama komutları ve standarda taşıma önerileri |
+| `crew layout deploy-init <senaryo>` | Dağıtım senaryosunu (`single`, `local-prod`, `staged`) yazar ve eksik dosyaların iskeletini açar |
 | `crew discover run` / `finalize` | Var olan projeyi okur ve `arch/` üretir |
 | `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi |
 | `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
@@ -108,14 +110,14 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | Yer | İçerik | Kim yazar |
 |---|---|---|
 | `arch/product.md` | Ürün tanımı, özellik kartları, fazlar | Sen onaylarsın |
-| `arch/architecture.yaml` | Katmanlar, paket envanteri, planlı paketler, veri sahipliği | Sen onaylarsın |
+| `arch/architecture.yaml` | Katmanlar, paket envanteri, planlı paketler, veri sahipliği, dağıtım senaryosu (`deploy:`) | Sen onaylarsın |
 | `arch/flows/<özellik>/<kavram>.yaml` | Her akışın girişi, adımları, dalları ve testleri | Sen onaylarsın |
 | `arch/decisions.yaml` | Onayladığın kararlar ve gerekçeleri | Sen onaylarsın |
 | `arch/packages/`, `entries`, `auth`, `tests`, `runtime` | Koddan türetilen harita | Script |
 | `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar | Taslağı script, onayı sen |
 | `.claude/work/`, `.claude/plan/` | İş kayıtları, kilitler, plan | Script |
 
-Mimari standardı (katmanlar, dosya adları, feature sözleşmesi): [standards/backend/README.md](standards/backend/README.md) ve `standards/frontend/`. Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü).
+Mimari standardı (katmanlar, dosya adları, feature sözleşmesi): [standards/backend/README.md](standards/backend/README.md) ve `standards/frontend/`. Dağıtım standardı (senaryolar, `deploy/` dosya adları): [standards/deploy/README.md](standards/deploy/README.md). Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü).
 
 ## Elle bağlama (ayrıntı)
 

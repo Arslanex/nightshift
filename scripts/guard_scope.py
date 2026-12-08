@@ -2,7 +2,8 @@
 """PreToolUse(Edit|Write|NotebookEdit) koruması: yazma yolu worktree'nin iş kaydındaki dosyalardan biri olmalı.
 
 İş kimliği worktree klasör adından (.../<repo>-wt/W-0001) çıkarılır. crew:writer yalnız bir iş
-worktree'sine yazabilir; crew:tester/reviewer hiç yazamaz. Worktree dışında alt ajan olmayan
+worktree'sine yazabilir; crew:deployer da öyle ve yalnız dağıtım dosyalarına (deploy/, .github/workflows/,
+Dockerfile, .dockerignore, .env.example); crew:tester/reviewer hiç yazamaz. Worktree dışında alt ajan olmayan
 çağrılara (ana oturum) karışmaz. Engel: çıkış kodu 2 + stderr. Test: --self-test
 """
 from __future__ import annotations
@@ -41,6 +42,14 @@ def layout_problems(wt: Path, path: Path) -> list[str]:
         return [f"architecture.yaml okunamadı: {exc}"]
 
 
+def deploy_kind(rel: str) -> bool:
+    loader = importlib.machinery.SourceFileLoader("crew_deploymap", str(Path(__file__).resolve().parent / "deploymap.py"))
+    spec = importlib.util.spec_from_loader("crew_deploymap", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.is_deploy_file(rel)
+
+
 def worktree_of(path: Path) -> Path | None:
     for parent in [path, *path.parents]:
         if JOB_DIR.match(parent.name) and parent.parent.name.endswith("-wt"):
@@ -60,8 +69,8 @@ def decide(payload: dict) -> tuple[bool, str]:
     path = Path(os.path.realpath(raw if os.path.isabs(raw) else cwd / raw))
     wt = worktree_of(path)
     if wt is None:
-        if agent == "crew:writer":
-            return False, f"yazar yalnız iş worktree'sine yazar (.../<repo>-wt/W-xxxx), bu yol dışında: {path}"
+        if agent in ("crew:writer", "crew:deployer"):
+            return False, f"{agent} yalnız iş worktree'sine yazar (.../<repo>-wt/W-xxxx), bu yol dışında: {path}"
         return True, ""
     ident = wt.name
     crew = load_crew()
@@ -75,6 +84,8 @@ def decide(payload: dict) -> tuple[bool, str]:
     if rec.get("status") in crew.CLOSED:
         return False, f"{ident} kapalı"
     rel = os.path.relpath(path, os.path.realpath(wt))
+    if agent == "crew:deployer" and not deploy_kind(rel):
+        return False, f"{rel} dağıtım dosyası değil; deployer yalnız deploy/, .github/workflows/, Dockerfile, .dockerignore ve .env.example yazar"
     files = rec.get("files") or []
     if any(crew.in_scope(rel, f) for f in files):
         problems = layout_problems(Path(os.path.realpath(wt)), path)
@@ -99,7 +110,8 @@ def self_test() -> int:
         run("git", "init", "-q", "-b", "main")
         run("git", "add", "-A")
         run("git", "commit", "-q", "-m", "i")
-        res = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "crew"), "open", "--title", "t", "--file", "src/a.py"],
+        res = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "bin" / "crew"), "open", "--title", "t",
+                              "--file", "src/a.py", "--file", "deploy/scripts/dev/start-services.sh"],
                              cwd=root, env={**env, "CLAUDE_PROJECT_DIR": str(root)}, capture_output=True, text=True)
         if res.returncode != 0:
             print("self-test kurulamadı:", res.stderr)
@@ -111,6 +123,10 @@ def self_test() -> int:
             ("crew:writer", wt / "src" / ".." / ".." / "x.py", False), ("crew:writer", base / "baska.txt", False),
             ("crew:tester", wt / "src" / "a.py", False), ("crew:reviewer", wt / "src" / "a.py", False),
             (None, root / "src" / "b.py", True), (None, wt / "src" / "b.py", False), (None, wt / "src" / "a.py", True),
+            ("crew:deployer", wt / "deploy" / "scripts" / "dev" / "start-services.sh", True),
+            ("crew:deployer", wt / "src" / "a.py", False), ("crew:deployer", root / "deploy" / "scripts" / "dev" / "start-services.sh", False),
+            ("crew:deployer", wt / "deploy" / "scripts" / "dev" / "other.sh", False),
+            ("crew:writer", wt / "deploy" / "scripts" / "dev" / "start-services.sh", True),
         ]
         for agent, path, want in cases:
             total += 1
