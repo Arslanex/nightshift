@@ -1,5 +1,15 @@
 # Değişiklik günlüğü
 
+## 0.7.0 — 2026-12-09
+
+### Eklendi
+- `/crew:issue` ve `crew issue draft | show | send | list | drop`: crew'un kendi kuralı, yapısı ya da aracı kullanıcının verdiği işi yapmaya izin vermediğinde, kendi içinde çeliştiğinde ya da yanlış davrandığında ajan bir taslak yazar ve kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sorar; evet derse issue açılır (benzer açık issue varsa ona yorum olarak eklenebilir). Projenin kendi hataları buraya gelmez.
+- Temizleyici: gönderilecek metinden proje yolu ve adı, ev dizini, git uzak adresi, e-posta, gizli anahtar biçimleri, IP adresi, crew'da geçmeyen kod adları ve proje dosya yolları çıkarılır.
+- `send` yalnız `show` ile kullanıcıya gösterilmiş ve o andan beri değişmemiş metni gönderir; temizlenmemiş içerik taşıyan taslağı reddeder.
+- Alt ajanlar (writer, tester, reviewer, deployer) yalnız taslak yazar ve raporlarında belirtir; ana oturum kapanışta bekleyen taslakları sorar. Oturum başında bekleyen taslaklar hatırlatılır.
+- Guard: alt ajanlara `crew issue show/send/drop` kapalı; ana oturumda crew deposuna `gh issue create/comment` ya da `gh api …/issues` ile doğrudan yazmak engellenir (tek yol `crew issue send`).
+- PRIVACY.md: issue'ların ne zaman, nereye ve hangi temizlikle gittiği.
+
 ## 0.6.4 — 2026-12-09
 
 ### Düzeltildi

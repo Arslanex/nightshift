@@ -55,3 +55,7 @@ create_plan:
 - Kod adı yalnız iki yerde: parantezde veri adı (tablo, servis) ve çıkaramadığın adımı söylerken. Hata kodu, sınıf ve metot adı cümleye girmez; satırda zaten var.
 - Var olan `do` İngilizce ya da kod diliyse Türkçe cümleye çevrilir; doğru ve Türkçe ise dokunma.
 - Belge atıfı (`§ 3`, `docs/x.md`) ve gerekçe, yorumdan ya da var olan metinden geliyorsa korunur; sadelik için silinmez.
+
+## crew'un kendi engeli
+
+crew'un kuralı, yapısı ya da aracı kullanıcının istediği işi yapmaya izin vermiyorsa, kendi içinde çelişiyorsa ya da yanlış davranıyorsa (projenin kendi hatası değil): işi kurallara uygun yoldan sürdür, sonra `/crew:issue` becerisini izle; kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sor, yalnız evet derse gönder. Kapanışta `crew issue list --pending` boş değilse (alt ajanların taslakları) her biri için sor.

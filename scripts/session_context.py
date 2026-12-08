@@ -44,6 +44,8 @@ def table() -> str:
         "- crew layout audit --write-tests, crew layout review (kart onayı; akış kaydında yalnız kullanıcının o akış için verdiği cevap), crew layout baseline --accept-growth.",
         "- Planı değiştiren crew plan komutları (phase, add, approve, ...).",
         "- Ana çalışma dalında commit (iş dalındaki commit crew akışının parçasıdır) ve her push; kullanıcının isteğinin dışında kalan her dosya değişikliği.",
+        "- crew issue send: crew'un kendi engeli için herkese açık crew deposuna issue açar; önce crew issue show ile tam metin gösterilir, "
+        "yalnız kullanıcının o taslak için verdiği evetle gönderilir (crew issue draft, show, list sormadan yapılır; /crew:issue).",
         "- crew approve, crew reject, crew plan approve: yalnız kullanıcının bu oturumdaki sözüyle, --why onun sözü; model kendiliğinden onaylamaz, .claude/plan ve .claude/work dosyalarını elle düzenlemez.",
         "",
         "Onaylı plan yürütülürken (kullanıcı fazı crew plan approve ile onayladı ve planı yürütmeni istedi) sormadan yapılır:",
@@ -75,6 +77,18 @@ def project_root(start: Path) -> Path | None:
     return None
 
 
+def pending_issues(root: Path) -> list[str]:
+    out = []
+    for f in sorted((root / ".claude" / "crew" / "issues").glob("I-*.json")):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not rec.get("sent") and not rec.get("dropped"):
+            out.append(f.stem)
+    return out
+
+
 def main() -> int:
     try:
         data = json.loads(sys.stdin.read() or "{}")
@@ -82,8 +96,12 @@ def main() -> int:
         data = {}
     start = Path(str(data.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()))
     try:
-        if project_root(start.resolve()) is not None:
+        root = project_root(start.resolve())
+        if root is not None:
             print(table())
+            pending = pending_issues(root)
+            if pending:
+                print(f"\nBekleyen crew issue taslakları ({', '.join(pending)}): uygun bir anda kullanıcıya /crew:issue adımlarıyla sor.")
     except OSError:
         pass
     return 0

@@ -56,3 +56,7 @@ Yazmadan önce ne yazılacağını söyle ve onay al: `arch/` (envanter, veri sa
 - **Risk alanları tahmindir.** Paket adlarından çıkarıldı; ilk `/crew:shape` kullanımında kullanıcıyla doğrulanır. Haritanın dışında kalan klasörler (seçilmeyen kök, dağıtım, CI) hiçbir alanda değildir.
 - **Dağıtım.** `deploy/` klasörü varsa `crew layout deploy` dosyalardan senaryo tahminini ve standarda taşıma önerilerini verir; kaç dosyanın yerinde olduğunu ve en büyük üç taşımayı tek cümleyle söyle. Senaryoyu keşif seçmez: `/crew:shape` sorar.
 - **Sıradaki adım:** dosyaları gözden geçirip commit'lemek kullanıcının işidir; ardından `/crew:shape <ilk istek>` (bir kerelik bağlama adımıyla başlar) ya da `/crew:health`.
+
+## crew'un kendi engeli
+
+crew'un kuralı, yapısı ya da aracı kullanıcının istediği işi yapmaya izin vermiyorsa, kendi içinde çelişiyorsa ya da yanlış davranıyorsa (projenin kendi hatası değil): işi kurallara uygun yoldan sürdür, sonra `/crew:issue` becerisini izle; kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sor, yalnız evet derse gönder. Kapanışta `crew issue list --pending` boş değilse (alt ajanların taslakları) her biri için sor.

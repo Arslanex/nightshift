@@ -36,7 +36,7 @@ Yerel kopyadan denemek için:
 claude --plugin-dir /path/to/saas-crew
 ```
 
-Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work`, `/crew:health` ve `/crew:describe` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
+Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work`, `/crew:health`, `/crew:describe` ve `/crew:issue` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
 
 ## Hızlı başlangıç
 
@@ -85,6 +85,7 @@ Her akış kullanıcının gözünden bir senaryo olarak anlatılır; sana yaln�
 | `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |
 | `/crew:health [özellik]` | Var olan akışları seninle gözden geçirir |
 | `/crew:describe <özellik>` | Akışlara insan dilinde açıklama yazar (her akışa özet, her adıma cümle); davranışa dokunmaz |
+| `/crew:issue [ne oldu]` | crew'un kuralı ya da aracı işi engellediğinde "issue olarak açayım mı?" diye sorar; evet dersen temizlenmiş metinle crew deposunda açar (ajanlar da kendiliğinden kullanır) |
 
 Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 
@@ -105,6 +106,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi |
 | `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
 | `crew status` | Açık işler, kilitler, engeller |
+| `crew issue draft` / `show` / `send` / `list` / `drop` | crew'un kendi engeli (kural, yapı, araç hatası) için issue taslağı; metin temizlenir, sana gösterilir, yalnız onayınla crew deposunda açılır |
 
 ## Projede neler oluşur
 
@@ -149,7 +151,7 @@ Düzenlemeden sonra açık oturumda `/reload-plugins`. Ölçüm düzeneği: [ben
 
 ## Gizlilik
 
-crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarı giden tek bağlantı, writer ajanının kütüphane dokümanı için kullandığı Context7 sunucusudur ve kapatılabilir. Ayrıntı: [PRIVACY.md](PRIVACY.md).
+crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarıya iki yol var: writer ajanının kütüphane dokümanı için kullandığı Context7 sunucusu (kapatılabilir) ve crew'un kendi engeli için yalnız senin onayınla, temizlenmiş metinle açılan crew issue'ları. Ayrıntı: [PRIVACY.md](PRIVACY.md).
 
 ## Lisans
 

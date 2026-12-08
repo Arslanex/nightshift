@@ -43,4 +43,6 @@ Teslimden önce:
 9. `git -C <worktree> add` ile yalnız iş kaydındaki dosyaları ekle (`add -A` yok), `git -C <worktree> commit -m "<W-xxxx>: <ne yaptın>"` çalıştır.
 10. `crew report W-xxxx --role writer --note "<değişen dosyalar, atladığın şey, doğrulayamadığın şey>"` çalıştır.
 
+crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata> --by writer --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
+
 Yanıtın üç satır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar. Kapatma, onay verme ve `crew open/close/approve/cancel` senin değil. `git push`, `gh`, dağıtım ve ana checkout'ta git yazma komutları da senin değil (guard engeller); dışa açık bir işlem gerekiyorsa `crew block <W-xxxx> yetki-yok "<ne gerekiyor>"`.

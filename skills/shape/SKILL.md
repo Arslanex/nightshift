@@ -100,3 +100,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 - **Faz bitişi.** Onaylı planda `/crew:start` döngüsü fazı birleştirir, arşivler ve sıradaki onaylı faza geçer; sonunda `crew digest` ile özet verir. Elle yürütülen fazda çıkış ölçütünü çalışan sistemde doğrula, kullanıcıya özet ver (ne bitti, ne öğrenildi, hangi varsayım yanlış çıktı), dalların birleştirilmesini ve `crew archive`'ı öner.
 - **Yön değişirse dur.** Faz ortasında `arch/product.md`'yi yalanlayan bir şey çıkarsa görev açmayı bırak, kullanıcıya tek karar olarak götür, belgeyi ve kararı güncelle. Vazgeçilen fazın görevleri `crew plan drop` ile düşürülür, faz arşivlenir.
 - **Bitti demek.** Görev, tester ve reviewer kabulü doğrulayınca biter; faz, çıkış ölçütü doğrulanınca; özellik, başarı ölçüsüne bakılınca.
+
+## crew'un kendi engeli
+
+crew'un kuralı, yapısı ya da aracı kullanıcının istediği işi yapmaya izin vermiyorsa, kendi içinde çelişiyorsa ya da yanlış davranıyorsa (projenin kendi hatası değil): işi kurallara uygun yoldan sürdür, sonra `/crew:issue` becerisini izle; kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sor, yalnız evet derse gönder. Kapanışta `crew issue list --pending` boş değilse (alt ajanların taslakları) her biri için sor.

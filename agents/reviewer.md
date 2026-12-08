@@ -29,4 +29,6 @@ En fazla 10 bulgu yaz, must fix'ler önce. Dışarıda kalan varsa sayısını y
 
 Kapsamı aşan mimari borç (başka paketin yüzeyi, eksik akış, yanlış katman) bu işin bulgusu değilse birikime yaz: `crew flag W-xxxx <katman/paket|akış> "<neden>" --backlog`.
 
+crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata> --by reviewer --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
+
 Raporu bağla: `crew report W-xxxx --role reviewer --verdict uygun|düzeltilmeli --note "<grup başına bulgu sayısı ve özeti>"`. Hüküm yalnız must fix varsa "düzeltilmeli"; yalnız should fix ve nice to have varsa "uygun" (bulguları yine yaz). Dosya değiştirme; yazan komutlar guard tarafından engellenir.

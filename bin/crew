@@ -4,6 +4,7 @@
 Komutlar: open claim beat round block report approve reject close cancel status scope area unowned
           plan next take flag digest archive (fazlar ve görevler: scripts/plan.py)
           layout (mimari standardı ve arch/: scripts/layout.py) discover (var olan projeyi oku: scripts/discover.py)
+          issue (crew'un kendi engeli için issue taslağı ve gönderimi: scripts/issue.py)
 Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağrılırsa çağrılsın.
 Çıkış kodları: 0 tamam, 1 ret/hata, 2 kullanım, 3 tur sınırı ya da kullanıcı kararı gerekir, 4 bütçe aşıldı, 5 çakışma.
 """
@@ -1138,6 +1139,15 @@ def cmd_discover(project: Project, a) -> int:
     return mod.main(["--project", str(project.root), *a.rest])
 
 
+def cmd_issue(project: Project, a) -> int:
+    """crew'un kendisinden kaynaklanan engeli crew deposuna taşır (scripts/issue.py); göndermek kullanıcı onayıyla."""
+    loader = importlib.machinery.SourceFileLoader("crew_issue", str(Path(__file__).resolve().parent.parent / "scripts" / "issue.py"))
+    spec = importlib.util.spec_from_loader("crew_issue", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.main(a.rest, project.root)
+
+
 # ── Plan: fazlar, görevler, dağıtım (scripts/plan.py) ────────────────────────────────────────
 def plan_module():
     loader = importlib.machinery.SourceFileLoader("crew_plan", str(Path(__file__).resolve().parent.parent / "scripts" / "plan.py"))
@@ -1566,6 +1576,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | root <yol> | questions | answer | group | files | report | finalize")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("issue", cmd_issue, ident=False, help="crew'un kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop")
     s.add_argument("rest", nargs=argparse.REMAINDER)

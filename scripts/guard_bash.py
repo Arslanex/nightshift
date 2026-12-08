@@ -26,6 +26,7 @@ CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
+ISSUE_AGENT = {"draft", "list"}   # alt ajan crew'un kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)
 DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
 LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -117,7 +118,7 @@ def project_commands(project_dir: str | None) -> set[str]:
 
 WRAPPERS = {"env", "command", "exec", "nohup", "time", "builtin", "nice", "sudo", "xargs"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-STATE = (".claude/work", ".claude/plan", ".claude/discover", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json")
+STATE = (".claude/work", ".claude/plan", ".claude/discover", ".claude/crew", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json")
 
 
 def unwrap(tokens: list[str]) -> list[str]:
@@ -337,6 +338,10 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
             if any(_prefix_of(t, "--verdict") or _prefix_of(t, "--gate") for t in crew):
                 raise Deny("deployer yalnız yazar raporu bağlar (--verdict ve --gate kapalı)")
             return
+        if sub == "issue":
+            if subcommand(crew, 2) not in ISSUE_AGENT:
+                raise Deny("crew issue yalnız taslak (draft) ve liste (list); göndermek ana oturumun")
+            return
         if sub in ("plan", "discover"):
             s2 = subcommand(crew, 2)
             if s2 not in (PLAN_READ if sub == "plan" else DISCOVER_READ):
@@ -485,6 +490,11 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             if role == "reviewer" and "--backlog" not in tokens:
                 raise Deny("reviewer yalnız crew flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
             return
+        if sub == "issue":
+            isub = subcommand(tokens, 2)
+            if isub not in ISSUE_AGENT:
+                raise Deny(f"crew issue {isub or '?'} yalnız ana oturumun (kullanıcıya gösterir, onayıyla gönderir); alt ajan taslak yazar: crew issue draft")
+            return
         if sub == "report":  # her rol yalnız kendi raporunu yazar
             check_report(tokens, role)
             return
@@ -526,11 +536,37 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
     raise Deny(f"izin listesinde olmayan komut: {cmd}")
 
 
+def crew_repo_slug() -> str:
+    try:
+        meta = json.loads((Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        m = re.search(r"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", str(meta.get("repository") or ""))
+        return m.group(1).lower() if m else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def check_main(payload: dict) -> tuple[bool, str]:
+    """Ana oturuma tek kural: crew deposuna issue ya da yorum elle açılmaz; yalnız crew issue send ile
+    (temizlenmiş ve kullanıcıya gösterilmiş metin). Komutu ayrıştırmaya çalışmaz (sarmalayıcı, $(...), bash -c
+    biçimleri çoktur): crew deposunun adı ve gh geçiyorsa, issue yazan bir fiil ya da issues API'si varsa engeller."""
+    command = (payload.get("tool_input") or {}).get("command")
+    slug = crew_repo_slug()
+    if not isinstance(command, str) or not slug:
+        return True, ""
+    flat = re.sub(r"[\"'\\]", "", command).lower()
+    if slug not in flat or not re.search(r"(?:^|[\s;&|(`/])gh(?=\s)", flat):
+        return True, ""
+    if re.search(r"\bissues?\b[^;&|]*?\b(?:create|new|comment|edit|reopen|transfer)\b", flat) or re.search(r"\bapi\b[^;&|]*?/issues", flat):
+        return False, ("crew deposuna issue yalnız crew issue send ile açılır (metin temizlenir ve önce kullanıcıya "
+                       "gösterilir): crew issue draft → crew issue show → kullanıcı onayı → crew issue send")
+    return True, ""
+
+
 def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None = None) -> tuple[bool, str]:
     role = {"crew:tester": "tester", "crew:reviewer": "reviewer", "crew:writer": "writer",
             "crew:deployer": "deployer"}.get(str(payload.get("agent_type") or ""))
     if role is None:
-        return True, ""
+        return check_main(payload)
     command = (payload.get("tool_input") or {}).get("command")
     if not isinstance(command, str) or not command.strip():
         return False, "komut okunamadı"
@@ -588,6 +624,19 @@ def self_test() -> int:
         ("crew:tester", "rg --pre ./x a", False), ("crew:tester", "ls 'unclosed", False),
         ("crew:writer", "sed -i s/a/b/ f", True), ("crew:writer", "crew close W-0001", False), ("crew:writer", "crew cancel W-0001 x", False), ("crew:tester", "crew cancel W-0001 x", False),
         ("crew:writer", "crew report W-0001 --role writer", True),
+        ("crew:writer", "crew issue draft --kind eksik --title x --body y", True), ("crew:writer", "crew issue send I-0001", False),
+        ("crew:writer", "crew issue show I-0001", False), ("", "bash -c 'gh issue create -R Arslanex/saas-crew -t x'", False),
+        ("", "GH_REPO=Arslanex/saas-crew gh issue create -t x", False), ("", "gh -R Arslanex/saas-crew issue create -t x", False), ("crew:tester", "crew issue draft --kind hata --title x --body y", True),
+        ("crew:tester", "crew issue list", True), ("crew:reviewer", "crew issue send I-0001", False),
+        ("crew:reviewer", "crew issue drop I-0001", False), ("crew:deployer", "crew issue draft --kind eksik --title x --body y", True),
+        ("crew:deployer", "crew issue send I-0001", False),
+        ("", "gh issue create --repo Arslanex/saas-crew --title x --body y", False),
+        ("", "gh issue comment 3 -R arslanex/saas-crew --body y", False),
+        ("", "gh api repos/Arslanex/saas-crew/issues -f title=x", False),
+        ("", "gh issue list --repo Arslanex/saas-crew", True), ("", "gh issue create --repo acme/app --title x", True),
+        ("", "crew issue send I-0001", True), ("", "git log", True),
+        ("", "x=$(gh issue create --repo Arslanex/saas-crew -t x)", False), ("", "env -u FOO gh issue create -R Arslanex/saas-crew -t x", False),
+        ("", "gh issue create -R Arslanex/saas-\"crew\" -t x", False), ("", "gh pr create --repo Arslanex/saas-crew", True),
         ("crew:writer", "crew discover group billing", True), ("crew:writer", "crew discover answer Q1 x --why y", False),
         ("crew:tester", "crew discover run", False), ("crew:reviewer", "crew discover questions", True),
         ("crew:writer", "crew report W-0001 --role tester --gate test=pass", False),

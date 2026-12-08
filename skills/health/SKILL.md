@@ -38,3 +38,7 @@ Hedef: $ARGUMENTS
    - Testi eksik ya da kırmızı dal: test görevi olarak ayrıca önerilir; davranış doğru olsa da kart onaylanmaz.
    - "Bilmiyorum" denen akış: kart bekliyor kalır; listele.
 6. **Kapanış.** Özellik başına üç satır: onaylanan akışlar, açılan görev önerileri, bekleyenler (kaç akışa henüz bakılmadı; bayat olanlar). 3. adımdaki dil kuralı burada da geçer: akış kimliği, paket yolu, hata kodu, komut adı ya da "kart", "e2e", "gizli bağımlılık" gibi iç terim yazma. Akışı yaptığı işle an ("iade", "abonelik başlatma"), kayıt hatasını ne olduğuyla söyle ("kayıtlarımızda bir not yanlışlıkla hata gibi yazılmış"), kart yerine "bu özelliğin onayı" de. Kullanıcının çalıştıracağı bir komut varsa onu ayrı bir kod bloğunda ver. Geri alınması pahalı bir karar konuşulduysa (veriyi kim görür, silinince ne olur, para) kullanıcıya sor ve yalnız onayladığını `arch/decisions.yaml`'a yaz.
+
+## crew'un kendi engeli
+
+crew'un kuralı, yapısı ya da aracı kullanıcının istediği işi yapmaya izin vermiyorsa, kendi içinde çelişiyorsa ya da yanlış davranıyorsa (projenin kendi hatası değil): işi kurallara uygun yoldan sürdür, sonra `/crew:issue` becerisini izle; kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sor, yalnız evet derse gönder. Kapanışta `crew issue list --pending` boş değilse (alt ajanların taslakları) her biri için sor.

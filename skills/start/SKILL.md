@@ -68,3 +68,7 @@ Döngüde de kullanıcıya kalır (gece sorma: kenara al ya da dur, sabah raporu
 Döngünün gece kesintisiz yürümesi Claude Code izin ayarına bağlıdır: `crew`, `git` ve test komutları izin listesinde değilse her biri onay penceresi açar ve döngü bekler. Kullanıcı bunu kendi ayarlarında açar (geniş `git` izniyle birlikte `git push`, `gh` ve dağıtım komutları için ret kuralı da yazmasını öner; `docs/guide.md`); sen izin modunu değiştirmezsin.
 
 `crew cancel` yalnız insan içindir. Hiçbir ajan ve bu skill onu çağırmaz; işi bırakmak gerekirse kullanıcıya "iptal için `crew cancel <W-xxxx> <not>` yaz" de ve dur.
+
+## crew'un kendi engeli
+
+crew'un kuralı, yapısı ya da aracı kullanıcının istediği işi yapmaya izin vermiyorsa, kendi içinde çelişiyorsa ya da yanlış davranıyorsa (projenin kendi hatası değil): işi kurallara uygun yoldan sürdür, sonra `/crew:issue` becerisini izle; kullanıcıya "bunu crew deposunda issue olarak açayım mı?" diye sor, yalnız evet derse gönder. Kapanışta `crew issue list --pending` boş değilse (alt ajanların taslakları) her biri için sor.

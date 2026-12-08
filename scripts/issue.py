@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""crew issue: crew'un kendisinden kaynaklanan engeli (kural, yapı, araç hatası) crew deposuna issue olarak taşır.
+
+Akış: draft (taslak, temizlenmiş) → show (kullanıcıya tam metin, benzer issue'lar) → kullanıcı "evet" → send.
+Taslaklar ana checkout'taki .claude/crew/issues/ altındadır. Hiçbir şey kendiliğinden gönderilmez:
+send yalnız show ile gösterilmiş ve o andan beri değişmemiş metni gönderir.
+
+Depo herkese açıktır. Temizleyici gönderilecek metinden projeye ait olanı çıkarır: proje yolu ve adı, ev dizini,
+git uzak adresi, e-posta, gizli anahtar biçimleri, IP adresi, crew'da geçmeyen kod adları ve dosya yolları.
+Projenin kendi hatası (ör. bir servisteki iş kuralı) buraya gelmez; o projenin planına görevdir.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parent.parent
+KINDS = {"hata": "bug", "çelişki": "bug", "eksik": "enhancement"}
+KIND_TEXT = {"hata": "crew yanlış davranıyor", "çelişki": "crew'un kuralları birbiriyle çelişiyor",
+             "eksik": "crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor"}
+ID = re.compile(r"^I-\d{4}$")
+FOOTER = "_Bu kayıt bir crew ajanı tarafından yazıldı ve kullanıcının onayıyla gönderildi. Projeye ait yollar, adlar ve kod adları otomatik temizlendi._"
+
+SECRET = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|"
+                    r"xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+)")
+ASSIGN_SECRET = re.compile(r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Z0-9_]*)\s*[=:]\s*(?!<gizli>)\S+")
+BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}")
+HOST = re.compile(r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|cloud|internal|local|lan|tr|co|ai|xyz|me|info|biz|corp)(?::\d+)?\b", re.I)
+FILE = re.compile(r"(?<![\w/<.-])[\w-]+\.(?:py|ts|tsx|js|jsx|vue|svelte|go|rs|java|kt|rb|php|sql|yaml|yml|json|toml|ini|env|sh|md|html|css|tf|lock)\b")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+URL = re.compile(r"https?://[^\s)>\]]+")
+PATH = re.compile(r"(?<![\w<])(?:\.{0,2}/)?(?:[\w.-]+/)+[\w.-]+")
+IDENT = re.compile(r"\b(?:[A-Za-z][a-z0-9]+(?:[A-Z][a-z0-9]+)+|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b")
+
+
+class IssueError(Exception):
+    pass
+
+
+class GhTimeout(IssueError):
+    """Sonucu belirsiz: GitHub isteği almış olabilir."""
+
+
+# ── Depo ve sözlük ─────────────────────────────────────────────────────────────────────────────
+def crew_repo() -> str:
+    """owner/repo; CREW_ISSUE_REPO testte ve çatallarda değiştirir."""
+    if os.environ.get("CREW_ISSUE_REPO"):
+        return os.environ["CREW_ISSUE_REPO"]
+    meta = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    m = re.search(r"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", str(meta.get("repository") or ""))
+    if not m:
+        raise IssueError("plugin.json'da GitHub deposu (repository) yok")
+    return m.group(1)
+
+
+def crew_version() -> str:
+    meta = json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    return str(meta.get("version") or "?")
+
+
+_VOCAB: set[str] | None = None
+_PATHS: set[str] | None = None
+
+
+def crew_vocab() -> tuple[set[str], set[str]]:
+    """crew'un kendi metinlerinde geçen kod adları ve dosya yolları: bunlar issue'da kalabilir."""
+    global _VOCAB, _PATHS
+    if _VOCAB is None:
+        words, paths = set(), set()
+        for f in PLUGIN.rglob("*"):
+            rel = f.relative_to(PLUGIN).as_posix()
+            if not f.is_file() or rel.startswith((".git/", "examples/", "tests/")) or "__pycache__" in rel:
+                continue   # testler ve örnekler örnek proje adları taşır: crew'un sözlüğü değildir
+            paths.add(rel)
+            parts = rel.split("/")
+            paths.update("/".join(parts[:i]) for i in range(1, len(parts)))
+            if f.suffix in (".py", ".md", ".yaml", ".yml", ".json", "") and f.stat().st_size < 600_000:
+                try:
+                    text = f.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                words.update(IDENT.findall(text))
+                if f.suffix == ".md":   # belgelerde adı geçen standart yollar (arch/flows, deploy/edge)
+                    for q in PATH.findall(text):
+                        paths.add("/".join(seg for seg in q.lstrip("./").split("/") if "." not in seg))
+        _VOCAB, _PATHS = words, paths
+    return _VOCAB, _PATHS
+
+
+def project_names(project: Path) -> list[str]:
+    """Projeyi ele veren adlar: klasör adı, git uzak deposunun sahibi ve adı."""
+    names = {project.name, Path.home().name}
+    try:
+        url = subprocess.run(["git", "-C", str(project), "remote", "get-url", "origin"], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        url = ""
+    m = re.search(r"[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?$", url)
+    if m:
+        names.update(m.groups())
+    crew_owner, crew_name = crew_repo().split("/", 1)
+    return sorted((n for n in names if len(n) >= 3 and n not in (crew_owner, crew_name, "crew")), key=len, reverse=True)
+
+
+# ── Temizleyici ────────────────────────────────────────────────────────────────────────────────
+def scrub(text: str, project: Path) -> tuple[str, list[str]]:
+    """Gönderilecek metinden projeye ait olanı çıkarır. Döner: (temiz metin, ne çıkarıldı)."""
+    vocab, crew_paths = crew_vocab()
+    repo = crew_repo()
+    removed: list[str] = []
+
+    def note(kind: str, n: int) -> None:
+        if n:
+            removed.append(f"{kind}: {n}")
+
+    for root, mark in ((str(project.resolve()), "<proje>"), (str(project), "<proje>"), (str(Path.home()), "~")):
+        if root and root != "/":
+            text, n = re.subn(re.escape(root), mark, text)
+            note("proje ya da ev yolu", n)
+    text, n = SECRET.subn("<gizli>", text)
+    note("gizli anahtar", n)
+    text, n = ASSIGN_SECRET.subn(lambda m: f"{m.group(1)}=<gizli>", text)
+    note("gizli değer", n)
+    text, n = BEARER.subn(lambda m: f"{m.group(1)} <gizli>", text)
+    note("gizli değer", n)
+    text, n = EMAIL.subn("<e-posta>", text)
+    note("e-posta", n)
+
+    def url(m: re.Match) -> str:
+        u = m.group(0)
+        return u if re.match(rf"https?://(?:www\.)?github\.com/{re.escape(repo)}(?:[/#?]|$)", u) else "<adres>"
+    before = text.count("<adres>")
+    text = URL.sub(url, text)
+    note("adres", text.count("<adres>") - before)
+    before = text.count("<ip>")
+    text = IP.sub(lambda m: m.group(0) if m.group(0).startswith(("127.", "0.0.0.0")) else "<ip>", text)
+    note("ip", text.count("<ip>") - before)
+    for name in project_names(project):
+        text, k = re.subn(rf"(?<![\w-]){re.escape(name)}(?![\w-])", "<proje>", text, flags=re.I)
+        note("proje adı", k)
+
+    count = {"path": 0, "ident": 0}
+    crew_parts = {seg for q in crew_paths for seg in q.split("/")}
+
+    def path(m: re.Match) -> str:
+        p = m.group(0)
+        bare = p.lstrip("./")
+        if bare in crew_paths or bare.split(":")[0] in crew_paths or p.startswith(("<", "~")):
+            return p
+        if re.fullmatch(r"\d+(\.\d+)*/\d+", bare):   # 18/18, 0.6/3 gibi oranlar
+            return p
+        if "." not in bare and all(seg in crew_parts for seg in bare.split("/")):   # deploy/edge, arch/flows: standardın kendi yolları
+            return p
+        count["path"] += 1
+        ext = Path(bare).suffix
+        return f"<proje dosyası ({ext})>" if ext else "<proje yolu>"
+
+    def ident(m: re.Match) -> str:
+        w = m.group(0)
+        if w in vocab or w.lower() in vocab:
+            return w
+        count["ident"] += 1
+        return "<ad>"
+    crew_files = {q.rsplit("/", 1)[-1] for q in crew_paths}
+
+    def host(m: re.Match) -> str:
+        h = m.group(0)
+        if h.lower().startswith(("github.com", "cli.github.com")) or h in crew_files:
+            return h
+        count["host"] += 1
+        return "<adres>"
+
+    def file(m: re.Match) -> str:
+        f = m.group(0)
+        if f in crew_files or f in vocab:
+            return f
+        count["path"] += 1
+        return f"<proje dosyası ({Path(f).suffix})>"
+    count["host"] = 0
+    parts = re.split(r"(https?://\S+)", text)   # crew deposunun adresi olduğu gibi kalır
+    for i in range(0, len(parts), 2):   # ters tırnak içi de dahil: kod adı çoğunlukla oradadır
+        parts[i] = IDENT.sub(ident, FILE.sub(file, HOST.sub(host, PATH.sub(path, parts[i]))))
+    text = "".join(parts)
+    note("sunucu adı", count["host"])
+    note("proje dosya yolu", count["path"])
+    note("crew'da geçmeyen kod adı", count["ident"])
+    return text, removed
+
+
+# ── Kayıtlar ───────────────────────────────────────────────────────────────────────────────────
+def store(project: Path) -> Path:
+    d = project / ".claude" / "crew" / "issues"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def load(project: Path, iid: str) -> dict:
+    if not ID.match(iid):
+        raise IssueError(f"geçersiz kimlik: {iid} (I-0001 biçiminde)")
+    f = store(project) / f"{iid}.json"
+    if not f.exists():
+        raise IssueError(f"{iid} yok; taslaklar: crew issue list")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def save(project: Path, rec: dict) -> None:
+    (store(project) / f"{rec['id']}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def next_id(project: Path) -> str:
+    nums = [int(f.stem[2:]) for f in store(project).glob("I-*.json") if ID.match(f.stem)]
+    return f"I-{(max(nums) + 1 if nums else 1):04d}"
+
+
+def digest(rec: dict) -> str:
+    return hashlib.sha256(json.dumps([rec["title"], rec["body"], rec["labels"]], ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def render(rec: dict) -> str:
+    return rec["body"]
+
+
+def compose(kind: str, title: str, body: str, where: str) -> str:
+    head = [f"**Tür:** {kind} ({KIND_TEXT[kind]})", f"**crew sürümü:** {crew_version()}"]
+    if where:
+        head.append(f"**Nerede:** {where}")
+    return "\n".join(head) + "\n\n" + body.strip() + "\n\n---\n" + FOOTER + "\n"
+
+
+# ── gh ─────────────────────────────────────────────────────────────────────────────────────────
+def gh(args: list[str]) -> str:
+    if not shutil.which("gh"):
+        raise IssueError("gh yok: GitHub CLI kurulu değil (https://cli.github.com); issue elle de açılabilir: crew issue show <kimlik> metnini kopyala")
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as exc:
+        raise GhTimeout("gh 60 saniyede yanıt vermedi") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise IssueError(f"gh çalıştırılamadı: {exc}") from exc
+    if r.returncode != 0:
+        raise IssueError(f"gh başarısız: {(r.stderr or r.stdout).strip()[:400]}")
+    return r.stdout
+
+
+def similar(title: str) -> list[dict]:
+    words = [w for w in re.findall(r"[\wçğıöşüÇĞİÖŞÜ]{4,}", title) if not w.startswith("<")][:6]
+    if not words:
+        return []
+    out = gh(["issue", "list", "--repo", crew_repo(), "--state", "open", "--limit", "5",
+              "--search", " ".join(words) + " in:title", "--json", "number,title,url"])
+    return json.loads(out or "[]")
+
+
+# ── Komutlar ───────────────────────────────────────────────────────────────────────────────────
+def cmd_draft(project: Path, a) -> int:
+    if a.kind not in KINDS:
+        raise IssueError(f"tür: {' | '.join(KINDS)}")
+    body = a.body if a.body is not None else (Path(a.body_file).read_text(encoding="utf-8") if a.body_file else "")
+    if not body.strip() or not a.title.strip():
+        raise IssueError("başlık ve gövde gerekli (--title, --body ya da --body-file)")
+    raw = compose(a.kind, a.title.strip(), body, a.where or "")
+    title, removed_t = scrub(a.title.strip(), project)
+    clean, removed = scrub(raw, project)
+    rec = {"id": next_id(project), "kind": a.kind, "title": title, "body": clean, "labels": [KINDS[a.kind]],
+           "removed": removed + [r for r in removed_t if r not in removed], "by": a.by or "ana oturum",
+           "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "shown": None, "sent": None}
+    save(project, rec)
+    print(f"{rec['id']} taslak yazıldı (gönderilmedi). Kullanıcıya göstermek için: crew issue show {rec['id']}")
+    return 0
+
+
+def cmd_show(project: Path, a) -> int:
+    rec = load(project, a.id)
+    if rec.get("sent"):
+        print(f"{rec['id']} zaten gönderildi: {rec['sent']}")
+        return 0
+    account = "?"
+    if not a.offline:
+        try:
+            account = gh(["api", "user", "--jq", ".login"]).strip() or "?"
+        except IssueError:
+            pass
+    print(f"── {rec['id']} · gideceği yer: github.com/{crew_repo()} (herkese açık) · hesap: {account} · etiket: {', '.join(rec['labels'])}")
+    print(f"Başlık: {rec['title']}\n")
+    print(render(rec))
+    if rec["removed"]:
+        print("Temizleyicinin çıkardıkları: " + "; ".join(rec["removed"]))
+    try:
+        found = similar(rec["title"]) if not a.offline else []
+    except (IssueError, ValueError) as exc:
+        found = []
+        print(f"benzer issue aranamadı: {exc}")
+    if found:
+        print("Benzer açık issue'lar (yeni açmak yerine yorum eklenebilir: crew issue send <kimlik> --comment <no>):")
+        for i in found:
+            print(f"  #{i['number']} {i['title']}  {i['url']}")
+    rec["shown"] = digest(rec)
+    save(project, rec)
+    print(f"\nKullanıcı onaylarsa: crew issue send {rec['id']}" + (" [--comment <no>]" if found else ""))
+    return 0
+
+
+def cmd_send(project: Path, a) -> int:
+    rec = load(project, a.id)
+    if rec.get("sent"):
+        raise IssueError(f"{rec['id']} zaten gönderildi: {rec['sent']}")
+    if rec.get("shown") != digest(rec):
+        raise IssueError(f"{rec['id']} kullanıcıya gösterilen metin değil (ya hiç gösterilmedi ya sonradan değişti): "
+                         f"önce crew issue show {rec['id']}, sonra kullanıcının onayı")
+    again, _ = scrub(rec["title"] + "\n" + rec["body"], project)
+    if again != rec["title"] + "\n" + rec["body"]:
+        raise IssueError(f"{rec['id']} temizlenmemiş içerik taşıyor (dosya elle değişmiş olabilir); taslağı yeniden yaz")
+    fd, name = tempfile.mkstemp(prefix="crew-issue-", suffix=".md")
+    tmp = Path(name)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(render(rec))
+    try:
+        if a.comment:
+            url = gh(["issue", "comment", str(a.comment), "--repo", crew_repo(), "--body-file", str(tmp)]).strip()
+        else:
+            args = ["issue", "create", "--repo", crew_repo(), "--title", rec["title"], "--body-file", str(tmp)]
+            for label in rec["labels"]:
+                args += ["--label", label]
+            out = gh(args).strip().splitlines()
+            url = out[-1] if out else ""
+    except GhTimeout:
+        rec["sent"] = f"belirsiz: gh zaman aşımına uğradı; tekrar göndermeden önce github.com/{crew_repo()}/issues adresinde bak"
+        save(project, rec)
+        raise IssueError(rec["sent"]) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    rec["sent"] = url or "gönderildi"
+    save(project, rec)
+    print(f"{rec['id']} gönderildi: {rec['sent']}")
+    return 0
+
+
+def cmd_list(project: Path, a) -> int:
+    recs = sorted((json.loads(f.read_text(encoding="utf-8")) for f in store(project).glob("I-*.json")), key=lambda r: r["id"])
+    if a.pending:
+        recs = [r for r in recs if not r.get("sent") and not r.get("dropped")]
+    if not recs:
+        print("taslak yok" if a.pending else "kayıt yok")
+        return 0
+    for r in recs:
+        state = r.get("sent") or ("bırakıldı" if r.get("dropped") else "taslak: kullanıcıya sorulmadı" if not r.get("shown") else "taslak: gösterildi")
+        print(f"{r['id']}  [{r['kind']}]  {r['title']}  · {r.get('by', '')} · {state}")
+    return 0
+
+
+def cmd_drop(project: Path, a) -> int:
+    rec = load(project, a.id)
+    if rec.get("sent"):
+        raise IssueError(f"{rec['id']} gönderilmiş; bırakılamaz")
+    rec["dropped"] = a.why or "kullanıcı açmak istemedi"
+    save(project, rec)
+    print(f"{rec['id']} bırakıldı (gönderilmeyecek)")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="crew issue", description="crew'un kendisinden kaynaklanan engeli crew deposuna taşı (kullanıcı onayıyla)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("draft", help="taslak yaz (temizlenir, gönderilmez)")
+    s.add_argument("--kind", required=True, help="hata | çelişki | eksik")
+    s.add_argument("--title", required=True)
+    s.add_argument("--body")
+    s.add_argument("--body-file")
+    s.add_argument("--where", help="crew'da nerede: dosya ya da komut (ör. skills/health/SKILL.md adım 4)")
+    s.add_argument("--by", help="yazan rol (writer, tester, ...)")
+    s.set_defaults(func=cmd_draft)
+    s = sub.add_parser("show", help="kullanıcıya gösterilecek tam metin ve benzer issue'lar")
+    s.add_argument("id")
+    s.add_argument("--offline", action="store_true", help="benzer issue arama (ağ yok)")
+    s.set_defaults(func=cmd_show)
+    s = sub.add_parser("send", help="yalnız kullanıcı onayladıktan sonra: issue aç ya da yorum ekle")
+    s.add_argument("id")
+    s.add_argument("--comment", type=int, help="yeni issue yerine bu numaralı issue'ya yorum")
+    s.set_defaults(func=cmd_send)
+    s = sub.add_parser("list", help="taslaklar ve gönderilenler")
+    s.add_argument("--pending", action="store_true", help="yalnız gönderilmemiş ve bırakılmamış")
+    s.set_defaults(func=cmd_list)
+    s = sub.add_parser("drop", help="kullanıcı açmak istemedi: taslağı bırak")
+    s.add_argument("id")
+    s.add_argument("--why")
+    s.set_defaults(func=cmd_drop)
+    return p
+
+
+def main(argv: list[str], project: Path) -> int:
+    a = build_parser().parse_args(argv)
+    try:
+        return a.func(project, a)
+    except (IssueError, OSError, ValueError) as exc:
+        print(f"crew issue: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:], Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())))

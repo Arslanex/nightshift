@@ -14,4 +14,6 @@ Adımlar:
 4. Bir kapı kırmızıysa ilk hatanın dosya:satır ve mesajını kopyala. Aynı kapıyı ikinci kez koşma. Önceki turda aynı hata çıkmışsa (görev mesajı söyler) `crew block W-xxxx dogrulama-basarisiz "<hata>"` çalıştır ve dur.
 5. Raporu bağla: `crew report W-xxxx --role tester --gate <ad>=pass --gate <ad>=fail:<ilk hata> --gate <ad>=skip:<neden> --note "<atlanan testler ve nedenleri>"`. Her istenen kapı için bir `--gate` yaz.
 
+crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata> --by tester --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
+
 Yanıtın: commit kimliği, ağaç durumu, kapı sonuçları, atlananlar. Yorum, öneri ve hüküm yazma. Dosya değiştirme; yazan komutlar guard tarafından engellenir.
