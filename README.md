@@ -81,7 +81,7 @@ Her akış kullanıcının gözünden bir senaryo olarak anlatılır; sana yaln�
 |---|---|
 | `/crew:discover` | Var olan projeyi okur, sorar, onayla `arch/` haritasını yazar |
 | `/crew:shape <istek>` | İsteği sorularla tanıma, fazlara ve onaya çevirir; kod yazmaz |
-| `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır |
+| `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır; onaylı planı sormadan sonuna kadar yürütür |
 | `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |
 | `/crew:health [özellik]` | Var olan akışları seninle gözden geçirir |
 
@@ -100,6 +100,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew layout ownership [--write]` | Haritadan risk alanları taslağı |
 | `crew discover run` / `finalize` | Var olan projeyi okur ve `arch/` üretir |
 | `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi |
+| `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
 | `crew status` | Açık işler, kilitler, engeller |
 
 ## Projede neler oluşur
@@ -127,6 +128,10 @@ Keşif ve şekillendirme aşağıdakilerin çoğunu senin yerine üretir; elle k
 5. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
 
 `crew cancel` yalnız insan içindir; ajanlar işi iptal edemez ve onay veremez.
+
+Ana oturum da aynı çizgide durur: crew projesinde her oturumun başında eklenti bir izin tablosu verir. Okuma ve ölçme sorulmadan yapılır. Akış ve karar dosyaları, test bağlarının yazılması, kart onayı, plan değişikliği, ana çalışma dalına commit ve her push senin onayını ister. `/crew:` becerilerini yalnız sen başlatırsın; ajan gerektiğinde hangisini yazacağını söyler. Sessizlik onay sayılmaz.
+
+Onaylı plan bunun tek istisnasıdır: planı (onay isteyen görevleri ayrıca listelenmiş hâliyle) `crew plan approve` ile onayladıysan `/crew:start planı yürüt` sana sormadan yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve sıradaki onaylı faza geçer. Takılan işi kenara alıp bağımsız işlere devam eder; sabah `crew digest` raporu kararlarını tek listede toplar. Push, PR, deploy, plan değişikliği, mimari karar ve dışa açık işlemler yine sana sorulur.
 
 ## Geliştirme
 

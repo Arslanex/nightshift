@@ -1,5 +1,30 @@
 # Değişiklik günlüğü
 
+## 0.5.0 — 2026-12-08
+
+### Eklendi
+- Onaylı planı sormadan yürütme. Kullanıcı planı onaylayıp bırakabilir; `/crew:start` döngüsü görevleri dağıtır, yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve faz bitince sıradaki onaylı faza geçer. Takılan işi kenara alır, bağımsız işlere devam eder ve sonunda sabah raporu verir. Push, PR, deploy, plan değişikliği, plan dışı mimari değişiklik ve dışa açık işlemler yine sorulur.
+- `crew plan approve P<n> --why "<kullanıcının sözü>"`: fazın planını onaylar ve onayı faz dosyasına yazar. Onay görevleri ve aralarındaki riskli olanları kapsar; riskli olanlar mimari görevler ile ödeme, kimlik, şema gibi onay isteyen sınıflardır. `crew plan check` bu görevleri onaydan önce `onay` satırlarıyla gösterir. Kapanışta plan onayı insan onayının yerine geçer, ama reviewer raporu yine şarttır. Onaydan sonra eklenen görevi, insanın reddettiği işi ve build görevindeki plan dışı mimari ya da akış sözleşmesi değişikliğini kapsamaz.
+- `crew close --merge`: kapanan işin dalını ana çalışma dizininin dalına yerelde birleştirir. Push yapmaz. Çakışmada birleştirmeyi geri alır; iş kapalı kalır ve durum sabah raporuna girer.
+- `crew plan advance`: önce biten fazın dallarını birleştirir ve fazı arşivler. Sıradaki fazı yalnız onaylıysa etkinleştirir; değilse çıkış 3 ile durur. `crew next` faz bitince bu komutu söyler.
+- `crew digest`: sabah raporu. Biten işleri birleşme durumu ve onay türüyle, kenara alınan işleri sorularıyla, bekleyen görevleri ve sıradaki fazın durumunu verir; sonunda kullanıcıdan beklenen kararları numaralı tek listede toplar.
+- İzin tablosu: crew projesinde ana oturuma her başlangıçta (devam ve sıkıştırma sonrası da) SessionStart kancasıyla verilir. Sormadan yapılanlar (okuma ve ölçme), kullanıcının açık onayını isteyenler (akış, ürün ve karar dosyaları, `audit --write-tests`, kart onayı, taban listesini büyütmek, planı değiştirmek, commit, push), yalnız kullanıcının başlattığı beceriler (model bunları çağıramaz, yazılacak komutu söyler; alttaki komutu koşup becerinin işini kendisi yapmaz) ve "sessizlik onay değildir" kuralı. Var olan projelerde de eklenti güncellenince geçerli olur; proje dosyası değişmez.
+- İzin tablosuna "onaylı plan yürütülürken" bölümü eklendi: sormadan yapılan adımlar ve onaylı planda da sorulanlar.
+
+### Değişti
+- Sonraki fazlara görev önceden eklenebilir, böylece bütün proje bir kerede planlanıp onaylanır. Fazlar yine sırayla etkinleşir. Biten faza görev eklenmez.
+
+- Onaylı fazda onaydan sonra eklenen görev kendiliğinden başlamaz; kullanıcı `crew plan approve <görev>` (ya da fazı yeniden) onaylayınca başlar. Ana dala birleşemeyen kapalı iş varken `crew next` yeni görev vermez (her yeni iş o dalı birleştirmeye çalışıp düşerdi); kullanıcı birleştirince kendiliğinden açılır.
+- Plan görevi birden çok alana düşerse alan, en sıkı sınıflı eşleşen alandır; kuralı ve kapıları ondan gelir (önce alan boş kalıyor, en riskli görev kapısız açılıyordu).
+- Kullanıcının cevapladığı engelden sonra (`crew claim`) düzeltme turları sıfırdan başlar.
+
+### Düzeltildi
+- Guard: alt ajan `crew plan --who x approve ...` ya da `crew discover --who x finalize` ile ana oturumun komutlarına ulaşabiliyordu; yazar `git -C <ana dizin> push|merge|commit`, `git remote` ve `gh` çalıştırabiliyordu. Artık alt komut seçenekler atlanarak bulunur; yazarın git'i yalnız iş worktree'sinde çalışır, push ve `gh` kapalıdır.
+- Mini YAML: `\"` içeren dizge (ör. kullanıcının tırnaklı sözü) yorum ya da ayraç sanılıp kaydı bozuyordu.
+- Kapanış ertelemesi, teslim edecek görev henüz açıkken (`todo`) plan hatası sayılıyordu; artık yalnız düşürülmüş ya da olmayan görev hata.
+- Plan görevi klasör olarak verildiğinde, geniş bir alanın içindeki dar ve daha sıkı alan (ör. C0 `src/**` içinde C3 `src/app/infra/store/**`) hesaba katılmıyordu; iş düşük sınıfla açılıyor, inceleme ve onay atlanıyordu. Artık klasörün içindeki en sıkı sınıf sayılıyor.
+
+
 ## 0.4.0 — 2026-12-08
 
 ### Değişti (geriye uyumsuz)

@@ -84,7 +84,8 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 
 ## Faz kuralları
 
-- **Sıra kapısı.** Bir faz arşivlenmeden sonraki faz etkinleşmez, ona görev açılmaz (`crew plan` reddeder). Sıradaki fazın başlığı ve amacı yazılabilir; ayrıntısı yazılmaz.
-- **Faz bitişi.** Çıkış ölçütünü çalışan sistemde doğrula, kullanıcıya özet ver (ne bitti, ne öğrenildi, hangi varsayım yanlış çıktı), dalların birleştirilmesini ve `crew archive`'ı öner. Sonra sıradaki faz için bu akışı yeniden, daha dar koş.
+- **Sıra kapısı.** Bir faz bitip arşivlenmeden sonraki faz etkinleşmez (`crew plan` reddeder). Sonraki fazlar önceden planlanabilir ve onaylanabilir; kullanıcı bütün planı bir kerede onaylarsa yürütme fazdan faza sormadan geçer (`crew plan advance`).
+- **Plan onayı.** Planı gösterirken `crew plan check` çıktısındaki `onay` satırlarını (mimari görevler, ödeme, kimlik, yetki, şema gibi onay isteyen sınıflar) açıkça göster; kullanıcı onaylarsa `crew plan approve P<n> --why "<kullanıcının sözü>"`. Bu onay o görevlerin kapanıştaki insan onayının yerine geçer; reviewer yine inceler. Onaydan sonra eklenen görev ve plan dışı mimari değişiklik yeniden sorulur.
+- **Faz bitişi.** Onaylı planda `/crew:start` döngüsü fazı birleştirir, arşivler ve sıradaki onaylı faza geçer; sonunda `crew digest` ile özet verir. Elle yürütülen fazda çıkış ölçütünü çalışan sistemde doğrula, kullanıcıya özet ver (ne bitti, ne öğrenildi, hangi varsayım yanlış çıktı), dalların birleştirilmesini ve `crew archive`'ı öner.
 - **Yön değişirse dur.** Faz ortasında `arch/product.md`'yi yalanlayan bir şey çıkarsa görev açmayı bırak, kullanıcıya tek karar olarak götür, belgeyi ve kararı güncelle. Vazgeçilen fazın görevleri `crew plan drop` ile düşürülür, faz arşivlenir.
 - **Bitti demek.** Görev, tester ve reviewer kabulü doğrulayınca biter; faz, çıkış ölçütü doğrulanınca; özellik, başarı ölçüsüne bakılınca.

@@ -81,7 +81,7 @@ class Bodies:
 
 
 def _text(node) -> str | None:
-    """Dizge sabiti ya da f-string (değişken parçalar {x} olur: "/v1/users/{x}/login")."""
+    """Dizge sabiti ya da f-string (değişken parçalar {x} olur: "/v1/items/{x}/login")."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.JoinedStr):

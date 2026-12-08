@@ -130,6 +130,14 @@ def unwrap(tokens: list[str]) -> list[str]:
     return tokens
 
 
+def subcommand(tokens: list[str], start: int) -> str:
+    """Alt komut: seçenekleri ve değerlerini (--who x) atlayarak ilk sözcük. `crew plan --who x approve` da approve'dur."""
+    i = start
+    while i < len(tokens) and tokens[i].startswith("-"):
+        i += 1 if "=" in tokens[i] else 2
+    return tokens[i] if i < len(tokens) else ""
+
+
 def check_segment(seg: str, extra: set[str], role: str) -> None:
     tokens = shlex.split(seg)
     if not tokens:
@@ -149,8 +157,19 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             for inner in split_segments(tokens[tokens.index("-c") + 1]):
                 check_segment(inner, extra, role)
             return
-        if cmd == "git" and "push" in [t for t in tokens[1:] if not t.startswith("-")][:1]:
-            raise Deny("git push yazara kapalı; dalı ana oturum birleştirir")
+        if cmd == "git":
+            rest = tokens[1:]
+            while rest and rest[0].startswith("-"):   # genel seçenekler: -C <yol>, -c <ayar>, --git-dir=..., --work-tree ...
+                opt = rest[0]
+                if opt in ("-C", "--git-dir", "--work-tree") or opt.startswith(("--git-dir=", "--work-tree=")):
+                    target = opt.split("=", 1)[1] if "=" in opt else (rest[1] if len(rest) > 1 else "")
+                    if not re.search(r"-wt/W-\d{4}(/|$)", target):
+                        raise Deny(f"git {opt.split('=')[0]} yalnız iş worktree'sine (…-wt/W-xxxx); ana checkout'a ve başka depoya yazma yazara kapalı")
+                rest = rest[1:] if "=" in opt or opt not in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else rest[2:]
+            if rest and rest[0] in ("push", "remote", "send-email", "request-pull"):
+                raise Deny(f"git {rest[0]} yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının")
+        if cmd == "gh":
+            raise Deny("gh yazara kapalı (PR, sürüm, API dışa açık işlemdir)")
         if cmd not in READONLY and cmd not in ("git", "crew") and any(m in t for t in tokens[1:] for m in STATE):
             raise Deny("iş kayıtları, plan, kararlar ve taban listesi yazara kapalı (crew komutları yazar)")
     if "=" in cmd and not cmd.startswith(("-", "=")):
@@ -166,12 +185,12 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny("crew layout audit --write-tests tüm akış dosyalarına yazar; yalnız ana oturum (insan onayıyla)")
             return
         if sub == "discover":
-            dsub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
+            dsub = subcommand(tokens, 2)
             if dsub not in DISCOVER_READ:
                 raise Deny(f"crew discover {dsub} yalnız ana oturumun; okuma: crew discover [questions|group|files]")
             return
         if sub == "plan":
-            psub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
+            psub = subcommand(tokens, 2)
             if psub not in PLAN_READ:
                 raise Deny(f"crew plan {psub} yalnız ana oturumun (koordinatör); okuma: crew plan [tasks|show|check]")
             return
@@ -263,6 +282,15 @@ def self_test() -> int:
         ("crew:tester", "crew plan tasks P1 --kind test", True), ("crew:tester", "crew flag W-0001 infra/store x", False),
         ("crew:reviewer", "crew flag W-0001 infra/store x", False), ("crew:reviewer", "crew flag W-0001 infra/store x --backlog", True),
         ("crew:reviewer", "crew plan approve P1-I01 --why x", False), ("crew:reviewer", "crew next", True),
+        ("crew:writer", "crew plan approve P1 --why evet", False), ("crew:writer", "crew plan advance", False),
+        ("crew:writer", "crew close W-0001 --merge", False), ("crew:tester", "crew plan advance", False),
+        ("crew:writer", "crew plan --who w approve P1 --why x", False), ("crew:tester", "crew plan --who w advance", False),
+        ("crew:writer", "crew plan --who=w advance", False), ("crew:writer", "crew discover --who w finalize", False),
+        ("crew:writer", "crew plan --who w show P1-F01", True),
+        ("crew:writer", "git -C /root push origin main", False), ("crew:writer", "git -C /root merge crew/W-0001", False),
+        ("crew:writer", "git --git-dir=/root/.git commit -m x", False), ("crew:writer", "git -c a=b push", False),
+        ("crew:writer", "git -C /p/dl-wt/W-0001 commit -m x", True), ("crew:writer", "git remote add o u", False),
+        ("crew:writer", "gh pr create", False), ("crew:reviewer", "git -C /root push", False),
         ("crew:tester", "FOO=1 ls", False), ("crew:tester", "git branch -D x", False), ("crew:tester", "git branch -a", True),
         ("crew:tester", "git diff --output=x", False), ("crew:tester", "curl http://x", False),
         ("crew:tester", "ls &", False), ("crew:tester", 'echo "$(id)"', False), ("crew:tester", "git stash", False),

@@ -43,4 +43,4 @@ Teslimden önce:
 9. `git -C <worktree> add` ile yalnız iş kaydındaki dosyaları ekle (`add -A` yok), `git -C <worktree> commit -m "<W-xxxx>: <ne yaptın>"` çalıştır.
 10. `crew report W-xxxx --role writer --note "<değişen dosyalar, atladığın şey, doğrulayamadığın şey>"` çalıştır.
 
-Yanıtın üç satır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar. Kapatma, onay verme ve `crew open/close/approve/cancel` senin değil.
+Yanıtın üç satır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar. Kapatma, onay verme ve `crew open/close/approve/cancel` senin değil. `git push`, `gh`, dağıtım ve ana checkout'ta git yazma komutları da senin değil (guard engeller); dışa açık bir işlem gerekiyorsa `crew block <W-xxxx> yetki-yok "<ne gerekiyor>"`.

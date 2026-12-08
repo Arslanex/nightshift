@@ -55,7 +55,9 @@ Boş bir klasörde:
 
 Sonraki fazların paketleri haritada "planlı" olarak durur; kodu görevi gelince açılır. Planlı paket söz değil tahmindir.
 
-**Kural:** bir faz arşivlenmeden sonraki etkinleşmez ve ona görev açılmaz. Sıradaki fazın başlığı ve amacı yazılabilir. Faz bitince çıkış ölçütü çalışan sistemde doğrulanır, sana özet verilir, `crew archive` ile arşivlenir.
+**Kural:** bir faz arşivlenmeden sonraki etkinleşmez. Sonraki fazlar önceden planlanıp onaylanabilir.
+
+**Planı onaylayıp bırakmak:** plan gösterilirken onay isteyen görevler (mimari, ödeme, kimlik, yetki, şema) ayrıca listelenir. Fazları `crew plan approve P<n>` ile onaylarsan `/crew:start planı yürüt` sana sormadan çalışır: görevleri dağıtır, yazar, test eder, inceletir, kapatır, kapanan işi yerel dala birleştirir, faz bitince sıradaki onaylı faza geçer. Takılan iş kenara alınır, bağımsız işler sürer. Sabah `crew digest` biten işleri, kenara alınanları ve senden beklenen kararları tek listede verir. Push, PR, deploy, planı değiştirmek, mimari karar ve dışa açık işlemler yine sana sorulur. Gece kesintisiz yürümesi için `crew`, `git` ve test komutlarının Claude Code izin ayarında açık olması gerekir. Geniş bir `git` izni `git push`'u da kapsar; o yüzden izinlerin yanına ret kuralları yaz, örneğin `.claude/settings.json` içinde `"deny": ["Bash(git push *)", "Bash(gh pr *)", "Bash(gh release *)"]` ve kullandığın dağıtım araçları. Bu kurallar komutun yazılışına bakar (`git -C . push` eşleşmez); asıl güvence ana oturumun izin tablosudur, alt ajanlarda guard ayrıca engeller. Bir görev kenarda kalırsa fazı bitmez ve sonraki fazlar sabaha kalır; bağımsız görevler sürer.
 
 ## 2. Var olan projeyi bağlama
 
@@ -147,7 +149,7 @@ Test komutu `arch/architecture.yaml` içindeki `tests.run` alanından okunur; pr
 |---|---|
 | İş bekliyor, neden belli değil | `/crew:work` |
 | İşi bırakmak istiyorsun | `crew cancel <iş> <not>` (yalnız sen çağırabilirsin) |
-| Sonraki faz açılmıyor | Etkin fazı bitir ve `crew archive` çalıştır; vazgeçtiysen görevlerini `crew plan drop` ile düşür |
+| Sonraki faz açılmıyor | Etkin fazı bitir; onaylı planda `crew plan advance`, değilse `crew archive` sonra `crew plan phase P<n> --activate`. Vazgeçtiysen görevlerini `crew plan drop` ile düşür |
 | "Envanterde yok" hatası | Paketi `crew layout scaffold` ile aç; elle klasör açma |
 | Eski kod ihlal veriyor | `crew layout baseline` bugünkü ihlalleri dondurur |
 | Harita güncel değil | `crew layout facts` türetilen dosyaları yeniden üretir |

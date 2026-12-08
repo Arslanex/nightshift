@@ -53,6 +53,8 @@ def render_phase(c, pid: str, ph: dict) -> str:
     lines.append(f"goal: {emit(c, ph.get('goal') or '')}")
     lines.append(f"exit: {emit(c, ph.get('exit') or [])}   # faz ancak bu akışlar tamamlanmış görevlerle verify edilince biter")
     lines.append(f"status: {ph.get('status') or 'planned'}")
+    if ph.get("approved"):
+        lines.append(f"approved: {emit(c, ph['approved'])}   # plan onayı: kullanıcının sözü, kapsadığı görevler, riskli olanlar")
     tasks = ph.get("tasks") or {}
     lines.append("tasks:" if tasks else "tasks: {}")
     for tid, t in tasks.items():
@@ -65,6 +67,17 @@ def write_atomic(path: Path, text: str) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
+
+
+def approval(ph: dict) -> dict:
+    """Fazın plan onayı; bozuk ya da elle yazılmış (eşleme olmayan) değer onay sayılmaz."""
+    ap = ph.get("approved")
+    return ap if isinstance(ap, dict) and isinstance(ap.get("tasks"), list) else {}
+
+
+def phase_no(pid: str) -> int:
+    m = PHASE.match(pid)
+    return int(m.group(1)) if m else 0
 
 
 def flow_id(f: str) -> str:
@@ -263,9 +276,8 @@ class Plan:
         ph = self.load(pid)
         if self.index()[pid].get("archive"):
             raise self.c.Refuse(f"{pid} arşivde; görev eklenemez")
-        ahead = [p for p, r in self.index().items() if p != pid and not r.get("archive") and r.get("status") != "planned"]
-        if ph.get("status") == "planned" and ahead:
-            raise self.c.Refuse(f"{pid} sıradaki faz: {', '.join(ahead)} arşivlenmeden görev açılmaz (başlık ve amaç yazılabilir: crew plan phase {pid} --goal ...)")
+        if ph.get("status") == "done":
+            raise self.c.Refuse(f"{pid} bitti; yeni işi sıradaki fazda planla")
         for a in after:
             if self.status_of(a) is None:
                 raise self.c.Refuse(f"after: görev yok: {a}", 2)
@@ -347,9 +359,54 @@ class Plan:
         for tid, t in ph["tasks"].items():
             for owner, _, key in (row.partition(" ") for row in (recs.get(t.get("work")) or {}).get("deferred") or []):
                 st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
-                if st != "done":
+                if st in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
                     out.append(f"{tid}: {key} ertelenmişti, {owner} {st}")
         return out
+
+    # ── plan onayı ──
+    def risky(self, tid: str, t: dict) -> str | None:
+        """Görev kapanışta insan onayı isterdi: mimari görev ya da onay isteyen risk sınıfı. Plan onayında açıkça gösterilir."""
+        if t.get("kind") == "arch":
+            return "mimari görev (akış/paket/karar yazar)"
+        files, shared = self.task_files(t, tid)
+        try:
+            area, risk = self.c.task_risk(self.project, files, shared)
+        except self.c.Refuse as exc:
+            return f"sınıf hesaplanamadı: {exc}"
+        if self.c.requires_for(self.project, risk).get("approval"):
+            return f"risk {risk or 'bilinmiyor'}" + (f" ({area})" if area else " (alan belirsiz)")
+        return None
+
+    def approval_gaps(self, pid: str, ph: dict) -> list[str]:
+        """Plan onayının kapsamadığı canlı görevler (onaydan sonra eklenenler)."""
+        covered = set(approval(ph).get("tasks") or [])
+        return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and tid not in covered)
+
+    def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str]]:
+        errors, _ = self.check(pid)
+        if errors:
+            raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(crew plan check {pid})")
+        ph = self.load(pid)
+        if ph.get("status") == "done":
+            raise self.c.Refuse(f"{pid} zaten bitti")
+        live = {tid: t for tid, t in ph["tasks"].items() if t.get("status") != "dropped"}
+        if not live:
+            raise self.c.Refuse(f"{pid} fazında görev yok; önce crew plan add")
+        risky = []
+        for tid, t in live.items():
+            reason = self.risky(tid, t)
+            if reason:
+                risky.append(f"{tid}: {reason}")
+            if t.get("status") == "proposed":
+                t["status"] = "todo"
+        ph["approved"] = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project),
+                          "tasks": sorted(live), "risky": [r.split(":")[0] for r in risky]}
+        self.save(pid, ph)
+        return ph, risky
+
+    def next_planned(self) -> str | None:
+        rows = [pid for pid, r in self.index().items() if not r.get("archive") and r.get("status") == "planned"]
+        return min(rows, key=phase_no) if rows else None
 
     # ── dağıtım ──
     def busy(self, phases: dict) -> dict[str, str]:
@@ -362,8 +419,18 @@ class Plan:
                         out[p] = f"{tid}" + (f" {t['work']}" if t.get("work") else "")
         return out
 
+    def stuck_merges(self) -> list[str]:
+        if not hasattr(self, "_stuck"):
+            self._stuck = self.c.unmerged_failures(self.project)
+        return self._stuck
+
     def blockers(self, ph: dict, tid: str, t: dict, busy: dict[str, str]) -> list[str]:
         reasons = []
+        if self.stuck_merges():
+            reasons.append(f"ana dala birleşmeyen iş: {', '.join(self.stuck_merges())} (her yeni iş onu birleştirmeye çalışır; kullanıcı çözer)")
+        ap = approval(ph)
+        if ap and tid not in (ap.get("tasks") or []):
+            reasons.append(f"plan onayından sonra eklendi; kullanıcı onaylayınca başlar (crew plan approve {tid} ya da faz)")
         lo, hi = self.tiers(t)
         lower = sorted(uid for uid, u in ph["tasks"].items()
                        if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi
@@ -570,7 +637,10 @@ class Plan:
             live = {tid: t for tid, t in tasks.items() if t.get("status") != "dropped"}
             if len(live) > MAX_TASKS:
                 warnings.append(f"{pid}: {len(live)} görev (> {MAX_TASKS}): fazı böl")
-            arch_pkgs = {p for t in live.values() if t.get("kind") == "arch" for p in t.get("touches") or []}
+            # paketi açan arch görevi bu fazda ya da önceki (önceden planlanmış) bir fazda olabilir
+            arch_pkgs = {p for qid, q in self.live().items() if phase_no(qid) <= phase_no(pid)
+                         for t in q["tasks"].values() if t.get("kind") == "arch" and t.get("status") != "dropped"
+                         for p in t.get("touches") or []}
             covered = {flow_id(f) for t in live.values() for f in t.get("flows") or []}
             for f in ph.get("exit") or []:
                 if flow_id(f) not in covered:
@@ -650,9 +720,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--touch", action="append", default=[], help="katman/paket (yinelenebilir)")
     s.add_argument("--flow", action="append", default=[], help="akış ya da akış#dal (yinelenebilir)")
     s.add_argument("--after", action="append", default=[])
-    s = sub.add_parser("approve", help="önerilen görevi onayla (kullanıcının sözüyle)")
-    s.add_argument("task")
+    s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
+    s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
     s.add_argument("--why", required=True)
+    sub.add_parser("advance", help="biten fazı birleştir ve arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
     s = sub.add_parser("drop", help="görevi düşür")
     s.add_argument("task")
     s.add_argument("--why", required=True)
@@ -681,6 +752,16 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             print(f"HATA   {e}")
         for w in warnings:
             print(f"uyarı  {w}")
+        for pid, ph in pl.live().items():
+            if a.phase and pid != a.phase:
+                continue
+            for tid, t in ph["tasks"].items():
+                reason = pl.risky(tid, t) if t.get("status") not in FINISHED else None
+                if reason:
+                    print(f"onay   {tid}: {reason} — plan onayıyla sormadan kapanır (reviewer yine inceler)")
+            gaps = pl.approval_gaps(pid, ph) if approval(ph) else []
+            if gaps:
+                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} (crew plan approve {pid} ile yeniden onaylat)")
         print(f"plan check: {len(errors)} hata, {len(warnings)} uyarı")
         return 1 if errors else 0
     with project.mutex():
@@ -715,11 +796,28 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             project.event(who, tid, "plan", why=f"görev eklendi: {a.title}")
             print(pl.task_line(tid, pl.find(tid)[2]))
             return 0
+        if a.cmd == "approve" and PHASE.match(a.task):
+            ph, risky = pl.approve_phase(a.task, a.why, who)
+            project.event(who, a.task, "plan", why=f"plan onaylandı: {a.why}", data={"kind": "plan_approved", "tasks": ph["approved"]["tasks"]})
+            print(f"{a.task} planı onaylandı: {len(ph['approved']['tasks'])} görev")
+            for r in risky:
+                print(f"  onaylı riskli görev {r}")
+            return 0
+        if a.cmd == "advance":
+            return cmd_advance(c, pl, project, who)
         if a.cmd == "approve":
-            _, _, t = pl.find(a.task)
-            if t.get("status") != "proposed":
-                raise c.Refuse(f"{a.task} önerilmiş değil (durum {t.get('status')})")
-            pl.set_task(a.task, status="todo")
+            pid, ph, t = pl.find(a.task)
+            ap = approval(ph)
+            late = bool(ap) and a.task not in ap["tasks"] and t.get("status") not in FINISHED
+            if t.get("status") != "proposed" and not late:
+                raise c.Refuse(f"{a.task} önerilmiş değil ve onay bekleyen geç eklenmiş görev değil (durum {t.get('status')})")
+            if t.get("status") == "proposed":
+                pl.set_task(a.task, status="todo")
+                pid, ph, _ = pl.find(a.task)
+                ap = approval(ph)
+            if ap and a.task not in ap["tasks"]:   # onaylı plana kullanıcının sözüyle eklenen görev (riskliler listesine girmez)
+                ap["tasks"] = sorted([*ap["tasks"], a.task])
+                pl.save(pid, ph)
             project.event(who, a.task, "plan", why=f"onaylandı: {a.why}")
             print(f"{a.task} todo")
             return 0
@@ -737,6 +835,50 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             print(f"{a.task} dropped")
             return 0
     return 2
+
+
+def cmd_advance(c, pl: Plan, project, who: str) -> int:
+    """Onaylı planda faz geçişi: biten fazın görev dallarını yerelde birleştir, fazı arşivle, sıradaki onaylı fazı etkinleştir.
+    Sıradaki faz onaylı değilse (ya da onaydan sonra görev eklendiyse) durur: plan kullanıcının kararıdır."""
+    index = pl.index()
+    running = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "active"]
+    if running:
+        raise c.Refuse(f"{', '.join(running)} sürüyor; faz bitmeden geçilmez (crew next)")
+    unmerged = []
+    for pid, r in index.items():
+        if r.get("archive") or r.get("status") != "done":
+            continue
+        for tid, t in pl.load(pid)["tasks"].items():
+            if t.get("status") == "done" and t.get("work"):
+                reason = c.merge_into_root(project, project.record(t["work"]), who)
+                if reason:
+                    unmerged.append(f"{tid} {t['work']}: {reason}")
+    if unmerged:
+        raise c.Refuse("biten fazın dalları birleşmedi; faz arşivlenmedi:\n  " + "\n  ".join(unmerged), c.EXIT_CONFLICT)
+    moved = c.archive_phases(project, pl)
+    if moved:
+        print(f"arşivlenen faz: {', '.join(moved)}")
+    nxt = pl.next_planned()
+    if not nxt:
+        print("plan bitti: sıradaki planlı faz yok")
+        return 0
+    ph = pl.load(nxt)
+    if not approval(ph):
+        raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa crew plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
+    gaps = pl.approval_gaps(nxt, ph)
+    if gaps:
+        raise c.Refuse(f"{nxt} onayından sonra eklenen görevler onaysız: {', '.join(gaps)}; kullanıcıya sor, crew plan approve {nxt}", c.EXIT_LIMIT)
+    errors, _ = pl.check(nxt)
+    if errors:
+        raise c.Refuse(f"{nxt} plan hataları var; etkinleşmedi:\n  " + "\n  ".join(errors), c.EXIT_LIMIT)
+    ph["status"] = "active"
+    index = pl.index()
+    index[nxt] = {"title": ph.get("title"), "status": "active"}
+    pl.write_index(index)
+    pl.save(nxt, ph)
+    project.event(who, nxt, "plan", why=f"faz active (onaylı plan): {ph.get('title')}")
+    print(f"{nxt} active: {ph.get('title')}")
+    return 0
 
 
 def cmd_init(c, pl: Plan, who: str) -> int:

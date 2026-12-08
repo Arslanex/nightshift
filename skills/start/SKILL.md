@@ -1,6 +1,6 @@
 ---
 name: start
-description: Bir isteği crew akışıyla yürütür: iş aç, yaz, test et, gerekirse incele ve onaya götür, kapat. İstek metnini argüman olarak alır; sonuna --plan eklenirse hiçbir şey yazmadan planı gösterir.
+description: Bir isteği crew akışıyla yürütür: iş aç, yaz, test et, gerekirse incele ve onaya götür, kapat. Onaylı fazlı plan varsa sormadan döngüyle sonuna kadar yürütür ve sabah raporu verir. İstek metnini argüman olarak alır; sonuna --plan eklenirse hiçbir şey yazmadan planı gösterir.
 argument-hint: <istek> [--plan]
 disable-model-invocation: true
 ---
@@ -27,24 +27,44 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
    b. `crew:writer` çağır. Görev mesajı: iş kimliği, worktree yolu, dosyalar, kural dosyası, istek metni.
    c. `crew beat <W-xxxx>` çalıştır; ajanlar arasında her geçişte yinele.
    d. `crew:tester` çağır. Görev mesajı: iş kimliği, worktree yolu, kapılar (ad ve komut; `ownership.yaml`'daki alanın `lint` ve `test` komutları; `flows` kapısı için `crew layout verify <akışlar> --base <base> --run`; çıktı yalnız eksikleri basar).
-   e. İşin `requires.review` değeri true ise `crew:reviewer` çağır. Görev mesajı: iş kimliği, worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği, `base` commit'i.
+   e. İşin `requires.review` ya da `requires.approval` değeri true ise `crew:reviewer` çağır (plan onayıyla kapanan riskli iş de inceleme ister). Görev mesajı: iş kimliği, worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği, `base` commit'i.
 4. Reviewer "düzeltilmeli" derse `crew round <W-xxxx>` çalıştır; çıkış 0 ise bulguları görev mesajına koyup `crew:writer`'ı, sonra `crew:tester`'ı ve `crew:reviewer`'ı yeniden çağır. Çıkış 3 ise (sınır aşıldı) dur ve kullanıcıya sor.
 5. `requires.approval` true ise dur. Kullanıcıya neyi onayladığını tek cümleyle söyle ("W-xxxx: <değişikliğin özeti>, risk <sınıf>, commit <kısa kimlik>") ve cevabını bekle. "Evet" derse `crew approve <W-xxxx> --why "<kullanıcı sözü>"`, "hayır" derse `crew reject <W-xxxx> --why "<neden>"` çalıştır.
 6. `crew close <W-xxxx>` çalıştır. Reddederse çıktıdaki her eksiği gider (rapor bayatsa tester'ı yeniden çağır) ya da kullanıcıya sor.
-7. Kapanan işlerin commit kimliklerini ve dal adlarını (`crew/W-xxxx`) kullanıcıya bildir. Birleştirme, push ve PR kullanıcının kararıdır.
+7. Kapanan işlerin commit kimliklerini ve dal adlarını (`crew/W-xxxx`) kullanıcıya bildir. Plansız işte birleştirme, push ve PR kullanıcının kararıdır; onaylı plan yürütülürken iş yerelde birleşir (aşağıda), push ve PR yine kullanıcının.
 
-Dur ve sor: production'a dokunan istek, onay gerektiren risk sınıfı (5. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `crew block` durumu. Bir ajan `crew block` yazdıysa `crew status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `crew claim <W-xxxx>` ile işi geri al.
+Dur ve sor (plansız işte; onaylı plan yürütülürken bunlar kenara alınır, aşağıya bak): production'a dokunan istek, onay gerektiren risk sınıfı (5. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `crew block` durumu. Bir ajan `crew block` yazdıysa `crew status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `crew claim <W-xxxx>` ile işi geri al.
 
 Yolları kesişmeyen alt işleri paralel yürüt: a–e adımlarını aynı mesajda ayrı ajan çağrılarıyla başlat.
 
 ## Plan varsa (`.claude/plan/index.yaml`)
 
 Fazlı işte dosya okumazsın; araçların kısa çıktısıyla yürütürsün:
-- Durum: `crew plan` (fazlar tek satır), `crew plan tasks [P1] [--layer F] [--kind test] [--status todo]`, `crew plan show <görev>` (görev kartı).
-- **Faz planlama** ("P2'yi planla", "şu özelliği plana al"): `crew layout anchor` ve faz amacından görevleri çıkar. Var olan projede önce `crew layout audit <feature>` ile o özelliğin haritasına ne kadar güvenebileceğini gör: kodla ayrılan akış ve gerçekten testsiz dal varsa (`--details` listeler) onları faza test ya da düzeltme görevi olarak ekle. Katman sırası: önce lib ve infra, sonra features, sonra interface. Her görev tek pakete dokunsun. Yeni akış ya da yeni paket gerekiyorsa önce `--kind arch` görevi (insan onayı ister). Taslağı kullanıcıya görev başına tek satırla göster; onaylarsa `crew plan phase P<n> --title .. --goal .. --exit <akış> ...` ve `crew plan add P<n> --kind .. --title .. --touch <katman/paket> [--flow ..] [--after ..]`, sonra `crew plan check P<n>`; hata kalmayınca `crew plan phase P<n> --activate`.
-- **Yürütme**: `crew next`. "Başlatılabilir" listesindekileri aynı anda başlat: her biri için `crew take <görev>` (iş açar, alt katman dallarını birleştirir), sonra 3b–6. adımlar. Writer'ın görev mesajına iş kimliği ve worktree'nin yanında görev kimliğini yaz; writer kartı kendisi okur. Bir iş kapanınca `crew next`'i yeniden çalıştır.
-- İş birleşip ana dala girdikten sonra `crew layout facts` ile türetilen dosyaları ve paket kartlarını yenile (görev dalında değil).
-- **Bayrak**: writer `crew flag` çalıştırdıysa `crew next` "onay bekleyen öneri" gösterir. Öneriyi kullanıcıya tek cümleyle sor; "evet" derse `crew plan approve <görev> --why "<kullanıcının sözü>"`. Öneri görevi bitince bekleyen işi `crew claim W-xxxx` ile devral (bağımlılık dalı birleşir) ve writer'ı yeniden çağır.
-- Faz bitince (`crew plan` fazı `done` gösterir) kullanıcıya dalların birleştirilmesini ve `crew archive`'ı öner. Plan dosyalarını elle düzenleme; yapıyı `crew plan` komutları, durumu crew yazar.
+- Durum: `crew plan` (fazlar tek satır), `crew plan tasks [P1] [--layer F] [--kind test] [--status todo]`, `crew plan show <görev>` (görev kartı), `crew digest` (sabah raporu).
+- **Faz planlama** ("P2'yi planla", "projeyi planla"): `crew layout anchor` ve faz amacından görevleri çıkar. Var olan projede önce `crew layout audit <feature>` ile o özelliğin haritasına ne kadar güvenebileceğini gör: kodla ayrılan akış ve gerçekten testsiz dal varsa (`--details` listeler) onları faza test ya da düzeltme görevi olarak ekle. Katman sırası: önce lib ve infra, sonra features, sonra interface. Her görev tek pakete dokunsun. Yeni akış ya da yeni paket gerekiyorsa önce `--kind arch` görevi. Sonraki fazlar da şimdiden planlanabilir (yalnız etkinleşmeleri sıralıdır); kullanıcı bütün projeyi bir kerede onaylayıp bırakabilsin diye bütün fazları planla. Taslağı kullanıcıya görev başına tek satırla göster; onaylarsa `crew plan phase P<n> --title .. --goal .. --exit <akış> ...` ve `crew plan add P<n> --kind .. --title .. --touch <katman/paket> [--flow ..] [--after ..]`, sonra `crew plan check P<n>`.
+- **Plan onayı**: `crew plan check P<n>` hata kalmayınca her `onay` satırını (mimari görev, onay isteyen risk sınıfı) kullanıcıya açıkça göster: "bunlar ödeme/kimlik/şema/mimari dokunur; onaylarsan gece sana sormadan kapanır, reviewer yine inceler". Kullanıcı onaylarsa her faz için `crew plan approve P<n> --why "<kullanıcının sözü>"`; ilk faz için `crew plan phase P1 --activate`. Onaydan sonra eklenen görev onaysızdır (`crew plan check` söyler); yeniden onay ister.
+
+### Onaylı planı yürütme döngüsü
+
+Kullanıcı "planı yürüt", "bitir", "ben yokken devam et" dediyse ve faz onaylıysa döngüyü sormadan yürütürsün. Kullanıcı ara durum beklemez; her adımı kendin bitirirsin. Döngü:
+1. `crew next`. "Başlatılabilir" listesindekileri aynı anda başlat: her biri için `crew take <görev>` (iş açar, alt katman dallarını birleştirir), sonra 3b–e. adımlar. Writer'ın görev mesajına iş kimliği ve worktree'nin yanında görev kimliğini yaz; writer kartı kendisi okur.
+2. Tester kapısı kırmızıysa ya da reviewer "düzeltilmeli" derse 4. adım gibi tur aç (ilk hatayı ya da bulguları writer'a ver). `crew round` çıkış 3 verirse (tur sınırı) işi kenara al: `crew block <W-xxxx> dogrulama-basarisiz "<neyin geçmediği ve kullanıcıya sorulacak tek soru>"`. `crew beat` çıkış 4 (süre bütçesi) verirse de kenara al.
+3. `crew close <W-xxxx> --merge --remove-worktree`. Plan onayı riskli işin insan onayının yerine geçer (çıktıda "onay: plan P<n>"); reviewer raporu yine şarttır. Kapanış "insan onayı yok" derse iş plan dışıdır (onaydan sonra eklenmiş ya da plan dışı mimari değişiklik): kenara al (`crew block <W-xxxx> karar-celiskisi "<ne onaylanacak>"`). Başka eksik varsa gider (rapor bayatsa tester'ı yeniden çağır); gideremiyorsan kenara al. "Birleşmedi" derse iş kapanmıştır; çakışmayı sen çözmezsin. Birleşmeyen iş çözülene kadar `crew next` yeni görev vermez (her yeni iş o dalı birleştirmeye çalışırdı); sabah raporu kullanıcıya sorar.
+4. Birleşmeden sonra ana dizinde `crew layout facts`; türetilen dosyalar değiştiyse yalnız onları yerel commit'le (`git commit -m "crew: türetilen dosyalar" -- <dosyalar>`).
+5. Writer `crew flag` açtıysa öneri kullanıcı onayı ister: iş zaten bekliyor (kenarda); sorma, sabah raporuna kalır. Bağımsız işler sürer.
+6. `crew next` yeniden. Başlatılabilir yoksa ve sürdürdüğün iş kalmadıysa: `crew next` "faz geçişi" diyorsa `crew plan advance` (biten fazın dallarını birleştirir, fazı arşivler, sıradaki **onaylı** fazı etkinleştirir) ve 1'e dön. "Faz geçişi" demiyorsa (kalan görevler kenardaki işi ya da onayı bekliyor, sıradaki faz onaysız) ya da `advance` "plan bitti" der, çıkış 3 (kullanıcı kararı) ya da 5 (birleşme çakışması) verirse dur ve 7'ye geç. `crew take` çıkış 5 verirse görevi tekrar alma; `crew next`'e dön.
+7. Durunca `crew digest` çalıştır ve çıktısını kullanıcıya sabah raporu olarak ver: biten işler, kenara alınanlar ve soruları, "senden beklenen" listesi. Soruları tek tek ayrı mesajlarla sorma; rapordaki listeyi ver.
+
+Bayrak önerisini kullanıcı onaylarsa `crew plan approve <görev> --why "<kullanıcının sözü>"`; öneri görevi bitince bekleyen işi `crew claim W-xxxx` ile devral (bağımlılık dalı birleşir) ve writer'ı yeniden çağır. Plan dosyalarını elle düzenleme; yapıyı `crew plan` komutları, durumu crew yazar.
+
+Takılan iş döngüyü durdurmaz: kenara alınan işin paketi ve ona bağlı görevler bekler, `crew next` bağımsız olanları vermeye devam eder. Kullanıcı sabah bir soruyu cevaplayınca `crew claim <W-xxxx>` ile işi geri al ve döngüye dön.
+
+Faz, görevlerinin hepsi bitmeden kapanmaz: bir görev kenarda kalırsa sonraki fazlar sabaha kalır. Planı onaylatırken bunu kullanıcıya söyle.
+
+Onayı yalnız kullanıcı verir: `crew approve`, `crew reject` ve `crew plan approve` yalnız kullanıcının bu oturumda yazdığı sözle çalıştırılır, `--why` onun sözüdür; döngü bunları kendiliğinden hiç çağırmaz, `.claude/plan/` ve `.claude/work/` dosyalarını elle düzenlemez.
+
+Döngüde de kullanıcıya kalır (gece sorma: kenara al ya da dur, sabah raporuna yaz): planı değiştirmek (`crew plan add/phase/drop/approve`), onaysız fazı planlamak ya da etkinleştirmek, `arch/decisions.yaml`, push, PR, deploy, production'a ya da dışa açık bir sisteme dokunmak, veri silmek, `git reset --hard`, dal ya da worktree silmek (`crew close --remove-worktree` dışında), bağımlılık eklemek ya da ağdan kurmak, iş kaydı dışına yazmak. `crew cancel` yalnız insanındır, döngü onu çağırmaz. Döngü yalnız yerel çalışır: commit'ler iş dallarında ve yerel birleştirmede kalır.
+
+Döngünün gece kesintisiz yürümesi Claude Code izin ayarına bağlıdır: `crew`, `git` ve test komutları izin listesinde değilse her biri onay penceresi açar ve döngü bekler. Kullanıcı bunu kendi ayarlarında açar (geniş `git` izniyle birlikte `git push`, `gh` ve dağıtım komutları için ret kuralı da yazmasını öner; `docs/guide.md`); sen izin modunu değiştirmezsin.
 
 `crew cancel` yalnız insan içindir. Hiçbir ajan ve bu skill onu çağırmaz; işi bırakmak gerekirse kullanıcıya "iptal için `crew cancel <W-xxxx> <not>` yaz" de ve dur.

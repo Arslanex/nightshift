@@ -341,5 +341,243 @@ class AuditFixes(unittest.TestCase):
         r.out("plan", "phase", "P1", "--title", "İskelet", "--activate")
         r.out("plan", "phase", "P2", "--title", "Sonraki", "--goal", "yalnız başlık ve amaç")   # şekillendirme serbest
         self.assertIn("arşivlenmedi", r.crew("plan", "phase", "P2", "--activate", ok=False).stderr)
-        self.assertIn("arşivlenmeden görev açılmaz", r.crew("plan", "add", "P2", "--title", "Depo", "--touch", "infra/store", ok=False).stderr)
+        r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")           # sonraki faz önceden planlanır
+        self.assertNotIn("P2-I01", ready(r))                                                     # ama etkin olmadan dağıtılmaz
         r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")               # etkin faza görev açılır
+
+
+RISKY = OWNERSHIP.replace("""risk:
+  C0: {review: false, approval: false}""", """  store:
+    paths: ["src/app/infra/store/**"]
+    rules: .claude/rules/backend.md
+    risk: C3
+    test: ["true"]
+risk:
+  C0: {review: false, approval: false}
+  C3: {review: true, approval: true}""")
+
+
+def change(r: Repo, work: str, rel: str) -> str:
+    """İş worktree'sinde küçük bir değişiklik, commit ve tester raporu; HEAD'i döner."""
+    path = r.wt(work) / rel
+    path.write_text(path.read_text() + f"\n# {work}\n")
+    r.commit(f"{work} iş", cwd=r.wt(work))
+    r.crew("report", work, "--role", "tester", "--gate", "test=pass", cwd=r.wt(work))
+    return r.git("rev-parse", "HEAD", cwd=r.wt(work)).strip()
+
+
+class AutonomousPlan(unittest.TestCase):
+    """Onaylı plan sormadan yürür: plan onayı riskli işi kapatır (inceleme yine şart), iş yerelde birleşir,
+    faz bitince sıradaki onaylı faz etkinleşir, takılan iş sabah raporunda soru olur."""
+
+    def test_plan_approval_covers_listed_risky_tasks_but_not_later_ones(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        self.assertIn("onay   P1-I01: risk C3", r.out("plan", "check", "P1"))     # geniş C0 alanın içindeki dar C3 alan sayılır
+        out = r.out("plan", "approve", "P1", "--why", "evet, planı onaylıyorum")
+        self.assertIn("onaylı riskli görev P1-I01: risk C3", out)
+        self.assertIn("approved: {why: ", (r.root / ".claude" / "plan" / "P1.yaml").read_text())
+        r.out("plan", "add", "P1", "--title", "Kiracı", "--touch", "infra/store")   # onaydan sonra eklenen görev
+        self.assertIn("onaydan sonra eklenen görevler onaysız: P1-I02", r.out("plan", "check", "P1"))
+        self.assertIn("risk: C3 (inceleme: True, onay: True)", r.out("take", "P1-I01"))
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        self.assertIn("reviewer raporu yok", r.crew("close", "W-0001", ok=False).stderr)   # plan onayı incelemenin yerine geçmez
+        self.assertNotIn("insan onayı yok", r.crew("close", "W-0001", ok=False).stderr)
+        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        self.assertIn("(onay: plan P1)", r.out("close", "W-0001"))
+        self.assertIn('"approval": "plan P1"', (r.root / ".claude" / "work" / "events.jsonl").read_text())
+        # onaydan sonra eklenen görev kendiliğinden başlamaz; tek başına onaylansa da riskli listesine girmez
+        self.assertIn("plan onayından sonra eklendi", r.crew("take", "P1-I02", ok=False).stderr)
+        r.out("plan", "approve", "P1-I02", "--why", "evet, kiracı görevi de")
+        r.out("take", "P1-I02")
+        change(r, "W-0002", "src/app/infra/store/tenant.py")
+        r.crew("report", "W-0002", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0002"))
+        self.assertIn("insan onayı yok", r.crew("close", "W-0002", ok=False).stderr)
+        self.assertIn("W-0002 insan onayı bekliyor", r.out("digest"))
+
+    def test_human_rejection_wins_over_plan_approval(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        r.out("reject", "W-0001", "--why", "böyle değil")
+        r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok (son olay ret)", r.crew("close", "W-0001", ok=False).stderr)
+
+    def test_unapproved_phase_cannot_be_approved_with_plan_errors(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "x")
+        self.assertIn("görev yok", r.crew("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
+        r.out("plan", "add", "P1", "--title", "Yok", "--touch", "infra/ghost")
+        self.assertIn("plan hataları", r.crew("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
+        r.out("plan", "add", "P1", "--kind", "arch", "--title", "Hayalet paketi aç", "--touch", "infra/ghost")
+        self.assertIn("proposed", r.out("plan", "tasks", "P1"))
+        out = r.out("plan", "approve", "P1", "--why", "evet")              # arch görevi paketi açar; faz onayı öneriyi de onaylar
+        self.assertIn("mimari görev", out)
+        self.assertNotIn("proposed", r.out("plan", "tasks", "P1"))
+
+    def test_close_merges_locally_and_advance_moves_to_next_approved_phase(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "phase", "P2", "--title", "Çekici")
+        r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        self.assertIn("sürüyor", r.crew("plan", "advance", ok=False).stderr)
+        r.out("take", "P1-I01")
+        tip = change(r, "W-0001", "src/app/infra/store/client.py")
+        self.assertIn("yerelde birleşti: crew/W-0001 → main", r.out("close", "W-0001", "--merge"))
+        self.assertEqual(r.git("merge-base", "--is-ancestor", tip, "main"), "")
+        self.assertIn("crew: W-0001", r.git("log", "-1", "--format=%s", "main"))
+        self.assertIn("faz geçişi: crew plan advance", r.out("next"))
+        res = r.crew("plan", "advance", ok=False)                              # P2 onaylı değil: plan kullanıcının kararı
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("P2 onaylı değil", res.stderr)
+        self.assertIn("(1 görev, archive/P1.yaml)", r.out("plan"))             # biten faz yine de arşivlendi
+        self.assertIn("P2 planı: gözden geçir ve onayla", r.out("digest"))
+        r.out("plan", "approve", "P2", "--why", "evet")
+        self.assertIn("P2 active", r.out("plan", "advance"))
+        self.assertEqual(ready(r), ["P2-I01"])
+        r.out("take", "P2-I01")
+        self.assertEqual(r.git("merge-base", "--is-ancestor", tip, "HEAD", cwd=r.wt("W-0002")), "")   # yeni iş birleşmiş koddan başlar
+        change(r, "W-0002", "src/app/infra/fetcher/client.py")
+        r.out("close", "W-0002", "--merge")
+        self.assertIn("plan bitti", r.out("plan", "advance"))
+
+    def test_advance_merges_unmerged_branches_and_stops_on_conflict(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001")                                               # --merge olmadan kapandı
+        client = r.root / "src/app/infra/store/client.py"
+        client.write_text(client.read_text() + "\n# ana dalda çakışan satır\n")
+        r.commit("çakışma")
+        res = r.crew("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 5)
+        self.assertIn("P1-I01 W-0001", res.stderr)
+        self.assertFalse((r.root / ".git" / "MERGE_HEAD").exists())           # yarım birleştirme bırakılmaz
+        self.assertIn("P1   done", r.out("plan"))                                 # arşivlenmedi
+        self.assertIn("BİRLEŞMEDİ", r.out("digest"))
+
+    def test_digest_collects_parked_work_and_questions(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--after", "P1-I01")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-I01")
+        r.out("block", "W-0001", "karar-celiskisi", "Kiracı kimliği başlıktan mı gelsin, yoldan mı?")
+        out = r.out("digest")
+        self.assertIn("kenara alınan işler:", out)
+        self.assertIn("P1-F01", out.split("bekleyen görevler:")[1])           # bağımlı görev de bekler
+        self.assertIn("1. W-0001 (P1-I01): Kiracı kimliği başlıktan mı gelsin, yoldan mı?", out)
+
+
+    def test_plan_approval_does_not_cover_unplanned_flow_change(self):
+        """Build görevi akış sözleşmesini değiştirdiyse bu plan dışı mimari değişikliktir: kullanıcıya sorulur."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "K", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-F01")
+        f = r.wt("W-0001") / "arch/flows/library/library.yaml"
+        f.write_text(f.read_text().replace("test: test_browse_lists_newest_first}", "test: test_browse_lists_newest_first, note: x}", 1))
+        r.commit("akış", cwd=r.wt("W-0001"))
+        r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok — gerekçe: akış sözleşmesi değişti", r.crew("close", "W-0001", ok=False).stderr)
+
+    def test_done_phase_takes_no_new_tasks(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001")
+        self.assertIn("P1 bitti", r.crew("plan", "add", "P1", "--title", "Geç", "--touch", "infra/fetcher", ok=False).stderr)
+
+    def test_unmerged_branch_holds_new_takes_until_the_user_merges(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Altyapı", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        client = r.root / "src/app/infra/store/client.py"
+        client.write_text(client.read_text() + "\n# ana dalda çakışan satır\n")
+        r.commit("çakışma")
+        self.assertIn("birleşmedi: çakışma: CONFLICT", r.out("close", "W-0001", "--merge"))
+        self.assertEqual(ready(r), [])                                           # her yeni iş o dalı birleştirmeye çalışırdı
+        self.assertIn("ana dala birleşmeyen iş: W-0001", r.out("next"))
+        self.assertIn("çözülene kadar yeni görev alınmaz", r.out("digest"))
+        subprocess.run(["git", "merge", "crew/W-0001"], cwd=r.root, env=r.env, capture_output=True)
+        client.write_text(client.read_text().replace("<<<<<<<", "#").replace("=======", "#").replace(">>>>>>>", "#"))
+        r.commit("kullanıcı çözdü")
+        self.assertEqual(ready(r), ["P1-F01"])
+        self.assertIn("birleşti (elle)", r.out("digest"))
+
+    def test_merge_never_touches_a_users_unfinished_merge_or_another_branch(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("plan", "approve", "P1", "--why", 'tamam "bkz #12, [x" başla')    # tırnak, # ve [ içeren söz kaydı bozmaz
+        r.out("take", "P1-I01")
+        r.out("take", "P1-I02")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        change(r, "W-0002", "src/app/infra/fetcher/client.py")
+        r.git("checkout", "-q", "-b", "deneme")
+        self.assertIn("plan main dalı için onaylandı", r.out("close", "W-0001", "--merge"))
+        r.git("checkout", "-q", "main")
+        (r.root / ".git" / "MERGE_HEAD").write_text(r.git("rev-parse", "HEAD"))   # kullanıcının yarım birleştirmesi
+        self.assertIn("yarım kalmış bir birleştirme", r.out("close", "W-0002", "--merge"))
+        self.assertTrue((r.root / ".git" / "MERGE_HEAD").exists())
+        (r.root / ".git" / "MERGE_HEAD").unlink()
+        self.assertIn('bkz #12, [x', (r.root / ".claude" / "plan" / "P1.yaml").read_text())
+        self.assertIn("W-0002", r.out("digest"))                                  # onay kaydı okunuyor, rapor çökmez
+
+    def test_strictest_area_gives_gates_and_answered_block_resets_rounds(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(RISKY.replace('''    risk: C3
+    test: ["true"]''', '''    risk: C3
+    test: ["true"]
+    lint: ["true"]'''))
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        self.assertIn("risk C3 (store)", r.out("plan", "check", "P1"))
+        self.assertIn("kapılar: lint, test", r.out("take", "P1-I01"))
+        r.out("round", "W-0001")
+        r.out("round", "W-0001")
+        self.assertEqual(r.crew("round", "W-0001", ok=False).returncode, 3)
+        r.out("block", "W-0001", "dogrulama-basarisiz", "Test neden kırmızı?")
+        r.out("claim", "W-0001")                                                   # kullanıcı cevapladı
+        self.assertIn("tur 1/", r.out("round", "W-0001"))
