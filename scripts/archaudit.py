@@ -247,7 +247,8 @@ def render(res: dict, details: bool = False) -> list[str]:
     out.append(f"  kapsam      {res['entries'] - len(res['uncovered'])}/{res['entries']} giriş bir akışta"
                + (f"; akışsız: {', '.join(res['uncovered'][:5])}" if res["uncovered"] else ""))
     out.append(f"  niyet=kod   {tot['code_ok']}/{res['flows']} akış kodla aynı ({pct(tot['code_ok'], res['flows'])})"
-               + (f"; ayrılan satırlar: {rules(res['drift'])}" if res["drift"] else ""))
+               + (f"; ayrılan {res['flows'] - tot['code_ok']} akış, sebebe göre akış sayısı (bir akışta birden çok sebep olabilir): "
+                  f"{rules(res['drift'])}" if res["drift"] else ""))
     out.append(f"  test bağı   {tot['linked']}/{tot['branches']} dal bir teste bağlı ({pct(tot['linked'], tot['branches'])})")
     missing = tot["branches"] - tot["linked"]
     if missing:

@@ -670,7 +670,8 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertNotIn("  kaldı\n", res.stdout)
         self.assertIn("koşulamadı: ortam hazır değil", res.stdout)
-        self.assertIn("ortam hazır değil: testler veritabanına", res.stdout)
+        self.assertIn("ortam hazır değil: testler bağlanamadı", res.stdout)
+        self.assertIn("bağlanılamayan adres: 127.0.0.1:5432 (PostgreSQL varsayılan portu)", res.stdout)
         self.assertIn("akışın testi koşulamadı", res.stdout)
         self.assertRegex(res.stdout, r"verify: 0/\d+ akış tam")
 
@@ -683,6 +684,20 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIn("  kaldı\n", res.stdout)
         self.assertNotIn("ortam hazır değil", res.stdout)
 
+    def test_unreachable_addresses_are_listed_not_guessed(self):
+        archmap = load("archmap_hosts", PKG / "scripts" / "archmap.py")
+        self.assertEqual(archmap.endpoints("Connect call failed ('127.0.0.1', 55442)"), ["127.0.0.1:55442"])
+        self.assertEqual(archmap.endpoints('connection to server at "localhost" (::1), port 5432 failed'),
+                         ["localhost:5432 (PostgreSQL varsayılan portu)"])
+        self.assertEqual(archmap.endpoints("Error 61 connecting to localhost:6379. Connection refused."),
+                         ["localhost:6379 (Redis varsayılan portu)"])
+        self.assertEqual(archmap.endpoints("ConnectionRefusedError: [Errno 61] Connection refused"), [])
+        self.assertEqual(archmap.endpoints("Connect call failed ('::1', 5432, 0, 0)"), ["::1:5432 (PostgreSQL varsayılan portu)"])
+        self.assertEqual(archmap.endpoints("Error 111 connecting to db:6379."), ["db:6379 (Redis varsayılan portu)"])
+        self.assertEqual(archmap.endpoints("docker-compose.yml:12"), [])
+        self.assertEqual(archmap.endpoints("sqlalchemy/engine/base.py:3311: in connect\n"
+                                           "Connect call failed ('127.0.0.1', 55442)"), ["127.0.0.1:55442"])
+
     def test_env_failure_needs_every_failed_test_to_be_env(self):
         archmap = load("archmap_env", PKG / "scripts" / "archmap.py")
         env = "_____ ERROR at setup of test_db _____\nE   ConnectionRefusedError: [Errno 61] Connect call failed\n"
@@ -692,6 +707,44 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIsNone(archmap.env_down("=== FAILURES ===\n" + red))
         self.assertIsNone(archmap.env_down("=== ERRORS ===\n" + env + red))
         self.assertIsNone(archmap.env_down("E   AssertionError: 2 != 3\n"))
+
+    def test_module_level_metric_is_neither_step_nor_hidden_dependency(self):
+        p = Downloader()
+        tel = p.root / "src/app/infra/telemetry"
+        tel.mkdir()
+        (tel / "__init__.py").write_text('"""Ölçüm."""\n')
+        (tel / "metrics.py").write_text(
+            '"""Sayaçlar."""\n\n\nclass Counter:\n    def inc(self) -> None:\n        pass\n\n\nADDED = Counter()\n')
+        p.edit("arch/architecture.yaml", "infra: [store, fetcher, transcoder, objects]",
+               "infra: [store, fetcher, transcoder, objects, telemetry]")
+        p.edit("src/app/features/library/service.py", "from app.infra.objects import ObjectsClient\n",
+               "from app.infra.objects import ObjectsClient\nfrom app.infra.telemetry import metrics\n")
+        p.edit("src/app/features/library/service.py",
+               "        row = await self.media.add(Media(title=data.title, key=data.key, seconds=data.seconds))\n",
+               "        row = await self.media.add(Media(title=data.title, key=data.key, seconds=data.seconds))\n"
+               "        metrics.ADDED.inc()\n")
+        rows = p.verify("library.library.add")
+        self.assertTrue(rows["adımlar"][0], rows["adımlar"][1])
+        self.assertTrue(rows["sıra"][0], rows["sıra"][1])
+
+    def test_module_level_callable_called_directly_is_still_a_dependency(self):
+        p = Downloader()
+        tel = p.root / "src/app/infra/telemetry"
+        tel.mkdir()
+        (tel / "__init__.py").write_text('"""Ölçüm."""\n')
+        (tel / "metrics.py").write_text(
+            '"""Oturum."""\n\n\ndef _make() -> int:\n    return 1\n\n\nsession = _make\n')
+        p.edit("arch/architecture.yaml", "infra: [store, fetcher, transcoder, objects]",
+               "infra: [store, fetcher, transcoder, objects, telemetry]")
+        p.edit("src/app/features/library/service.py", "from app.infra.objects import ObjectsClient\n",
+               "from app.infra.objects import ObjectsClient\nfrom app.infra.telemetry import metrics\n")
+        p.edit("src/app/features/library/service.py",
+               "        row = await self.media.add(Media(title=data.title, key=data.key, seconds=data.seconds))\n",
+               "        row = await self.media.add(Media(title=data.title, key=data.key, seconds=data.seconds))\n"
+               "        metrics.session()\n")
+        ok, detail = p.verify("library.library.add")["adımlar"]
+        self.assertFalse(ok)
+        self.assertIn("gizli bağımlılık: infra/telemetry", detail)
 
     def test_missing_worker_registration_fails_entry(self):
         p = Downloader()

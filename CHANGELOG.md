@@ -1,5 +1,13 @@
 # Değişiklik günlüğü
 
+## 0.5.2 — 2026-12-08
+
+### Düzeltildi
+- Akış kontrolleri modül düzeyindeki ölçüm ve log nesnelerinde birbirini tutmuyordu: adım çıkarıcı `metrics.SAYAC.set(...)` çağrısını adım saymıyor, bağımlılık kontrolü ise "gizli bağımlılık" diyordu; akış iki kontrolü birden geçemiyordu. Artık ikisi aynı kuralı kullanır: modülde atamayla kurulan nesne ne adım ne bağımlılıktır. Örnek projede billing'de kodla aynı akışlar 59'dan 68'e, bütün projede 242'den 255'e çıktı; yeni kızaran akış yok.
+- `crew layout audit`: "ayrılan satırlar: adımlar 13" satırı kontrol sayısını akış sayısı gibi gösteriyordu. Artık ayrılan akış sayısını yazar, sebepleri onun altında akış sayısıyla verir.
+- `crew layout verify --run`: ortam hazır değilse bağlanılamayan adresleri (host:port) listeler; varsayılan portu bilinen servisin adını yanına yazar, servis adı tahmin edilmez.
+- `/crew:health`: kapalı servis yalnız bu adres satırından söylenir; "kodla aynı" satırında ayrılan akış sayısı ayrı yazılır.
+
 ## 0.5.1 — 2026-12-08
 
 ### Düzeltildi

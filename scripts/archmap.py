@@ -239,6 +239,27 @@ def _code_of(call: ast.Call, aliases: dict[str, str] | None = None) -> str | Non
     return None
 
 
+def step_target(idx: "Index", path: str, name: str | None, func: ast.expr | None = None) -> bool:
+    """Bu çağrı akışın bağımlılığı sayılır mı. Tek istisna: modülde atamayla kurulan bir nesnenin metodu
+    (metrics.SAYAC.set(...), SAYAC.inc(): ölçüm ve log gibi; çözücü adı SAYAC'ta bırakır). Adım çıkarıcı (Steps) bu
+    çağrıyı adım yazmaz; bağımlılık toplayıcı (Outline) sayarsa akış iki kontrolü birden geçemez (adım yazılırsa sıra,
+    yazılmazsa adımlar kızarır). Adı doğrudan çağrılan modül nesnesi (async_session()) ve adsız modül erişimi yine sayılır."""
+    if not name or "." in name:
+        return True
+    if not (isinstance(func, ast.Attribute) and func.attr != name):
+        return True  # SAYAC() ya da modul.SAYAC(): adın kendisi çağrılıyor
+    mod, node = idx.definition(path, name)
+    if mod is None or node is not None:
+        return True
+    for n in mod.tree.body:  # yalnız modül düzeyinde atamayla kurulan ad; içe aktarılıp yeniden açılan sınıf sayılır
+        targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
+        for t in targets:
+            names = t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t]
+            if any(isinstance(x, ast.Name) and x.id == name for x in names):
+                return False
+    return True
+
+
 class Outline:
     def __init__(self, idx: Index, feature: str):
         self.idx, self.feature = idx, feature
@@ -284,7 +305,7 @@ class Outline:
                 self.where[name] = path
             if self.own(path):
                 self._expand(path, name, call.func, depth)
-            else:
+            elif step_target(idx, path, name, call.func):
                 self.add(path, name)
 
     def scope(self, mod: Module, fn, cls: ast.ClassDef | None):
@@ -957,6 +978,7 @@ class Project:
         self._routes = None
         self._tests = None
         self.env_note = ""  # verify --run: ortam hazır değilse ilk hata satırı
+        self.env_hosts: list[str] = []  # verify --run: bağlanılamayan adresler
 
     @property
     def routes(self):
@@ -1063,7 +1085,8 @@ class Project:
             else:
                 for k, v in ids.items():
                     results[k], note = run_tests(self.cfg, run, v)
-                    self.env_note = self.env_note or note
+                    self.env_note = self.env_note or note.partition("\n")[0][:200]
+                    self.env_hosts += [h for h in endpoints(note) if h not in self.env_hosts]
         for name, oc in spec["outcomes"].items():
             test = str(oc["test"])
             hits = self.test_hits(flow, test)
@@ -1321,7 +1344,7 @@ def _env_line(text: str) -> str | None:
         return None
     start = text.rfind("\n", 0, m.start()) + 1
     end = text.find("\n", m.end())
-    return text[start:end if end >= 0 else None].strip()[:160]
+    return text[start:end if end >= 0 else None].strip()
 
 
 def env_down(output: str) -> str | None:
@@ -1338,7 +1361,29 @@ def env_down(output: str) -> str | None:
             break
         end = min(heads[i + 1].start() if i + 1 < len(heads) else stop, stop)
         notes.append(_env_line(output[h.end():end]))
-    return notes[0] if notes and all(notes) else None
+    return "\n".join(notes) if notes and all(notes) else None  # her kalan testin ortam satırı
+
+
+ENDPOINT = re.compile(r"\(\s*'?([\w.:-]+?)'?\s*,\s*(\d{2,5})\s*[,)]"     # ('127.0.0.1', 5432) / ('::1', 5432, 0, 0)
+                      r"|server at \"([\w.:-]+)\"(?: \([^)]*\))?, port (\d{2,5})"  # psycopg: server at "localhost" (::1), port 5432
+                      r"|(?:\b|(?<=@))((?:localhost|\d{1,3}(?:\.\d{1,3}){3}|[\w-]+(?:\.[\w-]+)+|(?<=connecting to )[\w-]+|(?<=@)[\w-]+)):(\d{2,5})\b")  # localhost:6379, @db:5432
+SOURCE_EXT = {"sql", "yml", "yaml", "toml", "ini", "cfg", "json", "html", "txt", "md", "py", "pyi", "js", "mjs", "ts", "tsx", "jsx", "go", "rb", "java", "kt", "rs", "php", "cs", "c", "h", "cpp"}
+KNOWN_PORTS = {"5432": "PostgreSQL", "6379": "Redis", "3306": "MySQL", "27017": "MongoDB", "5672": "RabbitMQ",
+               "9200": "Elasticsearch", "11211": "Memcached"}
+
+
+def endpoints(text: str) -> list[str]:
+    """Bağlanılamayan adresler (host:port), sırayla ve tekrarsız. Hangi servis olduğu tahmin edilmez; yalnız
+    varsayılan portu bilinen servis adı yanına 'varsayılan portu' diye yazılır."""
+    out: list[str] = []
+    for m in ENDPOINT.finditer(text):
+        host, port = next((m.group(i), m.group(i + 1)) for i in (1, 3, 5) if m.group(i))
+        if host.rpartition(".")[2] in SOURCE_EXT:  # base.py:3311 dosya satırıdır, adres değil
+            continue
+        item = f"{host}:{port}" + (f" ({KNOWN_PORTS[port]} varsayılan portu)" if port in KNOWN_PORTS else "")
+        if item not in out:
+            out.append(item)
+    return out
 
 
 def run_tests(cfg, template: str, ids: list[str]) -> tuple[bool | None, str]:

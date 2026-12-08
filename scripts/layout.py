@@ -1547,8 +1547,10 @@ def code_command(project: Path, args) -> int:
                 + (f"; {blocked} akışın testi koşulamadı" if blocked else "")
                 + ("" if args.all or not flows else "  (her satır: --all)"))
             if proj.env_note:
-                say(f"ortam hazır değil: testler veritabanına ya da bir servise bağlanamadı ({proj.env_note}). "
-                    "Bu dallar ne geçti ne kaldı; servisleri başlatıp --run'ı yeniden koş.")
+                say("ortam hazır değil: testler bağlanamadı; bu dallar ne geçti ne kaldı, servisleri başlatıp --run'ı yeniden koş.")
+                say("  bağlanılamayan adres: " + (", ".join(proj.env_hosts) if proj.env_hosts else
+                                                  "çıktıda adres yok; hangi servis olduğu bilinmiyor"))
+                say(f"  ilk hata: {proj.env_note}")
         return 1 if failed or blocked else 0
     except ValueError as exc:
         raise LayoutError(str(exc))
