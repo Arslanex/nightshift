@@ -1,0 +1,56 @@
+---
+name: discover
+description: Var olan bir projeyi crew'a bağlar: kodu okur, cevaplayamadığını kullanıcıya sorar, onayla mimari haritasını (arch/) yazar. Kodu olan ama arch/ klasörü olmayan projede bir kez kullanılır.
+disable-model-invocation: true
+---
+Bu beceri terminal aracı `crew discover`'ı senin yerine yürütür ve sonucunu kullanıcıya düz dille anlatır. Kod değiştirilmez; yazılan yalnız `arch/` ve `.claude/` altındaki harita dosyalarıdır. Hiçbir şeyi commit'leme.
+
+## 0. Ön koşul
+
+- Proje bir git deposu olmalı (`git rev-parse --is-inside-work-tree`); değilse dur ve kullanıcıya söyle.
+- `arch/architecture.yaml` varsa keşif yapılmış demektir: çalıştırma, `/crew:shape` ya da `/crew:health` öner.
+- Commit'lenmemiş değişiklik varsa kullanıcıya söyle: keşfin yazdığı dosyaları ayırt etmek zorlaşır. Karar onun.
+
+## 1. Keşfi koş
+
+`crew discover run`. Birden çok kök adayı çıkarsa (monorepo) adayları kullanıcıya göster, seçtiğini `crew discover root <kök>` ile işle ve yeniden koş. Seçilmeyen kök (ör. `frontend/`) haritanın dışında kalır; bunu söyle.
+
+## 2. Sonucu anlat
+
+Altı satırı geçmeyen bir özet ver, iç terim kullanma:
+
+- **Kapsam:** kaç dosya, kaç özellik, kaç giriş noktası, kaç test.
+- **Düzen:** proje nasıl dizilmiş; katmanlar arası ters bağımlılık ya da döngü var mı.
+- **Veri sızıntısı:** bir özelliğin başka bir özelliğin verisine doğrudan eriştiği yerlerin sayısı. Bunlar gerçek tasarım bulgusudur.
+- **Standarda fark:** hata ve uyarı sayısı. Şunu açıkça söyle: bunlar dondurulacak, kullanıcıyı engellemeyecek; yalnız yeni ihlaller engellenir. En kalabalık iki kuralın ne dediğini tek cümleyle açıkla (kural kodlarının anlamı eklentinin `standards/backend/README.md` dosyasındaki "Zorunlu denetim" bölümündedir; bakmadan yorum yapma).
+
+## 3. Soruları sor
+
+`crew discover questions` açık soruları verir. Her soru için önce bak, sonra öner:
+
+- Soru bir dosyaysa dosyayı aç (`crew discover files`, gerekirse dosyanın kendisi): içinde tek konu mu var, birden çok mu?
+- Soru bir tabloysa kimin yazdığına, kimin yalnız okuduğuna bak (`crew discover group <alan>`).
+
+Öneri kuralı:
+- Dosya ya da tablo iki ya da daha çok özelliğin konusunu birlikte taşıyorsa, ya da birden çok özellik yazıyorsa: **ortak** (`-`). Soruda yalnız bir özelliğin adı geçiyor diye ona verme.
+- Tek özellik yazıyor, diğerleri yalnız okuyorsa: yazan özelliğe.
+- Karar veremiyorsan önerme; neye baktığını ve neden kararsız kaldığını söyle.
+
+Soruları `AskUserQuestion` ile sor: en çok dördü bir arada, önerin başta ve tek cümle gerekçesiyle, "ortak" her zaman seçenekler arasında. Bu kararlar geri alınabilir (karar satırı değişir, harita yeniden üretilir); kullanıcıya öyle söyle. Cevabı gerekçesiyle işle: `crew discover answer <soru> <seçenek> --why "<kullanıcının ya da onayladığı gerekçe>"`. Kullanıcı onaylamadan cevap yazma.
+
+## 4. Haritayı yaz
+
+Yazmadan önce ne yazılacağını söyle ve onay al: `arch/` (envanter, veri sahipliği, akış taslakları, kararlar, paket kartları), taban listesi ve risk alanları taslağı (`.claude/ownership.yaml`). Sonra `crew discover finalize`. Geçici keşif klasörü silinir.
+
+## 5. Yazılanı doğrula
+
+1. **Test komutu.** `arch/architecture.yaml` içindeki `tests.run` projenin gerçek test komutu olmalı ve `{ids}` içermeli. Projenin kullandığı aracı manifestten çıkar (ör. `uv.lock` varsa `uv run pytest -q {ids}`); emin değilsen kullanıcıya sor. Yanlış komutla testler koşmaz ve `/crew:health` bunu söyleyemez.
+2. `crew layout check`: taban listesi sayesinde temiz çıkmalı. Çıkmıyorsa nedenini söyle; taban listesini büyütme.
+3. `crew layout anchor`: haritayı tek ekranda kullanıcıya göster.
+
+## 6. Kapanış
+
+Üç şey söyle:
+- **Akışlar taslaktır.** Koddan çıkarıldılar: kod ne yapıyorsa niyet diye yazıldı, koddaki hata da. Doğrulamanın yeşil olması davranışın doğru olduğunu göstermez; `/crew:health` özellik özellik geçer.
+- **Risk alanları tahmindir.** Paket adlarından çıkarıldı; ilk `/crew:shape` kullanımında kullanıcıyla doğrulanır. Haritanın dışında kalan klasörler (seçilmeyen kök, dağıtım, CI) hiçbir alanda değildir.
+- **Sıradaki adım:** dosyaları gözden geçirip commit'lemek kullanıcının işidir; ardından `/crew:shape <ilk istek>` (bir kerelik bağlama adımıyla başlar) ya da `/crew:health`.

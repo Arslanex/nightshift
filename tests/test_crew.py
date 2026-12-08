@@ -639,6 +639,15 @@ class PluginBundle(unittest.TestCase):
         for must in ("crew layout verify --run", "crew layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
             self.assertIn(must, health, must)
 
+    def test_discover_skill_looks_before_recommending_and_asks_before_writing(self):
+        root = Path(__file__).resolve().parent.parent
+        text = (root / "skills" / "discover" / "SKILL.md").read_text()
+        for must in ("crew discover run", "crew discover answer", "crew discover finalize", "AskUserQuestion", "**ortak** (`-`)",
+                     "Kullanıcı onaylamadan cevap yazma", "tests.run", "Hiçbir şeyi commit'leme"):
+            self.assertIn(must, text, must)
+        self.assertIn("/crew:discover", (root / "skills" / "shape" / "SKILL.md").read_text())
+        self.assertIn("/crew:discover", (root / "README.md").read_text())
+
     def test_repo_ships_what_publishing_needs(self):
         root = Path(__file__).resolve().parent.parent
         manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text())

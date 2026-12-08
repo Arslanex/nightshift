@@ -17,7 +17,7 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `crew:writer`, `c
    - `crew layout plan <akış>` eksikleri inşa sırasıyla verir; dosya listesini oradan çıkar.
    - Var olan kodu değiştiren istekte `crew layout impact <dosyalar>` etkilenen paketleri, akışları ve testleri verir. Etkilenen her akış işin akışıdır.
    - İstek akışı olmayan bir feature'a dokunuyorsa (var olan proje) önce `crew layout draft <feature>` ile taslağı al; `test: eksik` dallarını ve sessiz dalları kodu okuyarak doldur, akış dosyasını iş kaydına ekle (onay ister).
-   `arch/architecture.yaml` yoksa kod tabanı haritasını oku ya da `grep`/`rg` ile ara; kullanıcıya `crew discover run` ile keşfi öner. Dosya listesini yazılı çıkar.
+   `arch/architecture.yaml` yoksa kod tabanı haritasını oku ya da `grep`/`rg` ile ara; kullanıcıya `/crew:discover` ile keşfi öner. Dosya listesini yazılı çıkar.
 2. `crew area <dosyalar...>` çalıştır. Çıktıdan alanı, kural dosyasını, kontrol dosyalarını, riski ve onay gereksinimini al.
    - `split: true` ise yolları ayrık alt işlere böl; her alt iş tek alanın dosyalarını alır.
    - `unowned` boş değilse ya da `risk` boşsa etkiyi hesaplayamadın: düşük risk sayma, dur ve kullanıcıya sor.

@@ -36,7 +36,7 @@ Yerel kopyadan denemek için:
 claude --plugin-dir /path/to/saas-crew
 ```
 
-Kurulumdan sonra `/crew:shape`, `/crew:start`, `/crew:work` ve `/crew:health` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
+Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work` ve `/crew:health` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
 
 ## Hızlı başlangıç
 
@@ -54,10 +54,11 @@ crew isteği özetler, en çok dört turda sorar (sorun ve ölçü, özellikler,
 
 ### Var olan proje
 
-```bash
-crew discover run          # projeyi koddan okur; cevaplayamadığını sorar
-crew discover finalize     # arch/ haritasını ve risk alanları taslağını yazar
+```text
+/crew:discover
 ```
+
+crew projeyi koddan okur, bulduklarını özetler, cevaplayamadığını sana sorar ve onayınla `arch/` haritasını, taban listesini ve risk alanları taslağını yazar. Sonra:
 
 ```text
 /crew:shape <ilk istek>
@@ -78,6 +79,7 @@ Her akış düz dille anlatılır; sen "doğru", "yanlış" ya da "eksik" dersin
 
 | Komut | Ne yapar |
 |---|---|
+| `/crew:discover` | Var olan projeyi okur, sorar, onayla `arch/` haritasını yazar |
 | `/crew:shape <istek>` | İsteği sorularla tanıma, fazlara ve onaya çevirir; kod yazmaz |
 | `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır |
 | `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |

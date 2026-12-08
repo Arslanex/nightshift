@@ -1,5 +1,10 @@
 # Değişiklik günlüğü
 
+## 0.2.1 — 2026-12-08
+
+### Eklendi
+- `/crew:discover`: var olan projeyi bağlama artık bir beceri; keşfi koşar, sonucu düz dille anlatır, soruları seçenekli sorar ve onayla haritayı yazar.
+
 ## 0.2.0 — 2026-12-08
 
 ### Eklendi

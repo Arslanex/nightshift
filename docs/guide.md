@@ -59,13 +59,16 @@ Sonraki fazların paketleri haritada "planlı" olarak durur; kodu görevi gelinc
 
 ## 2. Var olan projeyi bağlama
 
-```bash
-crew discover run
+```text
+/crew:discover
 ```
 
-Keşif projeyi standarda uyduğunu varsaymadan koddan okur. Kodun cevaplayamadığı yerler sana sorulur:
+Keşif projeyi standarda uyduğunu varsaymadan koddan okur ve sonucu kısa bir özetle anlatır: kapsam, düzen, veri sızıntıları, standarda fark. Kodun cevaplayamadığı yerler sana seçenekli soru olarak gelir; çoğu "bu dosya ya da tablo hangi özelliğe ait" sorusudur ve "ortak" her zaman bir seçenektir. Onayından sonra harita yazılır.
+
+Aynı adımlar terminalden de yürütülebilir:
 
 ```bash
+crew discover run
 crew discover questions
 crew discover answer <soru> <cevap> --why "<neden>"
 crew discover finalize

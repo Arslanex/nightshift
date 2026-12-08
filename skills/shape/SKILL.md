@@ -11,7 +11,7 @@ Kullanıcıyla konuşan tek sen varsın (bağlama hakim göz). İkinci göz `cre
 ## 0. Hangi yol?
 
 - `arch/product.md` yoksa ve proje boşsa: **Yol A (yeni ürün)**.
-- Kod var ama `arch/` yoksa: önce `crew discover run` öner; keşif bitmeden şekillendirme yapma.
+- Kod var ama `arch/` yoksa: önce `/crew:discover` öner; keşif bitmeden şekillendirme yapma.
 - `arch/` var ama `arch/product.md` yoksa (keşifle bağlanmış proje): önce **Bağlama** adımı, sonra Yol B.
 - İkisi de varsa: **Yol B (var olan ürüne değişiklik)**.
 
