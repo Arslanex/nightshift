@@ -9,6 +9,9 @@
 ### Eklendi
 - `crew layout flows-migrate`: eski dosyaları yeni düzene böler, yorumları korur, taban listesindeki yolları ve kimlikleri çevirir, eski kimliği hâlâ geçiren dosyaları listeler.
 - Bir dosyada 12'den çok akış FS uyarısı verir.
+- Akış dosyası servisin koddaki alt paketinden başka yerdeyse FP uyarısı verir; standart artık denetleniyor.
+- `crew layout plan` ve görev kartı, kodu olmayan servisin açılacağı yeri akış dosyasının yolundan söyler (`features/<feature>/<kavram>/service.py`).
+- `crew layout find` akışı kısa adıyla da bulur.
 - Keşif ve `crew layout draft` taslağı kavram başına ayrı dosya olarak üretir; feature kartının özeti feature'ın bütün akış dosyalarını kapsar.
 
 ## 0.2.3 — 2026-12-08

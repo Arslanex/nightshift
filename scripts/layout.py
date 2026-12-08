@@ -837,7 +837,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
-        w2 = w2 + am.flow_file_warnings(proj.flows)
+        w2 = w2 + am.flow_file_warnings(proj.flows) + am.flow_place_warnings(proj)
         w2 = w2 + archfacts().drift(proj, am)   # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır)
     return cfg, errors, warns + w2
 

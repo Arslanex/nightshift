@@ -192,6 +192,15 @@ class Contradictions(unittest.TestCase):
         self.assertTrue(any(path == "arch/flows/identity.yaml" and "flows-migrate" in m for path, m in got))
         self.assertTrue(any(path == "arch/flows/identity/extra.yaml#a.b" and "noktasız" in m for path, m in got))
 
+    def test_flow_file_must_follow_the_code_package(self):
+        p = Identity()
+        self.assertFalse([w for w in lay.check(p.root)[1] if w[0] == "FP"])
+        text = (p.root / FLOWS).read_text()
+        (p.root / FLOWS).unlink()
+        p.write("arch/flows/identity/sessions.yaml", text)      # kod features/identity/service.py'de: kavram yok
+        warns = [w for w in lay.check(p.root)[1] if w[0] == "FP"]
+        self.assertTrue(warns and all(FLOWS in m for _, _, m in warns))
+
     def test_too_many_flows_in_one_file_is_a_warning(self):
         p = Identity()
         extra = "".join(f"f{i}:\n  entry: POST /v1/auth/register\n  service: IdentityService.register\n" for i in range(11))

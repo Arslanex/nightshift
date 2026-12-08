@@ -799,8 +799,27 @@ def flow_file_warnings(flows: list[dict]) -> list[tuple[str, str, str]]:
     count: dict[str, int] = {}
     for f in flows:
         count[f["file"]] = count.get(f["file"], 0) + 1
-    return [("FS", rel, f"{n} akış tek dosyada (üst sınır {FLOW_FILE_CAP}): kavramı alt kavramlara böl (uyarı)")
+    return [("FS", rel, f"{n} akış tek dosyada (üst sınır {FLOW_FILE_CAP}): feature'ı kavram alt paketlerine böl, "
+                        f"akış dosyaları onları izler (uyarı)")
             for rel, n in sorted(count.items()) if n > FLOW_FILE_CAP]
+
+
+def flow_place_warnings(p: "Project") -> list[tuple[str, str, str]]:
+    """FP: akış dosyasının yolu, servis metodunun koddaki alt paketiyle aynı değil (kod henüz yoksa sessiz)."""
+    out = []
+    for f in p.flows:
+        spec = f["spec"] if isinstance(f["spec"], dict) else {}
+        try:
+            mod, _, fn = find_method(p.idx, f["feature"], str(spec.get("service", "")))
+        except (KeyError, AttributeError, ValueError):
+            continue
+        if fn is None or mod is None:
+            continue
+        want = flow_file_of(".".join([f["feature"], *(_concept(mod, f["feature"]) or [f["feature"]]), f["key"]]))
+        if want != f["file"]:
+            out.append(("FP", f"{f['file']}#{f['key']}",
+                        f"servis {mod.rel} içinde; akış {want} dosyasında olmalı (dosya yolu kodun alt paketini izler) (uyarı)"))
+    return out
 
 
 def schema_problems(cfg, flow: dict) -> list[str]:
@@ -1918,7 +1937,7 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
 
     for f in p.select(target):
         if schema_problems(p.cfg, f):
-            need("servis", f"{f['file']}#{f['name']}: şema hatası, önce düzelt", f["id"])
+            need("servis", f"{f['file']}#{f['key']}: şema hatası, önce düzelt", f["id"])
             continue
         spec = f["spec"]
         for s in [s for s in spec["steps"] if s.get("uses")]:
@@ -1929,7 +1948,9 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
                 need("infra", f"{layer}/{pkg}: '{detail}' veri modülü yok", f["id"])
         d = p.derive(f)
         if d["service"] is None:
-            need("servis", f"{spec['service']} yok", f["id"])
+            parts = flow_file_parts(f["file"]) or (f["feature"], [f["feature"]])
+            where = "/".join(["features", f["feature"], *([] if parts[1] == [f["feature"]] else parts[1])])
+            need("servis", f"{spec['service']} yok ({where}/service.py; yer akış dosyasının yolundan)", f["id"])
         else:
             for u in [u for u in spec["steps"] if u.get("uses")]:
                 if not present(u["uses"], d["deps"]):
@@ -2350,7 +2371,7 @@ def find(p: Project, name: str, limit: int = 20) -> list[str]:
         if name in (full, f"{r['method']} {full}") or (name.startswith("/") and full.startswith(name)):
             hits.append(f"uç        {r['file']}:{r['line']}  {r['method']} {full}")
     for f in p.flows:
-        if f["id"] == name or f["id"].startswith(name + "."):
+        if f["id"] == name or f["id"].startswith(name + ".") or name in (f["key"], f["name"]):
             hits.append(f"akış      {f['file']}  {f['id']}")
     for test, rows in p.tests.items():
         if test == name:
