@@ -739,6 +739,15 @@ def write(p, am) -> list[str]:
     return out
 
 
+_CODE_LINE = re.compile(r'(code: "[^"]*?):\d+"')
+
+
+def _no_lines(text: str) -> str:
+    """Kıyas için satır numaralarını at: kod yukarıda büyüyünce yalnız satırı kayan kayıt değişmiş sayılmaz.
+    Asıl referans sembol ve dosyadır; satır atlamak içindir ve facts ile tazelenir."""
+    return _CODE_LINE.sub(r'\1"', text)
+
+
 def drift(p, am) -> list[tuple[str, str, str]]:
     """Var olan türetilmiş dosyalar kodla uyuşuyor mu (verified bloğu hariç)."""
     if not any((p.cfg.project / rel).exists() for rel in FILES):
@@ -750,8 +759,8 @@ def drift(p, am) -> list[tuple[str, str, str]]:
         if not path.exists():
             out.append(("AR", rel, "türetilmiş dosya yok: crew layout facts ile üret (uyarı)"))
             continue
-        have = split_verified(path.read_text(encoding="utf-8"))[0].splitlines()
-        want = split_verified(text)[0].splitlines()
+        have = _no_lines(split_verified(path.read_text(encoding="utf-8"))[0]).splitlines()
+        want = _no_lines(split_verified(text)[0]).splitlines()
         if have != want:
             diff = len(set(have) ^ set(want))
             out.append(("AR", rel, f"kodla uyuşmuyor ({diff} satır farklı): ana dalda crew layout facts ile yenile (uyarı)"))

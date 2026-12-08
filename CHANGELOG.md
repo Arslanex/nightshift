@@ -15,6 +15,7 @@
 - İki alt pakette aynı adlı servis sınıfı olduğunda akış, dosya yolunun gösterdiği alt paketin koduna bağlanır (verify, anchor, FP uyarısı ve taslak).
 - `crew open --flow` iki parçalı backend kimliğini (eski biçim) baştan reddeder; yardım ve hata metni yeni biçimi gösterir.
 - `flows-migrate`, iki eski anahtar aynı yeni ada düşüyorsa hiçbir şey yazmadan durur.
+- Türetilen dosyalarda yalnız satır numarası kaydığında "kodla uyuşmuyor" (AR) uyarısı çıkmaz; asıl referans sembol ve dosyadır, satır atlamak için kalır.
 - Keşif ve `crew layout draft` taslağı kavram başına ayrı dosya olarak üretir; feature kartının özeti feature'ın bütün akış dosyalarını kapsar.
 
 ## 0.2.3 — 2026-12-08

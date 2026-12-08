@@ -383,6 +383,15 @@ class Packages(unittest.TestCase):
         p.write("src/app/lib/clock.py", "X = 1\n")
         self.assertIn("A3", p.rules())
 
+    def test_shifted_lines_are_not_drift_but_changed_code_is(self):
+        p = Identity()
+        drift = lambda: {path for r, path, _ in lay.check(p.root)[1] if r == "AR"}
+        self.assertEqual(drift(), set())
+        p.edit(SERVICE, "from app.infra.store", "# yukarıya eklenen satır\n\nfrom app.infra.store")
+        self.assertEqual(drift(), set())                                   # yalnız satırlar kaydı
+        p.edit(SERVICE, "async def logout(self, token: str)", "async def logout(self, token: str, everywhere: bool = False)")
+        self.assertIn("arch/packages/features.identity.yaml", drift())     # imza değişti: kart eskidi
+
 
 class Greenfield(unittest.TestCase):
     def test_plan_builds_from_intent_in_order(self):
