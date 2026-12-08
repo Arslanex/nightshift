@@ -90,7 +90,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 
 | Komut | Ne yapar |
 |---|---|
-| `crew layout init <backend\|frontend>` | Mimari iskeletini ve `arch/architecture.yaml` dosyasını kurar |
+| `crew layout init backend --profile <sql\|nosql>` / `crew layout init frontend` | Boş projede mimari iskeletini ve `arch/architecture.yaml` dosyasını kurar (kodu olan proje: `/crew:discover`) |
 | `crew layout scaffold <katman> <ad>` | Paketi doğru yerde açar ve envantere yazar |
 | `crew layout check` | Yerleşim, ad, import yönü ve feature sözleşmesini denetler |
 | `crew layout anchor [katman/paket]` | Tek ekran proje haritası ya da paketin ayrıntısı |

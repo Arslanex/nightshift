@@ -1264,12 +1264,33 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     if has_manifest(project):
         raise LayoutError(f"{MANIFEST} zaten var")
     text = (base / "template" / "architecture.yaml").read_text(encoding="utf-8")
+    want_root = root or re.search(r"(?m)^root:\s*(\S+)", text).group(1)
+    code = existing_code(project / want_root)
+    where = f"{want_root} altında"
+    if not code:   # kök başka yerde verilmemiş olabilir: projede kaynak kodu varsa (monorepo: backend/src/app) yine dur
+        code = existing_code(project, exts=(".py",) if std == "backend" else (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte"))
+        where = "projede"
+    if code:
+        raise LayoutError(
+            f"{where} kod var ({', '.join(code[:3])}{' …' if len(code) > 3 else ''}): init yalnız boş proje içindir "
+            "(çalışsaydı kodun yanına ikinci bir şablon açardı); hiçbir şey yazılmadı. Kodu olan proje keşifle bağlanır: /crew:discover")
+    profiles = sorted(p.stem for p in (base / "profiles").glob("*.yaml")) if (base / "profiles").is_dir() else []
+    if profiles and not profile:
+        raise LayoutError(f"profil seçilmeli: --profile {' | '.join(profiles)} (veri katmanı; sonradan değiştirmek pahalıdır)")
+    if profile and profiles and profile not in profiles:
+        raise LayoutError(f"bilinmeyen profil: {profile} ({', '.join(profiles)})")
     if profile:
         text = re.sub(r"(?m)^profile:\s*\S+", f"profile: {profile}", text)
+        need = (read_yaml(base / "profiles" / f"{profile}.yaml").get("require_inventory") or {}) if profiles else {}
+        for layer, names in need.items():   # profilin istediği paket envantere girer (sql: infra/database, nosql: infra/store)
+            text = re.sub(rf"(?m)^(  {layer}:\s*)\[[^\]]*\]", lambda m: m.group(1) + "[" + ", ".join(names) + "]", text)
     if root:
         text = re.sub(r"(?m)^root:\s*\S+", f"root: {root}", text)
     if std == "backend":
         text = text.replace('run: "python -m pytest -q {ids}"', f'run: "{test_command(project, root)}"')
+        app_dir = app_folder(root)
+        if app_dir:   # monorepo: backend/src/app -> testler backend/tests; services/api/src/app -> services/api/tests
+            text = re.sub(r"(?m)^(tests:\n  root:)\s*\S+", rf"\1 {app_dir}/tests", text)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
     made = [MANIFEST]
@@ -1301,14 +1322,54 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                     made.append(out.relative_to(project).as_posix())
         tests = project / str((cfg.manifest.get("tests") or {}).get("root") or "tests")
         if not tests.exists():
-            tests.mkdir()
+            tests.mkdir(parents=True)
             (tests / "__init__.py").write_text("", encoding="utf-8")
+            src_parent = os.path.relpath(cfg.src.parent, tests.parent)   # tests/ yanındaki klasöre göre (monorepo: src)
             (tests / "conftest.py").write_text(
-                f"import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent.parent / {str(Path(cfg.manifest['root']).parent)!r}))\n",
+                f"import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent.parent / {Path(src_parent).as_posix()!r}))\n",
                 encoding="utf-8")
-            made.append(f"{tests.relative_to(project).as_posix()}/conftest.py (testler kaynak ağacının aynası: tests/<grup>/<katman>/<paket>/)")
+            tr = tests.relative_to(project).as_posix()
+            made.append(f"{tr}/conftest.py (testler kaynak ağacının aynası: {tr}/<grup>/<katman>/<paket>/)")
         made += arch_skeleton(project, cfg)
+        for layer, names in cfg.inventory.items():
+            for name in names:
+                if not (cfg.src / layer / name).exists():
+                    made.append(f"not: {layer}/{name} envanterde, klasörü yok (şablonu yok; ilk veri görevi açar, o zamana dek check uyarır)")
+    made.append("sonra: crew layout check; özellikleri tasarlamak için /crew:shape")
     return made
+
+
+def app_folder(root: str | None) -> str:
+    """Kaynak kökünün uygulama klasörü: 'backend/src/app' -> 'backend', 'services/api/src/app' -> 'services/api';
+    kök projenin kendisindeyse ('src/app', './src/app') boş."""
+    parts = [x for x in (root or "").strip("/").split("/") if x not in ("", ".")]
+    if "src" in parts:
+        parts = parts[:parts.index("src")]
+    elif parts:
+        parts = parts[:-1]
+    return "/".join(parts)
+
+
+def repo_path(cfg: Cfg, path: str) -> str:
+    """Bulgu yolu proje köküne göre: kaynak köküne göre yazılmış kod yolu (api/routes.py) kök önekini alır
+    (backend/src/app/api/routes.py); öbür bulgular zaten proje köküne göredir. Yalnız gösterim; taban listesi değişmez."""
+    src = cfg.src.relative_to(cfg.project).as_posix()
+    in_src = (cfg.src / path).exists() or (path.split("/")[0] in cfg.layers and not (cfg.project / path).exists())
+    if not path or src in ("", ".") or path == src or path.startswith(src + "/") or not in_src:
+        return path
+    return f"{src}/{path}"
+
+
+def existing_code(src_root: Path, exts=(".py", ".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")) -> list[str]:
+    """Kökte zaten duran kaynak dosyaları (init'in şablonu bunların yanına açılmamalı). Proje kökü verilince
+    yardımcı klasörler (testler, betikler, dağıtım, sanal ortamlar) sayılmaz."""
+    if not src_root.is_dir():
+        return []
+    skip = {"__pycache__", "node_modules", ".venv", "venv", "env", ".git", ".claude", "dist", "build",
+            "tests", "test", "scripts", "deploy", "docs", "arch", "seed"}
+    return sorted(p.relative_to(src_root).as_posix() for p in src_root.rglob("*")
+                  if p.is_file() and p.suffix in exts
+                  and not skip & set(p.relative_to(src_root).parts) and p.name not in ("__init__.py", "conftest.py"))
 
 
 def arch_skeleton(project: Path, cfg: Cfg) -> list[str]:
@@ -1887,15 +1948,18 @@ def main(argv: list[str], project: Path) -> int:
         if args.cmd == "check":
             errors, warns = check(project)
             if args.json:
-                print(json.dumps({"errors": errors, "warnings": warns}, ensure_ascii=False, indent=2))
+                src = load(project).src.relative_to(project).as_posix()   # kod yolları bu köke göredir
+                print(json.dumps({"root": src, "errors": errors, "warnings": warns}, ensure_ascii=False, indent=2))
             else:
                 cfg = load(project)
                 if cfg.mapped:
                     list_files(cfg)
-                for r, path, msg in warns:
-                    print(cfg.show(f"uyarı  [{r}] {path}: {msg}"))
+                # tek akış (stdout): hatalar önce, sonra uyarılar; '| grep' hiçbirini kaçırmaz
+                # eşlemeli yerleşimde önce mantıksal yol gerçeğe çevrilir, sonra proje kökünün öneki eklenir
                 for r, path, msg in errors:
-                    print(cfg.show(f"HATA   [{r}] {path}: {msg}"), file=sys.stderr)
+                    print(f"HATA   [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
+                for r, path, msg in warns:
+                    print(f"uyarı  [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı")
             return 1 if errors else 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):

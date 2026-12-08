@@ -2,6 +2,8 @@
 Çalıştır: python3 -m unittest discover tests"""
 import importlib.util
 import json
+import os
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -78,6 +80,23 @@ class Discover(unittest.TestCase):
             write(root, rel, text)
         git_init(root)
         return root
+
+    def test_project_without_package_manifest_is_still_a_candidate(self):
+        root = Path(self.tmp.name) / "nomani"
+        for rel, text in FLAT.items():
+            if not rel.endswith("requirements.txt"):
+                write(root, rel, text)
+        git_init(root)
+        self.assertEqual(run(root, "run"), 0)
+        roots = dc.load(root, "roots.json")
+        py = [c for c in roots["candidates"] if c["language"] == "python"]
+        self.assertEqual([(c["path"], c["kind"]) for c in py], [("backend", "backend")])   # fastapi importtan; cli/manage.py aday değil
+        self.assertIn("paket tanımı yok", py[0]["evidence"])
+        roots["selected"] = None
+        (root / ".claude/discover/roots.json").write_text(json.dumps(roots))
+        self.assertEqual(run(root, "root", "backend"), 0)
+        run(root, "run")
+        self.assertEqual(dc.load(root, "roots.json")["selected"], "backend")    # run seçimi silmez
 
     def test_standard_project_maps_one_to_one_and_passes_check(self):
         root = Path(self.tmp.name) / "dl"
@@ -188,6 +207,11 @@ class Discover(unittest.TestCase):
         write(root, "backend/app/services/payments.py", "from app.routers.orders import router\n")
         errors, _ = lay.check(root)
         self.assertTrue(any(e[0] == "B1" for e in errors), errors)
+        res = subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", "check"], cwd=root,
+                             env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)}, capture_output=True, text=True)
+        line = next(l for l in res.stdout.splitlines() if l.startswith("HATA   [B1]"))
+        shown = line.split("] ", 1)[1].split(":", 1)[0]
+        self.assertTrue((root / shown).is_file(), line)                          # yazılan yol kökten açılır
         # yeni dosya projenin düzenine uymalı
         self.assertTrue(lay.path_problems(root, root / "backend/app/helpers/x.py"))
         self.assertFalse([p for p in lay.path_problems(root, root / "backend/app/services/user.py") if "kalıba" in p])

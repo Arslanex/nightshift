@@ -215,10 +215,44 @@ def stage_roots(project: Path) -> dict:
             cands.append({"path": d, "kind": "frontend" if ui else "node", "language": "typescript",
                           "frameworks": ui, "source": f"{d}/src".strip("/") if (project / d / "src").is_dir() else d,
                           "tests": None, "migrations": [], "files": len(tsfiles), "evidence": f"package.json; ui: {', '.join(ui) or 'yok'}"})
+    weak = {d for d, names in manifests.items() if names == {"manage.py"}}   # yalnız manage.py paket tanımı değildir
+    if not any(c["language"] == "python" and c["path"] not in weak for c in cands):
+        extra = code_only_roots(project, files)
+        covered = lambda p: any(e["path"] == "" or p == e["path"] or p.startswith(e["path"] + "/") for e in extra)
+        cands = [c for c in cands if not (c["language"] == "python" and c["path"] in weak and covered(c["path"]))] + extra
     backends = [c for c in cands if c["kind"] == "backend"]
-    data = {"candidates": cands, "selected": backends[0]["path"] if len(backends) == 1 else None}
+    try:
+        chosen = (load(project, "roots.json") or {}).get("selected")   # kullanıcının crew discover root seçimi korunur
+    except (OSError, ValueError, KeyError, SystemExit):
+        chosen = None
+    keep = chosen if any(c["path"] == chosen for c in cands) else None
+    data = {"candidates": cands, "selected": keep if keep is not None else backends[0]["path"] if len(backends) == 1 else None}
     save(project, "roots.json", data)
     return data
+
+
+def code_only_roots(project: Path, files: list[str]) -> list[dict]:
+    """Paket tanımı (pyproject.toml, requirements.txt) olmayan Python kodu: üst klasör başına aday; çatı importlardan."""
+    skip = {"tests", "test", "scripts", "docs", "deploy", "migrations", "alembic", ".venv", "venv", "node_modules", "arch", ".claude"}
+    groups: dict[str, list[str]] = defaultdict(list)
+    for f in files:
+        if f.endswith(".py") and not skip & set(f.split("/")[:-1]):
+            groups[f.split("/")[0] if "/" in f else ""].append(f)
+    out = []
+    for d, pyfiles in sorted(groups.items()):
+        web = set()
+        for f in pyfiles[:400]:
+            try:
+                text = (project / f).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            web |= {w for w in WEB if re.search(rf"^\s*(?:from|import)\s+{re.escape(w)}\b", text, re.M)}
+        tests = next((f"{d}/{t}".strip("/") for t in ("tests", "test") if (project / d / t).is_dir()), None)
+        out.append({"path": d, "kind": "backend" if web else "python", "language": "python", "frameworks": sorted(web),
+                    "source": python_source_root(project, d, pyfiles), "tests": tests, "migrations": [],
+                    "files": len(pyfiles), "evidence": f"paket tanımı yok (pyproject.toml, requirements.txt); "
+                                                      f"çatı importlardan: {', '.join(sorted(web)) or 'web yok'}"})
+    return out
 
 
 def python_source_root(project: Path, d: str, pyfiles: list[str]) -> str | None:
@@ -1493,7 +1527,9 @@ def run(project: Path, crew_root: Path, upto: str | None, only: str | None) -> l
         if s == "S0":
             res = {"aday": [f"{c['path'] or '.'} {c['kind']}" for c in res["candidates"]], "seçilen": res["selected"]}
             if res["seçilen"] is None:
-                out.append("S0 kök seçilemedi: crew discover root <yol>")
+                cands = ", ".join(f"{c['path'] or '.'} ({c['kind']})" for c in (load(project, "roots.json") or {}).get("candidates", []))
+                out.append("S0 kök seçilemedi: " + (f"adaylar {cands}; birini seç: crew discover root <yol>, sonra crew discover run"
+                                                     if cands else "Python ya da TypeScript kodu bulunamadı"))
                 break
         elif s == "S1":
             res = {k: res[k] for k in ("files", "parsed", "cached", "migrations")} | {"ayrıştırılamayan": len(res["errors"])}
@@ -1555,7 +1591,8 @@ def main(argv: list[str]) -> int:
     if args.cmd == "root":
         roots = load(project, "roots.json")
         if not any(c["path"] == args.path for c in roots["candidates"]):
-            print(f"discover: aday değil: {args.path}", file=sys.stderr)
+            names = ", ".join(c["path"] or "." for c in roots["candidates"]) or "yok"
+            print(f"discover: aday değil: {args.path} (adaylar: {names}; aday uygulama klasörüdür, kaynak kökü değil)", file=sys.stderr)
             return 2
         roots["selected"] = args.path
         save(project, "roots.json", roots)

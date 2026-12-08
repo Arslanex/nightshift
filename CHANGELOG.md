@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 0.6.2 — 2026-12-09
+
+### Düzeltildi
+- `crew layout init` kodu olan projede çalışmaz: projede (testler, scriptler, deploy/, docs/ dışında) kaynak dosyası varsa hiçbir şey yazmadan durur ve `/crew:discover`'ı gösterir. Önceden var olan kodun üstüne şablon açıyor (NoSQL deposu, worker, kökte `tests/`) ve var olan kodu hata gösteriyordu.
+- `crew layout init backend` profil ister (`--profile sql|nosql`): veri katmanı bir karardır, şablonun varsayılanı (nosql) sessizce yazılmaz. `/crew:shape` profili onaylanan veri kararından verir.
+- Monorepo kökünde (`--root backend/src/app`) testler uygulamanın yanına açılır (`backend/tests/`).
+- Paket tanımı (pyproject.toml, requirements.txt) olmayan Python projesi keşifte S0'da takılmaz: üst klasör aday olur, çatı importlardan okunur. Tek başına `manage.py` ayrı uygulama sayılmaz.
+- `crew discover run` kullanıcının `crew discover root` seçimini silmez; aday bulunamazsa ya da seçilen kök aday değilse adaylar listelenir.
+- `crew layout check` bütün satırları tek akışa (stdout) basar: önce hatalar, sonra uyarılar, en sonda özet. Önceden hatalar stderr'e gidiyordu ve `crew layout check | grep` hataları göstermiyordu. Çıkış kodu aynı: hata varsa 1.
+- `check` çıktısında kod yolları proje köküne göredir (`backend/src/app/api/routes.py`); önceden kaynak köküne göre (`api/routes.py`) yazılıyor, dağıtım yollarıyla karışıyordu. Yalnız gösterim; `--json` ve taban listesi değişmedi.
+
 ## 0.6.1 — 2026-12-09
 
 ### Eklendi

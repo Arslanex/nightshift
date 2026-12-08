@@ -32,7 +32,7 @@ class Proj:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.root, check=True)
-        lay.init(self.root, "backend", None, "src/app")
+        lay.init(self.root, "backend", "sql", "src/app")
         if block:
             path = self.root / "arch/architecture.yaml"
             path.write_text(path.read_text() + block)

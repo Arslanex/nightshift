@@ -1565,7 +1565,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("paths", nargs="+")
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
     s.add_argument("rest", nargs=argparse.REMAINDER)
-    s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | questions | answer | group | files | report | finalize")
+    s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | root <yol> | questions | answer | group | files | report | finalize")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop")
     s.add_argument("rest", nargs=argparse.REMAINDER)

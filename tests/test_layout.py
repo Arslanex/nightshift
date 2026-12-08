@@ -105,6 +105,76 @@ class ExampleProjects(unittest.TestCase):
             self.assertEqual(lay.load(p.root).manifest["profile"], prof)
 
 
+class InitOnExistingProject(unittest.TestCase):
+    def test_init_refuses_existing_code_and_points_to_discover(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend/src/app/api").mkdir(parents=True)
+            (root / "backend/src/app/api/routes.py").write_text("x = 1\n")
+            with self.assertRaises(lay.LayoutError) as ctx:
+                lay.init(root, "backend", "sql", "backend/src/app")
+            self.assertIn("/crew:discover", str(ctx.exception))
+            self.assertFalse((root / "arch").exists())                  # hiçbir şey yazılmadı
+            self.assertFalse((root / "tests").exists())
+
+    def test_profile_is_a_decision_not_a_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(lay.LayoutError) as ctx:
+                lay.init(Path(d), "backend", None, "src/app")
+            self.assertIn("--profile nosql | sql", str(ctx.exception))
+            with self.assertRaises(lay.LayoutError):
+                lay.init(Path(d), "backend", "mongo", "src/app")
+            self.assertFalse((Path(d) / "arch").exists())
+
+    def test_monorepo_root_puts_tests_next_to_the_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend").mkdir()
+            lay.init(root, "backend", "sql", "backend/src/app")
+            self.assertEqual(lay.load(root).manifest["tests"]["root"], "backend/tests")
+            conf = (root / "backend/tests/conftest.py").read_text()
+            self.assertIn("parent.parent / 'src'", conf)                    # backend/tests/.. / src = backend/src
+            self.assertFalse((root / "tests").exists())
+        for given, want in (("backend/src/app", "backend"), ("services/api/src/app", "services/api"),
+                            ("./backend/src/app", "backend"), ("src/app", ""), ("./src/app", ""), ("backend/app", "backend")):
+            self.assertEqual(lay.app_folder(given), want, given)
+
+    def test_fresh_init_passes_its_own_check_for_each_profile(self):
+        for prof in ("sql", "nosql"):
+            with tempfile.TemporaryDirectory() as d:
+                made = lay.init(Path(d), "backend", prof, "src/app")
+                self.assertEqual(lay.check(Path(d))[0], [], prof)
+                need = "database" if prof == "sql" else "store"
+                self.assertEqual(lay.load(Path(d)).inventory["infra"], [need])
+                self.assertIn("sonra: crew layout check", made[-1])
+
+    def test_init_refuses_code_elsewhere_in_the_project(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend/app").mkdir(parents=True)
+            (root / "backend/app/main.py").write_text("x = 1\n")
+            (root / "scripts").mkdir()
+            (root / "scripts/tool.py").write_text("x = 1\n")        # yardımcı betik engel değil, uygulama kodu engel
+            with self.assertRaises(lay.LayoutError) as ctx:
+                lay.init(root, "backend", "sql", None)
+            self.assertIn("projede kod var (backend/app/main.py)", str(ctx.exception))
+            (root / "backend/app/main.py").unlink()
+            lay.init(root, "backend", "sql", None)                     # yalnız betik varken kurulur
+
+    def test_check_prints_every_line_on_stdout_with_repo_paths(self):
+        p = Proj(std="backend", profile="sql")
+        subprocess.run(["git", "init", "-q"], cwd=p.root, check=True)
+        (p.root / "src/app/api").mkdir()
+        (p.root / "src/app/api/routes.py").write_text("x = 1\n")
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(p.root)}
+        res = subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", "check"], cwd=p.root, env=env,
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(res.stderr, "")
+        self.assertIn("HATA   [A1] src/app/api/routes.py", res.stdout)
+        self.assertLess(res.stdout.index("HATA"), res.stdout.index("layout:"))
+
+
 class BackendRules(unittest.TestCase):
     def setUp(self):
         self.p = Proj("chatbot")

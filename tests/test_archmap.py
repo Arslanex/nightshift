@@ -1078,7 +1078,7 @@ class LiveRunRegressions(unittest.TestCase):
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
         res = subprocess.run([*CREW, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-        self.assertIn("D1", res.stderr)
+        self.assertIn("D1", res.stdout)
         main = subprocess.run([*CREW, "layout", "check"], cwd=p.root, env=env, capture_output=True, text=True)
         self.assertEqual(main.returncode, 0, main.stderr)
 
