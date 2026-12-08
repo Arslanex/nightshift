@@ -4,6 +4,7 @@
 
 ### Değişti
 - `/crew:health` akışı toptan "doğru mu?" diye sormaz. Akışı kullanıcının gözünden numaralı bir senaryo olarak anlatır, koddaki adları kelime kelime çevirmez (challenge "sınav" değil, robot doğrulaması), sonra yalnız ürün kararı olan durumları tek tek sorar: neye karar verileceği, bugün ne olduğu, seçenekler ve sonuçları. Teknik dallar sorulmaz.
+- Akış kaydı ile kod çelişiyorsa `/crew:health` önce koddan bugünkü davranışı bulur ve onu söyler; kullanıcıya kaynakları tartıştırmaz. Her soru aynı dört satırlık kalıpla, kod adı ve İngilizce terim olmadan sorulur.
 - Türetilen dosyalarda yalnız satır numarası kaydığında "kodla uyuşmuyor" (AR) uyarısı çıkmaz.
 
 ## 0.3.0 — 2026-12-08

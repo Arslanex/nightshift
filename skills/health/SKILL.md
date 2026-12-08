@@ -20,6 +20,14 @@ Hedef: $ARGUMENTS
    - ilk cümle **neye karar vermesini istediğin**: "Kayıtlı bir e-postayla yeniden kayıt denenirse ne olacağına karar vermeni istiyorum.";
    - bugün ne olduğu, tek cümle: "Şu an: ekranda hata gösterilmiyor, hesabın sahibine 'biri bu adresle kayıt denedi' postası gidiyor.";
    - seçenekler: "Böyle kalsın" (bugünkü davranış), bir ya da iki gerçek alternatif (her birinin sonucuyla, ör. "ekranda 'bu adres kayıtlı' yaz: daha anlaşılır ama kimin kayıtlı olduğu dışarıdan öğrenilebilir"), ve "Bilmiyorum, sonra bakarız".
+   **İki kaynak çelişiyorsa** (akış dosyası bir şey, koddaki not ya da kodun kendisi başka şey söylüyor): kullanıcıya iki kaynağı tartıştırma. Önce kodu okuyup bugün gerçekte ne olduğunu bul ve onu "bugün" olarak söyle; dosyadaki öteki dal keşfin tahminiyse bunu tek cümleyle belirt ("bu durum kayıtlarda var ama kod bugün böyle davranmıyor"). Soru yine ürün kararıdır: "Kişi bu sınırı aşınca ne görmeli?"
+   **Dil.** Kısa, günlük Türkçe cümleler; kişiyi özne yap ("kişi kodu tekrar ister", "ekranda şu yazar"). Ters tırnak içinde kod adı, İngilizce terim ya da hata kodu yazma (`rate_limited`, "sessiz", "akış tanımı" değil: "çok sık istedi", "ekranda hiçbir şey değişmez", "kayıtlarımız"). Her soru şu kalıpla, ayrı satırlarda:
+   ```
+   Karar: <tek cümle, ne seçeceği>
+   Ne zaman olur: <durum, kişinin gözünden>
+   Bugün ne oluyor: <kişinin gördüğü>
+   Seçenekler: <böyle kalsın / alternatif ve bedeli / bilmiyorum>
+   ```
    Akışın geri kalanı için en sonda tek soru: "Senaryoda yanlış ya da eksik gördüğün bir adım var mı?" Kullanıcı bir şeyi anlamadığını söylerse aynı soruyu tekrarlama; o adımı daha basit, örnekle anlat. Yanlış ya da eksik denirse nedenini bir kez sor; tartışma, kaydet.
 5. **Sonucu yaz.**
    - Hepsi doğru çıkan özellik: `crew layout review features/<özellik>` kartı onaylı işaretler. Bu kullanıcının kararıdır; yalnız onun sözüyle çalıştır. Kod ya da akış dosyası sonradan değişirse kart kendiliğinden bayatlar.
