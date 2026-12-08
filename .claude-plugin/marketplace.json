@@ -8,7 +8,7 @@
     {
       "name": "crew",
       "source": "./",
-      "description": "Rol tabanlı iş akışı: writer, tester, reviewer."
+      "description": "Şekillendir, planla, yaz, doğrula: fazlı plan, mimari haritası ve rol tabanlı iş akışı."
     }
   ]
 }

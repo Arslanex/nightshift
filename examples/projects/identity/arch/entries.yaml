@@ -1,0 +1,8 @@
+# Girişler: dışarı açılan her şey, koddan türetilir (crew layout facts). Elle düzenleme: check kodla karşılaştırır.
+# özet: http 3 · akışı olan 3, akışsız 0 · testi bulunmayan 3
+# tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)
+http:
+  identity:
+    - {at: "POST /v1/auth/login", code: "src/app/interface/api/routes/identity.py:16", auth: "public", flow: "identity.login", tests: {}}
+    - {at: "POST /v1/auth/logout", code: "src/app/interface/api/routes/identity.py:21", auth: "public", flow: "identity.logout", tests: {}}
+    - {at: "POST /v1/auth/register", code: "src/app/interface/api/routes/identity.py:11", auth: "public", flow: "identity.register", tests: {}}

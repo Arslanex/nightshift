@@ -42,7 +42,7 @@ Widget'ı başka sayfaya taşımak: bir satırı başka slota yazmak. Şablonu d
 ## Ne nereden gelir (sözleşmeler)
 
 ```
-backend flows.yaml ──(entry: METHOD /yol, outcomes.*.error)──┐
+backend arch/flows ──(entry: METHOD /yol, outcomes.*.error)──┐
                                                              ▼
 pages/<ad>/page.ts ─► templates/<ad> ─► widgets/<ad>/states.yaml ◄─► api.ts ─► shared/api (tek ağ kapısı)
    (rota + slot verisi)   (slot iskeleti)     │  niyet                 kod
@@ -55,7 +55,7 @@ pages/<ad>/page.ts ─► templates/<ad> ─► widgets/<ad>/states.yaml ◄─�
 | Rota, hangi widget hangi slotta | `pages/<ad>/page.ts` | yalnız veri (`definePage`) |
 | Sayfa iskeleti, slot adları | `templates/<ad>/meta.ts` + `Template.tsx` | |
 | Backend çağrıları | `widgets/<ad>/api.ts` | yalnız `shared/api` yardımcıları (`get/post/put/patch/del`) |
-| Uçlar ve hata kodları | backend `features/*/flows.yaml` | `architecture.yaml → api.backend` |
+| Uçlar ve hata kodları | backend `arch/flows/*.yaml` | `arch/architecture.yaml → api.backend` |
 | Widget sözleşmesi | `widgets/<ad>/states.yaml` | insan/ajan niyeti; değişmesi onay ister |
 | Kullanıcıya görünen metin | `widgets/<ad>/labels.ts` | hata kodu = anahtar (ya da `label`) |
 | Veri yükleme hâlleri | `shared/hooks/useLoad.ts` | loading → ok \| error |
@@ -111,7 +111,7 @@ Kurallar: `states.ok` her zaman; GET çağıran widget `loading`, `ok`, `error` 
 
 ## Test ve takip planı
 
-1. **Kurulum:** `crew layout init frontend`; `architecture.yaml → api.backend` backend projesini gösterir.
+1. **Kurulum:** `crew layout init frontend`; `arch/architecture.yaml → api.backend` backend projesini gösterir.
 2. **Yeni widget:** `crew layout scaffold widgets <ad> --kind data` sözleşme, api, labels ve View iskeletini açar; `TODO`'lar dolana kadar `check` kırmızıdır.
 3. **Önce niyet:** `states.yaml` yazılır (`crew layout anchor` backend uçlarını ve kodlarını gösterir), sonra `api.ts`, `labels.ts`, `View.tsx`, testler.
 4. **Teslimden önce:** `crew layout check` (statik: U0–U7) ve `crew layout verify widgets.<ad> --run` (testleri koşar, her hâl ve kod için ✓/✗).

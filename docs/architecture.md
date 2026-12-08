@@ -12,13 +12,14 @@
 | writer | sonnet | yazar; yalnız iş kaydındaki dosyalar |
 | tester | haiku | kapıları koşar; dosya değiştirmez |
 | reviewer | opus | hüküm verir; dosya değiştirmez; bulguları must fix / should fix / nice to have diye gruplar (en fazla 10, dışarıda kalanın sayısı yazılır) |
+| outsider | sonnet | taze göz; yalnız verilen tek belgeyi okur (araç: Read), çözüm önermez; yalnız `/crew:shape` çağırır |
 
-Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir.
+Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. İşin sınıfı dosyalarından çıkar (en sıkı olan); `--area` ve `--risk` ancak yükseltir, düşüremez. Alansız dosya sınıfsızdır (inceleme + onay); `unowned` listesindeki dosyada iş açılmaz.
 
 ## Akış
-`/crew:start` → `crew open` (iş kaydı, atomik kilit, iş başına git worktree) → writer → tester → risk gerektiriyorsa reviewer (en fazla 2 düzeltme turu) → gerekiyorsa insan onayı → `crew close`. Reviewer hükmü yalnız must fix (hata, güvenlik, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt) varsa "düzeltilmeli" olur.
+Büyük ya da geri alınması pahalı istek önce `/crew:shape` ile şekillendirilir (aşağıda). `/crew:start` → `crew open` (iş kaydı, atomik kilit, iş başına git worktree) → writer → tester → risk gerektiriyorsa reviewer (en fazla 2 düzeltme turu) → gerekiyorsa insan onayı → `crew close`. Reviewer hükmü yalnız must fix (hata, güvenlik, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt) varsa "düzeltilmeli" olur.
 
-`crew cancel <iş> <not>` işi iptal eder, kilidi bırakır, olay yazar. Yalnız insan çağırır: writer, tester ve reviewer için guard engeller, skill metinleri ajana çağırmamasını söyler.
+`crew cancel <iş> <not>` işi iptal eder, kilidi bırakır, olay yazar. Yalnız insan çağırır: writer, tester ve reviewer için guard engeller. Kapalı iş (done, abandoned, cancelled) yeniden açılmaz: tur, engel, rapor, onay ve ret kapalı işte reddedilir; devamı yeni iştir.
 
 Akışı ana oturum yürütür; orkestratör ajanı yoktur.
 
@@ -27,19 +28,19 @@ Akışı ana oturum yürütür; orkestratör ajanı yoktur.
 - Eklenti klasörüne durum yazılmaz.
 
 ## Zorlama
-- `guard_bash.py`: tester ve reviewer'ın yazan Bash komutlarını engeller.
-- `guard_scope.py`: writer'ın iş kaydı dışına yazmasını engeller.
-- `crew close`: kanıt commit'i HEAD ile aynı değilse, gereken inceleme/onay olayı yoksa ya da iş branch'inin taban commit'ine göre değişen dosyalardan biri iş kaydının dışındaysa (dosyaları listeler) ya da kayıtta taban yoksa kapatmaz.
-- CI: `crew scope` aynı kapsam denetimini PR'da yapar.
+- `guard_bash.py`: tester ve reviewer yalnız izin listesindeki okuyan komutları koşar; korumanın kabuktan farklı okuyabileceği yazım (`#` yorumu, `$'...'`, komut değiştirme, yönlendirme) tümden engellenir. Her rol yalnız kendi raporunu yazar (`crew report --role` rolle eşleşmeli). Writer için iş yaşam döngüsü komutları sarmalayıcıyla da kapalıdır (`/yol/crew`, `python3 .../crew`, `env`, `command`, `xargs`, `bash -c`); `git push` ve iş kayıtlarına, plana, `arch/decisions.yaml` ile `arch/baseline.json`'a Bash'le yazmak da.
+- `guard_scope.py`: writer'ın iş kaydı dışına yazmasını engeller. Kapsamda desen (`src/*.py`) yalnız eşleştiğini açar; düz yol kendisini ve altını.
+- `crew close`: kanıt commit'i HEAD ile aynı değilse, tester raporu kirli ağaçta alındıysa, gereken inceleme/onay olayı yoksa, iş branch'inin taban commit'ine göre değişen dosyalardan biri iş kaydının dışındaysa (dosyaları listeler), kayıtta taban yoksa ya da tabanda var olan `arch/architecture.yaml` silindiyse kapatmaz.
+- CI: `crew scope` aynı kapsam denetimini PR'da yapar (yeniden adlandırma silme + ekleme sayılır).
 
-Sınır: writer'ın Bash'ini hook yakalamaz (`sed -i` gibi bir komut iş kaydı dışına yazabilir). Bunu `crew close` ve CI kapsam adımı yakalar.
+Sınır: writer'ın Bash'i dosya düzeyinde denetlenmez (`sed -i` gibi bir komut worktree içinde iş kaydı dışına yazabilir); bunu `crew close` ve CI kapsam adımı yakalar. Worktree dışına Bash'le yazılanı hiçbir kapı görmez: guard yalnız bilinen durum dosyalarını korur. Ana oturum guard dışıdır (insan adına çalışır). `tests.run` komutu worktree'deki manifestten okunur; manifest değişikliği kapanışta insan onayı ister, ama tester onu onaydan önce koşar (tester zaten yazarın test kodunu koşar). Sır dosyalarını okumayı guard engellemez.
 
 Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi alt ajan çağrısında `agent_type` taşır (`crew:tester` gibi); eklenti ajanları frontmatter'da hook tanımlayamaz. Bu yüzden korumalar `hooks/hooks.json`'dadır ve script `agent_type`'a göre süzer; ana oturuma karışmaz.
 
 ## Takılma önlemleri
 - 2 tur sınırı; aynı hata ikinci kez çıkarsa dur.
 - İş başına süre ve tur bütçesi.
-- Dört engel durumu: eksik bağlam, yetki yok, karar çelişkisi, doğrulama başarısız.
+- Beş engel durumu: eksik bağlam, yetki yok, karar çelişkisi, doğrulama başarısız, bağımlılık bekliyor (yalnız `crew flag` yazar).
 - Yaşam sinyali kesilen kilit düşer.
 
 ## İlkeler
@@ -47,6 +48,7 @@ Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi a
 - Her bilginin tek kaynağı vardır.
 - Rol dosyaları kısadır ve eylem tarif eder.
 - Yeni parça ancak ölçümle girer.
+- Dış kütüphane bilgisi kurulu sürümden okunur: sürüm paket kartında, imza kurulu pakette; doküman aracı (Context7; eklentiyle birlikte gelir, `.mcp.json`, kurulum ve anahtar gerekmez) yalnız writer'da ve bunlar yetmediğinde. Depo ve PR araçları alt ajanlara verilmez (birleştirme, push ve PR insanın kararıdır).
 - Koruma hook'ları şüphede engeller; diğer hook'lar hata verince oturumu durdurmaz ve süre sınırı taşır.
 
 
@@ -54,29 +56,58 @@ Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi a
 
 Kapalı yerleşim, projeden bağımsız bir motorla zorlanır (`scripts/layout.py`, yalnız stdlib).
 
-- **Girdi:** projenin `architecture.yaml` dosyası (standart, profil, kaynak kökü, envanter, gerekçeli istisnalar) + `standards/<standart>/core.yaml` + isteğe bağlı profil.
+- **Girdi:** projenin `arch/architecture.yaml` dosyası (standart, profil, kaynak kökü, envanter, gerekçeli istisnalar) + `standards/<standart>/core.yaml` + isteğe bağlı profil.
 - **Kurallar:** A1 kapalı yerleşim, A2 yasak adlar, A3 paket dosya kümeleri, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri, yüzeyler; çekirdek yüzey bilmez), B3 sıralı katman (yalnız paket kökü), B4 SDK hapsi, B5 kullanılmayan ya da yanlış katmandaki paket, C1 içerik kuralları (işleyicide `try` yok), S1 işleyici dosya adı = feature (webhooks'ta sağlayıcı), S2 zincir dosyası listede kayıtlı, S3 işleyici dosyası `HANDLERS`'ta kayıtlı.
-- **Üç zorlama noktası:** `guard_scope` (yazma anında yalnız yerleşim ve ad kuralları), `crew close` (tüm kurallar; `architecture.yaml` değiştiyse insan onayı şart), CI (`crew layout check`).
+- **Üç zorlama noktası:** `guard_scope` (yazma anında yalnız yerleşim ve ad kuralları), `crew close` (tüm kurallar; `arch/architecture.yaml` değiştiyse insan onayı şart), CI (`crew layout check`).
 - **Sınır:** Bash ile yazılan dosyayı hook görmez; `crew close` ve CI yakalar. "Mantık doğru katmanda mı" sorusunu makine yalnız kısmen yakalar (B5 gibi); kalanı reviewer'ın işidir.
 - **Standartlar:** `backend` (core + `nosql`/`sql` profili) ve `frontend` (sayfa = veri, tembel widget, slotlu şablon). Yeni standart eklemek `standards/<ad>/core.yaml` yazmaktır; motor değişmez.
 
 ### Proje haritası (`scripts/archmap.py`)
 
-Ajanın projeyi dosya dosya gezmeden bilmesi için. Elle tutulan iki şey var, geri kalanı koddan üretilir:
+Ajanın projeyi dosya dosya gezmeden bilmesi için. Kalıcı mimari bilgisi tek yerde, projenin `arch/` klasöründedir; yapı, proje sıfırdan kurulsa da (`crew layout init`) var olan projeden okunsa da (`crew discover`) aynıdır:
 
-| Kaynak | Ne taşır | Kim değiştirir |
+| Dosya | Ne taşır | Kim değiştirir |
 |---|---|---|
-| `architecture.yaml` | envanter, `owns` (her veri tek feature'ın), `tests` (kök, gruplar, koşma komutu) | insan onayıyla |
-| `features/<x>/[<kavram>/]flows.yaml` | akış niyeti: entry, service, steps (uses), outcomes (ok, hata ve sessiz dallar, her dalın testi) | insan onayıyla |
+| `arch/architecture.yaml` | katmanlar, envanter, `owns` (her veri tek feature'ın), `tests` (kök, gruplar, koşma komutu); standart dışı projede `layout: mapped` ve `map:` | insan onayıyla |
+| `arch/flows/<feature>.yaml` | akış niyeti, anahtar `kavram.ad`: entry, service, steps (kod sırasıyla; aşağıda), outcomes (ok: returns, writes; hata ve sessiz dallar; her dalın testi) | insan onayıyla |
+| `arch/decisions.yaml` | mimari kararlar: konu, seçim, gerekçe, tarih (keşif cevapları dahil; yeniden keşif bunları önceki cevap sayar) | yalnız insan onayıyla |
+| `arch/baseline.json` | dondurulmuş ihlaller (yalnız küçülür) | araç |
+| `arch/entries.yaml` | dışa açık her giriş (HTTP, CLI, iş, zamanlanmış iş, webhook, ws, tool, event): kod yeri, auth, akış, test sayısı | koddan türetilir (`crew layout facts`) |
+| `arch/auth.yaml` | auth kanıtları (çerez, bearer, jwt, totp, parola özeti… dosya:satır), koruyucular ve uç sayıları, ara katman önekleri, açık uçlar | koddan türetilir |
+| `arch/tests.yaml` | test türleri (unit, integration, e2e, smoke, özel) dosya/test sayısı, testi olmayan girişler, `verified` (yalnız `crew layout facts --run` testleri gerçekten koşunca: sonuç, commit, tarih) | koddan türetilir; verified koşudan |
+| `arch/runtime.yaml` | süreçler (api, worker, cli), kuyruk arka ucu ve kanıtı (db `SKIP LOCKED` / redis / kütüphane), uyandırma (pg-notify, pub/sub), işler ve zamanlanmış işler (runner, feature, akış) | koddan türetilir |
+| `arch/packages/<katman>.<paket>.yaml` | paket kartı: amaç, tür (pure, engine, adapter, data, feature), `depends`, `used_by`, `ports`, `operations` (in, out, raises, effects, flows, used_by, tests, kod yeri), `types`; `depends.external` dış kütüphaneleri kilit dosyasındaki (`uv.lock`, `poetry.lock`, `requirements.txt`) kurulu sürümle yazar; insan alanları `contracts`, `notes` ve `review {state, at, hash}` yeniden üretimde korunur | koddan türetilir; `review` yalnız `crew layout review` (insan) |
 | paket `__init__.py` | ilk satır amaç, `__all__` yüzey | writer |
+
+Aynı bilgi iki dosyada durmaz: niyet `flows/`, karar `decisions.yaml`, geri kalan her şey koddan türetilir ve elle düzenlenmez. Türetilmiş dosyada elle değişiklik bir sonraki `facts` ile silinir (kartın insan alanları hariç).
+
+Adım biçimi (testin neyi kontrol edeceği buradan okunur). Her adım tek satırdır ve kodun sırasını izler:
+
+| Alan | Anlamı |
+|---|---|
+| `call` | çağrılan metot(lar) (`Sınıf.metot`) |
+| `check` + `raises` | koşul ve sağlanmazsa atılan hata kodu (bir dal) |
+| `uses` | adımın gittiği paket[:veri] |
+| `in` | adım bir yardımcının içindeyse o yardımcı |
+| `out` | sonucun atandığı ad |
+| `writes`, `do`, `note` | insan açıklaması (yazılan veri, ne yaptığı); doğrulanmaz |
+
+`verify` yazılı adımları (`in, call, check, raises, uses, out`) kodun bugünkü sırasıyla karşılaştırır (satır `sıra`); fark varsa hangi adımın farklı olduğunu söyler.
+
+Üç aşama (var olan projede de, sıfırdan projede de aynı sıra: önce kullanılan, sonra kullanan):
+0. **İskelet (script):** `crew discover finalize` ya da `crew layout init` + `crew layout facts` `arch/`'ı üretir. Buraya kadar insan okuması gerekmez.
+1. **Okuma (paket paket):** `crew layout packages` sırayı verir (infra → lib → feature'lar, bağımlılık önce). Her pakette kart kodla karşılaştırılır, `contracts` ve `notes` yazılır, insan onaylayınca `crew layout review <katman/paket>` kartı o günkü kaynak özetiyle damgalar. Kaynak değişince kart `bayat` olur (`check` uyarısı PK).
+2. **Geliştirme (aynı sırayla):** karar (`decisions.yaml`, onayla) → niyet (`flows/`, onayla) → kod alttan üste → testler (her dal bir test) → `verify --run`.
+
+Akışlar girişten aşağı çıkarılır: giriş → çağırdığı servis metodu → adımlar → dallar. Girişi olmayan servis metodu akış değildir (başka bir akışın adımıdır); taslak başlığında sayılır. Türetilmiş dosyalar (paket kartları dahil) görev dallarında yazılmaz (paralel dallar aynı dosyayı yazar, birleşmede çakışır): ana dalda birleşmeden sonra `crew layout facts` ile yenilenir; `check` uyuşmazlığı AR uyarısı olarak gösterir. `facts`, `review`, `baseline` ve `init` alt ajanlara kapalıdır.
 
 Denetimler:
 - `check` (her zaman, kapıda): D1/D2 paket amacı ve yüzeyi; F0 akış şeması; F2 gizli bağımlılık (kod, adımlarda olmayan bir pakete gidiyor); F4 akışı olmayan giriş; F7 tanımsız dal (kod, outcomes'ta olmayan bir hata kodu atıyor); F8 HTTP'den giren akışın hata kodu `interface/http/errors.py` `STATUS`'ta yok; O1 başka feature'ın verisine doğrudan erişim. Kod henüz yoksa çelişki sayılmaz (sıfırdan projede eksikleri `plan` verir).
-- `verify` (işin akışları için, kapanışta): yukarıdakilere ek olarak her adım kodda, her dal kodda, her dalın testi var (`--run` ile koşar).
+- `verify` (işin akışları için, kapanışta): yukarıdakilere ek olarak her adım kodda, adımlar kodla aynı sırada, her dal kodda, her dalın testi var (`--run` ile koşar). Çıktı yalnız eksik akışları ve eksik satırları basar; `--all` her satırı.
 - Bağımlılıklar tip ek açıklamalarından çözülür (kurucu parametreleri, alanlar, yerel atamalar), paket `__init__` yeniden dışa aktarımları izlenir. Tipsiz bağımlılık görünmez.
 - `impact`: değişen paketin `__all__` imzaları tabana göre değiştiyse kullananlar da etkilenir; değişen paketi adım olarak kullanan akışların dal testleri her durumda koşar.
-- Okuma araçları (dosya açmadan; ajanlar ve guard izinli): `anchor [<paket>]` harita ve paket kartı; `api <paket>` dışa açık yüzey imzalarıyla (kurucu, açık metotlar, alanlar, enum üyeleri; dosya:satır); `find <ad>` sınıf, fonksiyon, `Sınıf.metot`, uç yolu, akış, hata kodu, kayıt anahtarı ya da test nerede (en çok 20 satır); `errors <feature>` her hata kodu için değer → HTTP durumu → atıldığı satır → akış dalı → test.
-- Taban listesi (`.claude/arch/baseline.json`): var olan projede eski ihlaller dondurulur; liste yalnız küçülür, büyütmek `--accept-growth` ve kapanışta onay ister. Writer bu komutu çalıştıramaz.
+- Okuma araçları (dosya açmadan; ajanlar ve guard izinli; çıktı bütçeli): `anchor [<paket> [<kavram>]]` harita ve paket kartı (12'den çok akışı olan feature'da akışlar kavram başına tek satır, ayrıntı kavram adıyla); `api <paket> [<Ad>]` dışa açık yüzey imzalarıyla (kurucu, açık metotlar, alanlar, enum üyeleri; dosya:satır; 40 satırı aşan yüzeyde yalnız adlar, imza ad verilerek); `packages` kartların okuma sırası ve durumu; `find <ad>` sınıf, fonksiyon, `Sınıf.metot`, uç yolu, akış, hata kodu, kayıt anahtarı ya da test nerede (en çok 20 satır); `errors <feature>` her hata kodu için değer → HTTP durumu → atıldığı satır → akış dalı → test.
+- Taban listesi (`arch/baseline.json`): var olan projede eski ihlaller dondurulur; liste yalnız küçülür, büyütmek `--accept-growth` ve kapanışta onay ister. Writer bu komutu çalıştıramaz.
 
 Akış girişleri, her biri kendi kayıt tablosunda doğrulanır (kayıt var ve servisin metodunu çağırıyor):
 
@@ -96,9 +127,20 @@ Hata kodu taşımayan dallar (aynı yanıtı dönen, sessizce atlayan) `returns`
 Giriş yüzeyleri kararı (ayrıntı `standards/backend/README.md`): `interface/http` taşıma çekirdeğidir, rota taşımaz; `api`, `admin`, `webhooks`, `realtime`, `mcp` onun yanında ayrı paketlerdir ve birbirini import etmez. Küçük projede `main.py` hepsini tek süreçte bağlar; büyüyünce aynı kod yüzey başına ayrı süreçte koşar. Ara katman üç seviyededir: çekirdek (her istek), yüzey (o yüzeyin kimliği), uç (`deps.py`). Hata → HTTP durumu tek tabloda. Şablonlar `standards/backend/surfaces/<ad>/`.
 
 Benimseme (var olan proje):
-1. `crew layout init backend --discover`: kaynak kökü, envanter, feature sırası (kullanan solda; döngü varsa bildirir), profil (sqlalchemy/alembic → sql) ve veri sahipliği (birden çok kullanan → shared ve not) koddan çıkar.
+1. `crew discover run` (önerilen; `scripts/discover.py`): projeyi standarda uyduğunu varsaymadan script'le okur. S0 kök (monorepo'da backend'i manifest ve çatıdan bulur), S1 envanter (her dosya bir kez `ast` ile; içerik özetiyle önbellek), S2 graf (yeniden dışa aktarım izlenir; uç → işleyici parametresinin tipi → servis metodu), S3 kanıtlı rol, S4 alanlar (alan klasörü varsa ondan, yoksa katman klasörlerinde tekrar eden adlardan; diğer dosyalar ad, klasör, tablo ve import oylarıyla; oylar çelişirse tahmin yerine soru), S5 mevcut mimari (katman yönü, alan bağları ve döngüleri, veri sızıntısı), S6 standarda eşleme ve taslak `arch/architecture.yaml` ile `crew layout check`. Notlar geçicidir (`.claude/discover/`); `crew discover report` insan için markdown klasörü üretir; LLM yalnız `crew discover questions` satırlarını görür ve `crew discover answer` ile cevaplar. `crew discover finalize` açık soru kalmadıysa projenin bugünkü mimarisini `arch/` altına döker ve notları siler: `architecture.yaml` (katmanlar, envanter, veri sahipliği), `decisions.yaml` (cevaplar gerekçeleriyle), her feature için `flows/<feature>.yaml` (girişten aşağı, `crew layout draft` ile; bulunamayan test `test: eksik`, uydurulmaz), türetilen `entries`, `auth`, `tests`, `runtime` dosyaları ve taban listesi (bugünkü ihlaller donar, yenileri engellenir). Standarda uymayan proje taşınmadan anlatılır: `layout: mapped` ve `map:` satırları (`<gerçek kalıp> <mantıksal yer>`, `{name}` bir yol parçası, `-` yok say) gerçek dosyaları crew'un katman/paket yerlerine bağlar; araçlar (check, anchor, api, find, errors, verify, plan, impact) mantıksal yerle çalışır, çıktıda gerçek yolu gösterir. Akışlar her yerleşimde `arch/flows/<feature>.yaml`'dadır; bağımlılık ve sahiplik kuralları işler, paket şekli kuralları (zorunlu `__init__`, paket kökünden import, kayıt listeleri) işlemez ve `check` uyum sayısını uyarı olarak verir (UY). Yeni dosya map'teki bir kalıba uymalı; `crew layout scaffold` bu yerleşimde yalnız envantere yazar. Eski kısa yol: `crew layout init backend --discover` (yalnız zaten standart yerleşimli projeler).
 2. `crew layout check` → `crew layout baseline`: eski ihlaller donar.
 3. Akışlar tembel eklenir: bir feature'a dokunan iş önce `crew layout draft <feature>` alır. Taslak girişleri, adımları ve hata dallarını koddan, hata dalı testlerini test gövdesindeki kod adından/değerinden bulur. "ok" dalında birden çok aday kalırsa biri büyük olasılıkla sessiz daldır. TODO kalan taslak şemadan geçmez.
+
+## Şekillendirme (`/crew:shape`)
+
+Plandan önceki adım: istek, kod yazılmadan önce kullanıcıyla konuşularak ürün ya da özellik tanımına, fazlara ve onaya çevrilir. İki göz vardır: ana oturum (kodu, `arch/`'ı ve eski kararları bilir, kullanıcıyla konuşan tek taraftır) ve `outsider` (her seferinde sıfırdan başlar, yalnız verilen tek belgeyi görür). Bağlamı bilen göz, belgede yazmayanı kafasından tamamlar; bilmeyen göz tamamlayamaz ve boşluğu gösterir.
+
+- **Yeni ürün:** özet ve onay → iki gözün ayrı ayrı çıkardığı sorular → en çok 3 tur, tur başına en çok 4 soru (sorun ve ölçü → kapsam → ilk sürümün davranışı; giriş, platform, hesap yapısı, roller ve gelir soru değil sonucuyla anlatılan öneridir) → `arch/product.md` → taze göz bir kez okur, ana oturum ayıklar → kullanıcı onayı → iskelet ve etkin fazın planı.
+- **Var olan ürün:** özet ve etki (`anchor`, `impact`, eski kararlar) → risk sürecin ağırlığını belirler: düşük işte soru yok, ortada tek tur ve akışın `intent`'i, yüksekte iki göz, teknik tasarım, geri dönüş planı ve kod öncesi açık onay. Risk önce tahmin edilir, iş açılınca gerçek dosyalardan yeniden hesaplanır.
+- **Soru biçimi:** tek karar, 2–4 seçenek, öneri başta ve gerekçesi, sonradan değiştirmenin bedeli; "bilmiyorum, sen karar ver" her zaman geçerlidir ve varsayım olarak kaydedilir. Geri alınır belirsizlik varsayılır ve onayda listelenir; geri alınmaz olan (veri görünürlüğü, giriş, para, silme, yasal yükümlülük, dış sözleşme) sorulur. Çerçeve, veritabanı, şema ve süre tahmini kullanıcıya sorulmaz.
+- **Fazlar:** Faz 0 yürüyen iskelettir (Faz 1 akışının en ince uçtan uca hâli; gerçek giriş, veri ayrımı, test ve dağıtım hattı), Faz 1 ilk kullanılabilir sürümdür, sonrakiler yalnız başlık ve amaçtır.
+- **Sıra kapısı (`scripts/plan.py`):** arşivlenmemiş bir faz varken başka faz etkinleşmez ve planlı faza görev açılmaz. Sıradaki fazın başlığı ve amacı yazılabilir. Vazgeçilen fazın görevleri düşürülür, faz arşivlenir.
+- **Kayıt:** `arch/product.md` (ürün tanımı, insan onaylı; guard alt ajanların yazmasını engeller), `arch/decisions.yaml` (gerekçe, reddedilen seçenek, `reversible`, `assumption`), akışın `intent` alanı (`problem`, `who`, `success`, `out_of_scope`; şema denetler, koda karşı doğrulanmaz).
 
 ## Plan: fazlar ve görevler (`crew plan`, `scripts/plan.py`)
 
@@ -109,7 +151,8 @@ Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `
 - **Katmanlı akış ve erteleme:** bir akış birden çok katmanın görevine bölünebilir (servis + dal testleri feature görevinde, uç üst katmanda, ayrı bir dal testi ayrı görevde). Alt katman görevinin kartı, üst görevin yazacağı eksikleri "→ P1-E01 yazar, sen yazma" diye işaretler; giriş dosyası ve `interface/` kayıtları o görevin dosyalarına girmez. `crew close` bu eksikleri (giriş, HTTP durumu, adıyla başka göreve verilmiş dal testi) teslim edecek açık görev varsa bekletmez, iş kaydına `deferred` olarak yazar. O görevlerin kapanışı akışı tam ister; teslim edecek görev düşürülürse faz `done` olmaz ve `crew plan check` hata verir.
 - **Ortak kayıt dosyaları** (`HANDLERS`, `STATUS`, `KINDS`, `Container`, `SURFACES`): birçok görev aynı anda açabilir; her girdi kendi satırındadır, iş yalnız satır ekler (`crew close` değişen ya da silinen satırı reddeder), `.gitattributes` `merge=union` iki dalın eklemelerini yan yana birleştirir.
 - **Bağımlılık dalları:** `crew take` tamamlanmış görevlerin dallarını yeni worktree'ye birleştirir ve tabanı oraya taşır; `crew claim` bekleyen işe beklediği görevin dalını birleştirir.
-- **Bayrak:** writer kendi paketinin dışındaki değişikliği yazmaz; `crew flag W-xxxx <paket|akış> "<neden>"` önerilmiş bir görev açar (ya da fazdaki açık göreve bağlar) ve işi bekletir. Öneri ancak insan onayıyla (`crew plan approve`) dağıtıma girer. Reviewer `--backlog` ile birikime yazar.
+- **Bayrak:** writer kendi paketinin dışındaki değişikliği yazmaz; `crew flag W-xxxx <paket|akış> "<neden>"` önerilmiş bir görev açar (ya da fazdaki açık göreve bağlar) ve işi bekletir. Öneri ancak insan onayıyla (`crew plan approve`) dağıtıma girer. Bayrak yalnız aynı ya da alt katmana açılır: üst katman beklenmez (bekleyen iş girişin kilidini tutar, karşılıklı kilit olur); üst katman için `--backlog`. Reviewer `--backlog` ile birikime yazar.
+- **Düşürme:** `crew plan drop` üzerinde iş olan görevi ve açık bir görevin `after` ile beklediği görevi düşürmez; düşürülen görev iş kaydından geri dirilmez. `crew next` aynı turda dosyaları kesişen görevleri birlikte önermez (paket adı farklı olsa da).
 - **Okuma araçları (kısa çıktı):** `crew plan`, `crew plan tasks [P] [--layer] [--kind] [--status] [--flow]`, `crew plan show <görev>` (görev kartı: paketin amacı ve yüzeyi, bağımlılık durumu, akış ve eksikleri, dosyalar, kayıt dosyaları, bitme ölçütü; en fazla 40 satır), `crew plan check`, `crew next`.
 - **Yetki:** okuma herkese; `plan init|phase|add|approve|drop`, `take`, `archive` ana oturumun; `flag` writer'ın (reviewer yalnız `--backlog`); guard zorlar.
 - **Arşiv:** `crew archive [--days N]` biten fazı `archive/` altına, kapanmış iş kayıtlarını olaylarıyla `.claude/work/archive/<yıl>.jsonl`'e taşır; kimlikler yeniden kullanılmaz.

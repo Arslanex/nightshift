@@ -1,0 +1,3 @@
+# Girişler: dışarı açılan her şey, koddan türetilir (crew layout facts). Elle düzenleme: check kodla karşılaştırır.
+# özet:  · akışı olan 0, akışsız 0 · testi bulunmayan 0
+# tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)

@@ -2,7 +2,7 @@ from .client import StoreClient
 
 
 class TenantRepo:
-    """Her sorguya kiracı anahtarını zorlayan taban."""
+    """Her sorguya kiracı anahtarını zorlayan taban. Depo model alır, model döner."""
 
     collection = ""
 
@@ -10,10 +10,10 @@ class TenantRepo:
         self.client = client
         self.tenant = tenant
 
-    def rows(self) -> list[dict]:
-        return [r for r in self.client.collection(self.collection) if r["tenant"] == self.tenant]
+    def rows(self) -> list:
+        return [r for r in self.client.collection(self.collection) if r.tenant == self.tenant]
 
-    def put(self, row: dict) -> dict:
-        row = {**row, "tenant": self.tenant}
+    def put(self, row):
+        row.tenant = self.tenant
         self.client.collection(self.collection).append(row)
         return row

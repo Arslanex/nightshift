@@ -1,0 +1,15 @@
+# infra/objects: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: infra/objects
+kind: adapter
+purpose: "Nesne deposu: bayt yaz, imzalı bağlantı üret (S3 sınırı)."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [], infra: [], features: [], external: []}
+used_by: [features/downloads, features/library]
+ports: {}
+operations:
+  "ObjectsClient.put": {in: "key: str, data: bytes", out: "str", flows: [downloads.run], used_by: [features/downloads], tests: {}, code: "src/app/infra/objects/client.py:8"}
+  "ObjectsClient.signed_url": {in: "key: str, seconds: int=900", out: "str", flows: [library.link], used_by: [features/library], tests: {}, code: "src/app/infra/objects/client.py:12"}
+types: []

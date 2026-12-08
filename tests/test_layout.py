@@ -31,7 +31,8 @@ class Proj:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
         if example:
-            (self.root / "architecture.yaml").write_text((EXAMPLES / f"{example}.yaml").read_text())
+            (self.root / "arch").mkdir()
+            (self.root / "arch/architecture.yaml").write_text((EXAMPLES / f"{example}.yaml").read_text())
             (self.root / "src" / "app").mkdir(parents=True)
         else:
             lay.init(self.root, std, profile, "src/app" if std == "backend" else "src")
@@ -171,12 +172,82 @@ class BackendRules(unittest.TestCase):
         self.p.write("src/app/features/chat/loading.py")
         self.assertIn("A3", self.p.rules())
 
+    def test_service_takes_in_and_returns_out(self):
+        svc = "src/app/features/chat/service.py"
+        ok = ("from enum import Enum\n\n\nclass Mode(str, Enum):\n    a = 'a'\n\n\nclass ChatService:\n"
+              "    async def send(self, chat_id: str, data: 'MessageIn', actor: 'UserActor') -> 'MessageOut | None': ...\n"
+              "    async def page(self, owner: str, limit: int, cursor: str) -> 'tuple[list[MessageOut], int]': ...\n"
+              "    async def mode(self, mode: Mode) -> dict[str, int]: ...\n"
+              "    def _load(self, x): ...\n")
+        self.p.write(svc, ok)
+        self.assertNotIn("C2", self.p.rules())
+        for bad in ("    async def raw(self, chat_id: str) -> dict: ...\n",                      # dict dışarı çıkmaz
+                    "    async def leak(self, chat_id: str) -> 'Message': ...\n",                # model dışarı çıkmaz
+                    "    async def bare(self, chat_id: str): ...\n",                             # dönüş tipi yok
+                    "    async def wide(self, a: str, b: str, c: int, d: int) -> None: ...\n",    # In nesnesi gerekir
+                    "    async def model(self, row: 'Message') -> None: ...\n",                  # girdi In değil
+                    "    async def kw(self, **fields: str) -> None: ...\n"):
+            self.p.write(svc, ok + bad)
+            self.assertIn("C2", self.p.rules(), bad)
+        self.p.write(svc, ok + "\n\nclass Chats:\n    def all(self) -> dict: ...\n")       # ada göre kaçış yok
+        self.assertIn("C2", self.p.rules())
+        self.p.write(svc, ok + "\n\ndef export() -> list[dict]: ...\n")
+        self.assertIn("C2", self.p.rules())
+        self.p.write(svc, ok)
+        self.p.write("arch/architecture.yaml", (self.p.root / "arch/architecture.yaml").read_text() + "context: [Tenant]\n")
+        self.p.write(svc, ok + "    async def scoped(self, tenant: 'Tenant') -> None: ...\n")   # proje kendi bağlam tipini ekler
+        self.assertNotIn("C2", self.p.rules())
+
+    def test_schema_is_only_in_and_out(self):
+        sch = "src/app/features/chat/schema.py"
+        self.p.write(sch, "from enum import Enum\n\n\nclass _Base:\n    pass\n\n\nclass Kind(str, Enum):\n    a = 'a'\n\n\nclass MessageIn(_Base):\n    pass\n\n\nclass MessageOut(_Base):\n    pass\n")
+        self.assertNotIn("C3", self.p.rules())
+        self.p.write(sch, "class MessageDTO:\n    pass\n")
+        self.assertIn("C3", self.p.rules())
+
+    def test_repo_takes_model_and_returns_model(self):
+        repo = "src/app/infra/store/repos/messages.py"
+        ok = ("class MessagesRepo:\n    async def add(self, message: 'Message') -> 'Message': ...\n"
+              "    async def get(self, message_id: str) -> 'Message | None': ...\n"
+              "    async def set_status(self, message_id: str, status: str) -> None: ...\n"
+              "    async def counts(self) -> dict[str, int]: ...\n"
+              "    async def delete(self, message_id: str) -> bool: ...\n")
+        self.p.write(repo, ok)
+        self.assertNotIn("C4", self.p.rules())
+        for bad in ("    async def add(self, text: str, owner: str) -> 'Message': ...\n",   # servis modeli kurar
+                    "    async def find(self, q: str) -> dict | None: ...\n",
+                    "    async def patch(self, message_id: str, **fields) -> None: ...\n",
+                    "    async def first(self, q): ...\n"):
+            self.p.write(repo, ok.replace("    async def add(self, message: 'Message') -> 'Message': ...\n", "") + bad)
+            self.assertIn("C4", self.p.rules(), bad)
+
+    def test_no_port_in_feature_and_no_module_level_client(self):
+        self.p.write("src/app/features/chat/service.py", "from typing import Protocol\n\n\nclass Sink(Protocol):\n    pass\n")
+        self.assertIn("C5", self.p.rules())
+        self.p.write("src/app/features/chat/service.py", "from enum import Enum\n\n\nclass Protocol(str, Enum):\n    http = 'http'\n")
+        self.assertNotIn("C5", self.p.rules())
+        self.p.write("src/app/infra/store/client.py", "import pymongo\n\nclient = pymongo.MongoClient()\n")
+        self.assertIn("C6", self.p.rules())
+        self.p.write("src/app/infra/store/client.py", "from functools import cache\n\n_n = 0\n\n\n@cache\ndef pattern():\n    return 1\n\n\ndef bump():\n    global _n\n")
+        self.assertIn("C6", self.p.rules())   # global durum; saf fonksiyonda @cache serbest
+        self.p.write("src/app/infra/store/client.py", "from functools import cache\n\n\n@cache\ndef pattern():\n    return 1\n")
+        self.assertNotIn("C6", self.p.rules())
+
+    def test_helper_with_one_user_and_big_service_warn(self):
+        self.p.write("src/app/features/chat/helpers.py", "def shared():\n    pass\n\n\ndef lonely():\n    pass\n")
+        self.p.write("src/app/features/chat/service.py", "from .helpers import lonely, shared\n" + "# x\n" * 401)
+        self.p.write("src/app/features/chat/runner.py", "from .helpers import shared\n")
+        warns = {(r, m.split(":")[0]) for r, _, m in self.p.check()[1]}
+        self.assertIn(("HP", "lonely"), warns)
+        self.assertNotIn(("HP", "shared"), warns)
+        self.assertIn("SZ", {r for r, _ in warns})
+
     def test_root_files(self):
         self.p.write("src/app/stray.py")
         self.assertIn("A1", self.p.rules())
 
     def test_exception_needs_reason_and_works(self):
-        manifest = self.p.root / "architecture.yaml"
+        manifest = self.p.root / "arch/architecture.yaml"
         self.p.write("src/app/infra/store/leases.py")
         self.p.write("src/app/worker/app.py", "from app.infra.store import leases\n")
         self.assertIn("B1", self.p.rules())

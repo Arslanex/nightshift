@@ -1,0 +1,32 @@
+# Kimlik akışları (niyet). crew layout verify bunu kod ve testlerle karşılaştırır.
+register:
+  entry: POST /v1/auth/register
+  service: IdentityService.register
+  steps:
+    - {call: "UsersRepo.find_by_email", uses: "infra/store:users", do: "e-posta kayıtlı mı bak"}
+    - {check: "await self.users.find_by_email(data.email)", raises: "email_taken"}
+    - {call: "UsersRepo.insert", uses: "infra/store:users", out: "row", do: "kullanıcıyı yaz"}
+    - {call: "hash_password", uses: "lib/passwords", do: "parolayı özetle"}
+  outcomes:
+    ok:    {returns: UserOut, writes: [users], test: test_register_ok}
+    taken: {error: email_taken, test: test_register_email_taken}
+login:
+  entry: POST /v1/auth/login
+  service: IdentityService.login
+  steps:
+    - {call: "UsersRepo.find_by_email", uses: "infra/store:users", out: "row", do: "kullanıcıyı bul"}
+    - {call: "verify_password", uses: "lib/passwords", do: "parolayı doğrula"}
+    - {check: "row is None or not verify_password(data.password, row.password_hash)", raises: "bad_credentials"}
+    - {call: "SessionsRepo.create", uses: "infra/store:sessions", out: "session", do: "oturum aç"}
+  outcomes:
+    ok:  {returns: SessionOut, writes: [sessions], test: test_login_ok}
+    bad: {error: bad_credentials, test: test_login_bad_password}
+logout:
+  entry: POST /v1/auth/logout
+  service: IdentityService.logout
+  steps:
+    - {call: "SessionsRepo.delete", uses: "infra/store:sessions", do: "oturumu sil"}
+    - {check: "not await self.sessions.delete(token)", raises: "no_session"}
+  outcomes:
+    ok:      {writes: [sessions], test: test_logout_ok}
+    unknown: {error: no_session, test: test_logout_unknown_token}

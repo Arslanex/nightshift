@@ -1,0 +1,17 @@
+# features/downloads: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: features/downloads
+kind: feature
+purpose: "İndirmeler: istek al, kuyruğa koy, worker'da indir, kitaplığa ekle."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [media_plan], infra: [fetcher, objects, store, transcoder], features: [library], external: []}
+used_by: [interface/api]
+ports: {}
+operations:
+  "DownloadsService.request": {in: "data: DownloadIn", out: "DownloadOut", raises: [too_long, invalid_url], effects: ["lib/media_plan", "infra/store:downloads", "infra/fetcher", "infra/store"], flows: [downloads.request], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/downloads/service.py:31"}
+  "DownloadsService.run": {in: "download_id: str", out: "None", raises: [fetch_failed], effects: ["infra/store:downloads", "infra/fetcher", "infra/transcoder", "infra/objects", "features/library"], flows: [downloads.run], tests: {unit: 1}, code: "src/app/features/downloads/service.py:49"}
+  "DownloadsService.get": {in: "download_id: str", out: "DownloadOut", raises: [not_found], effects: ["infra/store:downloads"], flows: [downloads.status], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/downloads/service.py:67"}
+  "DownloadsService.cancel": {in: "download_id: str", out: "DownloadOut", raises: [not_found, already_finished], effects: ["infra/store:downloads"], flows: [downloads.cancel], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/downloads/service.py:73"}
+types: []

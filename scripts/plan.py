@@ -107,7 +107,9 @@ class Plan:
             raise self.c.Refuse(f"faz yok: {pid}")
         ph = self.c.parse_yaml(path.read_text(encoding="utf-8")) or {}
         ph["tasks"] = dict(ph.get("tasks") or {})
-        for t in ph["tasks"].values():
+        for tid, t in ph["tasks"].items():
+            if not isinstance(t, dict):
+                raise self.c.Refuse(f"{path.name}: {tid} satırı bozuk (görev bir eşleme olmalı); dosyayı git'ten geri al")
             for key in ("touches", "flows", "after"):
                 t[key] = list(t.get(key) or [])
         return ph
@@ -220,15 +222,14 @@ class Plan:
             if kind != "test":
                 files.append(f"{root}/{pkg}/" if name else f"{root}/{layer}/")
             if layer == "features" and name:
-                if kind == "test":
-                    files.append(f"{root}/{pkg}/flows.yaml")
-                elif not entry_later:
+                files.append(f"{lay.FLOWS_DIR}/{name}.yaml")   # akış sözleşmesi (değişikliği insan onayı ister)
+                if kind != "test" and not entry_later:
                     for unit, u in (cfg.units or {}).items():
                         if u.get("handlers") and (cfg.src / unit).is_dir():
                             files.append(f"{root}/{unit}/{u['handlers']}/{name}.py")
             files += [f"{troot}/{g}/{pkg}/" for g in groups]
         if kind == "arch":
-            files.append("architecture.yaml")
+            files += [lay.MANIFEST, "arch/decisions.yaml"]
         if kind != "test":
             for pattern in pc.get("registries") or []:
                 if entry_later and pattern.startswith("interface/"):
@@ -262,6 +263,9 @@ class Plan:
         ph = self.load(pid)
         if self.index()[pid].get("archive"):
             raise self.c.Refuse(f"{pid} arşivde; görev eklenemez")
+        ahead = [p for p, r in self.index().items() if p != pid and not r.get("archive") and r.get("status") != "planned"]
+        if ph.get("status") == "planned" and ahead:
+            raise self.c.Refuse(f"{pid} sıradaki faz: {', '.join(ahead)} arşivlenmeden görev açılmaz (başlık ve amaç yazılabilir: crew plan phase {pid} --goal ...)")
         for a in after:
             if self.status_of(a) is None:
                 raise self.c.Refuse(f"after: görev yok: {a}", 2)
@@ -305,7 +309,7 @@ class Plan:
             dirty = False
             for tid, t in ph["tasks"].items():
                 rec = recs.get(t.get("work"))
-                if rec is None:
+                if rec is None or t.get("status") == "dropped":  # düşürülen görev iş kaydından geri dirilmez
                     continue
                 st = self.task_status(rec)
                 on = rec.get("waiting_on") if st == "waiting" else None
@@ -362,7 +366,8 @@ class Plan:
         reasons = []
         lo, hi = self.tiers(t)
         lower = sorted(uid for uid, u in ph["tasks"].items()
-                       if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi)
+                       if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi
+                       and u.get("on") != tid)  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
         if lower:
             reasons.append("katman sırası: alt katman bitmedi (" + ", ".join(lower) + ")")
         waits = [a for a in t.get("after") or [] if self.status_of(a) != "done"]
@@ -378,6 +383,9 @@ class Plan:
         busy = self.busy(phases)
         out = {"ready": [], "waiting": [], "proposed": [], "running": []}
         claimed: dict[str, str] = {}
+        held: list[tuple[str, list[str], list[str]]] = []  # (görev, dosyalar, ortak dosyalar): aynı turda çakışmasın
+        for ph in phases.values():
+            held += [(tid, *self.task_files(t, tid)) for tid, t in ph["tasks"].items() if t.get("status") in HELD]
         for pid, ph in phases.items():
             if only and pid != only:
                 continue
@@ -394,10 +402,17 @@ class Plan:
             for tid, t in todo:
                 reasons = self.blockers(ph, tid, t, busy)
                 reasons += [f"aynı turda {claimed[p]} ile aynı paket: {p}" for p in t.get("touches") or [] if p in claimed]
+                files, shared = self.task_files(t, tid)
+                for other, ofiles, oshared in held:
+                    hit = next((f"{a} ↔ {b}" for a in files for b in ofiles
+                                if self.c.paths_overlap(a, b) and not (a == b and a in shared and b in oshared)), None)
+                    if hit and other != tid and not any(other in r for r in reasons):
+                        reasons.append(f"dosya çakışması: {other} ({hit})")
                 if reasons:
                     out["waiting"].append((tid, t, reasons))
                 else:
                     out["ready"].append((tid, t, []))
+                    held.append((tid, files, shared))
                     for p in t.get("touches") or []:
                         claimed[p] = tid
         return out
@@ -497,7 +512,7 @@ class Plan:
             fid, _, branch = f.partition("#")
             flow = ap.flow(fid) if ap else None
             if flow is None:
-                lines.append(f"akış    {fid}: flows.yaml'da yok (önce arch görevi ya da niyeti yaz)" if ap else f"akış    {fid}")
+                lines.append(f"akış    {fid}: arch/flows'ta yok (önce arch görevi ya da niyeti yaz)" if ap else f"akış    {fid}")
                 continue
             spec = flow["spec"] if isinstance(flow["spec"], dict) else {}
             lines.append(f"akış    {fid}  {spec.get('entry', '?')} → {spec.get('service', '?')}")
@@ -575,13 +590,15 @@ class Plan:
                 for a in t.get("after") or []:
                     if a not in all_ids:
                         errors.append(f"{tid}: after {a} yok")
+                    elif all_ids[a][1].get("status") == "dropped" and t.get("status") not in FINISHED:
+                        errors.append(f"{tid}: after {a} düşürülmüş; görev sonsuza kadar bekler (after'ı kaldır ya da görevi düşür)")
                     elif self.tiers(all_ids[a][1])[0] > self.tiers(t)[1]:
                         warnings.append(f"{tid}: after {a} üst katmanda (katman sırası ters)")
                 for f in t.get("flows") or []:
                     fid = flow_id(f)
                     feat = f"features/{fid.split('.')[0]}"
                     if flows_known is not None and fid not in flows_known and feat not in arch_pkgs and not fid.startswith("widgets."):
-                        warnings.append(f"{tid}: akış {fid} flows.yaml'da yok (niyet önce yazılmalı)")
+                        warnings.append(f"{tid}: akış {fid} arch/flows'ta yok (niyet önce yazılmalı)")
                     for step in (flow_specs.get(fid) or {}).get("steps") or []:
                         used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
                         if used.startswith("features/") and used != feat:
@@ -682,6 +699,10 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             if a.exit:
                 ph["exit"] = list(dict.fromkeys([*(ph.get("exit") or []), *a.exit]))
             if a.activate:
+                open_ = [p for p, r in index.items() if p != a.id and not r.get("archive") and r.get("status") != "planned"]
+                if open_:
+                    raise c.Refuse(f"{', '.join(open_)} arşivlenmedi; faz sırayla ilerler: çıkış ölçütünü doğrula, dalları birleştir, "
+                                   f"crew archive çalıştır (vazgeçilen fazın görevlerini önce crew plan drop ile düşür)")
                 ph["status"] = "active"
             index[a.id] = {"title": ph["title"], "status": ph["status"]}
             pl.write_index(index)
@@ -706,6 +727,10 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             _, _, t = pl.find(a.task)
             if t.get("status") in HELD:
                 raise c.Refuse(f"{a.task} üzerinde iş var ({t.get('work')}); önce işi kapat ya da iptal et")
+            waiting = [uid for ph in pl.live().values() for uid, u in ph["tasks"].items()
+                       if a.task in (u.get("after") or []) and u.get("status") not in FINISHED]
+            if waiting:
+                raise c.Refuse(f"{a.task} düşürülemez: {', '.join(waiting)} onu bekliyor (after); önce onları düşür ya da after'ı kaldır")
             pl.set_task(a.task, status="dropped", note=a.why)
             project.event(who, a.task, "plan", why=f"düşürüldü: {a.why}")
             pl.sync()
@@ -754,6 +779,9 @@ def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str
     if "/" in target:
         pl.validate_touch(target)
         touches, flows = [target], []
+        if pl.tier(target) > pl.tiers(ph["tasks"][src])[1]:
+            raise c.Refuse(f"{target} {src} görevinin üst katmanında: bağımlılık aşağı akar, üst katman beklenmez "
+                           f"(karşılıklı kilit olur). Beklemeyen not: crew flag <iş> {target} \"<neden>\" --backlog")
         layer, _, name = target.partition("/")
         inv = cfg.inventory.get(layer) if cfg is not None else None
         kind = "arch" if inv is not None and name and name not in inv else "build"

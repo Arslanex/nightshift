@@ -1,0 +1,56 @@
+# İndirme akışları: istek HTTP'den gelir, ağır iş worker'da koşar.
+request:
+  entry: POST /v1/downloads
+  service: DownloadsService.request
+  steps:
+    - {call: "make_plan", uses: "lib/media_plan", out: "plan", do: "adresi ve kaliteyi plana çevir"}
+    - {check: "except PlanError", raises: "invalid_url"}
+    - {call: "DownloadsRepo.pending_for", uses: "infra/store:downloads", out: "existing", do: "aynı adres bekliyor mu"}
+    - {call: "FetcherClient.probe", uses: "infra/fetcher", out: "info", do: "video bilgisini çek"}
+    - {check: "except FetchError", raises: "invalid_url"}
+    - {check: "info.seconds > self.settings.max_seconds", raises: "too_long"}
+    - {call: "DownloadsRepo.add", uses: "infra/store:downloads", out: "row", do: "indirme kaydını yaz ve işi kuyruğa koy"}
+    - {call: "JobQueue.push", uses: "infra/store"}
+  outcomes:
+    ok:        {returns: DownloadOut, writes: [downloads], test: test_request_queues_download}
+    duplicate: {returns: DownloadOut, test: test_request_same_url_returns_existing}
+    bad_url:   {error: invalid_url, test: test_request_rejects_non_youtube_url}
+    too_long:  {error: too_long, test: test_request_rejects_too_long_video}
+run:
+  entry: job download
+  service: DownloadsService.run
+  steps:
+    - {call: "DownloadsRepo.get", uses: "infra/store:downloads", out: "row", do: "kaydı yükle"}
+    - {call: "DownloadsRepo.save", uses: "infra/store:downloads", do: "kaydı tamamlandı yap"}
+    - {call: "FetcherClient.download", uses: "infra/fetcher", out: "raw", do: "videoyu indir"}
+    - {call: "DownloadsRepo.save", uses: "infra/store:downloads"}
+    - {check: "except FetchError", raises: "fetch_failed"}
+    - {call: "TranscoderClient.convert", uses: "infra/transcoder", out: "data", do: "dönüştür"}
+    - {call: "ObjectsClient.put", uses: "infra/objects", out: "key", do: "nesne deposuna yükle"}
+    - {call: "LibraryService.add", uses: "features/library", out: "media", do: "kitaplığa ekle"}
+    - {call: "DownloadsRepo.save", uses: "infra/store:downloads"}
+  outcomes:
+    ok:        {writes: [downloads], test: test_run_stores_and_adds_to_library}
+    cancelled: {returns: None, test: test_run_skips_cancelled}
+    failed:    {error: fetch_failed, writes: [downloads], test: test_run_marks_failed_on_fetch_error}
+status:
+  entry: GET /v1/downloads/{download_id}
+  service: DownloadsService.get
+  steps:
+    - {call: "DownloadsRepo.get", uses: "infra/store:downloads", out: "row", do: "kaydı oku"}
+    - {check: "row is None", raises: "not_found"}
+  outcomes:
+    ok:        {returns: DownloadOut, test: test_get_returns_status}
+    not_found: {error: not_found, test: test_get_unknown_id}
+cancel:
+  entry: POST /v1/downloads/{download_id}/cancel
+  service: DownloadsService.cancel
+  steps:
+    - {call: "DownloadsRepo.get", uses: "infra/store:downloads", out: "row", do: "bekleyen kaydı iptal et"}
+    - {check: "row is None", raises: "not_found"}
+    - {check: "row.status in ('done', 'failed')", raises: "already_finished"}
+    - {call: "DownloadsRepo.save", uses: "infra/store:downloads"}
+  outcomes:
+    ok:        {returns: DownloadOut, writes: [downloads], test: test_cancel_pending}
+    not_found: {error: not_found, test: test_cancel_unknown_id}
+    finished:  {error: already_finished, test: test_cancel_finished_download}

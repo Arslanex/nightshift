@@ -1,0 +1,7 @@
+# Kimlik doğrulama, koddan türetilir (crew layout facts). mechanism yalnız kanıttır; hangi stratejinin
+# geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.
+# özet: 0 HTTP ucu · koruyuculu 0 · açık 0 · isteğe bağlı oturum 0
+mechanism: {}
+guards: {}
+middleware: []
+public: []

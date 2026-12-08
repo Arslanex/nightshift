@@ -1,0 +1,16 @@
+# features/library: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: features/library
+kind: feature
+purpose: "Kitaplık: tamamlanmış videolar, listeleme ve imzalı bağlantı."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [], infra: [objects, store], features: [], external: []}
+used_by: [features/downloads]
+ports: {}
+operations:
+  "LibraryService.browse": {in: "limit: int=20", out: "MediaPageOut", effects: ["infra/store:media"], flows: [library.browse], tests: {unit: 1}, code: "src/app/features/library/service.py:18"}
+  "LibraryService.link": {in: "media_id: str", out: "LinkOut", raises: [not_found], effects: ["infra/store:media", "infra/objects"], flows: [library.link], tests: {unit: 1}, code: "src/app/features/library/service.py:22"}
+  "LibraryService.add": {in: "data: MediaIn", out: "MediaOut", effects: ["infra/store:media"], flows: [downloads.run, library.add], used_by: [features/downloads], tests: {unit: 1}, code: "src/app/features/library/service.py:28"}
+types: [MediaIn]

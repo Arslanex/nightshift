@@ -15,7 +15,7 @@ OWNERSHIP = """\
 version: 1
 areas:
   backend:
-    paths: ["src/**", "tests/**", "architecture.yaml"]
+    paths: ["src/**", "tests/**", "arch/**"]
     rules: .claude/rules/backend.md
     risk: C0
     test: ["true"]
@@ -137,7 +137,7 @@ class Plan(unittest.TestCase):
         test_card = r.out("plan", "show", "P1-F03")
         self.assertIn("dal     not_found: hata not_found, test test_get_unknown_id", test_card)
         self.assertNotIn("kayıt", test_card)
-        self.assertIn("dosya   src/app/features/downloads/flows.yaml", test_card)
+        self.assertIn("dosya   arch/flows/downloads.yaml", test_card)
 
     def test_registries_open_together_merge_by_union_and_only_grow(self):
         r = Repo()
@@ -264,3 +264,82 @@ class Plan(unittest.TestCase):
         self.assertNotIn("P1   done", r.out("plan"))               # ertelenen eksik sahipsiz kaldı
         res = r.crew("plan", "check", ok=False)
         self.assertIn("giriş:downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
+
+
+class AuditFixes(unittest.TestCase):
+    def test_drop_of_failed_task_sticks_and_dependents_block_drop(self):
+        r = Repo()
+        r.phase()
+        r.out("take", "P1-I01")
+        r.crew("close", "W-0001", "--abandon", ok=False)
+        self.assertIn("failed", r.out("plan", "tasks"))
+        r.out("plan", "drop", "P1-I01", "--why", "gereksiz")
+        r.out("next")
+        self.assertRegex(r.out("plan", "tasks"), r"P1-I01\s+dropped")
+        res = r.crew("plan", "drop", "P1-F01", "--why", "x", ok=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("P1-F02", res.stderr)
+
+    def test_next_does_not_offer_tasks_whose_files_overlap(self):
+        r = Repo()
+        r.phase()
+        r.out("plan", "add", "P1", "--title", "Tüm infra", "--touch", "infra")
+        nxt = r.out("next")
+        self.assertIn("dosya çakışması", nxt)
+        self.assertLess(len(ready(r)), 4)
+
+    def test_flag_to_upper_layer_does_not_deadlock(self):
+        r = Repo()
+        r.phase()
+        for tid in ("P1-I01", "P1-I02", "P1-L01"):
+            r.out("take", tid)
+        for w in ("W-0001", "W-0002", "W-0003"):
+            self.assertEqual(r.finish(w).returncode, 0)
+        r.out("take", "P1-F01")
+        res = r.crew("flag", "W-0004", "interface/api", "Yeni uç gerekli", cwd=r.wt("W-0004"), ok=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("üst katmanında", res.stderr)
+        self.assertIn("P1-F01   taken", r.out("plan", "tasks"))  # iş beklemeye geçmedi
+        r.out("flag", "W-0004", "interface/api", "Yeni uç gerekli", "--backlog", cwd=r.wt("W-0004"))
+
+    def test_check_reports_task_waiting_on_dropped_dependency(self):
+        r = Repo()
+        r.phase()
+        path = r.root / ".claude/plan/P1.yaml"
+        text = path.read_text()
+        self.assertIn("P1-F01", text)
+        r.out("plan", "add", "P1", "--title", "Sonraki", "--touch", "infra/fetcher", "--after", "P1-I02")
+        body = path.read_text()
+        i = body.index("P1-I02:")
+        j = body.index("status: todo", i)
+        path.write_text(body[:j] + "status: dropped" + body[j + len("status: todo"):])
+        res = r.crew("plan", "check", ok=False)
+        self.assertIn("düşürülmüş", res.stdout + res.stderr)
+        path.write_text(body.replace("P1-I02: {", "P1-I02: bozuk # {"))
+        res = r.crew("plan", "check", ok=False)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertIn("bozuk", res.stderr)
+
+    def test_plan_events_match_the_event_schema(self):
+        import json
+        import re
+        r = Repo()
+        r.phase()
+        r.out("plan", "drop", "P1-F03", "--why", "x")
+        schema = json.loads((PKG / "schemas/event.schema.json").read_text())
+        events = [json.loads(x) for x in (r.root / ".claude/work/events.jsonl").read_text().splitlines()]
+        plan = [e for e in events if e["event"] == "plan"]
+        self.assertGreater(len(plan), 3)
+        for e in events:
+            self.assertIn(e["event"], schema["properties"]["event"]["enum"], e)
+            self.assertRegex(e["item"], schema["properties"]["item"]["pattern"], e)
+            self.assertFalse(set(e) - set(schema["properties"]), e)
+
+    def test_next_phase_waits_for_archive(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "İskelet", "--activate")
+        r.out("plan", "phase", "P2", "--title", "Sonraki", "--goal", "yalnız başlık ve amaç")   # şekillendirme serbest
+        self.assertIn("arşivlenmedi", r.crew("plan", "phase", "P2", "--activate", ok=False).stderr)
+        self.assertIn("arşivlenmeden görev açılmaz", r.crew("plan", "add", "P2", "--title", "Depo", "--touch", "infra/store", ok=False).stderr)
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")               # etkin faza görev açılır

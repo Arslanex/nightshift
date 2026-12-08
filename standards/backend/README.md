@@ -1,6 +1,6 @@
 # Backend standardı
 
-Her backend projesi (sohbet botu, mesajlaşma, indirici…) aynı iskeleti kullanır. Değişen yalnız `architecture.yaml` envanteridir.
+Her backend projesi (sohbet botu, mesajlaşma, indirici…) aynı iskeleti kullanır. Değişen yalnız `arch/architecture.yaml` envanteridir.
 
 ## Üç katman
 
@@ -8,7 +8,7 @@ Her backend projesi (sohbet botu, mesajlaşma, indirici…) aynı iskeleti kulla
 |---|---|---|
 | Evrensel çekirdek | `core.yaml` | Hiçbir proje; yalnız bu paket |
 | Profil | `profiles/nosql.yaml`, `profiles/sql.yaml` | Proje seçer |
-| Proje envanteri | projenin `architecture.yaml` dosyası | Yalnız insan onayıyla |
+| Proje envanteri | projenin `arch/architecture.yaml` dosyası | Yalnız insan onayıyla |
 
 ## Katmanlar ve import yönü
 
@@ -34,9 +34,43 @@ bootstrap ─▶ infra, features                süreç ömürlü nesneleri bir 
 | Biz mi başlatıyoruz (kuyruktaki iş, zamanlı iş)? | `worker` (`kinds.py`, `schedules.py`) |
 | Kimin çağırdığı belirsiz mi? | Çağıran katman belirler. Yalnız `interface` kullanıyorsa `infra`'da olamaz |
 
+## Bir feature nasıl yazılır
+
+Her feature aynı okunur; veri tek yönde ve tek biçimde akar:
+
+```
+yüzey (routes/…) ──XIn──▶ servis ──model──▶ depo (infra/<veri>/repos)
+                          │  ▲                 │
+                          │  └────model────────┘
+                          ├──hazır veri──▶ lib (saf karar) ──sonuç tipi──▶ servis
+                          └──XOut──▶ yüzey
+```
+
+| Dosya | İçinde ne var | Kural |
+|---|---|---|
+| `schema.py` | `*In`, `*Out` | Başka sınıf olmaz (Enum ve `_özel` taban hariç). Ara nesne, DTO, eşleyici yok (C3, A2) |
+| `service.py` | Kitle başına bir sınıf (`XService`, `XAdminService`) | Açık yüzey `*In` + düz kimlik + bağlam alır, yalnız `*Out` / düz değer / `None` döner; en çok 3 düz değer, fazlası `*In` (C2). İşlem başına sınıf yazılmaz |
+| `infra/<veri>/repos/<ad>.py` | Depo | Model alır, model döner; `dict`, `Any`, `**kwargs` yok. `add/save/insert/upsert` tek bir model alır: modeli servis kurar, depo yalnız kaydeder (C4) |
+| `infra/<veri>/models` ya da `collections` | Model | Servis modeli buradan (paket kökünden) alır; model servisten dışarı çıkmaz, `XOut`'a doğrudan çevrilir |
+| `helpers.py` | Paketin iki yerde kullanılan fonksiyonu | Tek kullanıcılı iş kullanıldığı dosyada `_ad()` olur (HP uyarısı) |
+| `errors.py` | Hata kodları | HTTP durumu taşımaz; durum tek tabloda (`interface/http/errors.py`, F8) |
+
+Akış tek servis metodunda yukarıdan aşağı okunur: yükle → karar (`lib` fonksiyonu ya da `_özel` fonksiyon) → modeli kur → depoya ver → `Out` dön. Akış başka dosyaya saklanmaz.
+
+Diğer kurallar:
+
+- **Port yalnız motorundur (C5).** Feature içinde `Protocol` tanımlanmaz. Soyutlama iki gerçek uygulama olunca açılır; port `lib/<ad>/ports.py`'de, uygulaması feature'ın `adapters.py`'sinde durur. Motor veritabanını görmez: okur port ile, yazılacak her şeyi sonuç tipinde döner.
+- **Nesne ömrü (C6).** `infra` ve `features` içinde modül düzeyinde istemci, `global` durum, singleton olmaz. Süreç ömürlü nesneyi `bootstrap.py` bir kez kurar; sınıf constructor'dan alır. Saf fonksiyonda `@cache` serbesttir.
+- **Yavaş dış çağrı sırasında transaction açık tutulmaz** (öneri, denetlenmez): kilit → yükle → dış çağrı → kaydet; iki kısım `loading.py` ve `saving.py`'ye ayrılabilir, sıra servis metodunda görünür.
+- **Büyüme alt pakete olur.** `service.py` 400 satırı geçince (SZ uyarısı) kavrama göre bölünür: `support/inbox/service.py`. Kardeş `ticket_service.py` açılamaz (A2).
+- **Admin işlemi verinin sahibi feature'dadır** (`XAdminService`); ayrı bir "admin" feature'ı başkasının verisine yazmaz.
+- **Bağlam tipleri projeye özgüdür.** Çekirdek `*Actor`, `*Context`, `*Page`, `PageRequest` tanır; SQL profili `UnitOfWork` ekler; proje `arch/architecture.yaml` içinde `context: [Tip]` ile kendi tipini ekler.
+
+SQL profilinde ek olarak: feature `session.add/execute/…` çağırmaz, veritabanına yalnız depo ile gider (C1).
+
 ## Zorunlu denetim
 
-`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok), S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu.
+`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok; SQL'de feature oturum çağırmaz), C2 servis In/Out, C3 şema adları, C4 depo model alır/döner, C5 feature'da port yok, C6 modül düzeyinde istemci yok, S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu. Uyarılar: HP tek kullanıcılı yardımcı, SZ büyüyen servis.
 
 Yeni paket elle açılmaz: `crew layout scaffold <katman> <ad> [--kind ...]`.
 Kinds: `features` flat | engine, `lib` engine | pure, `infra` client | store. `interface` için tür yoktur: ad yüzeyin adıdır ve şablon `surfaces/<ad>/` klasöründen kopyalanır (`crew layout scaffold interface webhooks`). `init` boş projede `http` ve `api` yüzeylerini açar.
@@ -69,7 +103,7 @@ Kinds: `features` flat | engine, `lib` engine | pure, `infra` client | store. `i
 
 ### Yüzeyler (kapalı liste)
 
-| Yüzey | Kim başlatır | Giriş dosyası | İşleyici klasörü (dosya adı) | Kayıt tablosu | Akış girişi (`flows.yaml`) |
+| Yüzey | Kim başlatır | Giriş dosyası | İşleyici klasörü (dosya adı) | Kayıt tablosu | Akış girişi (`arch/flows/<feature>.yaml`) |
 |---|---|---|---|---|---|
 | `http` | — (çekirdek) | `server.py` + `errors.py`, `deps.py` | — | `STATUS` | — |
 | `api` | tarayıcı, mobil, frontend | `app.py` (`PREFIX=/v1`) | `routes/<feature>.py` | `HANDLERS` | `POST /v1/downloads` |
@@ -93,7 +127,7 @@ interface/<yüzey>/
   <işleyiciler>/<ad>.py ince: girdi al, servisi çağır, dön; HANDLERS'ta değilse S3, adı feature değilse S1
 ```
 
-Yol tek kaynaktan kurulur: yüzey `PREFIX` + router `prefix` + uç yolu. `flows.yaml` tam yolu yazar (`/v1` + `/downloads` + `""` = `POST /v1/downloads`); öneki değiştirmek akışları kırar ve `verify` bunu gösterir.
+Yol tek kaynaktan kurulur: yüzey `PREFIX` + router `prefix` + uç yolu. Akış dosyası (`arch/flows/<feature>.yaml`) tam yolu yazar (`/v1` + `/downloads` + `""` = `POST /v1/downloads`); öneki değiştirmek akışları kırar ve `verify` bunu gösterir.
 
 ### Ara katman (middleware) üç seviyededir
 

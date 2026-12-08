@@ -23,7 +23,8 @@ BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all
 CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
-LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft", "api", "find", "errors"}   # tester/reviewer: yalnız okuyan alt komutlar
+LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
+DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
 LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 SAFE_REDIRECTS = re.compile(r"\s*\d?>\s*/dev/null|\s*2>&1|\s*&>\s*/dev/null")
@@ -59,8 +60,12 @@ def split_segments(command: str) -> list[str]:
                 quote = ""
             elif ch == "`" or (ch == "$" and nxt == "("):
                 raise Deny("komut değiştirme ($(...) ya da ``) engelli")
+        elif ch == "$" and nxt in "'\"":
+            raise Deny("$'...' ve $\"...\" tırnakları engelli")
         elif ch in "\"'":
             quote = ch
+        elif ch == "#" and (not cur or cur[-1].isspace()):
+            raise Deny("yorum (#) engelli: kabuk ve koruma satırı farklı okur")
         elif ch == "`" or (ch == "$" and nxt in "(" ) or (ch == "$" and nxt == "{"):
             raise Deny("komut değiştirme ya da değişken genişletme engelli")
         elif ch == ">" or (ch == "<" and nxt in "<("):
@@ -96,6 +101,35 @@ def project_commands(project_dir: str | None) -> set[str]:
     return allowed
 
 
+WRAPPERS = {"env", "command", "exec", "nohup", "time", "builtin", "nice", "sudo", "xargs"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+STATE = (".claude/work", ".claude/plan", ".claude/discover", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json")
+
+
+def unwrap(tokens: list[str]) -> list[str]:
+    """Sarmalayıcıları (env, command, xargs, python .../crew, /yol/crew) soyar: asıl komut başa gelir.
+    Yazarın crew yasakları çıplak 'crew' sözcüğüne bağlı kalmasın diye."""
+    while tokens:
+        name = os.path.basename(tokens[0])
+        if "=" in tokens[0] and not tokens[0].startswith(("-", "=")):
+            tokens = tokens[1:]
+        elif name in WRAPPERS:
+            rest = tokens[1:]
+            while rest and (rest[0].startswith("-") or ("=" in rest[0] and name == "env")):
+                rest = rest[1:]
+            tokens = rest
+        elif re.fullmatch(r"python[\d.]*", name):
+            script = next((t for t in tokens[1:] if not t.startswith("-")), "")
+            if os.path.basename(script) != "crew":
+                break
+            tokens = ["crew"] + tokens[tokens.index(script) + 1:]
+        elif name == "crew":
+            return ["crew"] + tokens[1:]
+        else:
+            break
+    return tokens
+
+
 def check_segment(seg: str, extra: set[str], role: str) -> None:
     tokens = shlex.split(seg)
     if not tokens:
@@ -104,6 +138,21 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
     joined = " ".join(tokens)
     if any(joined == e or joined.startswith(e + " ") for e in extra):
         return  # ownership.yaml'daki kapı komutu, ortam ataması dahil, olduğu gibi izinli
+    if role == "writer":
+        tokens = unwrap(tokens)
+        if not tokens:
+            return
+        cmd = tokens[0]
+        if os.path.basename(cmd) in SHELLS:
+            if "-c" not in tokens or tokens.index("-c") + 1 >= len(tokens):
+                return  # betik dosyası koşmak: yazarın kendi worktree işi
+            for inner in split_segments(tokens[tokens.index("-c") + 1]):
+                check_segment(inner, extra, role)
+            return
+        if cmd == "git" and "push" in [t for t in tokens[1:] if not t.startswith("-")][:1]:
+            raise Deny("git push yazara kapalı; dalı ana oturum birleştirir")
+        if cmd not in READONLY and cmd not in ("git", "crew") and any(m in t for t in tokens[1:] for m in STATE):
+            raise Deny("iş kayıtları, plan, kararlar ve taban listesi yazara kapalı (crew komutları yazar)")
     if "=" in cmd and not cmd.startswith(("-", "=")):
         raise Deny(f"ortam değişkeni atamalı komut engelli: {cmd}")
     if cmd == "crew":
@@ -113,6 +162,11 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             allowed = LAYOUT_WRITER if role == "writer" else LAYOUT_READ
             if lsub not in allowed:
                 raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
+            return
+        if sub == "discover":
+            dsub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
+            if dsub not in DISCOVER_READ:
+                raise Deny(f"crew discover {dsub} yalnız ana oturumun; okuma: crew discover [questions|group|files]")
             return
         if sub == "plan":
             psub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
@@ -124,6 +178,13 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny("tester bayrak açmaz; kırmızı kapıyı raporla")
             if role == "reviewer" and "--backlog" not in tokens:
                 raise Deny("reviewer yalnız crew flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
+            return
+        if sub == "report":  # her rol yalnız kendi raporunu yazar
+            given = next((t.split("=", 1)[1] for t in tokens if t.startswith("--role=")), None)
+            if given is None and "--role" in tokens[:-1]:
+                given = tokens[tokens.index("--role") + 1]
+            if given != role:
+                raise Deny(f"crew report --role {given or '?'}: {role} yalnız kendi raporunu yazar (--role {role})")
             return
         if role == "writer":
             if sub in CREW_WRITER_DENIED:
@@ -206,6 +267,25 @@ def self_test() -> int:
         ("crew:tester", "rg --pre ./x a", False), ("crew:tester", "ls 'unclosed", False),
         ("crew:writer", "sed -i s/a/b/ f", True), ("crew:writer", "crew close W-0001", False), ("crew:writer", "crew cancel W-0001 x", False), ("crew:tester", "crew cancel W-0001 x", False),
         ("crew:writer", "crew report W-0001 --role writer", True),
+        ("crew:writer", "crew discover group billing", True), ("crew:writer", "crew discover answer Q1 x --why y", False),
+        ("crew:tester", "crew discover run", False), ("crew:reviewer", "crew discover questions", True),
+        ("crew:writer", "crew report W-0001 --role tester --gate test=pass", False),
+        ("crew:writer", "crew report W-0001 --role reviewer --verdict uygun", False),
+        ("crew:tester", "crew report W-0001 --role reviewer --verdict uygun", False),
+        ("crew:reviewer", "crew report W-0001 --role=tester --gate test=pass", False),
+        ("crew:reviewer", "crew report W-0001 --role reviewer --verdict uygun", True),
+        ("crew:writer", "/x/bin/crew close W-0001", False), ("crew:writer", "python3 /x/bin/crew approve W-0001 --why x", False),
+        ("crew:writer", "env crew approve W-0001 --why x", False), ("crew:writer", "command crew close W-0001", False),
+        ("crew:writer", "bash -c 'crew close W-0001'", False), ("crew:writer", "sh -c 'cd x; crew cancel W-0001 y'", False),
+        ("crew:writer", "echo W-0001 | xargs crew close", False), ("crew:writer", "X=1 crew close W-0001", False),
+        ("crew:writer", "/x/bin/crew layout baseline --accept-growth", False), ("crew:writer", "/x/bin/crew layout check", True),
+        ("crew:writer", "sed -i s/a/b/ .claude/work/events.jsonl", False), ("crew:writer", "rm -rf .claude/work/locks", False),
+        ("crew:writer", "cp x arch/decisions.yaml", False), ("crew:writer", "cat .claude/work/W-0001.yaml", True),
+        ("crew:writer", "git push origin x", False), ("crew:writer", "git commit -m 'x'", True),
+        ("crew:writer", "bash -c 'uv run pytest -q'", True), ("crew:writer", "python3 -m pytest -q", True),
+        ("crew:tester", "ls victim #'\nrm -f victim\n#'", False), ("crew:tester", "ls $'\\'' ; rm -f v #'", False),
+        ("crew:reviewer", "ls #'\ncrew approve W-0001 --why x\n#'", False), ("crew:tester", "grep -n 'a # b' f", True),
+        ("crew:tester", "grep a#b f", True),
         (None, "rm -rf /", True),
     ]
     failed = 0

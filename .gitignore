@@ -1,7 +1,29 @@
+# İşletim sistemi ve editör
 .DS_Store
+.idea/
+.vscode/
+
+# Python
 __pycache__/
 *.pyc
+.pytest_cache/
+.venv/
+
+# Node (examples/projects/player)
+node_modules/
+dist/
+.vite/
+
+# Yerel Claude Code ve crew durumu (iş kayıtları, plan, keşif önbelleği depoya girmez)
 .claude/settings.local.json
+.claude/launch.json
+.claude/work/
+.claude/plan/
+.claude/discover/
+.claude/worktrees/
+
+# Ölçüm koşuları ve sırlar
 benchmarks/runs/
-__pycache__/
-*.pyc
+.env
+.env.*
+*.log

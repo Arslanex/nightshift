@@ -7,8 +7,8 @@
   "properties": {
     "t": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"},
     "who": {"type": "string", "minLength": 1},
-    "item": {"type": "string", "pattern": "^[WD]-\\d{4}$"},
-    "event": {"enum": ["created", "status", "note", "report", "approved", "rejected", "mode_change"]},
+    "item": {"type": "string", "pattern": "^([WD]-\\d{4}|P\\d+(-[A-Z]\\d+)?)$", "description": "iş (W-0001), karar (D-0001) ya da plan fazı/görevi (P1, P1-F01)"},
+    "event": {"enum": ["created", "status", "note", "report", "approved", "rejected", "mode_change", "plan"]},
     "from": {"type": "string"},
     "to": {"type": "string"},
     "why": {"type": "string"},
@@ -21,6 +21,7 @@
   "allOf": [
     {"if": {"properties": {"event": {"const": "status"}}, "required": ["event"]}, "then": {"required": ["to", "why"]}},
     {"if": {"properties": {"event": {"enum": ["approved", "rejected", "note"]}}, "required": ["event"]}, "then": {"required": ["why"]}},
+    {"if": {"properties": {"event": {"const": "plan"}}, "required": ["event"]}, "then": {"required": ["why"]}},
     {"if": {"properties": {"event": {"const": "report"}}, "required": ["event"]}, "then": {"required": ["data"]}}
   ]
 }

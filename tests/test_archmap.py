@@ -14,7 +14,7 @@ PKG = Path(__file__).resolve().parent.parent
 EXAMPLE = PKG / "examples" / "projects" / "identity"
 CREW = [sys.executable, str(PKG / "bin" / "crew")]
 SERVICE = "src/app/features/identity/service.py"
-FLOWS = "src/app/features/identity/flows.yaml"
+FLOWS = "arch/flows/identity.yaml"
 TEST = "tests/unit/features/identity/test_service.py"
 
 
@@ -84,6 +84,8 @@ class Example(unittest.TestCase):
         res = p.cli("verify")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("verify: 3/3 akış tam", res.stdout)
+        self.assertNotIn("✓", res.stdout)  # varsayılan çıktı yalnız eksikleri basar
+        self.assertIn("✓ dal ok", p.cli("verify", "--all").stdout)
 
     def test_anchor_is_one_screen_and_points_to_files(self):
         p = Identity()
@@ -91,7 +93,7 @@ class Example(unittest.TestCase):
         self.assertEqual(len(top), 5)
         self.assertTrue(any("features/identity" in line and "3 akış" in line and "users, sessions" in line for line in top))
         detail = p.cli("anchor", "features/identity").stdout
-        self.assertIn("yüzey (1): IdentityService", detail)
+        self.assertIn("yüzey (2): CredentialsIn, IdentityService", detail)
         self.assertIn("giriş   POST /v1/auth/register  interface/api/routes/identity.py:", detail)  # arayüz servise container ile ulaşır
         self.assertIn("infra/store:users → lib/passwords → infra/store:sessions", detail)
         self.assertIn("test_login_bad_password  tests/unit/features/identity/test_service.py:", detail)
@@ -104,7 +106,7 @@ class ReadTools(unittest.TestCase):
         p = Identity()
         out = p.cli("api", "features/identity").stdout
         self.assertIn("IdentityService(users: UsersRepo, sessions: SessionsRepo)  features/identity/service.py:", out)
-        self.assertIn("  async .login(email: str, password: str) -> SessionOut  :", out)
+        self.assertIn("  async .login(data: CredentialsIn) -> SessionOut  :", out)
         self.assertIn("verify_password(password: str, digest: str) -> bool  lib/passwords/hashing.py:", p.cli("api", "lib/passwords").stdout)
         self.assertIn("AppError(code: str)  core/errors.py:", p.cli("api", "core").stdout)  # __all__ yok: alt modüllerden
         self.assertIn("paket yok", p.cli("api", "features/nope").stdout)
@@ -114,7 +116,7 @@ class ReadTools(unittest.TestCase):
         self.assertIn("metot     features/identity/service.py:", p.cli("find", "IdentityService.login").stdout)
         self.assertIn("sınıf     features/identity/schema.py:", p.cli("find", "UserOut").stdout)
         self.assertIn("uç        interface/api/routes/identity.py:", p.cli("find", "/v1/auth/login").stdout)
-        self.assertIn("akış      features/identity/flows.yaml  identity.login", p.cli("find", "identity.login").stdout)
+        self.assertIn("akış      arch/flows/identity.yaml  identity.login", p.cli("find", "identity.login").stdout)
         self.assertIn("hata kodu features/identity/errors.py:", p.cli("find", "bad_credentials").stdout)
         self.assertIn("test      tests/unit/features/identity/test_service.py:", p.cli("find", "test_login_bad_password").stdout)
         self.assertIn("bulunamadı", p.cli("find", "nothing_here").stdout)
@@ -132,19 +134,18 @@ class Contradictions(unittest.TestCase):
         p = Identity()
         p.edit(SERVICE, "        if not await self.sessions.delete(token):",
                "        await self.users.find_by_email(token)\n        if not await self.sessions.delete(token):")
-        p.edit(SERVICE, '        return SessionOut(token=await self.sessions.create(row["id"]))',
-               '        if row.get("locked"):\n            raise IdentityError(Code.locked)\n        return SessionOut(token=await self.sessions.create(row["id"]))')
+        p.edit(SERVICE, '        session = await self.sessions.create(Session(user_id=row.id))',
+               '        if getattr(row, "locked", False):\n            raise IdentityError(Code.locked)\n        session = await self.sessions.create(Session(user_id=row.id))')
         p.edit("src/app/features/identity/errors.py", '    no_session = "no_session"', '    no_session = "no_session"\n    locked = "locked"')
         errors = lay.check(p.root)[0]
-        self.assertIn(("F2", "features/identity/flows.yaml#logout"), {(r, path) for r, path, _ in errors})
-        self.assertIn(("F7", "features/identity/flows.yaml#login"), {(r, path) for r, path, _ in errors})
+        self.assertIn(("F2", "arch/flows/identity.yaml#logout"), {(r, path) for r, path, _ in errors})
+        self.assertIn(("F7", "arch/flows/identity.yaml#login"), {(r, path) for r, path, _ in errors})
         self.assertFalse(p.verify("identity.logout")["adımlar"][0])
         self.assertFalse(p.verify("identity.login")["dallar"][0])
 
     def test_declared_step_missing_from_code(self):
         p = Identity()
-        p.edit(SERVICE, "        row = await self.users.insert(email, hash_password(password))",
-               "        row = await self.users.insert(email, password)")
+        p.edit(SERVICE, "password_hash=hash_password(data.password)", "password_hash=data.password")
         row = p.verify("identity.register")["adımlar"]
         self.assertFalse(row[0])
         self.assertIn("kodda yok: lib/passwords", row[1])
@@ -173,6 +174,14 @@ class Contradictions(unittest.TestCase):
         self.assertTrue(any("ok dalı zorunlu" in m for m in got))
         self.assertTrue(any("error ya da returns zorunlu" in m for m in got))
 
+    def test_flow_intent_is_optional_and_checked(self):
+        p = Identity()
+        p.edit(FLOWS, "register:\n", "register:\n  intent: {problem: \"hesap açmak\", who: \"yeni kullanıcı\", success: \"kayıt tamamlanır\"}\n")
+        self.assertEqual(lay.check(p.root)[0], [])
+        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.register").values()))
+        p.edit(FLOWS, "who: \"yeni kullanıcı\"", "owner: \"biri\"")
+        self.assertTrue(any("intent yalnız" in m for r, _, m in lay.check(p.root)[0] if r == "F0"))
+
     def test_silent_branch_returns_without_error(self):
         p = Identity()
         p.edit(FLOWS, "    taken: {error: email_taken, test: test_register_email_taken}",
@@ -182,9 +191,9 @@ class Contradictions(unittest.TestCase):
 
     def test_flow_writes_and_steps_respect_ownership(self):
         p = Identity()
-        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users]\n  shared: [sessions]")
+        p.edit("arch/architecture.yaml", "  identity: [users, sessions]", "  identity: [users]\n  shared: [sessions]")
         self.assertEqual(p.rules(), set())  # shared veri herkesin
-        p.edit("architecture.yaml", "  shared: [sessions]", "  shared: []")
+        p.edit("arch/architecture.yaml", "  shared: [sessions]", "  shared: []")
         msgs = {m for r, _, m in lay.check(p.root)[0]}
         self.assertTrue(any("'sessions' bu feature'ın verisi değil" in m for m in msgs))
         self.assertTrue(any("'sessions' hiçbir feature'a ait değil" in m for m in msgs))
@@ -223,7 +232,7 @@ class Ownership(unittest.TestCase):
 
     def test_data_needs_single_owner(self):
         p = Identity()
-        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  shared: [users]")
+        p.edit("arch/architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  shared: [users]")
         with self.assertRaises(lay.LayoutError):
             lay.load(p.root)
 
@@ -245,8 +254,8 @@ class Greenfield(unittest.TestCase):
         p = Identity()
         lay.scaffold(p.root, "features", "billing", None, "first")
         p.edit("src/app/features/billing/__init__.py", lay.PURPOSE, "Faturalama.")
-        p.edit("architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  billing: [invoices]")
-        p.write("src/app/features/billing/flows.yaml",
+        p.edit("arch/architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  billing: [invoices]")
+        p.write("arch/flows/billing.yaml",
                 "charge:\n  entry: POST /v1/billing/charge\n  service: BillingService.charge\n  steps:\n"
                 "    - {do: kullanıcı, uses: features/identity}\n    - {do: fatura, uses: 'infra/store:invoices'}\n"
                 "  outcomes:\n    ok: {writes: [invoices], test: test_charge_ok}\n    no_user: {error: user_missing, test: test_charge_no_user}\n")
@@ -296,11 +305,11 @@ class RunTests(unittest.TestCase):
         p = Identity()
         runner = p.root / "fake_runner.py"
         runner.write_text("import sys\nsys.exit(1 if any('unknown' in a for a in sys.argv) else 0)\n")
-        p.edit("architecture.yaml", 'run: "python -m pytest -q {ids}"', f'run: "{sys.executable} fake_runner.py {{ids}}"')
+        p.edit("arch/architecture.yaml", 'run: "python -m pytest -q {ids}"', f'run: "{sys.executable} fake_runner.py {{ids}}"')
         rows = p.verify("identity.logout", run=f"{sys.executable} fake_runner.py {{ids}}")
         self.assertEqual(rows["dal ok"][0], True)
         self.assertEqual(rows["dal unknown"][0], False)
-        res = p.cli("verify", "identity.register", "--run")
+        res = p.cli("verify", "identity.register", "--run", "--all")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("geçti", res.stdout)
 
@@ -330,9 +339,9 @@ class CrewIntegration(unittest.TestCase):
         base = p.git("rev-parse", "HEAD").strip()
         self.assertEqual(lay.job_gate(p.root, ["identity.login"], base), ([], []))
         problems, _ = lay.job_gate(p.root, ["identity.nope"], base)
-        self.assertEqual(problems, ["akış yok: identity.nope (features/<x>/flows.yaml)"])
+        self.assertEqual(problems, ["akış yok: identity.nope (arch/flows/<feature>.yaml)"])
         p.edit(FLOWS, "    bad: {error: bad_credentials, test: test_login_bad_password}\n", "")
-        p.edit(TEST, "        run(svc.login(\"a@x.io\", \"nope\"))", "        run(svc.login(\"a@x.io\", \"nope!\"))")
+        p.edit(TEST, "        run(svc.login(CredentialsIn(\"a@x.io\", \"nope\")))", "        run(svc.login(CredentialsIn(\"a@x.io\", \"nope!\")))")
         p.commit("change")
         problems, reasons = lay.job_gate(p.root, ["identity.login"], base)
         self.assertTrue(any("niyette yok: bad_credentials" in x for x in problems))
@@ -375,7 +384,7 @@ class WorkerAndCalls(unittest.TestCase):
     def test_downloader_is_complete_with_tests_run(self):
         p = Downloader()
         self.assertEqual(lay.check(p.root), ([], []))
-        res = p.cli("verify", "--run")
+        res = p.cli("verify", "--run", "--all")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("job download  worker/kinds.py:", res.stdout)
         self.assertIn("call: LibraryService dışa açık; kullanan: features/downloads", res.stdout)
@@ -397,8 +406,8 @@ class WorkerAndCalls(unittest.TestCase):
     def test_change_in_one_feature_runs_flows_of_its_users(self):
         p = Downloader()
         base = p.git("rev-parse", "HEAD").strip()
-        p.edit("src/app/features/library/service.py", "    async def add(self, title: str, key: str, seconds: int) -> MediaOut:",
-               "    async def add(self, title: str, key: str) -> MediaOut:\n        seconds = 0")
+        p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:",
+               "    async def add(self, data: MediaIn, shelf: str) -> MediaOut:")
         res = p.cli("verify", "library.add", "--base", base, "--run")
         self.assertEqual(res.returncode, 1)
         self.assertIn("✗ downloads.run", res.stdout)
@@ -415,7 +424,7 @@ class Init(unittest.TestCase):
             self.assertTrue((root / "src/app/worker/kinds.py").exists())
             self.assertTrue((root / "tests/conftest.py").exists())
             lay.scaffold(root, "infra", "fetcher", None, "first")
-            self.assertIn("infra: [store, fetcher]", (root / "architecture.yaml").read_text())
+            self.assertIn("infra: [store, fetcher]", (root / "arch/architecture.yaml").read_text())
             self.assertEqual({r for r, _, _ in lay.check(root)[0]}, {"D1"})
 
 
@@ -424,16 +433,15 @@ class Adoption(unittest.TestCase):
 
     def legacy(self):
         p = Downloader()
-        (p.root / "architecture.yaml").unlink()
-        for f in p.root.rglob("flows.yaml"):
-            f.unlink()
+        (p.root / "arch/architecture.yaml").unlink()
+        shutil.rmtree(p.root / "arch")
         return p
 
     def test_discover_rebuilds_manifest(self):
         p = self.legacy()
         lines = lay.discover(p.root, None)
         self.assertIn("profil nosql, kök src/app", lines[0])
-        text = (p.root / "architecture.yaml").read_text()
+        text = (p.root / "arch/architecture.yaml").read_text()
         self.assertIn("features: [downloads, library]", text)  # kullanan solda
         self.assertIn("downloads: [downloads]", text)
         self.assertIn("library: [media]", text)
@@ -448,20 +456,79 @@ class Adoption(unittest.TestCase):
                      'uses: "features/library"', "invalid_url: {error: invalid_url, test: test_request_rejects_non_youtube_url}",
                      "not_found: {error: not_found, test: test_get_unknown_id}",
                      "already_finished: {error: already_finished, test: test_cancel_finished_download}",
-                     "ok: {test: test_cancel_pending}"):
+                     "ok: {returns: \"DownloadOut\", writes: [downloads], test: test_cancel_pending}",
+                     '    - {call: "DownloadsRepo.get", uses: "infra/store:downloads", out: "row"}\n'
+                     '    - {check: "row is None", raises: "not_found"}\n',       # adımlar kod sırasıyla, hata yeriyle
+                     '{check: "info.seconds > self.settings.max_seconds", raises: "too_long"}',
+                     'ok: {writes: [downloads], test: test_run_stores_and_adds_to_library}'):   # sessiz dal (skips) ok testi değil
             self.assertIn(want, text)
         self.assertIn("sessiz dal", text)  # request ve run: iki ok adayı -> sessiz dal ipucu
         lib = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "library")
-        self.assertIn("add:\n  entry: call\n", lib)
+        self.assertIn("girişsiz servis metodu (akış değil, başka akışların adımı): 1 — LibraryService.add", lib)
+        self.assertNotIn("\nadd:", lib)  # library.add yalnız downloads'tan çağrılır: akış değil, downloads'un adımı
 
     def test_unfinished_draft_cannot_pass(self):
         p = self.legacy()
         lay.discover(p.root, None)
         cfg = lay.load(p.root)
         text = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "downloads")
-        p.write("src/app/features/downloads/flows.yaml", text)
+        p.write("arch/flows/downloads.yaml", text.replace("test: test_get_unknown_id", "test: TODO"))   # bulunamayan test
         msgs = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
         self.assertTrue(any("TODO" in m for m in msgs))
+
+    def test_facts_describe_entries_auth_tests_runtime_and_warn_on_drift(self):
+        p = Downloader()
+        res = p.cli("facts")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        entries = (p.root / "arch/entries.yaml").read_text()
+        self.assertIn('at: "download", code: "src/app/worker/kinds.py:4", calls: "DownloadsService.run", flow: "downloads.run"', entries)
+        self.assertIn('auth: "public"', entries)
+        self.assertIn("public:\n", (p.root / "arch/auth.yaml").read_text())
+        tests = (p.root / "arch/tests.yaml").read_text()
+        self.assertIn("unit: {files: 5, tests: 21}", tests)
+        self.assertIn("verified: {}", tests)                       # koşulmadan doğrulandı yazılmaz
+        self.assertIn('runs: "DownloadsService.run"', (p.root / "arch/runtime.yaml").read_text())
+        self.assertEqual([w for w in lay.check(p.root)[1] if w[0] == "AR"], [])
+        p.write("src/app/interface/api/routes/extra.py", "from fastapi import APIRouter\nrouter = APIRouter(prefix='/v1/x')\n"
+                "@router.get('')\nasync def x():\n    return {}\n")
+        errors, warns = lay.check(p.root)
+        self.assertTrue(any(w[0] == "AR" and w[1] == "arch/entries.yaml" for w in warns), warns)   # kodla uyuşmuyor: uyarı
+        self.assertFalse(any(e[0] == "AR" for e in errors))
+
+    def test_package_cards_track_operations_review_and_staleness(self):
+        p = Downloader()
+        self.assertEqual(p.cli("facts").returncode, 0)
+        card = (p.root / "arch/packages/lib.media_plan.yaml").read_text()
+        self.assertIn("kind: pure", card)
+        self.assertIn('"make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.request], used_by: [features/downloads]', card)
+        feat = (p.root / "arch/packages/features.downloads.yaml").read_text()
+        self.assertIn("depends: {lib: [media_plan], infra: [fetcher, objects, store, transcoder], features: [library], external: []}", feat)
+        self.assertIn("flows: [downloads.cancel]", feat)                    # işlem -> onu kullanan akış
+        out = p.cli("packages").stdout
+        self.assertIn("onaylandı 0 · kalan 7", out)
+        self.assertLess(out.index("infra/store"), out.index("lib/media_plan"))          # okuma sırası: infra, lib, feature
+        self.assertLess(out.index("features/library"), out.index("features/downloads"))  # kullanılan önce
+        # dış kütüphane kilit dosyasındaki kurulu sürümle yazılır
+        (p.root / "requirements.txt").write_text("PyYAML==6.0.2\nhttpx==0.28.1\n")
+        fetcher = p.root / "src/app/infra/fetcher/client.py"
+        fetcher.write_text("import httpx  # noqa\nimport yaml  # noqa\n" + fetcher.read_text())
+        p.cli("facts")
+        self.assertIn("external: [httpx 0.28.1, yaml 6.0.2]", (p.root / "arch/packages/infra.fetcher.yaml").read_text())
+        # insan alanları yeniden üretimde korunur
+        p.edit("arch/packages/lib.media_plan.yaml", "contracts: []", 'contracts:\n  - "ağa çıkmaz"')
+        self.assertEqual(p.cli("review", "lib/media_plan").returncode, 0)
+        p.cli("facts")
+        card = (p.root / "arch/packages/lib.media_plan.yaml").read_text()
+        self.assertIn('  - "ağa çıkmaz"', card)
+        self.assertIn('state: "onaylandı"', card)
+        self.assertEqual([w for w in lay.check(p.root)[1] if w[0] in ("PK", "AR")], [])
+        # yorum ve boşluk kartı bayatlatmaz; kod değişince bayat
+        p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "# yalnız yorum\n\ndef make_plan(")
+        self.assertEqual([w for w in lay.check(p.root)[1] if w[0] == "PK"], [])
+        p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "EXTRA = 1\n\n\ndef make_plan(")
+        warns = lay.check(p.root)[1]
+        self.assertTrue(any(w[0] == "PK" and "lib/media_plan" in w[2] for w in warns), warns)
+        self.assertIn("lib/media_plan                   bayat", p.cli("packages").stdout)
 
     def test_route_decorator_is_not_a_service_call(self):
         p = Downloader()

@@ -1,0 +1,13 @@
+# Kimlik doğrulama, koddan türetilir (crew layout facts). mechanism yalnız kanıttır; hangi stratejinin
+# geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.
+# özet: 5 HTTP ucu · koruyuculu 0 · açık 5 · isteğe bağlı oturum 0
+mechanism: {}
+guards: {}
+middleware:
+  - {name: request_id, at: "src/app/interface/http/middleware/request_id.py:1", prefixes: []}
+public:
+  - "GET /v1/downloads/{download_id}"
+  - "GET /v1/library"
+  - "GET /v1/library/{media_id}/link"
+  - "POST /v1/downloads"
+  - "POST /v1/downloads/{download_id}/cancel"

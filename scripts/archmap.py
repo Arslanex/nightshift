@@ -1,6 +1,6 @@
 """crew layout'un kod zekâsı (yalnız Python backend): çapa, akış denetimi, plan, etki, taban listesi.
 
-Elle tutulan: architecture.yaml (owns, tests) ve features/**/flows.yaml. Geri kalan her şey koddan üretilir.
+Elle tutulan: arch/architecture.yaml (owns, tests) ve arch/flows/<feature>.yaml. Geri kalan her şey koddan üretilir.
 Yalnız stdlib. layout.py bu modülü yükler; doğrudan çalıştırılmaz.
 """
 from __future__ import annotations
@@ -13,9 +13,23 @@ from pathlib import Path
 
 METHODS = ("get", "post", "put", "patch", "delete")
 DATA_DIRS = ("repos", "models", "collections")
-ENTRY = re.compile(r"^(GET|POST|PUT|PATCH|DELETE) (/\S*)$|^(cli|job|schedule|ws|tool|event) \S+$|^webhook \S+ \S+$|^call$")
+ENTRY = re.compile(r"^(GET|POST|PUT|PATCH|DELETE) (/\S*)$|^cli \S+( \S+)*$|^(job|schedule|ws|tool|event) \S+$|^webhook \S+ \S+$|^call$")
 USES = re.compile(r"^(infra|lib|features)/([a-z][a-z0-9_]*)(?::([a-z][a-z0-9_]*))?$")
-BASELINE = ".claude/arch/baseline.json"
+BASELINE = "arch/baseline.json"
+FLOWS_DIR = "arch/flows"      # akışlar: <proje>/arch/flows/<feature>.yaml; anahtar 'kavram.ad' (ör. catalog.publish)
+INTENT = {"problem", "who", "success", "out_of_scope"}   # akışın isteğe bağlı niyet başlığı
+
+
+def _mapped(cfg) -> bool:
+    return bool(getattr(cfg, "mapped", False))
+
+
+def _module(cfg, path: str) -> str:
+    return cfg.view.module(path) if _mapped(cfg) else path
+
+
+def _real(cfg, rel: str) -> str:
+    return cfg.real(rel) if hasattr(cfg, "real") else rel
 
 
 def first_line(text: str | None) -> str:
@@ -47,7 +61,7 @@ class Module:
 class Index:
     def __init__(self, cfg, reader=None):
         self.cfg = cfg
-        self.read = reader or (lambda rel: (cfg.src / rel).read_text(encoding="utf-8", errors="replace"))
+        self.read = reader or (lambda rel: (cfg.src / _real(cfg, rel)).read_text(encoding="utf-8", errors="replace"))
         self.mods: dict[str, Module] = {}
         self.by_path: dict[str, Module] = {}
         self.errors: list[tuple[str, str]] = []
@@ -70,13 +84,15 @@ class Index:
 
     def _imports(self, mod: Module) -> None:
         pkg = self.cfg.pkgname
-        base_parts = mod.path.split("/") if mod.is_pkg else mod.path.split("/")[:-1]
+        real = _real(self.cfg, mod.rel)  # göreli import gerçek konuma göredir
+        real_path = real[:-12] if real.endswith("/__init__.py") else real[:-3]
+        base_parts = real_path.split("/") if mod.is_pkg else real_path.split("/")[:-1]
         for n in ast.walk(mod.tree):
             if isinstance(n, ast.Import):
                 for a in n.names:
                     parts = a.name.split(".")
                     if parts[0] == pkg:
-                        mod.imports[a.asname or parts[0]] = ("/".join(parts[1:]), None)
+                        mod.imports[a.asname or parts[0]] = (_module(self.cfg, "/".join(parts[1:])), None)
             elif isinstance(n, ast.ImportFrom):
                 if n.level:
                     base = base_parts[: len(base_parts) - (n.level - 1)] if n.level > 1 else base_parts
@@ -85,6 +101,7 @@ class Index:
                     target = "/".join(n.module.split(".")[1:])
                 else:
                     continue
+                target = _module(self.cfg, target)
                 for a in n.names:
                     if a.name != "*":
                         mod.imports[a.asname or a.name] = (target, a.name)
@@ -94,6 +111,7 @@ class Index:
         if name is None or depth > 6:
             return path, name
         sub = f"{path}/{name}" if path else name
+        sub = _module(self.cfg, sub)
         if sub in self.by_path:
             return sub, None
         mod = self.by_path.get(path)
@@ -225,15 +243,18 @@ class Outline:
         self.idx, self.feature = idx, feature
         self.deps: list[str] = []
         self.codes: list[str] = []
+        self.calls: dict[str, list[str]] = {}   # bağımlılık -> çağrılan Sınıf.metot adları (sırayla)
         self.seen: set[tuple[str, str]] = set()
 
     def own(self, path: str) -> bool:
         return bool(self.feature) and (path == f"features/{self.feature}" or path.startswith(f"features/{self.feature}/"))
 
-    def add(self, path: str) -> None:
+    def add(self, path: str, name: str | None = None) -> None:
         key = dep_key(path)
         if key and not self.own(path) and key not in self.deps:
             self.deps.append(key)
+        if key and not self.own(path) and name and name not in self.calls.setdefault(key, []):
+            self.calls[key].append(name)
 
     def code(self, code: str | None) -> None:
         if code and code not in self.codes:
@@ -245,21 +266,7 @@ class Outline:
             return
         self.seen.add(key)
         idx = self.idx
-        fields = _class_fields(idx, mod, cls) if cls else {}
-        local: dict[str, tuple[str, str | None]] = {}
-        for a in fn.args.args + fn.args.kwonlyargs:
-            t = _ann_type(idx, mod, a.annotation)
-            if t:
-                local[a.arg] = t
-        for s in ast.walk(fn):
-            if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name):
-                val = s.value.value if isinstance(s.value, ast.Await) else s.value
-                if isinstance(val, ast.Call):
-                    t = self._callee(mod, val.func, fields, local)
-                    if t and t[1]:
-                        d_mod, d_node = idx.definition(*t)
-                        if isinstance(d_node, ast.ClassDef):
-                            local[s.targets[0].id] = t
+        fields, local = self.scope(mod, fn, cls)
         aliases = {s.targets[0].id: s.value.attr for s in ast.walk(fn)
                    if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
                    and isinstance(s.value, ast.Attribute) and isinstance(s.value.value, ast.Name)}
@@ -273,10 +280,66 @@ class Outline:
             if getattr(self, "targets", None) is not None and name and "." in name and \
                     isinstance(idx.definition(path, name.split(".")[0])[1], ast.ClassDef):
                 self.targets.add(name)  # rota çözümü: Sınıf.metot
+                self.where[name] = path
             if self.own(path):
                 self._expand(path, name, call.func, depth)
             else:
-                self.add(path)
+                self.add(path, name)
+
+    def scope(self, mod: Module, fn, cls: ast.ClassDef | None):
+        """Fonksiyonun içindeki adların tipleri: sınıf alanları, parametre tipleri ve x = Sınıf(...) / x = kur(...) -> Sınıf."""
+        idx = self.idx
+        fields = _class_fields(idx, mod, cls) if cls else {}
+        local: dict[str, tuple[str, str | None]] = {}
+        for a in fn.args.args + fn.args.kwonlyargs:
+            t = _ann_type(idx, mod, a.annotation)
+            if t:
+                local[a.arg] = t
+        for s in ast.walk(fn):
+            if not (isinstance(s, ast.Assign) and len(s.targets) == 1):
+                continue
+            tgt, val = s.targets[0], s.value
+            pairs = [(tgt, val)]
+            if isinstance(tgt, ast.Tuple) and isinstance(val, ast.Tuple) and len(tgt.elts) == len(val.elts):
+                pairs = list(zip(tgt.elts, val.elts))   # a, b = X(...), deps.y
+            for t_node, v in pairs:
+                if isinstance(t_node, ast.Name):
+                    t = self.expr_type(mod, v, fields, local)
+                    if t:
+                        local[t_node.id] = t
+        return fields, local
+
+    def expr_type(self, mod: Module, expr, fields, local) -> tuple[str, str] | None:
+        """İfadenin sınıf tipi: Sınıf(...), kur(...) -> dönüş tipi, ya da deps.a.b alan zinciri."""
+        idx = self.idx
+        expr = expr.value if isinstance(expr, ast.Await) else expr
+        if isinstance(expr, ast.Call):
+            t = self._callee(mod, expr.func, fields, local)
+            if not (t and t[1]):
+                return None
+            d_mod, d_node = idx.definition(*t)
+            if isinstance(d_node, (ast.FunctionDef, ast.AsyncFunctionDef)) and d_node.returns is not None and d_mod:
+                t = _ann_type(idx, d_mod, d_node.returns)  # kurucu fonksiyon: dönüş tipi
+                d_mod, d_node = idx.definition(*t) if t and t[1] else (None, None)
+            return t if isinstance(d_node, ast.ClassDef) else None
+        chain = _chain(expr) if isinstance(expr, (ast.Attribute, ast.Name)) else None
+        if not chain:
+            return None
+        root, rest = chain[0], chain[1:]
+        if root == "self" and rest:
+            t, rest = fields.get(rest[0]), rest[1:]
+        else:
+            t = local.get(root)
+        for attr in rest:
+            if t is None or not t[1]:
+                return None
+            d_mod, d_node = idx.definition(*t)
+            if not isinstance(d_node, ast.ClassDef):
+                return None
+            t = _class_fields(idx, d_mod, d_node).get(attr)
+        if t and t[1] and isinstance(idx.definition(*t)[1], ast.ClassDef):
+            return t
+        return None
 
     def _callee(self, mod: Module, func, fields, local) -> tuple[str, str | None] | None:
         idx = self.idx
@@ -332,6 +395,168 @@ class Outline:
         node = mod.funcs.get(name)
         if node is not None:
             self.walk_function(mod, node, None, depth + 1)
+
+
+# ── Sıralı adımlar: servis metodunun yaptıkları, kod sırasıyla ──────────────────────────────────────
+def _doc(node) -> str:
+    doc = ast.get_docstring(node) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else None
+    line = (doc or "").strip().split("\n")[0].strip()
+    return line[:110] + ("…" if len(line) > 110 else "")
+
+
+def _short(text: str, n: int = 90) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+class Steps:
+    """Servis metodunu kod sırasıyla yürür: her dış çağrı bir adım (call, uses, out), her koşullu hata bir denetim
+    (check, raises). Feature'ın kendi metotları açılır, içindeki adımlar 'in: <metot>' ile işaretlenir. Sınıf kurucuları,
+    günlük ve yerleşik çağrılar adım değildir."""
+
+    def __init__(self, idx: Index, feature: str, max_depth: int = 5):
+        self.idx, self.feature, self.max_depth = idx, feature, max_depth
+        self.ol = Outline(idx, feature)
+        self.rows: list[dict] = []
+        self.seen: set[tuple[str, str]] = set()
+
+    def run(self, mod: Module, fn, cls) -> list[dict]:
+        self._fn(mod, fn, cls, None, 0)
+        return self._merge(self.rows)
+
+    def _fn(self, mod: Module, fn, cls, where: str | None, depth: int) -> None:
+        key = (mod.path, f"{cls.name if cls else ''}.{fn.name}")
+        if key in self.seen or depth > self.max_depth:
+            return
+        self.seen.add(key)
+        fields, local = self.ol.scope(mod, fn, cls)
+        aliases = {s.targets[0].id: s.value.attr for s in ast.walk(fn)
+                   if isinstance(s, ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], ast.Name)
+                   and isinstance(s.value, ast.Attribute) and isinstance(s.value.value, ast.Name)}
+        ctx = {"mod": mod, "fields": fields, "local": local, "aliases": aliases, "in": where, "depth": depth}
+        self._body(fn.body, ctx, None)
+
+    def _body(self, stmts, ctx, cond: str | None) -> None:
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(st, ast.If):
+                self._calls(st.test, ctx, None)
+                test = _short(ast.unparse(st.test))
+                self._body(st.body, ctx, test)
+                self._body(st.orelse, ctx, f"not ({test})" if st.orelse else None)
+            elif isinstance(st, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                self._body(st.body, ctx, cond)
+                for h in st.handlers:
+                    self._body(h.body, ctx, f"except {ast.unparse(h.type)}" if h.type else "except")
+                self._body(st.orelse, ctx, cond)
+                self._body(st.finalbody, ctx, cond)
+            elif isinstance(st, (ast.For, ast.AsyncFor, ast.While)):
+                self._calls(st.iter if not isinstance(st, ast.While) else st.test, ctx, None)
+                self._body(st.body, ctx, cond)
+                self._body(st.orelse, ctx, cond)
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                for item in st.items:
+                    self._calls(item.context_expr, ctx, None)
+                self._body(st.body, ctx, cond)
+            elif isinstance(st, ast.Raise):
+                code = _code_of(st.exc, ctx["aliases"]) if isinstance(st.exc, ast.Call) else None
+                if code:
+                    self._calls(st.exc, ctx, None, skip=st.exc)
+                    self._row(ctx, {"check": cond or "her zaman", "raises": code})
+            elif isinstance(st, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                targets = st.targets if isinstance(st, ast.Assign) else [st.target]
+                out = ", ".join(ast.unparse(t).strip("()") for t in targets)
+                self._calls(st.value, ctx, out) if st.value is not None else None
+            elif isinstance(st, ast.Return) and st.value is not None:
+                self._calls(st.value, ctx, None)
+            elif isinstance(st, ast.Expr):
+                self._calls(st.value, ctx, None)
+
+    def _calls(self, expr, ctx, out: str | None, skip=None) -> None:
+        if expr is None:
+            return
+        calls = sorted((c for c in ast.walk(expr) if isinstance(c, ast.Call) and c is not skip),
+                       key=lambda c: (c.lineno, c.col_offset))
+        top = expr.value if isinstance(expr, ast.Await) else expr
+        for call in calls:
+            code = _code_of(call, ctx["aliases"])
+            if code and call is not top:
+                continue
+            target = self.ol._callee(ctx["mod"], call.func, ctx["fields"], ctx["local"])
+            if target is None or not target[1]:
+                continue
+            path, name = target
+            if "." not in name and not isinstance(self.idx.definition(path, name)[1], (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue  # sınıf ya da tip kurucusu (OrderRepo(s), CustomerId(x)): adım değil
+            this_out = out if call is top else None
+            if self.ol.own(path):
+                self._own(ctx, path, name, this_out)
+                continue
+            dep = dep_key(path)
+            if not dep:
+                continue
+            row = {"call": name, "uses": dep}
+            if this_out:
+                row["out"] = this_out
+            self._row(ctx, row)
+
+    def _own(self, ctx, path: str, name: str, out: str | None) -> None:
+        mod = self.idx.by_path.get(path)
+        if mod is None:
+            return
+        cls_name, _, meth = name.rpartition(".")
+        cls = mod.classes.get(cls_name) if cls_name else None
+        fn = next((f for f in cls.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == meth), None) \
+            if cls else mod.funcs.get(name)
+        if fn is None:
+            return
+        mark = len(self.rows)
+        row = {"call": name}
+        if out:
+            row["out"] = out
+        doc = _doc(fn)
+        if doc:
+            row["do"] = doc
+        self._row(ctx, row)
+        before = len(self.rows)
+        self._fn(mod, fn, cls, meth, ctx["depth"] + 1)
+        if len(self.rows) == before and not out:  # içi boş (yalnız hesap): adım yazılmaz
+            del self.rows[mark]
+
+    def _row(self, ctx, row: dict) -> None:
+        if ctx["in"]:
+            row = {"in": ctx["in"], **row}
+        self.rows.append(row)
+
+    @staticmethod
+    def _merge(rows: list[dict]) -> list[dict]:
+        """Art arda aynı paketin aynı sınıfına giden çıktısız çağrılar tek adım olur (OrderRepo.add, OrderRepo.save)."""
+        out: list[dict] = []
+        for r in rows:
+            prev = out[-1] if out else None
+            if prev and "call" in r and "call" in prev and r.get("uses") and r.get("uses") == prev.get("uses") \
+                    and r.get("in") == prev.get("in") and not r.get("out") and not prev.get("out") \
+                    and r["call"].split(".")[0] == prev["call"].split(", ")[-1].split(".")[0]:
+                if r["call"] not in prev["call"].split(", "):
+                    prev["call"] += ", " + r["call"]
+                continue
+            if prev and r == prev:
+                continue
+            out.append(r)
+        return out
+
+
+STEP_KEYS = ("in", "call", "check", "raises", "uses", "out", "writes", "do", "note")
+
+
+def step_text(row: dict) -> str:
+    parts = []
+    for k in STEP_KEYS:
+        if k in row:
+            v = row[k]
+            parts.append(f"{k}: {json.dumps(v, ensure_ascii=False) if isinstance(v, str) else '[' + ', '.join(v) + ']'}")
+    return "{" + ", ".join(parts) + "}"
 
 
 def find_method(idx: Index, feature: str, service: str):
@@ -392,9 +617,9 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 calls = {c.func.attr for stmt in fn.body for c in ast.walk(stmt)  # süsleyici (router.get) sayılmaz
                          if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
                 ol = Outline(idx, "")
-                ol.targets = set()
+                ol.targets, ol.where = set(), {}
                 ol.walk_function(mod, fn, None)
-                out.append({"targets": ol.targets, "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router),
+                out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router),
                             "file": mod.rel, "line": fn.lineno, "calls": calls})
     return out
 
@@ -513,16 +738,12 @@ def owns_violations(cfg, idx: Index) -> list[tuple[str, str, str]]:
 
 # ── Akışlar ──────────────────────────────────────────────────────────────────────────────────
 def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
-    """features/**/flows.yaml -> [{id, feature, file, name, spec}], şema hataları."""
+    """arch/flows/<feature>.yaml -> [{id, feature, file, name, spec}], şema hataları. Kimlik: <feature>.<anahtar>."""
     flows, errors = [], []
-    base = cfg.src / "features"
-    if not base.is_dir():
-        return flows, errors
-    import importlib.machinery
-    for path in sorted(base.rglob("flows.yaml")):
-        rel = path.relative_to(cfg.src).as_posix()
-        parts = rel.split("/")
-        feature, concept = parts[1], parts[2:-1]
+    base = cfg.project / FLOWS_DIR
+    for path in sorted(base.glob("*.yaml")) if base.is_dir() else []:
+        rel = path.relative_to(cfg.project).as_posix()
+        feature = path.stem
         try:
             data = cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
         except ValueError as exc:
@@ -532,8 +753,7 @@ def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
             errors.append(("F0", rel, "akış adı -> tanım eşlemesi olmalı"))
             continue
         for name, spec in data.items():
-            ident = ".".join([feature, *concept, str(name)])
-            flows.append({"id": ident, "feature": feature, "file": rel, "name": str(name), "spec": spec})
+            flows.append({"id": f"{feature}.{name}", "feature": feature, "file": rel, "name": str(name), "spec": spec})
     seen = set()
     for f in flows:
         if f["id"] in seen:
@@ -549,9 +769,14 @@ def schema_problems(cfg, flow: dict) -> list[str]:
     out = []
     if "TODO" in json.dumps(spec, ensure_ascii=False):
         out.append("taslakta doldurulmamış TODO var (do, uses, entry ya da test)")
-    extra = set(spec) - {"entry", "service", "steps", "outcomes"}
+    extra = set(spec) - {"entry", "service", "steps", "outcomes", "intent"}
     if extra:
         out.append(f"bilinmeyen alan: {', '.join(sorted(extra))}")
+    if "intent" in spec:      # şekillendirmede yazılan niyet: sorun, kim, ölçü, kapsam dışı (koda karşı denetlenmez)
+        it = spec["intent"]
+        bad = set(it) - INTENT if isinstance(it, dict) else {"eşleme değil"}
+        if bad or not isinstance(it, dict) or not all(isinstance(v, str) and v.strip() for v in it.values()):
+            out.append(f"intent yalnız {', '.join(sorted(INTENT))} alanlarını metin olarak taşır")
     if not isinstance(spec.get("entry"), str) or not ENTRY.match(spec["entry"]):
         out.append("entry 'POST /yol', 'webhook <sağlayıcı> <olay>', 'job|schedule|ws|tool|event|cli <ad>' ya da 'call' olmalı")
     if not isinstance(spec.get("service"), str) or not re.fullmatch(r"[A-Z]\w*\.[a-z_]\w*", spec["service"]):
@@ -560,12 +785,16 @@ def schema_problems(cfg, flow: dict) -> list[str]:
     mine = None if own is None else {t for t, o in own.items() if o in (feat, "shared")}
     inv = cfg.inventory
     steps = spec.get("steps")
-    if not isinstance(steps, list) or not steps:
-        out.append("steps boş olamaz")
+    if not isinstance(steps, list):   # boş liste geçerli: servis başka pakete gitmiyor (yalnız kendi mantığı)
+        out.append("steps liste olmalı")
         steps = []
     for i, step in enumerate(steps, 1):
-        if not isinstance(step, dict) or set(step) != {"do", "uses"}:
-            out.append(f"adım {i}: yalnız do ve uses alanları")
+        if not isinstance(step, dict) or set(step) - set(STEP_KEYS) or not ({"uses", "call", "check"} & set(step)):
+            out.append(f"adım {i}: alanlar {', '.join(STEP_KEYS)}; uses, call ya da check zorunlu")
+            continue
+        if "check" in step and not step.get("raises"):
+            out.append(f"adım {i}: check bir hata kodu atar (raises)")
+        if "uses" not in step:
             continue
         m = USES.match(str(step["uses"]))
         if not m:
@@ -693,7 +922,7 @@ class Project:
             rows.append(("servis", False, f"{spec['service']} yok"))
         else:
             rows.append(("servis", True, f"{spec['service']}  {d['service']}"))
-            declared = [s["uses"] for s in spec["steps"]]
+            declared = list(dict.fromkeys(s["uses"] for s in spec["steps"] if s.get("uses")))
             missing = [u for u in declared if not present(u, d["deps"])]
             hidden = [x for x in d["deps"] if not covered(x, declared)]
             rows.append(("adımlar", not missing and not hidden,
@@ -701,6 +930,8 @@ class Project:
                          (f"; kodda yok: {', '.join(missing)} (adım silinmiş ya da bağımlılık tipsiz: kurucu parametresine tip yaz)"
                           if missing else "") +
                          (f"; gizli bağımlılık: {', '.join(hidden)}" if hidden else "")))
+        if d["service"] is not None and any("call" in s or "check" in s for s in spec["steps"]):
+            rows.append(("sıra", *self.order_status(flow)))
         errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
         known = error_codes(self.idx, flow["feature"])
         unknown = [e for e in errors if known is not None and e not in known]
@@ -725,7 +956,7 @@ class Project:
             test = str(oc["test"])
             hits = self.tests.get(test)
             if not hits:
-                rows.append((f"dal {name}", False, f"{test} yok"))
+                rows.append((f"dal {name}", False, "testi yazılmamış" if test in ("eksik", "TODO") else f"{test} yok"))
                 continue
             loc = f"{hits[0][0]}:{hits[0][2]}"
             if run:
@@ -734,6 +965,21 @@ class Project:
             else:
                 rows.append((f"dal {name}", True, f"{test}  {loc}"))
         return rows
+
+    def order_status(self, flow: dict) -> tuple[bool, str]:
+        """Yazılı adımlar kodun bugünkü sırasıyla aynı mı (in, call, check, raises, uses, out). do/note/writes insanındır."""
+        spec = flow["spec"]
+        mod, cls, fn = find_method(self.idx, flow["feature"], spec["service"])
+        derived = Steps(self.idx, flow["feature"]).run(mod, fn, cls)
+        keys = ("in", "call", "check", "raises", "uses", "out")
+        want = [tuple(str(r.get(k, "")) for k in keys) for r in derived]
+        have = [tuple(str(s.get(k, "")) for k in keys) for s in spec["steps"]]
+        if want == have:
+            return True, f"{len(have)} adım kodla aynı sırada"
+        i = next((i for i, (a, b) in enumerate(zip(have, want)) if a != b), min(len(have), len(want)))
+        show = lambda t: "{" + ", ".join(f"{k}: {v}" for k, v in zip(keys, t) if v) + "}" if t else "-"
+        return False, (f"adım {i + 1} farklı: dosyada {show(have[i] if i < len(have) else ())}, kodda {show(want[i] if i < len(want) else ())}"
+                       f" (dosya {len(have)}, kod {len(want)} adım; koddan yeniden çıkar: crew layout draft)")
 
     def entry_status(self, flow: dict) -> tuple[bool | None, str]:
         """Giriş noktası kodda mı ve servisi çağırıyor mu. None: bu tür otomatik doğrulanmıyor."""
@@ -750,6 +996,10 @@ class Project:
         if kind in ("job", "schedule"):
             file, table = ("worker/kinds", "KINDS") if kind == "job" else ("worker/schedules", "SCHEDULES")
             hit = self.table_hit([file], table, name, meth)
+            if hit is None:  # Kind(name="x", run=r.run) / Schedule("x", ..., r.metot) kaydı
+                e = next((e for e in worker_entries(self) if e["kind"] == kind and e["name"] == name
+                          and spec["service"] in e["where"]), None)
+                hit = f"{e['file']}:{e['line']}" if e else None
             if hit is None:
                 return False, f"{entry}: {file}.py {table} tablosunda '{name}' yok ya da {meth}() çağırmıyor"
             return True, f"{entry}  {hit}"
@@ -763,10 +1013,20 @@ class Project:
             else:
                 files = sorted(m.path for m in self.idx.mods.values() if m.path.startswith(f"{d}/{u['handlers']}/") and not m.is_pkg)
             hit = self.table_hit(files, u["table"], key, meth)
+            if hit is None and kind == "cli":  # argparse/click komutu: tablo yerine komut ağacı
+                e = next((e for e in cli_entries(self) if e["name"] == name and spec["service"] in e["where"]), None)
+                hit = f"{e['file']}:{e['line']}" if e else None
             if hit is None:
                 where = files[0] + ".py" if u.get("named") == "provider" else f"{d}/{u['handlers']}/*.py"
                 return False, f"{entry}: {where} {u['table']} tablosunda '{key}' yok ya da {meth}() çağırmıyor"
             return True, f"{entry}  {hit}"
+        if kind == "cli":
+            e = next((e for e in cli_entries(self) if e["name"] == name), None)
+            if e is None:
+                return False, f"{entry}: komut bulunamadı"
+            if spec["service"] not in e["where"]:
+                return False, f"{entry} ({e['file']}:{e['line']}) {spec['service']}() çağırmıyor"
+            return True, f"{entry}  {e['file']}:{e['line']}"
         if kind == "call":
             cls = spec["service"].partition(".")[0]
             if cls not in self.surface(f"features/{flow['feature']}"):
@@ -818,7 +1078,7 @@ class Project:
             errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
             if d["service"] is None:
                 continue  # kod henüz yok: eksikler plan'da, çelişki değil
-            declared = [s["uses"] for s in spec["steps"]]
+            declared = list(dict.fromkeys(s["uses"] for s in spec["steps"] if s.get("uses")))
             for x in d["deps"]:
                 if not covered(x, declared):
                     out.append(("F2", f"{f['file']}#{f['name']}", f"gizli bağımlılık: kod {x} kullanıyor, adımlarda yok ({d['service']})"))
@@ -870,7 +1130,7 @@ class Project:
         return sorted(set(out))
 
     def unowned_routes(self) -> list[tuple[str, str, str]]:
-        """flows.yaml'ı olan feature'larda akışa bağlanmamış HTTP uçları."""
+        """Akış dosyası olan feature'larda akışa bağlanmamış HTTP uçları."""
         out = []
         feats = {f["feature"] for f in self.flows}
         for feat in sorted(feats):
@@ -919,6 +1179,8 @@ class Project:
 
     def purpose(self, pkg: str) -> str:
         mod = self.idx.by_path.get(pkg)
+        if mod is None and _mapped(self.cfg):  # paket __init__'i yok: ilk modülün docstring'i
+            mod = next((m for k, m in sorted(self.idx.by_path.items()) if k.startswith(pkg + "/") and m.doc), None)
         return mod.doc if mod else ""
 
     def surface(self, pkg: str) -> list[str]:
@@ -995,7 +1257,10 @@ def entry_map(p: "Project") -> list[str]:
     return out
 
 
-def anchor(p: Project, target: str | None) -> list[str]:
+FLOW_CAP = 12  # bundan çok akışı olan feature'da akışlar tek satır; ayrıntı kavram adıyla istenir
+
+
+def anchor(p: Project, target: str | None, concept: str | None = None) -> list[str]:
     uses, used = p.graph()
     cfg = p.cfg
     own = cfg.manifest.get("owns") or {}
@@ -1041,12 +1306,28 @@ def anchor(p: Project, target: str | None) -> list[str]:
                 continue
             lines.append(f"    {mod.rel:52} {mod.doc}")
     flows = [f for f in p.flows if f["feature"] == key.split("/")[1]] if key.startswith("features/") else []
+    if concept:
+        flows = [f for f in flows if f["id"].split(".")[1:2] == [concept] or f["id"] == concept]
+        if not flows:
+            raise ValueError(f"{key}: '{concept}' kavramında akış yok")
+        lines = [f"{key}  {concept}: {len(flows)} akış"]
+    elif len(flows) > FLOW_CAP:
+        groups: dict[str, list[str]] = {}
+        for f in flows:
+            groups.setdefault(f["id"].split(".")[1] if "." in f["id"] else "-", []).append(f["id"].rsplit(".", 1)[-1])
+        lines.append(f"  akışlar ({len(flows)}); ayrıntı: crew layout anchor {key} <kavram>")
+        for name, ids in groups.items():
+            lines.append(f"    {name:20} {', '.join(ids)}")
+        return lines
     for f in flows:
         spec = f["spec"] if isinstance(f["spec"], dict) else {}
         d = p.derive(f)
-        r = match_route(p.routes, str(spec.get("entry", ""))) if spec.get("entry") else None
+        try:
+            ok, detail = p.entry_status(f)
+        except (KeyError, AttributeError):
+            ok, detail = False, ""
         lines.append(f"  akış {f['id']}")
-        lines.append(f"    giriş   {spec.get('entry')}  {r['file'] + ':' + str(r['line']) if r else '(kodda yok)'}")
+        lines.append(f"    giriş   {detail if ok else str(spec.get('entry')) + '  (kodda yok)'}")
         lines.append(f"    servis  {spec.get('service')}  {d['service'] or '(kodda yok)'}")
         lines.append(f"    adımlar " + " → ".join(d["deps"] or [s.get('uses', '?') + '?' for s in spec.get('steps') or [] if isinstance(s, dict)]))
         for name, oc in (spec.get("outcomes") or {}).items():
@@ -1059,66 +1340,437 @@ def anchor(p: Project, target: str | None) -> list[str]:
     return lines
 
 
+# ── Girişler: dışarı açılan her şey (HTTP, CLI, iş, zamanlanmış iş) ve ardındaki servis metotları ────────────
+def _depends_names(node) -> list[str]:
+    """Bir ifadedeki Depends(f) / Security(f) çağrılarının f adları."""
+    out = []
+    for c in ast.walk(node) if node is not None else ():
+        if isinstance(c, ast.Call) and isinstance(c.func, (ast.Name, ast.Attribute)) and \
+                (c.func.id if isinstance(c.func, ast.Name) else c.func.attr) in ("Depends", "Security") and c.args:
+            f = c.args[0]
+            name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+            if name:
+                out.append(name)
+    return out
+
+
+def _alias_depends(idx: "Index", mod: "Module", name: str, depth: int = 0) -> list[str]:
+    """X = Annotated[T, Depends(f)] takma adının f'i (başka modülde tanımlı olabilir)."""
+    if depth > 3:
+        return []
+    for n in mod.tree.body:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
+                isinstance(t, ast.Name) and t.id == name for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+            return _depends_names(n.value)
+    hit = idx.lookup(mod, name)
+    if hit and hit[1]:
+        d_mod = idx.by_path.get(hit[0])
+        if d_mod is not None and d_mod is not mod:
+            return _alias_depends(idx, d_mod, hit[1], depth + 1)
+    return []
+
+
+def _guards(idx: "Index", mod: "Module", fn, dec) -> list[str]:
+    """Bir ucun bağımlılık koruyucuları: parametre tipleri, varsayılanlar, süsleyici ve yönlendirici dependencies=."""
+    out: list[str] = []
+    args = fn.args.args + fn.args.kwonlyargs
+    defaults = list(fn.args.defaults) + [d for d in fn.args.kw_defaults if d is not None]
+    for a in args:
+        ann = a.annotation
+        out += _depends_names(ann)
+        if isinstance(ann, ast.Name):
+            out += _alias_depends(idx, mod, ann.id)
+    for d in defaults:
+        out += _depends_names(d)
+    for kw in dec.keywords:
+        if kw.arg == "dependencies":
+            out += _depends_names(kw.value)
+    router = dec.func.value.id if isinstance(dec.func.value, ast.Name) else None
+    for n in mod.tree.body:
+        if router and isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == router for t in n.targets) \
+                and isinstance(n.value, ast.Call):
+            for kw in n.value.keywords:
+                if kw.arg == "dependencies":
+                    out += _depends_names(kw.value)
+    return list(dict.fromkeys(out))
+
+
+def _targets(p: "Project", mod: "Module", fn, cls=None) -> dict[str, str]:
+    """Fonksiyonun çağırdığı Sınıf.metot'lar -> tanım modülü."""
+    ol = Outline(p.idx, "")
+    ol.targets, ol.where = set(), {}
+    ol.walk_function(mod, fn, cls)
+    return dict(ol.where)
+
+
+def cli_entries(p: "Project") -> list[dict]:
+    """argparse (add_parser + set_defaults(handler=f)) ve click/typer (@x.command) komutları."""
+    out = []
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        if not mod.path.startswith("interface/"):
+            continue
+        funcs = {f.name: f for f in mod.tree.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for fn in funcs.values():
+            for dec in fn.decorator_list:  # @app.command("ad") / @click.command()
+                call = dec if isinstance(dec, ast.Call) else None
+                attr = (call.func if call else dec)
+                if isinstance(attr, ast.Attribute) and attr.attr == "command":
+                    name = call.args[0].value if call and call.args and isinstance(call.args[0], ast.Constant) else fn.name.replace("_", "-")
+                    out.append({"kind": "cli", "name": str(name), "file": mod.rel, "line": fn.lineno, "func": fn.name,
+                                "where": _targets(p, mod, fn)})
+            parsers: dict[str, tuple[str | None, str]] = {}   # değişken -> (üst değişken, komut adı)
+            subs: dict[str, str | None] = {}                  # add_subparsers değişkeni -> sahibi parser değişkeni
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call):
+                    f = n.value.func
+                    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+                        if f.attr == "add_parser" and n.value.args and isinstance(n.value.args[0], ast.Constant):
+                            parsers[n.targets[0].id] = (f.value.id, str(n.value.args[0].value))
+                        elif f.attr == "add_subparsers":
+                            subs[n.targets[0].id] = f.value.id
+            for n in ast.walk(fn):
+                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "set_defaults"
+                        and isinstance(n.func.value, ast.Name) and n.func.value.id in parsers):
+                    continue
+                handler = next((k.value for k in n.keywords if k.arg in ("handler", "func", "run")), None)
+                hname = handler.id if isinstance(handler, ast.Name) else None
+                if hname not in funcs:
+                    continue
+                words, var = [], n.func.value.id
+                for _ in range(6):
+                    if var not in parsers:
+                        break
+                    parent, word = parsers[var]
+                    words.insert(0, word)
+                    var = subs.get(parent, parent)
+                out.append({"kind": "cli", "name": " ".join(words), "file": mod.rel, "line": funcs[hname].lineno,
+                            "func": hname, "where": _targets(p, mod, funcs[hname])})
+    return out
+
+
+def worker_entries(p: "Project") -> list[dict]:
+    """worker/ kayıtları: Kind(name="x", run=r.run) ve Schedule("x", aralık, r.metot) biçimleri; standart KINDS/SCHEDULES
+    tabloları ayrıca table_hit ile okunur. Adı dizge, hedefi Sınıf.metot olan her kayıt bir giriştir."""
+    cache = p.__dict__.get("_worker_entries")
+    if cache is not None:
+        return cache
+    out = []
+    feats = set(p.cfg.inventory.get("features", []))
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        if not mod.path.startswith("worker/"):
+            continue
+        for n in mod.tree.body:  # standart tablo: KINDS = {"ad": lambda c, r: c.<feature>.<metot>(r)}
+            if not (isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Dict)):
+                continue
+            table = next((t.id for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)), "")
+            kind = "schedule" if re.search(r"schedul|cron", table, re.I) else "job"
+            for k, v in zip(n.value.keys, n.value.values):
+                if not (isinstance(k, ast.Constant) and isinstance(k.value, str)) or v is None:
+                    continue
+                for c in ast.walk(v):
+                    chain = _chain(c.func) if isinstance(c, ast.Call) else None
+                    feat = next((x for x in (chain or [])[:-1] if x in feats), None)
+                    if not feat:
+                        continue
+                    hit = find_service_method(p.idx, feat, chain[-1])
+                    if hit:
+                        out.append({"kind": kind, "name": k.value, "file": mod.rel, "line": k.lineno, "func": table,
+                                    "where": {hit[1]: hit[0]}})
+                        break
+        for fn in [n for n in ast.walk(mod.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            ol = Outline(p.idx, "")
+            fields, local = ol.scope(mod, fn, None)
+            for c in ast.walk(fn):
+                if not isinstance(c, ast.Call):
+                    continue
+                cname = c.func.id if isinstance(c.func, ast.Name) else c.func.attr if isinstance(c.func, ast.Attribute) else ""
+                if not cname[:1].isupper():
+                    continue
+                kw = {k.arg: k.value for k in c.keywords if k.arg}
+                label = kw.get("name") or (c.args[0] if c.args else None)
+                if not (isinstance(label, ast.Constant) and isinstance(label.value, str)):
+                    continue
+                refs = ([kw["run"]] if "run" in kw else []) + [v for v in [*c.args[1:], *kw.values()] if isinstance(v, ast.Attribute)]
+                for ref in refs:
+                    t = ol._callee(mod, ref, fields, local)
+                    if t and t[1] and "." in t[1]:
+                        kind = "schedule" if re.search(r"schedul|cron|periodic", cname, re.I) else "job"
+                        out.append({"kind": kind, "name": label.value, "file": mod.rel, "line": c.lineno,
+                                    "func": cname, "where": {t[1]: t[0]}})
+                        break
+    p.__dict__["_worker_entries"] = out
+    return out
+
+
+def unit_entries(p: "Project") -> list[dict]:
+    """Standart giriş yüzeylerinin tabloları (EVENTS, CHANNELS, TOOLS, TOPICS, COMMANDS): {"ad": lambda c, x: c.<feature>.<metot>(...)}."""
+    out = []
+    feats = set(p.cfg.inventory.get("features", []))
+    for d, u in (p.cfg.units or {}).items():
+        if not u.get("table") or not u.get("handlers") or u.get("kind") in (None, "http", "job", "schedule"):
+            continue
+        for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+            if not mod.path.startswith(f"{d}/{u['handlers']}/") or mod.is_pkg:
+                continue
+            provider = mod.path.rsplit("/", 1)[1]
+            for n in mod.tree.body:
+                if not (isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Dict) and any(
+                        isinstance(t, ast.Name) and t.id == u["table"] for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))):
+                    continue
+                for k, v in zip(n.value.keys, n.value.values):
+                    if not (isinstance(k, ast.Constant) and isinstance(k.value, str)) or v is None:
+                        continue
+                    for c in ast.walk(v):
+                        chain = _chain(c.func) if isinstance(c, ast.Call) else None
+                        feat = next((x for x in (chain or [])[:-1] if x in feats), None)
+                        hit = find_service_method(p.idx, feat, chain[-1]) if feat else None
+                        if hit:
+                            name = f"{provider} {k.value}" if u.get("named") == "provider" else k.value
+                            out.append({"kind": u["kind"], "name": name, "file": mod.rel, "line": k.lineno,
+                                        "func": u["table"], "where": {hit[1]: hit[0]}})
+                            break
+    return out
+
+
+def find_service_method(idx: "Index", feature: str, meth: str) -> tuple[str, str] | None:
+    """Feature'da bu adlı metodu olan tek sınıf (önce *Service): (modül, Sınıf.metot)."""
+    hits = [(m.path, f"{c.name}.{meth}") for m in idx.mods.values()
+            if m.path == f"features/{feature}" or m.path.startswith(f"features/{feature}/")
+            for c in m.classes.values() if any(isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == meth for f in c.body)]
+    hits = sorted(set(hits))
+    svc = [h for h in hits if h[1].split(".")[0].endswith("Service")]
+    return (svc or hits)[0] if len(svc or hits) == 1 else None
+
+
+def entries(p: "Project") -> list[dict]:
+    """Projenin bütün girişleri tek listede: {kind, name, file, line, func, where{Sınıf.metot: modül}, guards?}."""
+    cache = p.__dict__.get("_entries")
+    if cache is not None:
+        return cache
+    out = [{"kind": "http", "name": f"{r['method']} {(r['prefix'] or '') + r['path']}", "file": r["file"], "line": r["line"],
+            "func": r.get("func", ""), "where": r.get("where", {}), "guards": r.get("guards", [])} for r in p.routes]
+    out += cli_entries(p) + worker_entries(p) + unit_entries(p)
+    p.__dict__["_entries"] = out
+    return out
+
+
+def entry_feature(e: dict) -> dict[str, str]:
+    """Girişin hedeflerinden feature'dakiler: Sınıf.metot -> feature."""
+    out = {}
+    for name, path in e["where"].items():
+        parts = path.split("/")
+        if parts[0] == "features" and len(parts) >= 2:
+            out[name] = parts[1]
+    return out
+
+
+WRITE_VERBS = ("add", "create", "insert", "save", "update", "delete", "remove", "upsert", "put", "set", "mark",
+               "record", "store", "append", "write", "bump", "increment", "touch", "revoke", "replace", "clear", "purge")
+
+
+def _do_text(dep: str, calls: list[str]) -> str:
+    calls = [c for c in calls if "." in c and not c.rpartition(".")[2][:1].isupper()] or calls   # kurucu değil, çağrılan metot
+    if calls:
+        return ", ".join(calls[:2]) + (f" (+{len(calls) - 2})" if len(calls) > 2 else "")
+    layer, _, rest = dep.partition("/")
+    return f"{rest} kullan"
+
+
+def _concept(mod: "Module", feature: str) -> list[str]:
+    parts = mod.path.split("/")[2:]
+    return parts if mod.is_pkg else parts[:-1]
+
+
 def draft(p: Project, feature: str) -> str:
-    """Var olan koddan akış taslağı: giriş, servis, adımlar, dallar ve tahmini testler. İnsan gözden geçirir."""
+    """Akış taslağı, girişten aşağı: her giriş (HTTP, CLI, iş, zamanlanmış iş) -> bu feature'da çağırdığı servis metodu ->
+    adımlar (çağrılan Sınıf.metot ve veri) -> dallar (dönen değer, yazılan veri, hata kodları) -> tahmini testler.
+    Girişi olmayan metot akış değildir (başka akışın adımıdır); başlıkta sayılır. İnsan gözden geçirir."""
     feature = feature.removeprefix("features/")
     if feature not in p.cfg.inventory.get("features", []):
         raise ValueError(f"feature envanterde yok: {feature}")
-    known = {str(f["spec"].get("service")) for f in p.flows if isinstance(f["spec"], dict)}
-    _, used = p.graph()
-    others = sorted(u for u in used.get(f"features/{feature}", ()) if u.startswith("features/"))
-    tests = {name: hits for name, hits in p.tests.items()
-             if any(f"/features/{feature}/" in "/" + h[0] for h in hits)}
+    known = {(str(f["spec"].get("entry")), str(f["spec"].get("service"))) for f in p.flows if isinstance(f["spec"], dict)}
+    tests = {name: hits for name, hits in p.tests.items() if any(f"/features/{feature}/" in "/" + h[0] for h in hits)}
+    if _mapped(p.cfg):  # testler aynalı değil: feature'ın gerçek modüllerini import eden test dosyaları
+        tests = {name: hits for name, hits in p.tests.items() if any(_tests_feature(p, h[0], feature) for h in hits)}
     words = _test_words(p, tests)
     values = _code_values(p.idx, feature)
-    groups: dict[str, list[str]] = {}
-    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
-        if not (mod.path == f"features/{feature}" or mod.path.startswith(f"features/{feature}/")):
-            continue
-        for cls in mod.classes.values():
-            if not cls.name.endswith("Service"):
+    own = owners(p.cfg)
+    mine = None if own is None else {t for t, o in own.items() if o in (feature, "shared")}
+    blocks: dict[str, list[str]] = {}
+    served: set[str] = set()
+    assigned: dict[str, str] = {}   # test -> akış anahtarı (aynı test iki akışa verilmez)
+    for e in entries(p):
+        for service, feat in entry_feature(e).items():
+            if feat != feature:
                 continue
-            for fn in cls.body:
-                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name.startswith("_"):
-                    continue
-                service = f"{cls.name}.{fn.name}"
-                if service in known:
-                    continue
-                ol = Outline(p.idx, feature)
-                ol.walk_function(mod, fn, cls)
-                entry = _guess_entry(p, fn.name, others)
-                concept = mod.path.split("/")[2:-1] if not mod.is_pkg else mod.path.split("/")[2:]
-                where = "/".join(["features", feature, *concept, "flows.yaml"])
-                lines = [f"{fn.name}:", f"  entry: {entry}", f"  service: {service}", "  steps:"]
-                lines += [f'    - {{do: "TODO", uses: "{d}"}}' for d in ol.deps] or ['    - {do: "TODO", uses: "TODO"}']
-                lines.append("  outcomes:")
-                branch = {code: _guess_test(tests, fn.name, code, words=words, value=values.get(code)) for code in ol.codes}
-                taken = {v[0] for v in branch.values() if v[0] != "TODO"}
-                for name, code, (test, hint) in [("ok", None, _guess_test(tests, fn.name, None, taken)),
-                                                 *[(c.lower(), c, branch[c]) for c in ol.codes]]:
-                    if hint and name == "ok":
-                        lines.append(f"    # ok test adayları: {hint} (birden çok ise biri büyük olasılıkla sessiz dal: returns ile ayrı yaz)")
-                    elif hint:
-                        lines.append(f"    # {name} test adayları: {hint}")
-                    lines.append(f"    {name}: {{{'error: ' + code + ', ' if code else ''}test: {test}}}")
-                groups.setdefault(where, []).extend(lines)
-    if not groups:
-        return f"# {feature}: taslak çıkacak yeni servis metodu yok\n"
-    out = [f"# TASLAK ({feature}): koddan üretildi. TODO'ları doldur, dalları ve testleri doğrula, sessiz dalları ekle;",
-           "# flows.yaml'a koymak insan onayı ister. Sonra: crew layout verify " + feature]
-    for where, lines in groups.items():
-        out += ["", f"# ── {where}", *lines]
+            served.add(service)
+            entry = e["name"] if e["kind"] == "http" else f"{e['kind']} {e['name']}"
+            if (entry, service) in known:
+                continue
+            mod, cls, fn = find_method(p.idx, feature, service)
+            if fn is None:
+                continue
+            key = ".".join([*_concept(mod, feature), fn.name])
+            n = 2
+            while key in blocks:
+                key = ".".join([*_concept(mod, feature), f"{fn.name}_{n}"])
+                n += 1
+            ol = Outline(p.idx, feature)
+            ol.walk_function(mod, fn, cls)
+            concept = _concept(mod, feature)
+            near = tests
+            if concept:  # önce servisin kendi alt kavramının aynası
+                mark = "/" + "/".join(["features", feature, *concept]) + "/"
+                near = {t: h for t, h in tests.items() if any(mark in "/" + x[0] for x in h)} or tests
+            by_path = _path_tests(p, entry) if e["kind"] == "http" else {}
+            blocks[key] = _draft_flow(p, near, words, values, ol, fn, key, entry, service, mine, assigned, by_path)
+    skipped = sorted(f"{c.name}.{f.name}" for mod in p.idx.mods.values()
+                     if mod.path == f"features/{feature}" or mod.path.startswith(f"features/{feature}/")
+                     for c in mod.classes.values() if c.name.endswith(("Service", "Runner"))
+                     for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and not f.name.startswith("_") and f"{c.name}.{f.name}" not in served)
+    if not blocks:
+        return f"# {feature}: taslak çıkacak yeni giriş yok\n"
+    missing = sum(line.count("test: TODO") for lines in blocks.values() for line in lines)
+    out = [f"# {feature}: {len(blocks)} akış (her biri bir girişten), testi bulunamayan dal: {missing}",
+           "# writes: depo metodunun adından tahmin (add/create/update/delete...); returns: servis imzasından.",
+           f"# girişsiz servis metodu (akış değil, başka akışların adımı): {len(skipped)}"
+           + (f" — {', '.join(skipped[:8])}{' …' if len(skipped) > 8 else ''}" if skipped else "")]
+    group = None
+    for key in sorted(blocks):
+        head = key.split(".")[0] if "." in key else ""
+        if head != group:
+            out += ["", f"# ── {head or feature}"]
+            group = head
+        out += blocks[key]
     return "\n".join(out) + "\n"
 
 
-def _guess_entry(p: Project, meth: str, others: list[str]) -> str:
-    hits = [r for r in p.routes if meth in r["calls"]]
+def _all_test_words(p: Project) -> dict[str, set[str]]:
+    cache = p.__dict__.get("_all_test_words")
+    if cache is None:
+        cache = p.__dict__["_all_test_words"] = _test_words(p, p.tests)
+    return cache
+
+
+def _path_tests(p: Project, entry: str) -> dict[str, set[str]]:
+    """Gövdesinde bu ucun yolu geçen testler (f-string değişkenleri ve yol parametreleri joker) -> sözcükleri."""
+    method, _, path = entry.partition(" ")
+    route = [x for x in path.split("/") if x]
+    out = {}
+    for name, ws in _all_test_words(p).items():
+        for w in ws:
+            if not w.startswith("/"):
+                continue
+            seg = [x for x in w.split("?")[0].split("/") if x]
+            if len(seg) == len(route) and all(a == b or a.startswith("{") or b.startswith("{") for a, b in zip(route, seg)):
+                out[name] = ws
+                break
+    return out
+
+
+NEGATIVE = re.compile(r"(^|_)(rejects?|rejected|errors?|fails?|failed|invalid|denied|denies|forbidden|unauthori[sz]ed|conflicts?|"
+                      r"missing|not_found|unknown|raises|refuses?|blocked|expired|too_)(_|$)")
+
+
+SILENT = re.compile(r"(^|_)(skips?|skipped|ignores?|noop|nothing|without|already|existing|unchanged|idempotent|again|twice)(_|$)")
+
+
+def _pick(names: list[str], meth: str) -> tuple[str, str]:
+    """Adaylardan tek test: tekse o; değilse adı metodu söyleyen tek aday; yoksa eksik + ipucu."""
+    if len(names) == 1:
+        return names[0], ""
+    narrow = [n for n in names if f"_{meth}" in n]
+    if len(narrow) == 1:
+        return narrow[0], ""
+    return "TODO", ", ".join(sorted(names)[:4])
+
+
+def _draft_flow(p, tests, words, values, ol, fn, key, entry, service, mine, assigned, by_path=None) -> list[str]:
+    """Tek akış bloğu: giriş, servis, adımlar ve dallar (tahmini testlerle)."""
+    meth = fn.name
+    mod, cls, _ = find_method(p.idx, ol.feature, service)
+    rows = Steps(p.idx, ol.feature).run(mod, fn, cls)
+    writes = []
+    for r in rows:
+        data = str(r.get("uses", "")).partition(":")[2]
+        if data and (mine is None or data in mine) and any(
+                c.strip().rpartition(".")[2].split("_")[0] in WRITE_VERBS for c in str(r.get("call", "")).split(",")):
+            r["writes"] = [data]
+            writes.append(data)
+    writes = list(dict.fromkeys(writes))
+    lines = [f"{key}:", f"  entry: {entry}", f"  service: {service}"]
+    doc = _doc(fn)
+    if doc:
+        lines.append(f"  # {doc}")
+    lines += ["  steps:", *[f"    - {step_text(r)}" for r in rows]] if rows else ["  steps: []"]
+    ret = ast.unparse(fn.returns) if fn.returns is not None else ""
+    ret = "" if ret in ("None", "'None'") else ret
+    lines.append("  outcomes:")
+    code_words = {w for c in ol.codes for w in (c, c.lower(), values.get(c)) if w}
+    branch = {}
+    by_path = {t: w for t, w in (by_path or {}).items() if t not in assigned}
+    for code in ol.codes:
+        test, hint = _guess_test(tests, meth, code, set(assigned), words=words, value=values.get(code))
+        if test == "TODO" and by_path:  # uç yolunu çağıran ve bu hata kodunu söyleyen test
+            marks = {code, code.lower(), values.get(code)} - {None}
+            test, more = _pick([t for t, w in by_path.items() if w & marks], meth)
+            hint = more or hint
+        branch[code] = (test, hint)
+    taken = set(assigned) | {v[0] for v in branch.values() if v[0] != "TODO"} | \
+        {t for t in tests if words.get(t, set()) & code_words}   # hata kodu geçen test ok dalının testi olamaz
+    taken |= {t for t in set(tests) | set(by_path) if NEGATIVE.search(t)}   # adı hata söyleyen test ok dalının testi değil
+    ok = _guess_test(tests, meth, None, taken, words=words)
+    if ok[0] == "TODO" and by_path:  # uç yolunu çağıran ve hiçbir hata kodu söylemeyen test
+        ok = _pick([t for t, w in by_path.items() if t not in taken and not (w & code_words)], meth)
+    if ok[0] == "TODO" and ok[1]:  # birden çok olumlu aday: hepsi ok davranışını sınar; ilki yazılır, diğerleri not olur
+        names = sorted(ok[1].split(", "), key=lambda n: bool(SILENT.search(n)))   # sessiz dal adayları sona
+        ok = (names[0], "diğer ok adayları: " + ", ".join(names[1:]) if names[1:] else "")
+    for bname, code, (test, hint) in [("ok", None, ok), *[(c.lower(), c, branch[c]) for c in ol.codes]]:
+        if test != "TODO":
+            assigned[test] = key
+        if hint:
+            lines.append(f"    # {hint} (biri sessiz dal olabilir: returns ile ayrı yaz)" if bname == "ok" and hint.startswith("diğer")
+                         else f"    # {bname} test adayları: {hint}" + (" (birden çoksa biri büyük olasılıkla sessiz dal: returns ile ayrı yaz)" if bname == "ok" else ""))
+        parts = []
+        if code:
+            parts.append(f"error: {code}")
+        if bname == "ok" and ret:
+            parts.append(f"returns: {json.dumps(ret)}")
+        if bname == "ok" and writes:
+            parts.append(f"writes: [{', '.join(writes)}]")
+        parts.append(f"test: {test}")
+        lines.append(f"    {bname}: {{{', '.join(parts)}}}")
+    return lines
+
+
+def _tests_feature(p: Project, rel: str, feature: str) -> bool:
+    cache = p.__dict__.setdefault("_test_imports", {})
+    if rel not in cache:
+        try:
+            tree = ast.parse((p.cfg.project / rel).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError):
+            tree = None
+        mods = set()
+        for n in ast.walk(tree) if tree else ():
+            if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                mods.add(n.module)
+            elif isinstance(n, ast.Import):
+                mods |= {a.name for a in n.names}
+        pkg = p.cfg.pkgname
+        cache[rel] = {_module(p.cfg, "/".join(m.split(".")[1:])) for m in mods if m.split(".")[0] == pkg}
+    return any(m == f"features/{feature}" or m.startswith(f"features/{feature}/") for m in cache[rel])
+
+
+def _guess_entry(p: Project, meth: str, others: list[str], cls: str = "") -> str:
+    hits = [r for r in p.routes if f"{cls}.{meth}" in r["targets"] or not r["targets_known"] and meth in r["calls"]]
     if len(hits) == 1:
         r = hits[0]
         return f"{r['method']} {(r['prefix'] or '') + r['path']}"
     for mod in p.idx.mods.values():
-        if mod.path.startswith("worker/"):
-            for node in ast.walk(mod.tree):
+        if mod.path == "worker/kinds":  # iş tablosu (KINDS = {anahtar: servis metodu})
+            for node in (n.value for n in mod.tree.body if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
+                    isinstance(t, ast.Name) and t.id == "KINDS" for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))):
                 if isinstance(node, ast.Dict):
                     for k, v in zip(node.keys, node.values):
                         if isinstance(k, ast.Constant) and v is not None and any(
@@ -1161,9 +1813,18 @@ def _code_values(idx: Index, feature: str) -> dict[str, str]:
 def _guess_test(tests: dict, meth: str, code: str | None, taken: set[str] = frozenset(),
                 words: dict | None = None, value: str | None = None) -> tuple[str, str]:
     names = sorted(n for n in tests if f"_{meth}_" in f"{n}_" and n not in taken)
+    if not names and words:  # adı metodu söylemiyor: gövdesi metodu çağıran testler
+        names = sorted(n for n in tests if n not in taken and meth in words.get(n, set()))
     if code:
         body = [n for n in names if words and ({code, code.lower(), value} - {None}) & words.get(n, set())]
         names = body or [n for n in names if code.lower() in n or code.lower().split("_")[0] in n]
+    if len(names) > 1:  # daralt: adı metotla başlayan, sonra gövdesi metodu çağıran
+        for narrow in ([n for n in names if n == f"test_{meth}" or n.startswith(f"test_{meth}_")],
+                       [n for n in names if words and meth in words.get(n, set())]):
+            if len(narrow) == 1:
+                return narrow[0], ""
+            if narrow:
+                names = narrow
     if len(names) == 1:
         return names[0], ""
     return "TODO", ", ".join(names[:4])
@@ -1183,20 +1844,19 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
             need("servis", f"{f['file']}#{f['name']}: şema hatası, önce düzelt", f["id"])
             continue
         spec = f["spec"]
-        for s in spec["steps"]:
+        for s in [s for s in spec["steps"] if s.get("uses")]:
             layer, pkg, detail = USES.match(s["uses"]).groups()
-            base = p.cfg.src / layer / pkg
-            if not base.exists() and not (p.cfg.src / layer / f"{pkg}.py").exists():
+            if not any(r.startswith(f"{layer}/{pkg}/") or r == f"{layer}/{pkg}.py" for r in p.rels):
                 need(layer, f"{layer}/{pkg} paketi yok", f["id"])
-            elif detail and not any((base / d / f"{detail}.py").exists() for d in DATA_DIRS):
+            elif detail and not any(f"{layer}/{pkg}/{d}/{detail}.py" in p.rels for d in DATA_DIRS):
                 need("infra", f"{layer}/{pkg}: '{detail}' veri modülü yok", f["id"])
         d = p.derive(f)
         if d["service"] is None:
             need("servis", f"{spec['service']} yok", f["id"])
         else:
-            for u in spec["steps"]:
+            for u in [u for u in spec["steps"] if u.get("uses")]:
                 if not present(u["uses"], d["deps"]):
-                    need("adım", f"{spec['service']}: '{u['do']}' ({u['uses']}) kodda yok", f["id"])
+                    need("adım", f"{spec['service']}: '{u.get('do') or u.get('call') or ''}' ({u['uses']}) kodda yok", f["id"])
             errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
             for e in errors:
                 if e not in d["codes"]:
@@ -1253,7 +1913,7 @@ def base_reader(cfg, base: str):
     prefix = cfg.src.relative_to(cfg.project).as_posix()
 
     def read(rel: str) -> str:
-        res = subprocess.run(["git", "show", f"{base}:{prefix}/{rel}"], cwd=cfg.project, capture_output=True, text=True)
+        res = subprocess.run(["git", "show", f"{base}:{prefix}/{_real(cfg, rel)}"], cwd=cfg.project, capture_output=True, text=True)
         if res.returncode != 0:
             raise OSError(rel)
         return res.stdout
@@ -1263,7 +1923,10 @@ def base_reader(cfg, base: str):
 def base_rels(cfg, base: str) -> list[str]:
     prefix = cfg.src.relative_to(cfg.project).as_posix()
     res = subprocess.run(["git", "ls-tree", "-r", "--name-only", base, prefix + "/"], cwd=cfg.project, capture_output=True, text=True)
-    return [line[len(prefix) + 1:] for line in res.stdout.splitlines() if line.endswith(".py")]
+    reals = [line[len(prefix) + 1:] for line in res.stdout.splitlines() if line.endswith(".py")]
+    if not _mapped(cfg):
+        return reals
+    return [x for x in (cfg.view.logical(r) for r in reals) if x]
 
 
 def impact(p: Project, files: list[str], base: str | None) -> dict:
@@ -1274,16 +1937,16 @@ def impact(p: Project, files: list[str], base: str | None) -> dict:
     tests: set[str] = set()
     notes: list[str] = []
     for f in files:
-        if f.startswith(src_prefix):
-            key = pkg_key(f[len(src_prefix):].removesuffix(".py"))
+        if f.startswith(FLOWS_DIR + "/") and f.endswith(".yaml"):
+            changed_pkgs.add(f"features/{Path(f).stem}")
+        elif f.startswith(src_prefix):
+            rel = f[len(src_prefix):]
+            rel = (cfg.view.logical(rel) or rel) if _mapped(cfg) else rel
+            key = pkg_key(rel.removesuffix(".py"))
             if key:
                 changed_pkgs.add(key)
         elif f.startswith(troot) and Path(f).name.startswith("test_") and (cfg.project / f).exists():
             tests.add(f)
-        elif f.endswith("flows.yaml"):
-            parts = f[len(src_prefix):].split("/") if f.startswith(src_prefix) else []
-            if len(parts) > 1:
-                changed_pkgs.add(f"features/{parts[1]}")
     uses, used = p.graph()
     surface_changed: set[str] = set()
     base_idx = None
@@ -1341,12 +2004,12 @@ def write_baseline(cfg, errors: list[tuple[str, str, str]]) -> Path:
 
 
 def contract_changes(cfg, p: Project, base: str) -> list[str]:
-    """Onay gerektiren değişiklikler: flows.yaml, taban listesinin büyümesi, akış testinin değişmesi ya da silinmesi."""
+    """Onay gerektiren değişiklikler: akış dosyaları (arch/flows), taban listesinin büyümesi, akış testinin değişmesi ya da silinmesi."""
     out = []
     files = changed_files(cfg, base)
     src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
     for f in files:
-        if f.startswith(src_prefix) and f.endswith("/flows.yaml"):
+        if f.startswith(FLOWS_DIR + "/"):
             out.append(f"akış sözleşmesi değişti: {f}")
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
@@ -1356,9 +2019,10 @@ def contract_changes(cfg, p: Project, base: str) -> list[str]:
             out.append(f"taban listesi {len(grown)} ihlal büyüdü")
     # Tabandaki akışların sonuç testleri değişti ya da silindi mi
     old_flows = []
-    for path in subprocess.run(["git", "ls-tree", "-r", "--name-only", base, src_prefix + "features/"], cwd=cfg.project,
+    flows_at = FLOWS_DIR + "/"
+    for path in subprocess.run(["git", "ls-tree", "-r", "--name-only", base, flows_at], cwd=cfg.project,
                                capture_output=True, text=True).stdout.split():
-        if path.endswith("/flows.yaml"):
+        if path.endswith(".yaml"):
             text = subprocess.run(["git", "show", f"{base}:{path}"], cwd=cfg.project, capture_output=True, text=True).stdout
             try:
                 data = cfg.parse_yaml(text) or {}
@@ -1428,10 +2092,31 @@ def _class_lines(cls: ast.ClassDef, rel: str) -> list[str]:
 CAP = 40
 
 
-def api(p: Project, pkg: str) -> list[str]:
-    """Paketin dışa açık yüzeyi (__all__) imzalarıyla: kullanmak için dosyasını açmak gerekmez."""
+def api(p: Project, pkg: str, name: str | None = None) -> list[str]:
+    """Paketin dışa açık yüzeyi (__all__) imzalarıyla: kullanmak için dosyasını açmak gerekmez.
+    Yüzey CAP satırı aşarsa yalnız adlar döner; ayrıntı ad verilerek istenir."""
+    out = _api(p, pkg)
+    if name:
+        block, on = [], False
+        for line in out[1:]:
+            if not line.startswith("  "):
+                on = re.split(r"[ (]", line, 1)[0] == name
+            if on:
+                block.append(line)
+        return block or [f"{pkg}: '{name}' yüzeyde yok; adlar: crew layout api {pkg}"]
+    if len(out) > CAP:
+        heads = [re.split(r"[ (]", line, 1)[0] for line in out[1:] if not line.startswith("  ")]
+        return [out[0], f"  yüzey {len(heads)} ad, {len(out) - 1} satır; imzalar: crew layout api {pkg} <Ad>",
+                "  " + ", ".join(heads)]
+    return out
+
+
+def _api(p: Project, pkg: str) -> list[str]:
     pkg = pkg.rstrip("/")
     mod = p.idx.by_path.get(pkg)
+    if mod is None and _mapped(p.cfg) and any(k.startswith(pkg + "/") for k in p.idx.by_path):
+        from types import SimpleNamespace  # eşlemede paket __init__'i yok: modüllerinin açık adları
+        mod = SimpleNamespace(doc=p.purpose(pkg), all=None)
     if mod is None:
         near = sorted(k for k, m in p.idx.by_path.items() if m.is_pkg and k.count("/") == 1 and pkg.split("/")[-1][:4] in k)
         return [f"{pkg}: paket yok" + (f"; yakın: {', '.join(near[:5])}" if near else "; liste: crew layout anchor")]
@@ -1442,7 +2127,7 @@ def api(p: Project, pkg: str) -> list[str]:
             for node in [*sub.classes.values(), *sub.funcs.values()]:
                 if not node.name.startswith("_"):
                     out += _class_lines(node, sub.rel) if isinstance(node, ast.ClassDef) else [f"{_named(node, False)}  {sub.rel}:{node.lineno}"]
-        return out[:CAP] if len(out) > 1 else out + ["  __all__ yok ve açık ad yok"]
+        return out if len(out) > 1 else out + ["  __all__ yok ve açık ad yok"]
     for name in mod.all:
         path, sym = p.idx.resolve(pkg, name)
         target = p.idx.by_path.get(path)

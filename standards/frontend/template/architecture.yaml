@@ -3,7 +3,7 @@ version: 1
 standard: frontend
 root: src
 inventory: {}
-# Backend karşısı: widget'ların states.yaml'daki uçları ve hata kodları bu projenin flows.yaml'ından denetlenir.
+# Backend karşısı: widget'ların states.yaml'daki uçları ve hata kodları backend projesinin arch/flows/ dosyalarından denetlenir.
 api: {}                 # ör. {backend: ../backend}
 # Testler widget klasöründe (*.test.tsx). verify --run bunları koşar; {ids} dosyalar, {report} vitest JSON raporu.
 tests:

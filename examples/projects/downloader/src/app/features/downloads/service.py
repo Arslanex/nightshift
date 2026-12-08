@@ -1,8 +1,8 @@
 from app.config.settings import Settings
-from app.features.library import LibraryService
+from app.features.library import LibraryService, MediaIn
 from app.infra.fetcher import FetcherClient, FetchError
 from app.infra.objects import ObjectsClient
-from app.infra.store import DownloadsRepo, JobQueue
+from app.infra.store import Download, DownloadsRepo, JobQueue
 from app.infra.transcoder import TranscoderClient
 from app.lib.media_plan import PlanError, make_plan
 
@@ -13,8 +13,8 @@ from .schema import DownloadIn, DownloadOut
 JOB_KIND = "download"
 
 
-def _out(row: dict) -> DownloadOut:
-    return DownloadOut(id=row["id"], status=row["status"], title=row["title"], media_id=row["media_id"])
+def _out(row: Download) -> DownloadOut:
+    return DownloadOut(id=row.id, status=row.status, title=row.title, media_id=row.media_id)
 
 
 class DownloadsService:
@@ -42,24 +42,27 @@ class DownloadsService:
             raise DownloadsError(Code.invalid_url) from None
         if info.seconds > self.settings.max_seconds:
             raise DownloadsError(Code.too_long)
-        row = await self.downloads.add(plan.url, info.title, info.seconds, plan.format)
-        await self.queue.push(JOB_KIND, row["id"])
+        row = await self.downloads.add(Download(url=plan.url, title=info.title, seconds=info.seconds, format=plan.format))
+        await self.queue.push(JOB_KIND, row.id)
         return _out(row)
 
     async def run(self, download_id: str) -> None:
         row = await self.downloads.get(download_id)
-        if row is None or row["status"] == "cancelled":
+        if row is None or row.status == "cancelled":
             return None
-        await self.downloads.set_status(download_id, "running")
+        row.status = "running"
+        await self.downloads.save(row)
         try:
-            raw = await self.fetcher.download(row["url"], row["format"])
+            raw = await self.fetcher.download(row.url, row.format)
         except FetchError:
-            await self.downloads.set_status(download_id, "failed", error=Code.fetch_failed.value)
+            row.status, row.error = "failed", Code.fetch_failed.value
+            await self.downloads.save(row)
             raise DownloadsError(Code.fetch_failed) from None
-        data = await self.transcoder.convert(raw, row["format"])
-        key = await self.objects.put(f"{download_id}.{row['format']}", data)
-        media = await self.library.add(row["title"], key, row["seconds"])
-        await self.downloads.set_status(download_id, "done", media_id=media.id)
+        data = await self.transcoder.convert(raw, row.format)
+        key = await self.objects.put(f"{download_id}.{row.format}", data)
+        media = await self.library.add(MediaIn(title=row.title, key=key, seconds=row.seconds))
+        row.status, row.media_id = "done", media.id
+        await self.downloads.save(row)
 
     async def get(self, download_id: str) -> DownloadOut:
         row = await self.downloads.get(download_id)
@@ -71,6 +74,7 @@ class DownloadsService:
         row = await self.downloads.get(download_id)
         if row is None:
             raise DownloadsError(Code.not_found)
-        if row["status"] in ("done", "failed"):
+        if row.status in ("done", "failed"):
             raise DownloadsError(Code.already_finished)
-        return _out(await self.downloads.set_status(download_id, "cancelled"))
+        row.status = "cancelled"
+        return _out(await self.downloads.save(row))

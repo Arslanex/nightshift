@@ -1,6 +1,6 @@
 # crew
 
-Claude Code için rol tabanlı iş akışı eklentisi. Üç rol (writer, tester, reviewer), iş kaydı, atomik kilit, iş başına git worktree ve kapanış kapıları sağlar. Projeye özgü bilgi projenin `.claude/` klasöründe durur; paket genel kalır. Ayrıntı: [docs/architecture.md](docs/architecture.md).
+Claude Code için rol tabanlı iş akışı eklentisi. Üç yürütme rolü (writer, tester, reviewer) ve şekillendirmede bir taze göz (outsider), iş kaydı, atomik kilit, iş başına git worktree ve kapanış kapıları sağlar. Projeye özgü bilgi projenin `.claude/` klasöründe durur; paket genel kalır. Ayrıntı: [docs/architecture.md](docs/architecture.md).
 
 ## Deneme
 ```bash
@@ -17,7 +17,7 @@ claude plugin validate .
 | 1 | İskelet, mimari notu | tamam |
 | 2 | `bin/crew`, şemalar, testler | tamam |
 | 3 | Roller, koruma hook'ları | tamam |
-| 4 | `start` ve `work` skill'leri | tamam |
+| 4 | `shape`, `start` ve `work` skill'leri | tamam |
 | 5 | Bir projeye bağlama | tamam (bkz. aşağıda) |
 | 6 | Ölçüm düzeneği ([benchmarks/](benchmarks/)) | hazır, koşu yok |
 
@@ -31,12 +31,13 @@ Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnek
 5. **`AGENTS.md` satırları:** ownership, kural ve kontrol dosyalarının yeri ile `crew status`. Örnek: [examples/AGENTS.snippet.md](examples/AGENTS.snippet.md).
 6. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` çalıştırır; iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
 7. **Deneme:** `/crew:start <istek> --plan` hiçbir şey yazmadan planı gösterir.
+8. **Büyük iş:** yeni ürün ya da riskli özellik için `/crew:shape <istek>`: crew önce sorar (ne, kim için, ilk sürümde ne var, nasıl davranır), fazlara böler, onayını alır; kod ondan sonra `/crew:start` ile yazılır.
 
 İş kaydı, kilit ve olay dosyaları `.claude/work/` altına yazılır; `crew cancel` yalnız insan içindir.
 
 ## Mimari standardı
 
-Her projede aynı klasör iskeleti ve import yönü; değişen yalnız projenin `architecture.yaml` envanteri.
+Her projede aynı klasör iskeleti ve import yönü; değişen yalnız projenin `arch/architecture.yaml` envanteri.
 
 ```bash
 crew layout init backend --profile nosql     # ya da: init frontend
@@ -46,10 +47,10 @@ crew layout check                            # yerleşim, ad ve import kurallar�
 
 - `standards/backend/` ve `standards/frontend/`: çekirdek kurallar, profiller (`nosql`, `sql`), şablonlar.
 - Writer yeni dosyayı kapalı yerleşim dışına yazamaz (`guard_scope`); `crew close` aynı denetimi çalıştırır.
-- `architecture.yaml` değişirse iş onay ister (yapısal değişiklik).
+- `arch/architecture.yaml` değişirse iş onay ister (yapısal değişiklik).
 - Örnekler: `examples/architecture/` (sohbet botu, mesajlaşma, indirici, React arayüzü).
 
-Proje haritası (Python backend): elle tutulan yalnız `architecture.yaml` (`owns`, `tests`) ve `features/<x>/flows.yaml` (akış niyeti); geri kalanı koddan üretilir.
+Proje haritası (Python backend): elle tutulan yalnız `arch/architecture.yaml` (`owns`, `tests`), `arch/flows/<feature>.yaml` (akış niyeti, kod sırasıyla adımlar) ve `arch/decisions.yaml` (onaylı kararlar); geri kalanı (`entries`, `auth`, `tests`, `runtime`, `packages/` kartları) `crew layout facts` koddan üretir. Tablo: `docs/architecture.md`.
 
 ```bash
 crew layout anchor [features/billing]     # tek ekran harita; paketin yüzeyi, kullananları, dosyaları, akışları, testleri
@@ -60,10 +61,10 @@ crew layout baseline                      # var olan projede eski ihlalleri dond
 ```
 
 - `crew open --flow identity.register`: işe `flows` kapısı eklenir; kapanışta akış tam olmalı.
-- flows.yaml'ın değişmesi, taban listesinin büyümesi ya da bir akış testinin değişmesi insan onayı ister.
+- Akış dosyasının değişmesi, taban listesinin büyümesi ya da bir akış testinin değişmesi insan onayı ister.
 - Örnekler: `examples/projects/identity/` (kayıt, giriş, çıkış), `examples/projects/downloader/` (YouTube indirici: HTTP, worker, iki feature; sıfırdan kuruldu).
 
-Sıfırdan: `init` → `scaffold` (amaç satırını yaz) → `flows.yaml` (niyet) → `plan` → kod ve testler → `verify --run`.
+Sıfırdan: `init` → `scaffold` (amaç satırını yaz) → `arch/flows/<feature>.yaml` (niyet) → `plan` → kod ve testler → `verify --run`.
 Var olan projede:
 
 ```bash

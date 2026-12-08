@@ -1,19 +1,20 @@
 from fastapi import APIRouter, Depends
 
 from app.bootstrap import Container
+from app.features.identity import CredentialsIn
 from app.interface.http.deps import container
 
 router = APIRouter(prefix="/auth")
 
 
 @router.post("/register", operation_id="register")
-async def register(email: str, password: str, c: Container = Depends(container)):
-    return await c.identity.register(email, password)
+async def register(data: CredentialsIn, c: Container = Depends(container)):
+    return await c.identity.register(data)
 
 
 @router.post("/login", operation_id="login")
-async def login(email: str, password: str, c: Container = Depends(container)):
-    return await c.identity.login(email, password)
+async def login(data: CredentialsIn, c: Container = Depends(container)):
+    return await c.identity.login(data)
 
 
 @router.post("/logout", operation_id="logout")

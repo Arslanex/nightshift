@@ -28,8 +28,8 @@ def load_crew():
 
 
 def layout_problems(wt: Path, path: Path) -> list[str]:
-    """Worktree'de architecture.yaml varsa yeni/değişen dosyanın yerleşimi ve adı kapalı yerleşime uymalı."""
-    if not (wt / "architecture.yaml").exists() or path.name == "architecture.yaml":
+    """Worktree'de arch/architecture.yaml varsa yeni/değişen dosyanın yerleşimi ve adı kapalı yerleşime uymalı."""
+    if not ((wt / "arch" / "architecture.yaml").exists() or (wt / "architecture.yaml").exists()) or path.name == "architecture.yaml":
         return []
     loader = importlib.machinery.SourceFileLoader("crew_layout", str(Path(__file__).resolve().parent / "layout.py"))
     spec = importlib.util.spec_from_loader("crew_layout", loader)
@@ -76,7 +76,7 @@ def decide(payload: dict) -> tuple[bool, str]:
         return False, f"{ident} kapalı"
     rel = os.path.relpath(path, os.path.realpath(wt))
     files = rec.get("files") or []
-    if any(crew.paths_overlap(rel, f) or crew.glob_match(f, rel) for f in files):
+    if any(crew.in_scope(rel, f) for f in files):
         problems = layout_problems(Path(os.path.realpath(wt)), path)
         if problems:
             return False, f"{rel} kapalı yerleşime uymuyor: {'; '.join(problems)}; yeri crew layout scaffold ile aç, olmuyorsa crew block yetki-yok ile dur"

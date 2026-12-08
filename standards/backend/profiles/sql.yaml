@@ -12,3 +12,7 @@ shapes:
   infra/database:
     files: ["__init__.py", "engine.py", "uow.py", "base.py", "notify.py", "models/*.py", "repos/*.py"]
     required: ["engine.py", "uow.py"]
+contract:
+  context: [UnitOfWork]     # servis çağıranın işlem birimini parametre olarak alabilir
+content:
+  - {glob: "features/**", forbid: '\b_?session\.(add|add_all|delete|execute|merge|flush|commit)\(', why: "feature veritabanına yalnız depo (repo) üzerinden okur ve yazar; oturum çağrısı infra/database içinde kalır"}

@@ -1,0 +1,25 @@
+# Kitaplık: tamamlanmış videolar.
+browse:
+  entry: GET /v1/library
+  service: LibraryService.browse
+  steps:
+    - {call: "MediaRepo.newest", uses: "infra/store:media", out: "rows", do: "videoları listele"}
+  outcomes:
+    ok: {returns: MediaPageOut, test: test_browse_lists_newest_first}
+link:
+  entry: GET /v1/library/{media_id}/link
+  service: LibraryService.link
+  steps:
+    - {call: "MediaRepo.get", uses: "infra/store:media", out: "row", do: "videoyu bul"}
+    - {check: "row is None", raises: "not_found"}
+    - {call: "ObjectsClient.signed_url", uses: "infra/objects", do: "imzalı indirme bağlantısı üret"}
+  outcomes:
+    ok:        {returns: LinkOut, test: test_link_signs_object_url}
+    not_found: {error: not_found, test: test_link_unknown_media}
+add:
+  entry: call
+  service: LibraryService.add
+  steps:
+    - {call: "MediaRepo.add", uses: "infra/store:media", out: "row", do: "videoyu kaydet"}
+  outcomes:
+    ok: {returns: MediaOut, writes: [media], test: test_add_records_media}

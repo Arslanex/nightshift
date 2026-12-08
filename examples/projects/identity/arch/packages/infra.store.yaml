@@ -1,0 +1,17 @@
+# infra/store: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: infra/store
+kind: data
+purpose: "Belge deposu: bağlantı, indeksler, kiracı tabanı, modeller ve depolar."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [], infra: [], features: [], external: []}
+used_by: [features/identity]
+ports: {}
+operations:
+  "SessionsRepo.create": {in: "session: Session", out: "Session", flows: [identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:10"}
+  "SessionsRepo.delete": {in: "token: str", out: "bool", flows: [identity.logout], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:15"}
+  "UsersRepo.find_by_email": {in: "email: str", out: "User | None", flows: [identity.register, identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:8"}
+  "UsersRepo.insert": {in: "user: User", out: "User", flows: [identity.register], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:11"}
+types: [Session, StoreClient, User]

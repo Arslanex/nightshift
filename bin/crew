@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """crew: iş kaydı, atomik kilit, worktree ve kapanış kapıları. Yalnız standart kütüphane.
 
-Komutlar: open claim beat round block report approve reject close status scope area unowned
+Komutlar: open claim beat round block report approve reject close cancel status scope area unowned
           plan next take flag archive (fazlar ve görevler: scripts/plan.py)
+          layout (mimari standardı ve arch/: scripts/layout.py) discover (var olan projeyi oku: scripts/discover.py)
 Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağrılırsa çağrılsın.
 Çıkış kodları: 0 tamam, 1 ret/hata, 2 kullanım, 3 tur sınırı, 4 bütçe aşıldı, 5 çakışma.
 """
@@ -378,6 +379,21 @@ def paths_overlap(a: str, b: str) -> bool:
     return a == b or a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/")
 
 
+def in_scope(path: str, allowed: str) -> bool:
+    """Dosya iş kapsamında mı: desen (*) yalnız eşleştiğini açar, düz yol kendisini ve altını."""
+    if "*" in allowed:
+        return glob_match(allowed, path)
+    return path == allowed.rstrip("/") or path.startswith(allowed.rstrip("/") + "/")
+
+
+def open_record(project: "Project", ident: str) -> dict:
+    """Kapalı iş yeniden açılmaz: tur, engel, rapor, onay ve ret yalnız açık işe yazılır."""
+    rec = project.record(ident)
+    if rec.get("status") in CLOSED:
+        raise Refuse(f"{ident} kapalı ({rec.get('status')}); yeni iş aç")
+    return rec
+
+
 def glob_match(pattern: str, path: str) -> bool:
     if pattern.endswith("/"):
         return path.startswith(pattern) or path == pattern.rstrip("/")
@@ -414,7 +430,7 @@ def out_of_scope(project: Project, rec: dict, base: str | None = None) -> list[s
         raise Refuse(f"{rec['id']} kaydında taban commit yok; kapsam doğrulanamaz")
     _, diff = git(["diff", "--name-only", "--no-renames", base, "HEAD"], wt, check=True)
     files = rec.get("files") or []
-    return [f for f in diff.splitlines() if f and not any(paths_overlap(f, allowed) or glob_match(allowed, f) for allowed in files)]
+    return [f for f in diff.splitlines() if f and not any(in_scope(f, allowed) for allowed in files)]
 
 
 def requires_for(project: Project, risk: str | None) -> dict:
@@ -455,6 +471,39 @@ def create_lock(project: Project, ident: str, files: list[str]) -> None:
 
 
 # ── Komutlar ─────────────────────────────────────────────────────────────────────────────────
+def strictest(project: Project, risks: list) -> str | None:
+    """En sıkı sınıf: önce onay, sonra inceleme isteyen; eşitlikte risk tablosunda sonra yazılan."""
+    order = list((project.ownership().get("risk") or {}).keys())
+
+    def rank(r):
+        req = requires_for(project, r)
+        return (req["approval"], req["review"], order.index(r) if r in order else len(order))
+    risks = [r for r in risks if r]
+    return max(risks, key=rank) if risks else None
+
+
+def file_risk(project: Project, files: list[str], area: str | None, asked: str | None) -> str | None:
+    """İşin sınıfı dosyalarından: alan ve --risk ancak yükseltir. unowned dosya işe girmez; alansız dosya sınıfsızdır."""
+    own = project.ownership()
+    areas = own.get("areas") or {}
+    declared = own.get("unowned") or []
+    named = (areas.get(area) or {}).get("risk") if area else None
+    if not areas:
+        return asked or named
+    found, unknown = [], False
+    for f in files:
+        probe = f.split("*")[0].rstrip("/") if "*" in f else f.rstrip("/")
+        if any(glob_match(d, probe) or glob_match(d, f) for d in declared):
+            raise Refuse(f"{f} unowned listesinde: crew bu dosyada iş açmaz (elle yönetilir)", 2)
+        hits = areas_of(areas, probe) or areas_of(areas, probe + "/x")
+        unknown = unknown or not hits or any(not areas[n].get("risk") for n in hits)
+        found += [areas[n].get("risk") for n in hits]
+    top = strictest(project, [*found, named, asked])
+    if asked and top != asked:
+        raise Refuse(f"--risk {asked} dosyaların sınıfından ({top}) düşük: sınıf düşürülemez", 2)
+    return None if unknown and not asked else top
+
+
 def cmd_open(project: Project, a) -> int:
     shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
     files = list(dict.fromkeys([clean_file(f) for f in (a.file or [])] + shared))
@@ -463,7 +512,7 @@ def cmd_open(project: Project, a) -> int:
     own = project.ownership()
     area = a.area
     area_row = (own.get("areas") or {}).get(area) if area else None
-    risk = a.risk or (area_row or {}).get("risk")
+    risk = file_risk(project, files, area, a.risk)
     req = requires_for(project, risk)
     req["review"] = req["review"] or a.review
     req["approval"] = req["approval"] or a.approval
@@ -558,7 +607,7 @@ def cmd_beat(project: Project, a) -> int:
 
 def cmd_round(project: Project, a) -> int:
     with project.mutex():
-        rec = project.record(a.id)
+        rec = open_record(project, a.id)
         limit = int(rec.get("max_rounds") or project.setting("max_rounds"))
         count = int(rec.get("rounds") or 0) + 1
         if count > limit:
@@ -575,7 +624,7 @@ def cmd_block(project: Project, a) -> int:
     if a.state not in BLOCK_STATES:
         raise Refuse(f"engel durumu şunlardan biri olmalı: {', '.join(BLOCK_STATES)}", 2)
     with project.mutex():
-        rec = project.record(a.id)
+        rec = open_record(project, a.id)
         previous = rec.get("status")
         rec["status"] = "blocked"
         rec["block"] = {"state": a.state, "question": a.question, "at": stamp()}
@@ -587,7 +636,7 @@ def cmd_block(project: Project, a) -> int:
 
 
 def cmd_report(project: Project, a) -> int:
-    rec = project.record(a.id)
+    rec = open_record(project, a.id)
     if a.role not in ROLES:
         raise Refuse(f"rol şunlardan biri olmalı: {', '.join(ROLES)}", 2)
     if a.verdict and a.verdict not in VERDICTS:
@@ -615,7 +664,7 @@ def cmd_report(project: Project, a) -> int:
 
 
 def cmd_approve(project: Project, a) -> int:
-    rec = project.record(a.id)
+    rec = open_record(project, a.id)
     head, _ = head_and_dirty(project, rec)
     project.event(a.who or "human", a.id, "approved", why=a.why or "onay", data={"commit": head})
     print(f"onay yazıldı: {a.id} @ {head[:10]}")
@@ -624,7 +673,7 @@ def cmd_approve(project: Project, a) -> int:
 
 def cmd_reject(project: Project, a) -> int:
     with project.mutex():
-        rec = project.record(a.id)
+        rec = open_record(project, a.id)
         rec["status"] = "in_progress"
         project.save(rec)
         project.event(a.who or "human", a.id, "rejected", why=a.why)
@@ -659,8 +708,12 @@ def close_problems(project: Project, rec: dict) -> list[str]:
     wt = project.worktree_of(rec)
     approval_why: list[str] = []
     defer = plan_deferred(project, rec)
-    if (wt / "architecture.yaml").exists():
-        lay = layout_module()
+    lay = layout_module()
+    had = bool(rec.get("base")) and any(git(["cat-file", "-e", f"{rec['base']}:{name}"], wt)[0] == 0
+                                        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST))
+    if had and not lay.has_manifest(wt):
+        problems.append(f"{lay.MANIFEST} silinmiş: mimari bildirimi iş içinde kaldırılamaz (kapılar onunla çalışır)")
+    if lay.has_manifest(wt):
         try:
             errors, _ = lay.check(wt)
             errors = [e for e in errors if not (e[0] == "F8" and deferred_flow(e[1], defer))]
@@ -670,8 +723,10 @@ def close_problems(project: Project, rec: dict) -> list[str]:
         except lay.LayoutError as exc:
             problems.append(f"mimari bildirimi okunamadı: {exc}")
         reasons = []
-        if rec.get("base") and "architecture.yaml" in git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines():
-            reasons.append("architecture.yaml değişti")
+        changed = git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines() if rec.get("base") else []
+        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml"):
+            if name in changed:
+                reasons.append(f"{name} değişti")
         try:
             flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"), defer)
             problems += flow_problems
@@ -688,6 +743,8 @@ def close_problems(project: Project, rec: dict) -> list[str]:
         data = tester["data"]
         if data["commit"] != head:
             problems.append(f"tester raporu bayat (rapor {data['commit'][:10]}, HEAD {head[:10]})")
+        if data.get("dirty"):
+            problems.append(f"tester raporu kirli ağaçta alınmış ({data['dirty']} dosya): kapılar commit'i değil o hâli sınadı; temiz ağaçta yeniden koş")
         for gate in rec.get("gates") or []:
             got = (data.get("gates") or {}).get(gate)
             if not got or got["result"] != "pass":
@@ -843,9 +900,9 @@ def cmd_scope(project: Project, a) -> int:
     if a.base:
         rc, merge_base = git(["merge-base", a.base, "HEAD"], wt)
         base = merge_base if rc == 0 else a.base
-    _, diff = git(["diff", "--name-only", base, "HEAD"], wt, check=True)
+    _, diff = git(["diff", "--name-only", "--no-renames", base, "HEAD"], wt, check=True)
     files = rec.get("files") or []
-    stray = [f for f in diff.splitlines() if f and not f.startswith(".claude/work/") and not any(paths_overlap(f, x) or glob_match(x, f) for x in files)]
+    stray = [f for f in diff.splitlines() if f and not f.startswith(".claude/work/") and not any(in_scope(f, x) for x in files)]
     if stray:
         print(f"{ident}: iş kaydı dışında {len(stray)} dosya:\n  " + "\n  ".join(stray), file=sys.stderr)
         return 1
@@ -884,9 +941,8 @@ def cmd_area(project: Project, a) -> int:
             matched.setdefault(name, []).append(path)
         if not hit:
             unowned.append(path)
-    order = sorted((own.get("risk") or {}).keys())
     risks = [areas[n].get("risk") for n in matched if areas[n].get("risk")]
-    risk = max(risks, key=lambda r: order.index(r) if r in order else len(order)) if risks else None
+    risk = strictest(project, risks)
     if unowned or (risks and len(risks) < len(matched)):
         risk = None  # sahipsiz ya da sınıfsız yol varsa etki hesaplanamaz
     result = {
@@ -910,8 +966,17 @@ def cmd_layout(project: Project, a) -> int:
     """Kapalı yerleşim denetçisi (scripts/layout.py): check, scaffold, init."""
     # İş worktree'sinden çağrıldıysa o ağacı denetle (yazarın değişiklikleri oradadır), değilse proje kökünü.
     here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
-    root = Path(here) if here and (Path(here) / "architecture.yaml").exists() else project.root
+    root = Path(here) if here and layout_module().has_manifest(Path(here)) else project.root
     return layout_module().main(a.rest, root)
+
+
+def cmd_discover(project: Project, a) -> int:
+    """Var olan projenin mimarisini script'le keşfeder (scripts/discover.py). Notlar geçici: .claude/discover/."""
+    loader = importlib.machinery.SourceFileLoader("crew_discover", str(Path(__file__).resolve().parent.parent / "scripts" / "discover.py"))
+    spec = importlib.util.spec_from_loader("crew_discover", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.main(["--project", str(project.root), *a.rest])
 
 
 # ── Plan: fazlar, görevler, dağıtım (scripts/plan.py) ────────────────────────────────────────
@@ -926,7 +991,7 @@ def plan_module():
 def arch_root(project: Project) -> Path:
     """İş worktree'sinden çağrıldıysa mimari orada okunur (yazarın değişiklikleri oradadır)."""
     here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
-    return Path(here) if here and (Path(here) / "architecture.yaml").exists() else project.root
+    return Path(here) if here and layout_module().has_manifest(Path(here)) else project.root
 
 
 def the_plan(project: Project):
@@ -950,10 +1015,10 @@ def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
 
 
 def deferred_flow(path: str, defer: dict[str, str]) -> bool:
-    """F8 ihlali (features/<x>/[..]/flows.yaml#<ad>) girişi ertelenmiş bir akışa mı ait?"""
-    feature = path.split("/")[1] if path.startswith("features/") else ""
-    name = path.rpartition("#")[2]
-    return any(k.startswith("giriş:") and k[6:].split(".")[0] == feature and k[6:].split(".")[-1] == name for k in defer)
+    """F8 ihlali (arch/flows/<feature>.yaml#<kavram.ad>) girişi ertelenmiş bir akışa mı ait?"""
+    file, _, name = path.rpartition("#")
+    ident = f"{Path(file).stem}.{name}"
+    return any(k.startswith("giriş:") and k[6:] == ident for k in defer)
 
 
 def wt_of(project: Project, rec: dict) -> Path:
@@ -1245,6 +1310,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("area", cmd_area, ident=False, help="yolları alana, kural dosyasına ve riske çöz")
     s.add_argument("paths", nargs="+")
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | questions | answer | group | files | report | finalize")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop")
     s.add_argument("rest", nargs=argparse.REMAINDER)

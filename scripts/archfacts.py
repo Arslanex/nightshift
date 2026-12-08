@@ -1,0 +1,754 @@
+"""
+arch/ altındaki türetilmiş dosyalar: koddan üretilir, elle yazılmaz; `crew layout check` her koşuda yeniden türetip
+karşılaştırır (uyuşmazsa AR uyarısı). Görev dallarında yazılmaz (paralel dallar aynı dosyayı yazıp birleşmede çakışır):
+ana dalda, birleşmeden sonra `crew layout facts` ile yenilenir; okuyan ajan önce check'teki AR uyarısına bakar.
+
+  arch/entries.yaml   dışarı açılan her giriş (HTTP, CLI, iş, zamanlanmış iş): kod yeri, auth, akış, test sayısı
+  arch/auth.yaml      kimlik doğrulama: mekanizma kanıtları, koruyucular, ara katmanlar, açık uçlar
+  arch/tests.yaml     test takımı: türler (unit, integration, e2e, smoke, özel), testi olmayan girişler,
+                      verified: yalnız testler gerçekten koşunca yazılır (crew layout facts --run)
+  arch/runtime.yaml   süreçler, kuyruk (db / redis / kütüphane / özel) ve uyandırma, işler ve zamanlanmış işler
+
+Kimse tahmini "doğru" diye yazmaz: kanıtı olmayan alan boş kalır, her kanıt dosya:satır taşır.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+from datetime import date
+from pathlib import Path
+
+FILES = ("arch/entries.yaml", "arch/auth.yaml", "arch/tests.yaml", "arch/runtime.yaml")
+KNOWN_KINDS = ("unit", "integration", "e2e", "smoke")
+AUTH_NAME = re.compile(r"user|admin|auth|actor|session|token|login|principal|account|member|owner|scope|permission|role|staff", re.I)
+NOT_GUARD = re.compile(r"_(service|services|repo|client|uow|db|store|limiter|settings|deps)$", re.I)   # servis kurucuları koruyucu değil
+
+
+def is_guard(name: str) -> bool:
+    return bool(AUTH_NAME.search(name)) and not NOT_GUARD.search(name)
+
+
+def loc(p, rel: str) -> str:
+    """Mantıksal yol -> proje köküne göre gerçek yol (okuyan doğrudan açsın)."""
+    root = p.cfg.src.relative_to(p.cfg.project).as_posix()
+    real = p.cfg.real(rel)
+    return f"{root}/{real}" if root not in ("", ".") else real
+
+
+def q(text) -> str:
+    return json.dumps(str(text), ensure_ascii=False)
+
+
+# ── testler ─────────────────────────────────────────────────────────────────────────────────────
+def _segments(path: str) -> list[str]:
+    return [s for s in path.split("?")[0].split("/") if s]
+
+
+def _path_match(route: list[str], probe: list[str]) -> bool:
+    return len(route) == len(probe) and all(
+        a == b or a.startswith("{") or b.startswith("{") for a, b in zip(route, probe))
+
+
+def test_files(cfg, am) -> list[dict]:
+    """Test dosyaları: tür, test sayısı, dizgeler (f-string değişkenleri {} olur) ve adlar."""
+    cache = cfg.__dict__.get("_test_files")
+    if cache is not None:
+        return cache
+    root = am.tests_root(cfg)
+    out = []
+    for path in sorted(root.rglob("test_*.py")) if root.is_dir() else []:
+        if "__pycache__" in path.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError:
+            continue
+        sub = path.relative_to(root).parts
+        kind = sub[0] if len(sub) > 1 else "kök"
+        strings, names = set(), set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str):
+                strings.add(n.value)
+            elif isinstance(n, ast.JoinedStr):
+                strings.add("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values))
+            elif isinstance(n, ast.Name):
+                names.add(n.id)
+            elif isinstance(n, ast.Attribute):
+                names.add(n.attr)
+        count = sum(1 for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
+        out.append({"rel": path.relative_to(cfg.project).as_posix(), "kind": kind, "count": count,
+                    "paths": [_segments(s) for s in strings if s.startswith("/")], "strings": strings, "names": names})
+    cfg.__dict__["_test_files"] = out
+    return out
+
+
+def entry_tests(e: dict, files: list[dict]) -> dict[str, int]:
+    """Girişe dokunan test dosyaları, türe göre sayı. HTTP: yol eşleşmesi; CLI: komut sözcükleri ya da işleyici adı;
+    iş: iş adı dizgesi ya da runner metodu."""
+    out: dict[str, int] = {}
+    if e["kind"] == "http":
+        route = _segments(e["name"].split(" ", 1)[1])
+        hit = lambda f: any(_path_match(route, s) for s in f["paths"])
+    elif e["kind"] == "cli":
+        words = e["name"].split()
+        hit = lambda f: e["func"] in f["names"] or (len(words) > 0 and all(w in f["strings"] for w in words))
+    else:
+        cls_meth = [k.split(".") for k in e["where"]]
+        hit = lambda f: e["name"] in f["strings"] or any(c in f["names"] and m in f["names"] for c, m in cls_meth)
+    for f in files:
+        if f["count"] and hit(f):
+            out[f["kind"]] = out.get(f["kind"], 0) + 1
+    return out
+
+
+# ── girişler ────────────────────────────────────────────────────────────────────────────────────
+def auth_of(e: dict, mw: list[dict]) -> str:
+    guards = [g for g in e.get("guards", []) if is_guard(g)]
+    path = e["name"].split(" ", 1)[1] if e["kind"] == "http" else ""
+    gates = [m["name"] for m in mw if any(path.startswith(pref) for pref in m["prefixes"])]
+    if not guards and not gates:
+        return "public"
+    return " + ".join(guards + [f"mw:{g}" for g in gates])
+
+
+def flow_of(p, e: dict) -> str:
+    entry = e["name"] if e["kind"] == "http" else f"{e['kind']} {e['name']}"
+    ids = [f["id"] for f in p.flows if isinstance(f["spec"], dict) and f["spec"].get("entry") == entry]
+    return ", ".join(ids) if ids else "-"
+
+
+def entries_doc(p, am) -> str:
+    es = am.entries(p)
+    files = test_files(p.cfg, am)
+    mw = middleware(p)
+    groups: dict[str, dict[str, list[str]]] = {}
+    counts: dict[str, int] = {}
+    with_flow = untested = 0
+    for e in sorted(es, key=lambda e: (e["kind"], e["name"])):
+        feats = sorted(set(am.entry_feature(e).values())) or ["-"]
+        flow = flow_of(p, e)
+        tests = entry_tests(e, files)
+        with_flow += flow != "-"
+        untested += not tests
+        counts[e["kind"]] = counts.get(e["kind"], 0) + 1
+        parts = [f"at: {q(e['name'])}", f"code: {q(loc(p, e['file']) + ':' + str(e['line']))}"]
+        if e["kind"] == "http":
+            parts.append(f"auth: {q(auth_of(e, mw))}")
+        if e["kind"] != "http" and e["where"]:
+            parts.append(f"calls: {q(', '.join(sorted(e['where'])))}")
+        parts.append(f"flow: {q(flow)}")
+        parts.append("tests: {" + ", ".join(f"{k}: {v}" for k, v in sorted(tests.items())) + "}")
+        groups.setdefault(e["kind"], {}).setdefault(",".join(feats), []).append("    - {" + ", ".join(parts) + "}")
+    head = ["# Girişler: dışarı açılan her şey, koddan türetilir (crew layout facts). Elle düzenleme: check kodla karşılaştırır.",
+            "# özet: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+            + f" · akışı olan {with_flow}, akışsız {len(es) - with_flow} · testi bulunmayan {untested}",
+            "# tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)"]
+    out = head
+    for kind in ["http", "cli", "job", "schedule", *sorted(k for k in groups if k not in ("http", "cli", "job", "schedule"))]:
+        if kind not in groups:
+            continue
+        out.append(f"{kind}:")
+        for feat in sorted(groups[kind], key=lambda f: (f == "-", f)):
+            out.append(f"  {q(feat) if feat == '-' else feat}:")
+            out += groups[kind][feat]
+    return "\n".join(out) + "\n"
+
+
+# ── auth ────────────────────────────────────────────────────────────────────────────────────────
+EVIDENCE = (  # (tür, ad/dizge deseni) — kanıt dosya:satır ile yazılır
+    ("cookie-session", re.compile(r"^(set_cookie|delete_cookie)$")),
+    ("bearer-header", re.compile(r"^(Authorization|Bearer|HTTPBearer|OAuth2PasswordBearer)$")),
+    ("jwt", re.compile(r"^(jwt|jose|PyJWT)$")),
+    ("api-key", re.compile(r"^(APIKeyHeader|x-api-key|X-API-Key)$", re.I)),
+    ("totp", re.compile(r"^(pyotp|totp|TOTP)$")),
+    ("oauth", re.compile(r"^(authlib|oauthlib|OAuth)$")),
+    ("password-hash", re.compile(r"^(argon2|bcrypt|passlib|PasswordHasher)$")),
+)
+
+
+def middleware(p) -> list[dict]:
+    """interface/**/middleware modülleri ve içlerindeki yol önekleri (/v1/admin gibi)."""
+    out = []
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        if not mod.path.startswith("interface/") or "middleware" not in mod.path.split("/"):
+            continue
+        if mod.is_pkg:
+            continue
+        prefixes = set()
+        for n in ast.walk(mod.tree):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "startswith" and n.args:
+                a = n.args[0]
+                if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                    prefixes.add(a.value)
+                elif isinstance(a, ast.Name):
+                    hit = p.idx.lookup(mod, a.id)
+                    val = _const(p, hit[0], hit[1] or a.id) if hit else None
+                    val = val if val is not None else _const(p, mod.path, a.id)
+                    if isinstance(val, str):
+                        prefixes.add(val)
+        out.append({"name": mod.path.rsplit("/", 1)[1], "at": f"{loc(p, mod.rel)}:1",
+                    "prefixes": sorted(x for x in prefixes if x.startswith("/"))})
+    return out
+
+
+def _const(p, path: str, name: str):
+    mod = p.idx.by_path.get(path)
+    for n in mod.tree.body if mod else ():
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Constant) and any(
+                isinstance(t, ast.Name) and t.id == name for t in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+            return n.value.value
+    return None
+
+
+def auth_doc(p, am) -> str:
+    http = [e for e in am.entries(p) if e["kind"] == "http"]
+    mw = middleware(p)
+    evidence: dict[str, list[str]] = {}
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        for n in ast.walk(mod.tree):
+            word = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else \
+                n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) < 40 else \
+                n.names[0].name.split(".")[0] if isinstance(n, (ast.Import, ast.ImportFrom)) and n.names and isinstance(n, ast.Import) else \
+                (n.module or "").split(".")[0] if isinstance(n, ast.ImportFrom) else None
+            if not word:
+                continue
+            for kind, pat in EVIDENCE:
+                if pat.match(word):
+                    where = f"{loc(p, mod.rel)}:{getattr(n, 'lineno', 1)}"
+                    lst = evidence.setdefault(kind, [])
+                    if len(lst) < 3 and not any(x.split(":")[0] == where.split(":")[0] for x in lst):
+                        lst.append(where)
+    guards: dict[str, int] = {}
+    public, optional = [], []
+    for e in http:
+        a = auth_of(e, mw)
+        if a == "public":
+            public.append(e["name"])
+        for g in e.get("guards", []):
+            if is_guard(g):
+                guards[g] = guards.get(g, 0) + 1
+                if g.startswith("optional"):
+                    optional.append(e["name"])
+    out = ["# Kimlik doğrulama, koddan türetilir (crew layout facts). mechanism yalnız kanıttır; hangi stratejinin",
+           "# geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.",
+           f"# özet: {len(http)} HTTP ucu · koruyuculu {len(http) - len(public)} · açık {len(public)} · isteğe bağlı oturum {len(set(optional))}",
+           "mechanism:"]
+    if evidence:
+        for kind in sorted(evidence):
+            out.append(f"  {kind}: [{', '.join(q(x) for x in evidence[kind])}]")
+    else:
+        out[-1] = "mechanism: {}"
+    out.append("guards:" if guards else "guards: {}")
+    for g in sorted(guards, key=lambda g: (-guards[g], g)):
+        out.append(f"  {g}: {guards[g]}")
+    out.append("middleware:" if mw else "middleware: []")
+    for m in mw:
+        out.append(f"  - {{name: {m['name']}, at: {q(m['at'])}, prefixes: [{', '.join(q(x) for x in m['prefixes'])}]}}")
+    out.append("public:" if public else "public: []")
+    out += [f"  - {q(x)}" for x in sorted(public)]
+    return "\n".join(out) + "\n"
+
+
+# ── testler (takım) ─────────────────────────────────────────────────────────────────────────────
+def tests_doc(p, am, verified: str = "") -> str:
+    files = test_files(p.cfg, am)
+    kinds: dict[str, list[int]] = {}
+    for f in files:
+        k = kinds.setdefault(f["kind"], [0, 0])
+        k[0] += 1
+        k[1] += f["count"]
+    es = am.entries(p)
+    untested = sorted(f"{e['name'] if e['kind'] == 'http' else e['kind'] + ' ' + e['name']}" for e in es if not entry_tests(e, files))
+    branches = missing = 0
+    for fl in p.flows:
+        spec = fl["spec"] if isinstance(fl["spec"], dict) else {}
+        for oc in (spec.get("outcomes") or {}).values():
+            if isinstance(oc, dict):
+                branches += 1
+                missing += str(oc.get("test")) in ("eksik", "TODO", "None") or not p.tests.get(str(oc.get("test")))
+    run = (p.cfg.manifest.get("tests") or {}).get("run") or "-"
+    out = ["# Test takımı, koddan türetilir (crew layout facts). verified yalnız testler koşunca yazılır (crew layout facts --run).",
+           f"# özet: {sum(v[0] for v in kinds.values())} dosya, {sum(v[1] for v in kinds.values())} test · "
+           f"testi bulunmayan giriş {len(untested)}/{len(es)} · testi bulunmayan akış dalı {missing}/{branches}",
+           f"root: {q(am.tests_root(p.cfg).relative_to(p.cfg.project).as_posix())}",
+           f"run: {q(run)}",
+           "kinds:"]
+    for k in [*[k for k in KNOWN_KINDS if k in kinds], *sorted(k for k in kinds if k not in KNOWN_KINDS)]:
+        files_n, tests_n = kinds[k]
+        out.append(f"  {k}: {{files: {files_n}, tests: {tests_n}}}" + ("" if k in KNOWN_KINDS else "   # özel"))
+    out.append("untested_entries:" if untested else "untested_entries: []")
+    out += [f"  - {q(x)}" for x in untested]
+    out.append(verified.rstrip() if verified.strip() else "verified: {}   # testler bu araçla henüz koşulmadı: hiçbir şey doğrulanmış sayılmaz")
+    return "\n".join(out) + "\n"
+
+
+def split_verified(text: str) -> tuple[str, str]:
+    """tests.yaml'ı türetilmiş kısım ve verified bloğu olarak ayırır (verified karşılaştırılmaz, korunur)."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("verified:"):
+            return "\n".join(lines[:i]), "\n".join(lines[i:])
+    return text, ""
+
+
+def run_kind(p, am, kind: str) -> str:
+    """Bir test türünü koşar, verified satırını döner."""
+    tpl = (p.cfg.manifest.get("tests") or {}).get("run")
+    if not tpl:
+        raise ValueError("architecture.yaml tests.run tanımlı değil")
+    root = am.tests_root(p.cfg) / kind
+    if not root.is_dir():
+        raise ValueError(f"test türü yok: {kind}")
+    target = root.relative_to(p.cfg.project).as_posix()
+    res = subprocess.run(tpl.replace("{ids}", target), shell=True, cwd=p.cfg.project, capture_output=True, text=True)
+    tail = [line for line in (res.stdout + res.stderr).splitlines() if line.strip()]
+    summary = next((line.strip("= ") for line in reversed(tail) if re.search(r"\d+ (passed|failed|error)", line)), tail[-1] if tail else "")
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=p.cfg.project, capture_output=True, text=True).stdout.strip() or "-"
+    dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=p.cfg.project, capture_output=True, text=True).stdout.strip())
+    result = "geçti" if res.returncode == 0 else "kaldı"
+    return (f"  {kind}: {{result: {result}, summary: {q(summary[:120])}, commit: {q(commit + ('+değişiklik' if dirty else ''))}, "
+            f"date: {q(date.today().isoformat())}}}")
+
+
+# ── çalışma zamanı ──────────────────────────────────────────────────────────────────────────────
+QUEUE = (  # (arka uç, desen) — kuyruk kanıtı
+    ("db", re.compile(r"^(skip_locked|with_for_update|FOR UPDATE SKIP LOCKED)$", re.I)),
+    ("redis", re.compile(r"^(lpush|rpush|brpop|blpop|xadd|xreadgroup|blmove)$")),
+    ("library", re.compile(r"^(celery|rq|arq|dramatiq|kombu|aio_pika|aiokafka|taskiq|huey)$")),
+)
+WAKE = (
+    ("pg-notify", re.compile(r"(^|\W)(LISTEN|NOTIFY|pg_notify|add_listener)(\W|$)")),
+    ("redis-pubsub", re.compile(r"^(publish|subscribe|pubsub)$")),
+)
+
+
+def _words(mod):
+    for n in ast.walk(mod.tree):
+        if isinstance(n, ast.Name):
+            yield n.id, n
+        elif isinstance(n, ast.Attribute):
+            yield n.attr, n
+        elif isinstance(n, ast.keyword) and n.arg:
+            yield n.arg, n.value
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) < 200:
+            yield n.value, n
+        elif isinstance(n, ast.Import):
+            for a in n.names:
+                yield a.name.split(".")[0], n
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            yield n.module.split(".")[0], n
+
+
+def runtime_doc(p, am) -> str:
+    found: dict[str, list[str]] = {}
+    wake: dict[str, list[str]] = {}
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        for word, node in _words(mod):
+            for table, pats in ((found, QUEUE), (wake, WAKE)):
+                for kind, pat in pats:
+                    if (pat.search(word) if table is wake else pat.match(word)):
+                        where = f"{loc(p, mod.rel)}:{getattr(node, 'lineno', 1)}"
+                        lst = table.setdefault(kind, [])
+                        if len(lst) < 3 and not any(x.split(":")[0] == where.split(":")[0] for x in lst):
+                            lst.append(where)
+    procs = []
+    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
+        top = mod.path.split("/")[0]
+        if top not in ("interface", "worker") or mod.is_pkg:
+            continue
+        main = any(isinstance(n, ast.If) and "__main__" in ast.unparse(n.test) for n in mod.tree.body)
+        app = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("FastAPI", "Flask", "Starlette")
+                  for n in ast.walk(mod.tree))
+        if main or app:
+            name = "api" if app else mod.path.split("/")[1] if top == "interface" and len(mod.path.split("/")) > 2 else top
+            procs.append((name, loc(p, mod.rel)))
+    jobs = [e for e in am.entries(p) if e["kind"] in ("job", "schedule")]
+    out = ["# Çalışma zamanı, koddan türetilir (crew layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;",
+           "# kuyruğun türü kanıtlardan okunur, karar değildir (değişiklik arch/decisions.yaml'a).",
+           "processes:" if procs else "processes: {}"]
+    seen = set()
+    for name, rel in procs:
+        key = name if name not in seen else f"{name}_{len(seen)}"
+        seen.add(key)
+        out.append(f"  {key}: {{entry: {q(rel)}}}")
+    backends = sorted(found)
+    out.append(f"queue:")
+    out.append(f"  backend: {q(', '.join(backends) if backends else '-')}   # db: tablo + SKIP LOCKED talep; redis: liste/akış; library: kuyruk kütüphanesi")
+    out.append("  evidence:" if found else "  evidence: {}")
+    for k in backends:
+        out.append(f"    {k}: [{', '.join(q(x) for x in found[k])}]")
+    out.append("  wake:" if wake else "  wake: {}   # uyandırma kanıtı yok: yoklama")
+    for k in sorted(wake):
+        out.append(f"    {k}: [{', '.join(q(x) for x in wake[k])}]")
+    for kind in ("job", "schedule"):
+        rows = sorted((e for e in jobs if e["kind"] == kind), key=lambda e: e["name"])
+        out.append(f"{kind}s:" if rows else f"{kind}s: []")
+        for e in rows:
+            feats = sorted(set(am.entry_feature(e).values())) or ["-"]
+            out.append(f"  - {{name: {q(e['name'])}, runs: {q(', '.join(sorted(e['where'])))}, feature: {q(','.join(feats))}, "
+                       f"code: {q(loc(p, e['file']) + ':' + str(e['line']))}, flow: {q(flow_of(p, e))}}}")
+    return "\n".join(out) + "\n"
+
+
+# ── paket kartları ──────────────────────────────────────────────────────────────────────────────
+PKG_DIR = "arch/packages"
+CARD_LAYERS = ("infra", "lib", "features")     # okuma sırası: önce alttakiler
+HUMAN = ("contracts", "notes")                 # insanın yazdığı: yeniden üretimde korunur
+OPS_CAP = 60
+
+
+def card_path(pkg: str) -> str:
+    return f"{PKG_DIR}/{pkg.replace('/', '.')}.yaml"
+
+
+def packages(p) -> list[str]:
+    """Kartı tutulan paketler, okuma sırasıyla: infra, lib, sonra feature'lar (kullanılan, kullanandan önce)."""
+    inv = p.cfg.inventory
+    return ([f"infra/{n}" for n in inv.get("infra", [])] + [f"lib/{n}" for n in inv.get("lib", [])]
+            + [f"features/{n}" for n in reversed(inv.get("features", []))])
+
+
+def _pkg_mods(p, pkg: str) -> list:
+    return sorted((m for k, m in p.idx.by_path.items() if k == pkg or k.startswith(pkg + "/")), key=lambda m: m.rel)
+
+
+def package_hash(p, pkg: str) -> str:
+    """Paketin kodunun özeti: onaydan sonra kod değişti mi. Sözdizim ağacından alınır; boşluk, yorum ve
+    docstring değişikliği kartı bayatlatmaz (her dokunuşta bayat uyarısı çıkarsa uyarı okunmaz olur)."""
+    import ast
+    import hashlib
+    h = hashlib.sha1()
+    for m in _pkg_mods(p, pkg):
+        try:
+            tree = ast.parse(m.text)
+            for node in ast.walk(tree):
+                body = getattr(node, "body", None)
+                if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and \
+                        isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+                    node.body = body[1:] or [ast.Pass()]
+            text = ast.dump(tree)
+        except SyntaxError:
+            text = m.text
+        h.update(m.rel.encode() + b"\0" + text.encode() + b"\0")
+    return h.hexdigest()[:12]
+
+
+def _stdlib() -> set[str]:
+    import sys
+    return set(getattr(sys, "stdlib_module_names", ())) | {"__future__", "typing_extensions"}
+
+
+def _externals(p, pkg: str) -> list[str]:
+    std, own = _stdlib(), p.cfg.pkgname
+    out = set()
+    for m in _pkg_mods(p, pkg):
+        for n in ast.walk(m.tree):
+            names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+                [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else []
+            for name in names:
+                top = name.split(".")[0]
+                if top not in std and top != own:
+                    out.add(top)
+    return sorted(out)
+
+
+LOCKS = ("uv.lock", "poetry.lock", "requirements.txt")
+IMPORT_AS = {"yaml": "pyyaml", "jwt": "pyjwt", "PIL": "pillow", "dateutil": "python-dateutil", "dotenv": "python-dotenv",
+             "bs4": "beautifulsoup4", "attr": "attrs", "magic": "python-magic", "multipart": "python-multipart",
+             "argon2": "argon2-cffi"}
+
+
+def versions(p) -> dict[str, str]:
+    """Kurulu sürümler kilit dosyasından (kaynak kökünden proje köküne ilk bulunan): dağıtım adı -> sürüm.
+    Kütüphane API'si model bilgisinden değil bu sürümden okunur."""
+    cached = getattr(p, "_versions", None)
+    if cached is not None:
+        return cached
+    out: dict[str, str] = {}
+    here = p.cfg.src
+    while True:
+        for name in LOCKS:
+            f = here / name
+            if f.exists() and not out:
+                text = f.read_text(encoding="utf-8", errors="replace")
+                if name == "requirements.txt":
+                    pairs = re.findall(r"(?m)^([A-Za-z0-9_.\-]+)\s*==\s*([^\s;#]+)", text)
+                else:
+                    pairs = re.findall(r'(?m)^name = "([^"]+)"\nversion = "([^"]+)"', text)
+                out = {re.sub(r"[_.]+", "-", k).lower(): v for k, v in pairs}
+        if out or here == p.cfg.project or here.parent == here:
+            break
+        here = here.parent
+    p._versions = out
+    return out
+
+
+def with_version(p, name: str) -> str:
+    v = versions(p).get(re.sub(r"[_.]+", "-", IMPORT_AS.get(name, name)).lower())
+    return f"{name} {v}" if v else name
+
+
+def _raises(fn) -> list[str]:
+    out = []
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Raise) and n.exc is not None:
+            exc = n.exc.func if isinstance(n.exc, ast.Call) else n.exc
+            name = exc.id if isinstance(exc, ast.Name) else exc.attr if isinstance(exc, ast.Attribute) else None
+            code = None
+            if isinstance(n.exc, ast.Call) and n.exc.args and isinstance(n.exc.args[0], ast.Attribute):
+                code = n.exc.args[0].attr
+            label = code or name
+            if label and label not in out:
+                out.append(label)
+    return out
+
+
+def _outside_refs(p, pkg: str) -> dict[str, set[str]]:
+    """Paket dışındaki modüller: paketten bir şey import eden her modülün kullandığı adlar -> o modülün paketi."""
+    cache = p.__dict__.setdefault("_outside_refs", {})
+    if pkg in cache:
+        return cache[pkg]
+    out: dict[str, set[str]] = {}
+    for m in p.idx.mods.values():
+        if m.path == pkg or m.path.startswith(pkg + "/"):
+            continue
+        if not any(t[0] == pkg or t[0].startswith(pkg + "/") for t in m.imports.values()):
+            continue
+        key = "/".join(m.path.split("/")[:2])
+        names = out.setdefault(key, set())
+        for n in ast.walk(m.tree):
+            if isinstance(n, ast.Name):
+                names.add(n.id)
+            elif isinstance(n, ast.Attribute):
+                names.add(n.attr)
+    cache[pkg] = out
+    return out
+
+
+def _flow_calls(p) -> dict[str, list[str]]:
+    """İşlem adı (Sınıf.metot ya da fonksiyon) -> adımlarında geçtiği akışlar."""
+    cache = p.__dict__.get("_flow_calls")
+    if cache is None:
+        cache = {}
+        for f in p.flows:
+            spec = f["spec"] if isinstance(f["spec"], dict) else {}
+            for st in spec.get("steps") or []:
+                for name in str(st.get("call", "")).split(", ") if isinstance(st, dict) else []:
+                    if name and f["id"] not in cache.setdefault(name, []):
+                        cache[name].append(f["id"])
+            svc = str(spec.get("service", ""))
+            if svc and f["id"] not in cache.setdefault(svc, []):
+                cache[svc].append(f["id"])
+        p.__dict__["_flow_calls"] = cache
+    return cache
+
+
+def _kind(p, pkg: str, ports: dict, externals: list[str]) -> str:
+    layer = pkg.split("/")[0]
+    if layer == "features":
+        return "feature"
+    if ports:
+        return "engine"
+    if layer == "infra":
+        data = any(len(m.path.split("/")) >= 4 and m.path.split("/")[2] in ("repos", "models", "collections") for m in _pkg_mods(p, pkg))
+        return "data" if data else "adapter"
+    return "pure"
+
+
+def _ports(p, pkg: str) -> dict[str, list[str]]:
+    """Paketin tanımladığı Protocol'ler -> aynı metotları taşıyan dış sınıflar (sağlayan aday)."""
+    out = {}
+    for m in _pkg_mods(p, pkg):
+        for c in m.classes.values():
+            if not any(ast.unparse(b).split("[")[0].endswith("Protocol") for b in c.bases):
+                continue
+            meths = {f.name for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")}
+            if not meths:
+                continue
+            prov = sorted(f"{'/'.join(o.path.split('/')[:2])}:{k.name}" for o in p.idx.mods.values()
+                          if not (o.path == pkg or o.path.startswith(pkg + "/")) and o.path.split("/")[0] in ("features", "infra", "interface", "worker")
+                          for k in o.classes.values()
+                          if meths <= {f.name for f in k.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))})
+            out[c.name] = prov[:4]
+    return out
+
+
+def _load_card(p, pkg: str) -> dict:
+    path = p.cfg.project / card_path(pkg)
+    if not path.exists():
+        return {}
+    try:
+        data = p.cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def package_card(p, am, pkg: str) -> str:
+    """Bir paketin kartı: amaç, tür, bağımlılıklar, portlar, dışarıdan kullanılan işlemler (girdi, çıktı, hata, etki, kullanan
+    akışlar ve paketler, test) ve gözden geçirme durumu. İnsan alanları (contracts, notes, review) korunur."""
+    old = _load_card(p, pkg)
+    uses, used = p.graph()
+    deps = sorted(uses.get(pkg, ()))
+    externals = _externals(p, pkg)
+    ports = _ports(p, pkg)
+    refs = _outside_refs(p, pkg)
+    flows = _flow_calls(p)
+    files = test_files(p.cfg, am)
+    review = old.get("review") if isinstance(old.get("review"), dict) else {}
+    state = str(review.get("state") or "bekliyor")
+    out = [f"# {pkg}: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,",
+           "# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.",
+           f"package: {pkg}",
+           f"kind: {_kind(p, pkg, ports, externals)}",
+           f"purpose: {q(p.purpose(pkg) or '')}",
+           f"review: {{state: {q(state)}, at: {q(review.get('at') or '')}, hash: {q(review.get('hash') or '')}}}"]
+    for key in HUMAN:
+        vals = old.get(key) if isinstance(old.get(key), list) else []
+        out.append(f"{key}:" if vals else f"{key}: []")
+        out += [f"  - {q(v)}" for v in vals]
+    out.append("depends: {" + ", ".join(f"{layer}: [{', '.join(d.split('/')[1] for d in deps if d.startswith(layer + '/'))}]"
+                                        for layer in ("lib", "infra", "features")) + f", external: [{', '.join(with_version(p, e) for e in externals)}]}}")
+    out.append(f"used_by: [{', '.join(sorted(used.get(pkg, ())))}]")
+    out.append("ports:" if ports else "ports: {}")
+    for name in sorted(ports):
+        out.append(f"  {name}: [{', '.join(q(x) for x in ports[name])}]")
+    ops, types = [], []
+    surface = p.surface(pkg)
+    nodes = []
+    if surface:
+        for name in surface:
+            path, sym = p.idx.resolve(pkg, name)
+            target = p.idx.by_path.get(path)
+            node = (target.classes.get(sym) or target.funcs.get(sym)) if target and sym else None
+            if node is not None:
+                nodes.append((target, node))
+            else:
+                types.append(name)
+    else:
+        for m in _pkg_mods(p, pkg):
+            nodes += [(m, n) for n in [*m.classes.values(), *m.funcs.values()] if not n.name.startswith("_")]
+    for mod, node in nodes:
+        if isinstance(node, ast.ClassDef):
+            meths = [f for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")]
+            if not meths:
+                types.append(node.name)
+            for f in meths:
+                ops.append((f"{node.name}.{f.name}", mod, f, node))
+        else:
+            ops.append((node.name, mod, node, None))
+    rows = []
+    for name, mod, fn, cls in ops:
+        short = name.rpartition(".")[2]
+        by_pkg = sorted(k for k, names in refs.items() if short in names)   # ada göre (yaklaşık): paketi import eden ve adı kullanan
+        by_flow = flows.get(name, [])
+        if not by_pkg and not by_flow and pkg.split("/")[0] != "features":
+            continue  # paket dışından kullanılmıyor: işlem değil, iç ayrıntı
+        ol = am.Outline(p.idx, pkg.split("/")[1] if pkg.startswith("features/") else "")
+        ol.walk_function(mod, fn, cls)
+        effects = [d for d in ol.deps if not d.startswith(pkg) and d.split(":")[0] != pkg]
+        tests = {}
+        for f in files:
+            if f["count"] and short in f["names"] and (cls is None or cls.name in f["names"] or f"/{pkg}/" in "/" + f["rel"]):
+                tests[f["kind"]] = tests.get(f["kind"], 0) + 1
+        rows.append((name, mod, fn, effects, by_pkg, by_flow, tests))
+    out.append("operations:" if rows else "operations: {}")
+    for name, mod, fn, effects, by_pkg, by_flow, tests in rows[:OPS_CAP]:
+        sig = am._sig(fn, True)
+        args, _, ret = sig.partition(" -> ")
+        parts = [f"in: {q(args[1:-1] if args.endswith(')') else args)}", f"out: {q(ret)}"]
+        r = _raises(fn)
+        if r:
+            parts.append(f"raises: [{', '.join(r)}]")
+        if effects:
+            parts.append(f"effects: [{', '.join(q(e) for e in effects)}]")
+        if by_flow:
+            parts.append(f"flows: [{', '.join(by_flow[:6])}{', …' if len(by_flow) > 6 else ''}]")
+        if by_pkg:
+            parts.append(f"used_by: [{', '.join(by_pkg[:6])}{', …' if len(by_pkg) > 6 else ''}]")
+        parts.append("tests: {" + ", ".join(f"{k}: {v}" for k, v in sorted(tests.items())) + "}")
+        parts.append(f"code: {q(loc(p, mod.rel) + ':' + str(fn.lineno))}")
+        out.append(f"  {q(name)}: {{{', '.join(parts)}}}")
+    if len(rows) > OPS_CAP:
+        out.append(f"  # +{len(rows) - OPS_CAP} işlem daha: crew layout api {pkg}")
+    out.append(f"types: [{', '.join(sorted(set(types))[:40])}]")
+    return "\n".join(out) + "\n"
+
+
+def review_states(p) -> list[tuple[str, str, str]]:
+    """(paket, durum, ayrıntı): bekliyor | onaylandı | bayat (onaydan sonra kod değişti) | kart yok."""
+    out = []
+    for pkg in packages(p):
+        card = _load_card(p, pkg)
+        if not card:
+            out.append((pkg, "kart yok", ""))
+            continue
+        rev = card.get("review") if isinstance(card.get("review"), dict) else {}
+        state = str(rev.get("state") or "bekliyor")
+        if state == "onaylandı" and str(rev.get("hash") or "") != package_hash(p, pkg):
+            state = "bayat"
+        out.append((pkg, state, str(rev.get("at") or "")))
+    return out
+
+
+def approve(p, am, pkg: str, today: str) -> str:
+    """Paketi gözden geçirildi işaretler (insan kararı): tarih ve o anki kaynak özeti karta yazılır."""
+    if pkg not in packages(p):
+        raise ValueError(f"paket envanterde yok: {pkg}")
+    path = p.cfg.project / card_path(pkg)
+    text = path.read_text(encoding="utf-8") if path.exists() else package_card(p, am, pkg)
+    line = f"review: {{state: {q('onaylandı')}, at: {q(today)}, hash: {q(package_hash(p, pkg))}}}"
+    text = re.sub(r"(?m)^review: .*$", lambda m: line, text, count=1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return card_path(pkg)
+
+
+# ── hepsi ───────────────────────────────────────────────────────────────────────────────────────
+def build(p, am) -> dict[str, str]:
+    existing = p.cfg.project / "arch/tests.yaml"
+    verified = split_verified(existing.read_text(encoding="utf-8"))[1] if existing.exists() else ""
+    out = {"arch/entries.yaml": entries_doc(p, am), "arch/auth.yaml": auth_doc(p, am),
+           "arch/tests.yaml": tests_doc(p, am, verified), "arch/runtime.yaml": runtime_doc(p, am)}
+    for pkg in packages(p):
+        out[card_path(pkg)] = package_card(p, am, pkg)
+    return out
+
+
+def write(p, am) -> list[str]:
+    out = []
+    for rel, text in build(p, am).items():
+        path = p.cfg.project / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            path.write_text(text, encoding="utf-8")
+            out.append(rel)
+    keep = {card_path(pkg) for pkg in packages(p)}
+    cards = p.cfg.project / PKG_DIR
+    for old in sorted(cards.glob("*.yaml")) if cards.is_dir() else []:   # envanterden çıkan paketin kartı kalmaz
+        rel = old.relative_to(p.cfg.project).as_posix()
+        if rel not in keep:
+            old.unlink()
+            out.append(f"{rel} (silindi)")
+    return out
+
+
+def drift(p, am) -> list[tuple[str, str, str]]:
+    """Var olan türetilmiş dosyalar kodla uyuşuyor mu (verified bloğu hariç)."""
+    if not any((p.cfg.project / rel).exists() for rel in FILES):
+        return []
+    out = [("PK", card_path(pkg), f"{pkg} gözden geçirildikten sonra değişti (bayat): yeniden oku, crew layout review {pkg} (uyarı)")
+           for pkg, state, _ in review_states(p) if state == "bayat"]
+    for rel, text in build(p, am).items():
+        path = p.cfg.project / rel
+        if not path.exists():
+            out.append(("AR", rel, "türetilmiş dosya yok: crew layout facts ile üret (uyarı)"))
+            continue
+        have = split_verified(path.read_text(encoding="utf-8"))[0].splitlines()
+        want = split_verified(text)[0].splitlines()
+        if have != want:
+            diff = len(set(have) ^ set(want))
+            out.append(("AR", rel, f"kodla uyuşmuyor ({diff} satır farklı): ana dalda crew layout facts ile yenile (uyarı)"))
+    return out

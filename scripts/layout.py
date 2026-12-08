@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """crew layout: kapalı yerleşim ve katman denetçisi (backend ve frontend için tek motor).
 
-Projenin kökündeki architecture.yaml + standards/<standart>/core.yaml (+ profil) okunur.
+Projenin arch/architecture.yaml dosyası + standards/<standart>/core.yaml (+ profil) okunur.
   check              yerleşim, ad ve import kurallarını denetler (hata varsa çıkış 1)
   scaffold K A       K katmanında A paketini doğru yerde ve doğru dosyalarla açar, envantere yazar
   init STANDART      architecture.yaml ve (varsa) çalışma zamanı dosyalarını kurar
@@ -23,7 +23,18 @@ from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
 STANDARDS = PKG / "standards"
-MANIFEST = "architecture.yaml"
+MANIFEST = "arch/architecture.yaml"   # kalıcı mimari: arch/ (architecture.yaml, flows/, decisions.yaml, baseline.json)
+LEGACY_MANIFEST = "architecture.yaml"  # eski konum: yalnız okunur
+FLOWS_DIR = "arch/flows"
+
+
+def manifest_path(project: Path) -> Path:
+    new, old = project / MANIFEST, project / LEGACY_MANIFEST
+    return old if not new.exists() and old.exists() else new
+
+
+def has_manifest(project: Path) -> bool:
+    return (project / MANIFEST).exists() or (project / LEGACY_MANIFEST).exists()
 
 
 class LayoutError(Exception):
@@ -67,6 +78,86 @@ class Cfg:
         self.exts = tuple(core.get("exts") or [])
         self.ts = core.get("language") == "ts"
         self.parse_yaml = CREW.parse_yaml
+        self.view = View(manifest.get("map"), manifest.get("layout"))
+        self.mapped = self.view.mapped
+        self.clashes: list[str] = []
+
+    def real(self, rel: str) -> str:
+        """Mantıksal yol -> diskteki yol (standart yerleşimde aynı)."""
+        return self.view.real(rel)
+
+    def show(self, text: str) -> str:
+        """Çıktıdaki mantıksal dosya yollarını gerçek yollara çevirir (ajan doğru dosyayı açsın)."""
+        return self.view.show(text, self.src.relative_to(self.project).as_posix())
+
+
+class View:
+    """Eşlemeli yerleşim (layout: mapped): projenin gerçek dosyaları crew'un mantıksal katman/paket yollarına bağlanır.
+    map satırı: '<gerçek kalıp> <mantıksal kalıp>'; {name} bir yol parçasını yakalar, mantıksal '-' dosyayı yok sayar.
+    İlk eşleşen satır kazanır; hiçbir satıra uymayan dosya gerçek yoluyla kalır (A1 olarak görünür)."""
+
+    def __init__(self, rules, layout):
+        self.mapped = layout == "mapped"
+        if layout not in (None, "standard", "mapped"):
+            raise LayoutError(f"{MANIFEST}: layout 'standard' ya da 'mapped' olmalı: {layout!r}")
+        self.rules: list[tuple[re.Pattern, str, str]] = []
+        for line in rules or []:
+            bits = str(line).split()
+            if len(bits) != 2:
+                raise LayoutError(f"{MANIFEST}: map satırı '<gerçek> <mantıksal>' olmalı: {line!r}")
+            src, dst = bits
+            pat = "^" + re.escape(src).replace(r"\{name\}", r"(?P<name>[^/]+?)") + "$"
+            self.rules.append((re.compile(pat), dst, src))
+        self.to_real: dict[str, str] = {}
+        self.to_logical: dict[str, str | None] = {}
+
+    def logical(self, real: str) -> str | None:
+        """Gerçek yol -> mantıksal yol; None: yok sayılan dosya."""
+        if not self.mapped:
+            return real
+        if real in self.to_logical:
+            return self.to_logical[real]
+        for pat, dst, _ in self.rules:
+            m = pat.match(real)
+            if m:
+                return None if dst == "-" else dst.replace("{name}", m.groupdict().get("name") or "")
+        return real
+
+    def real(self, rel: str) -> str:
+        return self.to_real.get(rel, rel)
+
+    def bind(self, reals: list[str]) -> tuple[list[str], list[str]]:
+        """Var olan dosyaları eşler; (mantıksal yollar, çakışma notları)."""
+        self.to_real.clear()
+        self.to_logical.clear()
+        out, clashes = [], []
+        for real in reals:
+            rel = self.logical(real)
+            if rel is not None and rel in self.to_real and self.to_real[rel] != real:
+                clashes.append(f"{real} ve {self.to_real[rel]} aynı yere eşleniyor: {rel}")
+                rel = real
+            self.to_logical[real] = rel
+            if rel is not None:
+                self.to_real[rel] = real
+                out.append(rel)
+        return out, clashes
+
+    def module(self, path: str) -> str:
+        """Gerçek modül yolu (services/orders) -> mantıksal modül yolu (features/order/service)."""
+        if not self.mapped:
+            return path
+        for real, suffix in ((path + ".py", ".py"), (path + "/__init__.py", "/__init__.py")):
+            rel = self.to_logical.get(real)
+            if rel:
+                return rel[: -len(suffix)] if rel.endswith(suffix) else rel.removesuffix(".py")
+        return path
+
+    def show(self, text: str, root: str) -> str:
+        pairs = {k: v for k, v in self.to_real.items() if k != v}
+        if not self.mapped or not pairs:
+            return text
+        alt = "|".join(re.escape(k) for k in sorted(pairs, key=len, reverse=True))
+        return re.sub(rf"(?<![\w/])({re.escape(root)}/)?({alt})(?![\w.])", lambda m: (m.group(1) or "") + pairs[m.group(2)], text)
 
 
 def unit_shapes(units: dict) -> dict:
@@ -112,6 +203,11 @@ def unit_violations(cfg: "Cfg", files: dict[str, str]) -> list[Violation]:
             sub = u.get(kind)
             if not sub:
                 continue
+            if cfg.mapped and entry is None:  # projenin kendi kayıt düzeni var; yalnız ad kuralı (S1) işler
+                stems = sorted(strip_ext(k.split("/")[1]) for k in mine if kind == "handlers" and k.startswith(sub + "/") and k.count("/") == 1)
+                out += [("S1", f"{d}/{sub}/{st}.py", f"işleyici dosyası bir feature adı taşımalı (envanter: {', '.join(sorted(feats)) or '-'})")
+                        for st in stems if st not in feats and st != "__init__" and u.get("named") != "provider"]
+                continue
             stems = sorted(strip_ext(k.split("/")[1]) for k in mine if k.startswith(sub + "/") and k.count("/") == 1 and not k.endswith("/__init__.py"))
             if not stems:
                 continue
@@ -148,6 +244,20 @@ def archmap():
     return _ARCHMAP
 
 
+_ARCHFACTS = None
+
+
+def archfacts():
+    """arch/ altındaki türetilmiş dosyalar (entries, auth, tests, runtime)."""
+    global _ARCHFACTS
+    if _ARCHFACTS is None:
+        loader = importlib.machinery.SourceFileLoader("crew_archfacts", str(PKG / "scripts" / "archfacts.py"))
+        spec = importlib.util.spec_from_loader("crew_archfacts", loader)
+        _ARCHFACTS = importlib.util.module_from_spec(spec)
+        loader.exec_module(_ARCHFACTS)
+    return _ARCHFACTS
+
+
 _UIMAP = None
 
 
@@ -169,7 +279,7 @@ def ui_project(cfg: "Cfg"):
 
 
 def load(project: Path) -> Cfg:
-    path = project / MANIFEST
+    path = manifest_path(project)
     if not path.exists():
         raise LayoutError(f"{MANIFEST} yok ({project}); crew layout init <backend|frontend> ile kur")
     manifest = read_yaml(path)
@@ -186,6 +296,7 @@ def load(project: Path) -> Cfg:
             raise LayoutError(f"{MANIFEST}: profil yok: {manifest['profile']}")
         profile = read_yaml(ppath)
     cfg = Cfg(project, manifest, core, profile)
+    cfg.manifest_file = path
     for layer in cfg.inventory:
         if not (cfg.layers.get(layer) or {}).get("inventory"):
             raise LayoutError(f"{MANIFEST}: inventory.{layer} geçersiz; envanteri olan katmanlar: {', '.join(k for k, v in cfg.layers.items() if v.get('inventory'))}")
@@ -248,6 +359,8 @@ def list_files(cfg: Cfg) -> list[str]:
             rel = Path(dirpath, name).relative_to(cfg.src).as_posix()
             if not any(glob_match(g, rel) for g in cfg.core.get("ignore") or []):
                 out.append(rel)
+    if cfg.mapped:  # araçlar mantıksal yollarla çalışır; okuma cfg.real ile gerçek dosyaya gider
+        out, cfg.clashes = cfg.view.bind(out)
     return out
 
 
@@ -327,13 +440,13 @@ def placement_violations(cfg: Cfg, rels: list[str], whole: bool = True) -> list[
             if not any(r.startswith(f"{layer}/{pkg}/") or strip_ext(r) == f"{layer}/{pkg}" for r in rels):
                 out.append(("A1", f"{layer}/{pkg}", "envanterde var ama klasör yok (uyarı)"))
         fs = (cfg.core.get("files") or {}).get(layer) or {}
-        if fs.get("required"):
+        if fs.get("required") and not cfg.mapped:  # eşlemeli yerleşimde paket dosyaları gerçekte yok: uyum sayısında görünür
             pkgs = sorted({pkg_of(r) for r in rels if layer_of(cfg, r) == layer and pkg_of(r)})
             for pkg in pkgs:
                 for need in fs["required"]:
                     if f"{layer}/{pkg}/{need}" not in present:
                         out.append(("A3", f"{layer}/{pkg}", f"zorunlu dosya yok: {need}"))
-    for shape_dir, shape in cfg.shapes.items():
+    for shape_dir, shape in ({} if cfg.mapped else cfg.shapes).items():
         if any(r.startswith(shape_dir.rstrip("/") + "/") for r in rels):
             for need in shape.get("required") or []:
                 if f"{shape_dir.rstrip('/')}/{need}" not in present:
@@ -353,6 +466,12 @@ def exact_exists(path: Path) -> bool:
 
 
 def py_imports(cfg: Cfg, rel: str, text: str) -> list[tuple[str, str]]:
+    """İç importlar mantıksal yollarla döner (eşlemeli yerleşimde gerçek modül yolu çevrilir)."""
+    found = _py_imports(cfg, cfg.real(rel), text)
+    return [(k, cfg.view.module(t)) if k == "int" else (k, t) for k, t in found] if cfg.mapped else found
+
+
+def _py_imports(cfg: Cfg, rel: str, text: str) -> list[tuple[str, str]]:
     tree = ast.parse(text)
     here = strip_ext(rel).split("/")
     pkg_parts = here[:-1]
@@ -463,7 +582,7 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                 if s_pkg in inv and t_pkg in inv:
                     if inv.index(t_pkg) < inv.index(s_pkg):
                         errors.append(("B3", rel, f"{s_pkg} solundaki {t_pkg}'i import edemez (envanter sırası)"))
-                    elif target.count("/") > 1:
+                    elif target.count("/") > 1 and not cfg.mapped:  # eşlemede paket kökü yok
                         errors.append(("B3", rel, f"{t_pkg} yalnız paket kökünden import edilir: {target}"))
     present = {layer_of(cfg, r) for r in files}
     for layer, allowed_layers in (core.get("needs_user") or {}).items():
@@ -480,7 +599,7 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
 
 def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     out: list[Violation] = []
-    for rule in [*(cfg.core.get("content") or []), *thin_rules(cfg)]:
+    for rule in [*(cfg.core.get("content") or []), *(cfg.profile.get("content") or []), *thin_rules(cfg)]:
         for rel, text in files.items():
             if not glob_match(rule["glob"], rel):
                 continue
@@ -489,6 +608,167 @@ def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
             if rule.get("forbid") and re.search(rule["forbid"], text):
                 out.append(("C1", rel, rule["why"]))
     return out
+
+
+def _ann_names(node: ast.AST | None, plain: frozenset = frozenset()) -> set[str] | None:
+    """Tip notundaki adlar (None = not yok). Literal[...] içi ve düz değerli dict[...] atlanır; tırnaklı not çözülür."""
+    if node is None:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            node = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return {node.value}
+    out: set[str] = set()
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name):
+            if n.value.id == "Literal":
+                continue
+            if n.value.id in ("dict", "Dict") and plain and (_ann_names(n.slice, plain) or set()) <= plain:
+                continue  # dict[str, int] gibi sayım/özet: ham veri değil
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
+            continue
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            out |= _ann_names(n, plain) or set()
+        stack += list(ast.iter_child_nodes(n))
+    return out - {"None"}
+
+
+# Bağlantı açan çağrılar (MetaData(), text() gibi bildirimler değil)
+CLIENT_CALL = re.compile(r"(Client|Pool|Redis|Session|Connection|Stripe|OpenAI|Anthropic)$|^(create_(async_)?engine|connect|from_url|(async_)?sessionmaker)$")
+
+
+def _bases(cls: ast.ClassDef) -> set[str]:
+    return set().union(*(_ann_names(b) or set() for b in cls.bases)) if cls.bases else set()
+
+
+def _callables(tree: ast.AST, only_suffix: str | None = None):
+    """Açık yüzey: (ad, fonksiyon, parametreler). Sınıf metotları ve (only_suffix yoksa) modül fonksiyonları."""
+    for n in getattr(tree, "body", []):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_") and only_suffix is None:
+            yield n.name, n, [*n.args.posonlyargs, *n.args.args, *n.args.kwonlyargs]
+        if not isinstance(n, ast.ClassDef) or n.name.startswith("_") or (only_suffix and not n.name.endswith(only_suffix)):
+            continue
+        if any(x.endswith(("Exception", "Error", "Enum")) for x in _bases(n)):
+            continue
+        for fn in n.body:
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and not fn.name.startswith("_"):
+                args = [a for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs] if a.arg not in ("self", "cls")]
+                yield f"{n.name}.{fn.name}", fn, args
+
+
+def contract_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
+    """C2 servis In alır Out döner; C3 şema yalnız In/Out; C4 depo model alır model döner; C5 feature'da port yok;
+    C6 modül düzeyinde istemci ve global durum yok. Uyarı: HP tek kullanıcılı yardımcı, SZ büyüyen servis."""
+    c = cfg.core.get("contract") or {}
+    if not c:
+        return [], []
+    errors: list[Violation] = []
+    warns: list[Violation] = []
+    trees: dict[str, ast.AST] = {}
+    for rel, text in files.items():
+        try:
+            trees[rel] = ast.parse(text)
+        except SyntaxError:
+            pass  # D0 ayrıca bildirir
+    enums = {n.name for tr in trees.values() for n in ast.walk(tr) if isinstance(n, ast.ClassDef) and any(x.endswith("Enum") for x in _bases(n))}
+    raw, boxes = set(c.get("raw") or []), set(c.get("containers") or [])
+    scalars = frozenset(c.get("scalars") or []) | enums
+    sch, svc, repo, hlp = (c.get(k) or {} for k in ("schema", "service", "repo", "helpers"))
+    ctx = [*(svc.get("context") or []), *((cfg.profile.get("contract") or {}).get("context") or []), *(cfg.manifest.get("context") or [])]
+    sdks = {k.split(".")[0] for k in cfg.confine}
+    for rel, tree in sorted(trees.items()):
+        text = files[rel]
+        if rel.startswith(("features/", "infra/")):
+            mine = set()
+            for n in tree.body:
+                if isinstance(n, ast.Import):
+                    mine |= {(a.asname or a.name).split(".")[0] for a in n.names if a.name.split(".")[0] in sdks}
+                elif isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] in sdks and not n.level:
+                    mine |= {a.asname or a.name for a in n.names}
+            for n in tree.body:
+                val = n.value if isinstance(n, (ast.Assign, ast.AnnAssign)) else None
+                root = val.func if isinstance(val, ast.Call) else None
+                leaf = getattr(root, "attr", getattr(root, "id", ""))
+                while isinstance(root, ast.Attribute):
+                    root = root.value
+                if isinstance(root, ast.Name) and root.id in mine and CLIENT_CALL.search(leaf):
+                    errors.append(("C6", rel, f"satır {n.lineno}: modül düzeyinde istemci kuruluyor; süreç ömürlü nesneyi bootstrap kurar, sınıf constructor'dan alır"))
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Global):
+                    errors.append(("C6", rel, f"satır {n.lineno}: global durum; nesneyi bootstrap kurar, constructor'dan verilir"))
+                elif isinstance(n, ast.ClassDef) and "SingletonMeta" in _bases(n) | {getattr(k.value, "id", "") for k in n.keywords}:
+                    errors.append(("C6", rel, f"{n.name}:{n.lineno} tekil (singleton) kalıbı; nesneyi bootstrap bir kez kurar"))
+        if rel.startswith("features/"):
+            for n in ast.walk(tree):
+                if isinstance(n, ast.ClassDef) and "Protocol" in _bases(n):
+                    errors.append(("C5", rel, f"{n.name}:{n.lineno} feature içinde port (Protocol) tanımlanmaz: port motorundur (lib/<ad>/ports.py), "
+                                   "feature onu adapters.py'de uygular; tek uygulamalı soyutlama açılmaz"))
+        kinds = [k for k, r in (("schema", sch), ("service", svc), ("repo", repo), ("helpers", hlp)) if r and glob_match(r["glob"], rel)]
+        if not kinds:
+            continue
+        kind = kinds[0]
+        if kind == "schema":
+            sfx = tuple(sch["suffixes"])
+            for n in tree.body:
+                if isinstance(n, ast.ClassDef) and not n.name.startswith("_") and not n.name.endswith(sfx) and n.name not in enums:
+                    errors.append(("C3", rel, f"{n.name}:{n.lineno} şema sınıfı {' ya da '.join('*' + s for s in sfx)} olmalı (girdi ya da çıktı; ara nesne yok)"))
+        elif kind == "service":
+            lines = text.count("\n")
+            if svc.get("max_lines") and lines > svc["max_lines"]:
+                warns.append(("SZ", rel, f"{lines} satır: kavrama göre alt pakete böl (<feature>/<kavram>/service.py), kardeş dosya açma (uyarı)"))
+            for name, fn, args in _callables(tree):
+                at = f"{name}:{fn.lineno}"
+                ret = _ann_names(fn.returns, scalars)
+                if ret is None:
+                    errors.append(("C2", rel, f"{at} dönüş tipi yazılmamış (servis *Out, düz değer ya da None döner)"))
+                else:
+                    bad = sorted(n for n in ret if n not in scalars and n not in boxes and not n.endswith("Out"))
+                    if bad:
+                        errors.append(("C2", rel, f"{at} {', '.join(bad)} dönüyor: servis yalnız *Out döner (model ya da dict dışarı çıkmaz)"))
+                plain = 0
+                for a in args:
+                    names = _ann_names(a.annotation, scalars)
+                    if names is None:
+                        errors.append(("C2", rel, f"{at} '{a.arg}' parametresinin tipi yazılmamış"))
+                        continue
+                    bad = sorted(n for n in names if n not in scalars and n not in boxes and not n.endswith("In")
+                                 and not any(glob_match(g, n) for g in ctx))
+                    if bad:
+                        errors.append(("C2", rel, f"{at} '{a.arg}': {', '.join(bad)} alıyor: servis girdisi *In nesnesidir (ya da düz kimlik, bağlam)"))
+                    elif names <= scalars | boxes:
+                        plain += 1
+                if fn.args.vararg or fn.args.kwarg:
+                    errors.append(("C2", rel, f"{at} *args/**kwargs alıyor: girdi bir *In nesnesinde adlandırılır"))
+                if plain > svc.get("max_scalars", 99):
+                    errors.append(("C2", rel, f"{at} {plain} düz değer alıyor (en çok {svc['max_scalars']}): bunları bir *In nesnesinde topla"))
+        elif kind == "repo":
+            for name, fn, args in _callables(tree, repo["class_suffix"]):
+                at = f"{name}:{fn.lineno}"
+                notes = [_ann_names(fn.returns, scalars), *(_ann_names(a.annotation, scalars) for a in args)]
+                if any(n is None for n in notes):
+                    errors.append(("C4", rel, f"{at} tipleri eksik (depo imzası tam yazılır: model alır, model döner)"))
+                    continue
+                bad = sorted(set().union(*notes) & raw)
+                if bad or fn.args.kwarg or fn.args.vararg:
+                    errors.append(("C4", rel, f"{at} {', '.join(bad) or '**kwargs'} kullanıyor: depo dict değil model alır ve model döner"))
+                elif any(fn.name == w or fn.name.startswith(w + "_") for w in repo.get("writes") or []):
+                    if len(args) != 1 or not (notes[1] - scalars - boxes):
+                        errors.append(("C4", rel, f"{at} yazma metodu tek bir model alır (servis modeli kurar, depo yalnız kaydeder)"))
+        elif kind == "helpers":
+            pkg = rel.rsplit("/", 1)[0] + "/"
+            others = [t for r, t in files.items() if r.startswith(pkg) and r != rel and not r.endswith("__init__.py")]
+            for n in tree.body:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_"):
+                    users = sum(1 for t in others if re.search(rf"\b{re.escape(n.name)}\b", t))
+                    if users < hlp.get("min_users", 2):
+                        warns.append(("HP", rel, f"{n.name}: {users} kullanıcı; tek kullanıcılı yardımcı kullanıldığı dosyada özel fonksiyon olur (uyarı)"))
+    return errors, warns
 
 
 def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
@@ -527,8 +807,13 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
     placement = placement_violations(cfg, rels)
     warns = [v for v in placement if v[2].endswith("(uyarı)")]
     errors = [v for v in placement if v not in warns]
-    files = {r: (cfg.src / r).read_text(encoding="utf-8", errors="replace") for r in rels}
+    files = {r: (cfg.src / cfg.real(r)).read_text(encoding="utf-8", errors="replace") for r in rels}
     e2, w2 = import_violations(cfg, files)
+    if cfg.mapped:
+        moved = sum(1 for r in rels if cfg.real(r) != r)
+        loose = sum(1 for r in rels if cfg.real(r) == r and layer_of(cfg, r) is None and "/" in r)
+        w2 = w2 + [("UY", MANIFEST, f"eşlemeli yerleşim: {moved} dosya standart dışı konumda, {loose} dosya eşlenmemiş (uyarı)")]
+        w2 += [("UY", MANIFEST, f"{c} (uyarı)") for c in cfg.clashes]
     errors += e2 + content_violations(cfg, files)
     if cfg.ts:
         ui = ui_project(cfg)
@@ -536,9 +821,13 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         warns = warns + ui.warnings()
     else:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
+        ce, cw = contract_violations(cfg, files)
+        errors += ce
+        w2 = w2 + cw
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
+        w2 = w2 + archfacts().drift(proj, am)   # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır)
     return cfg, errors, warns + w2
 
 
@@ -596,6 +885,13 @@ def path_problems(project: Path, abs_path: Path) -> list[str]:
         return []
     if not rel.endswith(cfg.exts):
         return []
+    if cfg.mapped:  # yeni dosya projenin kendi düzenine (map) uymalı
+        logical = cfg.view.logical(rel)
+        if logical is None:
+            return []
+        if logical == rel and layer_of(cfg, rel) is None:
+            return [f"[A1] {rel}: architecture.yaml map'indeki hiçbir kalıba uymuyor; projenin kendi düzeninde bir yere koy"]
+        rel = logical
     return [f"[{r}] {m}" for r, _, m in placement_violations(cfg, [rel], whole=False)]
 
 
@@ -607,7 +903,7 @@ def camel(name: str) -> str:
 PURPOSE = "<amaç: bu paket ne yapar, tek cümle>"
 FLOWS_TEMPLATE = """\
 # Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; crew layout verify kodla karşılaştırır.
-# <akış>:
+# <kavram.akış> (ör. catalog.publish; tek kavramlı feature'da yalnız <akış>):
 #   entry: POST /yol              # ya da: cli <ad> | job <ad> | schedule <ad> | ws <ad>
 #   service: Sınıf.metot
 #   steps:                        # sırayla; uses: infra|lib|features/<paket>[:veri]
@@ -631,9 +927,8 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
             ("features", "flat"): {
                 "__init__.py": f'"""{PURPOSE}"""\nfrom .service import {C}Service\n\n__all__ = ["{C}Service"]\n',
                 "errors.py": f"from enum import Enum\n\n\nclass {C}ErrorCode(str, Enum):\n    not_found = \"{N}_not_found\"\n",
-                "schema.py": f"from pydantic import BaseModel\n\n\nclass {C}Out(BaseModel):\n    id: str\n",
-                "service.py": f"class {C}Service:\n    \"\"\"Akış: yükle, karar ver, kaydet. Tek servis sınıfı.\"\"\"\n",
-                "flows.yaml": FLOWS_TEMPLATE,
+                "schema.py": f"from pydantic import BaseModel\n\n\nclass {C}In(BaseModel):\n    pass\n\n\nclass {C}Out(BaseModel):\n    id: str\n",
+                "service.py": f"class {C}Service:\n    \"\"\"Açık metot *In alır, *Out döner. Akış tek metotta: yükle, karar ver, modeli kur, depoya ver, Out dön.\"\"\"\n",
             },
             ("features", "engine"): {
                 "__init__.py": f'"""{PURPOSE}"""\n__all__: list[str] = []\n',
@@ -664,7 +959,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                 "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
                 "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
-                "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf.\"\"\"\n",
+                "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\"\"\"\n",
                 "collections/__init__.py": "",
                 "repos/__init__.py": "",
             },
@@ -709,7 +1004,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
 
 
 def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
-    path = cfg.project / MANIFEST
+    path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
     text = path.read_text(encoding="utf-8")
     pat = re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$")
     m = pat.search(text)
@@ -734,6 +1029,15 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
     bad = name_violations(cfg, f"{layer}/{name}{cfg.exts[0]}") + name_violations(cfg, f"{layer}/{name}/__init__{cfg.exts[0]}")
     if bad:
         raise LayoutError(f"'{name}' yasak ad: {bad[0][2]}")
+    if cfg.mapped:  # dosyalar projenin kendi düzeninde açılır; burada yalnız envantere yazılır
+        if name in cfg.inventory.get(layer, []):
+            raise LayoutError(f"zaten envanterde: {layer}/{name}")
+        if not spec.get("inventory"):
+            raise LayoutError(f"{layer} envanter taşımaz")
+        register(cfg, layer, name, position if layer in (cfg.core.get("ordered") or []) else "last")
+        where = sorted({r.split()[0] for r in cfg.manifest.get("map") or [] if f"{layer}/{{name}}" in str(r)})
+        return [f"{MANIFEST} (envanter: {layer}/{name}; yapısal değişiklik, insan onayı ister)",
+                "eşlemeli yerleşim: dosyaları projenin düzeninde aç" + (f" ({', '.join(w.replace('{name}', name) for w in where)})" if where else "")]
     target = cfg.src / layer / name
     if target.exists():
         raise LayoutError(f"zaten var: {target.relative_to(project)}")
@@ -747,6 +1051,11 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(body, encoding="utf-8")
         made.append(out.relative_to(project).as_posix())
+    flows = project / FLOWS_DIR / f"{name}.yaml"
+    if layer == "features" and not cfg.ts and not flows.exists():  # akışlar arch/flows/<feature>.yaml'da
+        flows.parent.mkdir(parents=True, exist_ok=True)
+        flows.write_text(FLOWS_TEMPLATE, encoding="utf-8")
+        made.append(flows.relative_to(project).as_posix())
     if changed:
         made.append(f"{MANIFEST} (envanter güncellendi: yapısal değişiklik, insan onayı ister)")
     return made
@@ -757,13 +1066,14 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     if not (base / "core.yaml").exists():
         raise LayoutError(f"standart yok: {std}")
     dest = project / MANIFEST
-    if dest.exists():
+    if has_manifest(project):
         raise LayoutError(f"{MANIFEST} zaten var")
-    text = (base / "template" / MANIFEST).read_text(encoding="utf-8")
+    text = (base / "template" / "architecture.yaml").read_text(encoding="utf-8")
     if profile:
         text = re.sub(r"(?m)^profile:\s*\S+", f"profile: {profile}", text)
     if root:
         text = re.sub(r"(?m)^root:\s*\S+", f"root: {root}", text)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
     made = [MANIFEST]
     src_root = project / (root or read_yaml(dest)["root"])
@@ -800,13 +1110,29 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                 f"import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent.parent / {str(Path(cfg.manifest['root']).parent)!r}))\n",
                 encoding="utf-8")
             made.append(f"{tests.relative_to(project).as_posix()}/conftest.py (testler kaynak ağacının aynası: tests/<grup>/<katman>/<paket>/)")
+        made += arch_skeleton(project, cfg)
+    return made
+
+
+def arch_skeleton(project: Path, cfg: Cfg) -> list[str]:
+    """Sıfırdan kurulan proje de keşfedilen projeyle aynı arch/ yapısını alır: kararlar dosyası, akış klasörü, türetilenler."""
+    made = []
+    dec = project / "arch/decisions.yaml"
+    if not dec.exists():
+        dec.write_text("# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe).\n"
+                       "# Mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.\n"
+                       "decisions: []\n", encoding="utf-8")
+        made.append("arch/decisions.yaml")
+    (project / FLOWS_DIR).mkdir(parents=True, exist_ok=True)
+    am = archmap()
+    made += archfacts().write(am.Project(cfg, list_files(cfg)), am)
     return made
 
 
 def discover(project: Path, root: str | None) -> list[str]:
     """Var olan backend: envanteri, feature sırasını, profili ve veri sahipliğini koddan çıkar, architecture.yaml yaz."""
     dest = project / MANIFEST
-    if dest.exists():
+    if has_manifest(project):
         raise LayoutError(f"{MANIFEST} zaten var")
     core = read_yaml(STANDARDS / "backend" / "core.yaml")
     layers = core.get("layers") or {}
@@ -866,13 +1192,14 @@ def discover(project: Path, root: str | None) -> list[str]:
         others = sorted(users - {owner})
         if others:
             notes.append(f"'{table}' sahibi {owner}; doğrudan kullanan diğerleri: {', '.join(others)} (O1 olarak görünür; baseline dondurur)")
-    text = (STANDARDS / "backend" / "template" / MANIFEST).read_text(encoding="utf-8")
+    text = (STANDARDS / "backend" / "template" / "architecture.yaml").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^profile:\s*\S+", f"profile: {profile}", text)
     text = re.sub(r"(?m)^root:\s*\S+", f"root: {root}", text)
     inv = "inventory:\n" + "".join(f"  {layer}: [{', '.join(names)}]\n" for layer, names in inventory.items())
     text = re.sub(r"(?m)^inventory:\n(?:  .*\n)+", lambda _: inv, text)
     own = "owns:\n" + "".join(f"  {f}: [{', '.join(tables)}]\n" for f, tables in owns.items()) if owns else "owns: {}\n"
     text = re.sub(r"(?m)^owns: \{\}\n", lambda _: own, text)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
     return [f"{MANIFEST} yazıldı (profil {profile}, kök {root}): gözden geçir, insan onayıyla commit'le",
             *[f"not: {n}" for n in notes],
@@ -900,7 +1227,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     for ident in [*flows, *[a for a in affected if a not in flows]]:
         f = proj.flow(ident)
         if f is None:
-            problems.append(f"akış yok: {ident} (features/<x>/flows.yaml)")
+            problems.append(f"akış yok: {ident} (arch/flows/<feature>.yaml)")
             continue
         for label, ok, detail in proj.evaluate(f):
             if ok is False and defer and (label == "giriş" and f"giriş:{ident}" in defer
@@ -959,9 +1286,12 @@ def ui_command(cfg: Cfg, args) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         for r in report:
+            if r["ok"] and not args.all:
+                continue
             print(f"{'✓' if r['ok'] else '✗'} {r['widget']}")
             for row in r["rows"]:
-                print(f"   {MARK[row['ok']]} {row['check']:24} {row['detail']}")
+                if args.all or row["ok"] is not True:
+                    print(f"   {MARK[row['ok']]} {row['check']:24} {row['detail']}")
         print(f"verify: {sum(r['ok'] for r in report)}/{len(report)} widget tam")
     return 0 if all(r["ok"] for r in report) else 1
 
@@ -976,38 +1306,41 @@ def code_command(project: Path, args) -> int:
         return ui_command(cfg, args)
     am = archmap()
     proj = am.Project(cfg, list_files(cfg))
+
+    def say(text="", end="\n"):
+        print(cfg.show(str(text)), end=end)
     try:
         if args.cmd == "anchor":
-            print("\n".join(am.anchor(proj, args.target)))
+            say("\n".join(am.anchor(proj, args.target, args.concept)))
             return 0
         if args.cmd in ("api", "find", "errors"):
             fn = {"api": am.api, "find": am.find, "errors": am.errors_of}[args.cmd]
-            print("\n".join(fn(proj, args.target)))
+            say("\n".join(fn(proj, args.target, args.name) if args.cmd == "api" else fn(proj, args.target)))
             return 0
         if args.cmd == "plan":
             rows = am.plan(proj, args.target)
             if not rows:
-                print("plan: eksik yok (akışlar kodda ve testte karşılıklı)")
+                say("plan: eksik yok (akışlar kodda ve testte karşılıklı)")
             for i, (_, kind, what, flows) in enumerate(rows, 1):
-                print(f"{i:2}. [{kind}] {what}  ← {flows}")
+                say(f"{i:2}. [{kind}] {what}  ← {flows}")
             return 0
         if args.cmd == "impact":
             files = args.files or am.changed_files(cfg, args.base or "HEAD")
             res = am.impact(proj, files, args.base)
             if args.json:
-                print(json.dumps(res, ensure_ascii=False, indent=2))
+                say(json.dumps(res, ensure_ascii=False, indent=2))
             else:
                 for key, label in (("changed", "değişen"), ("surface_changed", "yüzeyi değişen"), ("affected", "etkilenen"),
                                    ("flows", "akışlar"), ("tests", "koşulacak testler")):
-                    print(f"{label}: {', '.join(res[key]) or '-'}")
+                    say(f"{label}: {', '.join(res[key]) or '-'}")
                 for n in res["notes"]:
-                    print(f"not: {n}")
+                    say(f"not: {n}")
             return 0
         flows = []
         for target in args.target or ([] if args.base else [None]):
             got = proj.select(target)
             if not got:
-                raise LayoutError(f"akış yok: {target or '(proje)'}; features/<x>/flows.yaml yaz")
+                raise LayoutError(f"akış yok: {target or '(proje)'}; arch/flows/<feature>.yaml yaz")
             flows += [f for f in got if f not in flows]
         if args.base:
             for ident in am.impact(proj, am.changed_files(cfg, args.base), args.base)["flows"]:
@@ -1024,13 +1357,16 @@ def code_command(project: Path, args) -> int:
             failed += bad
             report.append({"flow": f["id"], "ok": not bad, "rows": [{"check": a, "ok": b, "detail": c} for a, b, c in rows]})
         if args.json:
-            print(json.dumps(report, ensure_ascii=False, indent=2))
+            say(json.dumps(report, ensure_ascii=False, indent=2))
         else:
-            for r in report:
-                print(f"{'✓' if r['ok'] else '✗'} {r['flow']}")
+            for r in report:  # varsayılan: yalnız eksik akışlar ve eksik satırları (--all: her satır)
+                if r["ok"] and not args.all:
+                    continue
+                say(f"{'✓' if r['ok'] else '✗'} {r['flow']}")
                 for row in r["rows"]:
-                    print(f"   {MARK[row['ok']]} {row['check']:12} {row['detail']}")
-            print(f"verify: {len(flows) - failed}/{len(flows)} akış tam")
+                    if args.all or row["ok"] is not True:
+                        say(f"   {MARK[row['ok']]} {row['check']:12} {row['detail']}")
+            say(f"verify: {len(flows) - failed}/{len(flows)} akış tam" + ("" if args.all or not flows else "  (her satır: --all)"))
         return 1 if failed else 0
     except ValueError as exc:
         raise LayoutError(str(exc))
@@ -1049,11 +1385,13 @@ def main(argv: list[str], project: Path) -> int:
     s.add_argument("--position", choices=["first", "last"], default="first", help="sıralı katmanda yer (first: diğerlerini kullanabilir)")
     a = sub.add_parser("anchor", help="çapa: proje haritası; hedef verilirse paketin ayrıntısı")
     a.add_argument("target", nargs="?", help="katman/paket (ör. features/billing)")
+    a.add_argument("concept", nargs="?", help="yalnız bu kavramın akışları ayrıntılı (ör. orders); büyük feature'da")
     v = sub.add_parser("verify", help="akış kontrol listesi (niyet = kod = test)")
     v.add_argument("target", nargs="*", help="akış kimlikleri ya da feature'lar (ör. identity.register billing); boşsa hepsi")
     v.add_argument("--run", action="store_true", help="her dalın testini koş (tests.run)")
     v.add_argument("--base", help="bu git ref'ten bu yana değişen paketleri kullanan akışları da ekle")
     v.add_argument("--json", action="store_true")
+    v.add_argument("--all", action="store_true", help="tam akışları ve ✓ satırlarını da göster (varsayılan: yalnız eksikler)")
     pl = sub.add_parser("plan", help="akışların kodda eksik kalanları, inşa sırasıyla")
     pl.add_argument("target", nargs="?")
     im = sub.add_parser("impact", help="değişen dosyaların etkilediği paketler, akışlar ve koşulacak testler")
@@ -1072,7 +1410,14 @@ def main(argv: list[str], project: Path) -> int:
                            ("errors", "feature'ın hata kodları: değer, HTTP durumu, atıldığı yer, akış dalı ve testi")):
         x = sub.add_parser(name, help=helptext)
         x.add_argument("target")
-    d = sub.add_parser("draft", help="var olan koddan akış taslağı (flows.yaml) üret; yazmaz, ekrana basar")
+        if name == "api":
+            x.add_argument("name", nargs="?", help="yalnız bu sınıf ya da fonksiyon (büyük pakette)")
+    f = sub.add_parser("facts", help="arch/entries, auth, tests, runtime dosyalarını koddan yeniden üret")
+    f.add_argument("--run", nargs="*", metavar="TÜR", help="bu test türlerini koş ve tests.yaml verified'a yaz (boşsa hepsi)")
+    sub.add_parser("packages", help="paket kartları okuma sırasıyla: durum (bekliyor, onaylandı, bayat) ve sıradaki")
+    rv = sub.add_parser("review", help="paketi gözden geçirildi işaretle (insan kararı; kartına tarih ve kaynak özeti yazılır)")
+    rv.add_argument("package", help="katman/paket (ör. lib/auth)")
+    d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature")
     args = p.parse_args(argv)
     try:
@@ -1081,10 +1426,13 @@ def main(argv: list[str], project: Path) -> int:
             if args.json:
                 print(json.dumps({"errors": errors, "warnings": warns}, ensure_ascii=False, indent=2))
             else:
+                cfg = load(project)
+                if cfg.mapped:
+                    list_files(cfg)
                 for r, path, msg in warns:
-                    print(f"uyarı  [{r}] {path}: {msg}")
+                    print(cfg.show(f"uyarı  [{r}] {path}: {msg}"))
                 for r, path, msg in errors:
-                    print(f"HATA   [{r}] {path}: {msg}", file=sys.stderr)
+                    print(cfg.show(f"HATA   [{r}] {path}: {msg}"), file=sys.stderr)
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı")
             return 1 if errors else 0
         if args.cmd in ("anchor", "verify", "plan", "impact", "api", "find", "errors"):
@@ -1096,9 +1444,45 @@ def main(argv: list[str], project: Path) -> int:
             for line in scaffold(project, args.layer, args.name, args.kind, args.position):
                 print(line)
             return 0
+        if args.cmd == "facts":
+            cfg = load(project)
+            am, af = archmap(), archfacts()
+            proj = am.Project(cfg, list_files(cfg))
+            if args.run is not None:
+                root = am.tests_root(cfg)
+                kinds = args.run or sorted(d.name for d in root.iterdir() if d.is_dir() and any(d.rglob("test_*.py")))
+                path = project / "arch/tests.yaml"
+                base, verified = af.split_verified(path.read_text(encoding="utf-8")) if path.exists() else ("", "")
+                rows = {line.split(":")[0].strip(): line for line in verified.splitlines()[1:] if line.startswith("  ")}
+                for k in kinds:
+                    rows[k] = af.run_kind(proj, am, k)
+                    print(rows[k].strip())
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(af.tests_doc(proj, am, "verified:\n" + "\n".join(rows[k] for k in sorted(rows))), encoding="utf-8")
+            changed = af.write(proj, am)
+            print("facts: " + (", ".join(changed) + " yenilendi" if changed else "hepsi güncel"))
+            return 0
+        if args.cmd in ("packages", "review"):
+            cfg = load(project)
+            am, af = archmap(), archfacts()
+            proj = am.Project(cfg, list_files(cfg))
+            if args.cmd == "review":
+                from datetime import date
+                try:
+                    print(f"onaylandı: {af.approve(proj, am, args.package.rstrip('/'), date.today().isoformat())}")
+                except ValueError as exc:
+                    raise LayoutError(str(exc))
+                return 0
+            states = af.review_states(proj)
+            done = sum(1 for _, st, _ in states if st == "onaylandı")
+            print(f"paketler: {len(states)} · onaylandı {done} · kalan {len(states) - done} (okuma sırası: infra, lib, feature'lar)")
+            nxt = next((pkg for pkg, st, _ in states if st != "onaylandı"), None)
+            for pkg, st, at in states:
+                print(f"  {'→' if pkg == nxt else ' '} {pkg:32} {st}{' ' + at if at else ''}  {af.card_path(pkg)}")
+            return 0
         if args.cmd == "draft":
             cfg = load(project)
-            print(archmap().draft(archmap().Project(cfg, list_files(cfg)), args.feature), end="")
+            print(cfg.show(archmap().draft(archmap().Project(cfg, list_files(cfg)), args.feature)), end="")
             return 0
         if args.discover:
             if args.standard != "backend":

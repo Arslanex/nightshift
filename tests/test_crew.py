@@ -73,6 +73,10 @@ class Repo:
             a += ["--file", f]
         return self.crew(*a)
 
+    def low(self):
+        """Alanı düşük riskli yapar: sınıf dosyalardan gelir, --risk ile düşürülemez."""
+        (self.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP.replace("    risk: C2\n", "    risk: C0\n"))
+
     def wt(self, ident="W-0001"):
         return self.root.parent / "proj-wt" / ident
 
@@ -159,7 +163,8 @@ class OpenTests(Base):
 
 class CloseTests(Base):
     def test_close_low_risk_after_tester(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.full_pass(reviewer=False)
         res = self.r.crew("close", "W-0001")
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -167,7 +172,8 @@ class CloseTests(Base):
         self.assertEqual(self.r.open("src/a.py", title="yeni").returncode, 0)
 
     def test_close_refuses_stale_commit(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.full_pass(reviewer=False)
         self.r.commit_in_wt(text="x = 3\n")
         res = self.r.crew("close", "W-0001")
@@ -175,7 +181,8 @@ class CloseTests(Base):
         self.assertIn("bayat", res.stderr)
 
     def test_close_refuses_dirty_tree_and_missing_gate(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.r.commit_in_wt()
         self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail:1 hata")
         (self.r.wt() / "src" / "a.py").write_text("kirli\n")
@@ -206,7 +213,8 @@ class CloseTests(Base):
         self.assertIn("onayı bayat", self.r.crew("close", "W-0001").stderr)
 
     def test_close_refuses_out_of_scope_change(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.r.commit_in_wt(name="src/b.py", text="y = 2\n")
         self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
         self.assertIn("kaydı dışında", self.r.crew("close", "W-0001").stderr)
@@ -214,7 +222,8 @@ class CloseTests(Base):
 
 
     def test_close_lists_every_stray_file_including_renamed_and_deleted(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         wt = self.r.wt()
         (wt / "src" / "b.py").write_text("y = 1\n")
         (wt / "src" / "c.py").write_text("z = 1\n")
@@ -229,7 +238,8 @@ class CloseTests(Base):
         self.assertIn("src/d.py", err)
 
     def test_close_refuses_when_record_has_no_base(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.full_pass(reviewer=False)
         rec_file = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
         rec_file.write_text("".join(l for l in rec_file.read_text().splitlines(True) if not l.startswith("base:")))
@@ -260,7 +270,8 @@ class CancelTests(Base):
             self.assertEqual(checker.check(checker.schema("event"), ev), [], ev)
 
     def test_cancel_closed_job_refused_and_note_required(self):
-        self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.r.low()
+        self.r.open("src/a.py")
         self.assertNotEqual(self.r.crew("cancel", "W-0001").returncode, 0)
         self.r.crew("cancel", "W-0001", "x")
         self.assertIn("zaten kapalı", self.r.crew("cancel", "W-0001", "y").stderr)
@@ -503,6 +514,123 @@ class RoleTextTests(unittest.TestCase):
             for line in path.read_text().splitlines():
                 if "crew cancel" in line:
                     self.assertRegex(line.lower(), r"çağırma|yalnız insan|ajan", f"{path.name}: {line}")
+
+
+class AuditFixes(Base):
+    """Denetimde bulunan açıklar: her biri bir kez tekrarlandı, burada kapalı kalıyor."""
+
+    def test_closed_job_cannot_be_reopened(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        self.full_pass(reviewer=False)
+        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
+        for cmd in (["reject", "W-0001", "--why", "x"], ["block", "W-0001", "eksik-baglam", "s"], ["round", "W-0001"],
+                    ["approve", "W-0001", "--why", "x"], ["report", "W-0001", "--role", "tester", "--gate", "test=pass"]):
+            res = self.r.crew(*cmd)
+            self.assertNotEqual(res.returncode, 0, cmd)
+            self.assertIn("kapalı", res.stderr, cmd)
+        self.assertIn("status: done", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+
+    def test_pattern_scope_does_not_open_the_whole_directory(self):
+        crew = load_crew()
+        self.assertTrue(crew.in_scope("src/a.py", "src/*.py"))
+        self.assertFalse(crew.in_scope("src/deep/secret.txt", "src/*.py"))
+        self.assertTrue(crew.in_scope("src/deep/x.py", "src/deep/"))
+        self.assertTrue(crew.in_scope("src/deep/x.py", "src/deep"))
+        self.assertFalse(crew.in_scope("src/deeper/x.py", "src/deep"))
+        self.r.low()
+        self.r.open("src/*.py")
+        wt = self.r.wt()
+        (wt / "src" / "deep").mkdir()
+        self.r.commit_in_wt(name="src/deep/secret.txt", text="s\n")
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertIn("src/deep/secret.txt", self.r.crew("close", "W-0001").stderr)
+
+    def test_risk_comes_from_files_and_cannot_be_lowered(self):
+        res = self.r.crew("open", "--title", "x", "--area", "backend", "--file", "migrations/001.sql")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("C3", res.stdout)  # alan backend (C2) dense de dosya db alanında
+        res = self.r.open("src/a.py", extra=["--risk", "C0"])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("düşürülemez", res.stderr)
+        self.assertEqual(self.r.open("src/a.py", extra=["--risk", "C3"]).returncode, 0)
+
+    def test_unowned_file_cannot_enter_a_job(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("risk:\n  C0", "unowned: [migrations/FROZEN]\nrisk:\n  C0"))
+        res = self.r.crew("open", "--title", "x", "--area", "db", "--file", "migrations/FROZEN")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unowned", res.stderr)
+
+    def test_area_reports_the_strictest_risk_not_alphabetical(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("C0", "low").replace("C2", "mid").replace("C3", "high"))
+        out = json.loads(self.r.crew("area", "src/a.py", "migrations/1.sql").stdout)
+        self.assertEqual(out["risk"], "high")
+
+    def test_tester_report_taken_on_dirty_tree_does_not_close(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        (self.r.wt() / "src" / "a.py").write_text("x = 3\n")
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.git("checkout", "--", "src/a.py", cwd=self.r.wt())
+        res = self.r.crew("close", "W-0001")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("kirli ağaçta", res.stderr)
+
+    def test_deleting_the_manifest_does_not_skip_architecture_gates(self):
+        (self.r.root / "arch").mkdir()
+        (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "arch")
+        self.r.low()
+        self.r.crew("open", "--title", "x", "--area", "backend", "--file", "src/a.py", "--file", "arch/")
+        wt = self.r.wt()
+        self.r.git("rm", "-q", "arch/architecture.yaml", cwd=wt)
+        self.r.commit_in_wt()
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        res = self.r.crew("close", "W-0001")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("silinmiş", res.stderr)
+
+    def test_scope_command_sees_renames_like_close_does(self):
+        self.r.low()
+        self.r.open("src/new.py")
+        wt = self.r.wt()
+        self.r.git("mv", "src/b.py", "src/new.py", cwd=wt)
+        self.r.git("commit", "-q", "-m", "mv", cwd=wt)
+        res = self.r.crew("scope", "--base", "main", cwd=wt)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("src/b.py", res.stderr)
+
+
+class PluginBundle(unittest.TestCase):
+    """Eklentiyle gelen doküman aracı: kurulum istemez, yalnız writer kullanır."""
+
+    def test_doc_server_ships_with_plugin_and_only_writer_has_it(self):
+        root = Path(__file__).resolve().parent.parent
+        servers = json.loads((root / ".mcp.json").read_text())["mcpServers"]
+        self.assertEqual(servers["context7"]["type"], "http")
+        self.assertTrue(servers["context7"]["url"].startswith("https://"))
+        self.assertNotIn("headers", servers["context7"])   # anahtar yok: kullanıcıdan bir şey beklenmez
+        tools = {a: next(line for line in (root / "agents" / f"{a}.md").read_text().splitlines() if line.startswith("tools:"))
+                 for a in ("writer", "tester", "reviewer")}
+        self.assertIn("mcp__plugin_crew_context7__*", tools["writer"])
+        self.assertNotIn("mcp__", tools["tester"] + tools["reviewer"])
+
+
+    def test_outsider_reads_one_document_and_shape_owns_the_conversation(self):
+        root = Path(__file__).resolve().parent.parent
+        outsider = (root / "agents" / "outsider.md").read_text()
+        self.assertIn("tools: Read\n", outsider)                  # yazamaz, komut koşamaz, arayamaz
+        self.assertIn("Çözüm önerme", outsider)
+        shape = (root / "skills" / "shape" / "SKILL.md").read_text()
+        for must in ("crew:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
+                     "arşivlenmeden", "AskUserQuestion"):
+            self.assertIn(must, shape, must)
+        self.assertIn("/crew:shape", (root / "skills" / "start" / "SKILL.md").read_text())
+        self.assertIn("/crew:shape", (root / "README.md").read_text())
 
 
 if __name__ == "__main__":

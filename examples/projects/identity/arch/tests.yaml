@@ -1,0 +1,11 @@
+# Test takımı, koddan türetilir (crew layout facts). verified yalnız testler koşunca yazılır (crew layout facts --run).
+# özet: 1 dosya, 6 test · testi bulunmayan giriş 3/3 · testi bulunmayan akış dalı 0/6
+root: "tests"
+run: "python -m pytest -q {ids}"
+kinds:
+  unit: {files: 1, tests: 6}
+untested_entries:
+  - "POST /v1/auth/login"
+  - "POST /v1/auth/logout"
+  - "POST /v1/auth/register"
+verified: {}   # testler bu araçla henüz koşulmadı: hiçbir şey doğrulanmış sayılmaz

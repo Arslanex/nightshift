@@ -29,16 +29,16 @@ ordered: [features]      # envanterde soldaki feature yalnız sağındakileri, y
 needs_user:              # bu katmanın her paketini şu katmanlardan biri kullanmalı
   infra: [features, worker, infra]
 names:
-  banned_dirs: [helpers, utils, util, common, misc, tools, managers]
-  banned_files: [utils, util, common, misc, tools, manager]
-  banned_patterns: ["*_service", "*_services", "*_manager", "*_helper", "*_helpers", "*_utils"]
+  banned_dirs: [helpers, utils, util, common, misc, tools, managers, mappers, dto, dtos]
+  banned_files: [utils, util, common, misc, tools, manager, mapper, mappers, dto]
+  banned_patterns: ["*_service", "*_services", "*_manager", "*_helper", "*_helpers", "*_utils", "*_mapper", "*_dto"]
   category_files: [auth, core, security]      # modül dosyası kategori adı taşımaz; paket adı olabilir
   category_exempt: ["interface/*/routes/**", "interface/*/channels/**", "interface/*/handlers/**", "interface/*/topics/**", "interface/*/commands/**"]
   layer_banned_files: {features: [base]}
 files:
   features:
-    root: ["__init__.py", "errors.py", "wiring.py", "adapters.py", "helpers.py", "service.py", "schema.py", "runner.py", "flows.yaml"]
-    sub: ["__init__.py", "service.py", "schema.py", "errors.py", "helpers.py", "runner.py", "loading.py", "saving.py", "flows.yaml"]
+    root: ["__init__.py", "errors.py", "wiring.py", "adapters.py", "helpers.py", "service.py", "schema.py", "runner.py"]
+    sub: ["__init__.py", "service.py", "schema.py", "errors.py", "helpers.py", "runner.py", "loading.py", "saving.py"]
     required: ["__init__.py"]
   infra:
     required: ["__init__.py"]
@@ -74,3 +74,18 @@ confine:                 # üçüncü taraf paket -> yalnız bu yollarda import 
   openai: [infra]
   anthropic: [infra]
   stripe: [infra]
+# Feature sözleşmesi (her feature aynı okunur): yüzey -> servis(In) -> depo(model) -> servis -> Out.
+#   C2 servis: service.py'nin açık yüzeyi *In (ve düz kimlik, bağlam) alır; yalnız *Out, düz değer ya da None döner. Model ve dict sızmaz.
+#   C3 şema:   schema.py sınıfları *In ya da *Out'tur (Enum ve _özel taban hariç). Ara nesne, DTO, eşleyici yok.
+#   C4 depo:   depo model döner; dict, Any ve **kwargs yok. add/save/insert/upsert tek bir model alır (kısmi güncelleme adıyla yazılır: set_status gibi).
+#   C5 port:   feature içinde Protocol tanımlanmaz (port motorundur; tek uygulamalı soyutlama açılmaz).
+#   C6 ömür:   infra ve feature'da modül düzeyinde istemci, global durum, singleton yok; nesneyi bootstrap bir kez kurar.
+# Bağlam tipleri (aktör, sayfalama...) projeye özgüdür: profil (contract.context) ve arch/architecture.yaml (context: [...]) ekler.
+contract:
+  schema:  {glob: "features/**/schema.py", suffixes: [In, Out]}
+  service: {glob: "features/**/service.py", context: ["*Actor", "*Context", "*Page", PageRequest], max_scalars: 3, max_lines: 400}
+  repo:    {glob: "infra/*/repos/*.py", class_suffix: Repo, writes: [add, save, insert, upsert]}
+  helpers: {glob: "features/**/helpers.py", min_users: 2}
+  raw: [dict, Dict, Any, object, Mapping]
+  scalars: [str, int, float, bool, bytes, UUID, datetime, date, timedelta, Decimal, Path]
+  containers: [list, tuple, set, frozenset, List, Tuple, Sequence, Iterable, Iterator, AsyncIterator, Generator, AsyncGenerator, Awaitable, Optional, Union, Literal, Page]

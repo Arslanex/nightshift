@@ -2,6 +2,13 @@ from dataclasses import dataclass
 
 
 @dataclass
+class MediaIn:
+    title: str
+    key: str
+    seconds: int
+
+
+@dataclass
 class MediaOut:
     id: str
     title: str
@@ -9,7 +16,7 @@ class MediaOut:
 
 
 @dataclass
-class MediaPage:
+class MediaPageOut:
     items: list[MediaOut]
 
 

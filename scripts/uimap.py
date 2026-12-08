@@ -5,7 +5,7 @@ gösterdiği ve backend'in o uç için bildirdiği her hata kodunu nasıl karş�
 kaynağı birbirine bağlar:
   niyet   states.yaml
   kod     api.ts (shared/api istemcisiyle yapılan çağrılar) ve labels.ts (kullanıcıya görünen metin)
-  karşı   backend'in flows.yaml'ı (architecture.yaml -> api.backend)
+  karşı   backend'in arch/flows/ dosyaları (arch/architecture.yaml -> api.backend)
   kanıt   widget klasöründeki *.test.ts(x) (vitest; --run ile koşulur)
 Kodlar: U0 şema, U1 backend'de olmayan uç, U2 karşılanmayan/fazla hata kodu, U3 metni olmayan
 kod, U4 api.ts ile sözleşme uyuşmazlığı, U5 bulunamayan test, U6 sayfa verisi, U7 sözleşmesiz widget,

@@ -1,0 +1,21 @@
+# infra/store: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: infra/store
+kind: data
+purpose: "Belge deposu: bağlantı, indeksler, kiracı tabanı, iş kuyruğu, modeller ve depolar."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [], infra: [], features: [], external: []}
+used_by: [features/downloads, features/library]
+ports: {}
+operations:
+  "DownloadsRepo.pending_for": {in: "url: str", out: "Download | None", flows: [downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:12"}
+  "DownloadsRepo.add": {in: "download: Download", out: "Download", flows: [downloads.request], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:15"}
+  "DownloadsRepo.get": {in: "download_id: str", out: "Download | None", flows: [downloads.run, downloads.status, downloads.cancel], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:19"}
+  "DownloadsRepo.save": {in: "download: Download", out: "Download", flows: [downloads.run, downloads.cancel], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:22"}
+  "JobQueue.push": {in: "kind: str, ref: str", out: "None", flows: [downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/leases.py:13"}
+  "MediaRepo.add": {in: "media: Media", out: "Media", flows: [library.add], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:12"}
+  "MediaRepo.newest": {in: "limit: int", out: "list[Media]", flows: [library.browse], used_by: [features/library], tests: {}, code: "src/app/infra/store/repos/media.py:17"}
+  "MediaRepo.get": {in: "media_id: str", out: "Media | None", flows: [library.link], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:20"}
+types: [Download, Media]

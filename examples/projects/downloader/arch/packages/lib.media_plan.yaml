@@ -1,0 +1,14 @@
+# lib/media_plan: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
+# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+package: lib/media_plan
+kind: pure
+purpose: "İndirme planı: adresi doğrula, kalite ve biçimi seç (I/O yok)."
+review: {state: "bekliyor", at: "", hash: ""}
+contracts: []
+notes: []
+depends: {lib: [], infra: [], features: [], external: []}
+used_by: [features/downloads]
+ports: {}
+operations:
+  "make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.request], used_by: [features/downloads], tests: {unit: 1}, code: "src/app/lib/media_plan/plan.py:13"}
+types: [MediaPlan, PlanError]

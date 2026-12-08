@@ -1,0 +1,9 @@
+# Çalışma zamanı, koddan türetilir (crew layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;
+# kuyruğun türü kanıtlardan okunur, karar değildir (değişiklik arch/decisions.yaml'a).
+processes: {}
+queue:
+  backend: "-"   # db: tablo + SKIP LOCKED talep; redis: liste/akış; library: kuyruk kütüphanesi
+  evidence: {}
+  wake: {}   # uyandırma kanıtı yok: yoklama
+jobs: []
+schedules: []
