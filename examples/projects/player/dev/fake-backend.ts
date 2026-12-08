@@ -1,4 +1,4 @@
-// Geliştirme sunucusu için sahte downloader backend'i: uçlar ve hata kodları backend flows.yaml ile aynı.
+// Geliştirme sunucusu için sahte downloader backend'i: uçlar ve hata kodları backend arch/flows/ dosyalarıyla aynı.
 // Gerçek backend'in HTTP sunucusu yok (örnek); bu eklenti yalnız `vite` (dev) altında çalışır.
 import { existsSync, readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'

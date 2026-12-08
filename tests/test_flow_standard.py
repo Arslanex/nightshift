@@ -1,0 +1,191 @@
+"""Akış dosyası standardı uçtan uca: tasarım (akış yazılır) -> plan -> görev -> yazarın izinleri -> kod -> doğrulama.
+Ayrıca depodaki metinlerin (beceri, ajan, belge, örnek) eski biçimi öğretmediği denetlenir.
+Çalıştır: python3 -m unittest tests.test_flow_standard"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).resolve().parent.parent
+CREW = [sys.executable, str(PKG / "bin" / "crew")]
+EXAMPLES = PKG / "examples" / "projects"
+ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+NESTED = """\
+request_reset:
+  intent: {problem: "parolasını unutan giriş yapamıyor", who: "kayıtlı kullanıcı", success: "e-postayla sıfırlama"}
+  entry: POST /v1/auth/password/reset
+  service: PasswordService.request_reset
+  steps:
+    - {call: "UsersRepo.find_by_email", uses: "infra/store:users", do: "kullanıcıyı bul"}
+  outcomes:
+    ok: {returns: None, test: test_request_reset_ok}
+"""
+
+SERVICE = '''\
+from app.infra.store import UsersRepo
+
+
+class PasswordService:
+    def __init__(self, users: UsersRepo):
+        self.users = users
+
+    async def request_reset(self, email: str) -> None:
+        await self.users.find_by_email(email)
+'''
+
+
+def load(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+lay = load("layout_flowstd", PKG / "scripts" / "layout.py")
+sys.path.insert(0, str(PKG / "scripts"))
+import guard_scope  # noqa: E402
+
+
+class DevelopmentFlow(unittest.TestCase):
+    """Yeni bir alt kavram akışı, ajanların arch/'tan okuduğu her adımdan geçer."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve() / "id"
+        shutil.copytree(EXAMPLES / "identity", self.root)
+        self.env = {**ENV, "CLAUDE_PROJECT_DIR": str(self.root)}
+        self.git("init", "-q", "-b", "main")
+        self.commit("i")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", *args], cwd=self.root, env=self.env, capture_output=True, text=True, check=True)
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+
+    def crew(self, *args, ok=True):
+        res = subprocess.run([*CREW, *args], cwd=self.root, env=self.env, capture_output=True, text=True)
+        if ok:
+            self.assertEqual(res.returncode, 0, f"crew {' '.join(args)}\n{res.stdout}\n{res.stderr}")
+        return res.stdout + res.stderr
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def allowed(self, wt: Path, rel: str) -> bool:
+        return guard_scope.decide({"agent_type": "crew:writer", "cwd": str(self.root),
+                                   "tool_input": {"file_path": str(wt / rel)}})[0]
+
+    def test_new_concept_flow_from_design_to_code(self):
+        ident = "identity.password.request_reset"
+        # 1. Tasarım: akış, kavram klasörüne yazılır (shape adım 4)
+        self.write("arch/flows/identity/password.yaml", NESTED)
+        errors, warns = lay.check(self.root)
+        self.assertEqual(errors, [])
+        self.assertFalse([w for w in warns if w[0] in ("FP", "FS", "F0")])
+        # 2. Okuma araçları yeni kimliği tanır
+        self.assertIn(ident, self.crew("layout", "anchor", "features/identity", "password"))
+        self.assertIn(f"akış      arch/flows/identity/password.yaml  {ident}", self.crew("layout", "find", "request_reset"))
+        self.assertIn(f"✗ {ident}", self.crew("layout", "verify", "identity.password", ok=False))
+        plan = self.crew("layout", "plan", ident)
+        self.assertIn("features/identity/password/service.py", plan)   # kodun yeri akış dosyasının yolundan
+        self.assertIn(ident, self.crew("layout", "impact", "arch/flows/identity/password.yaml"))
+        # 3. Plan ve görev (start: faz planlama)
+        self.crew("plan", "init")
+        self.crew("plan", "phase", "P1", "--title", "Parola", "--goal", "sıfırlama", "--exit", ident)
+        self.crew("plan", "add", "P1", "--kind", "build", "--title", "Sıfırlama", "--touch", "features/identity", "--flow", ident)
+        self.assertIn("0 hata", self.crew("plan", "check", "P1"))
+        self.crew("plan", "phase", "P1", "--activate")
+        self.commit("plan")
+        taken = self.crew("take", "P1-F01")
+        self.assertIn(f"akışlar: {ident}", taken)
+        card = self.crew("plan", "show", "P1-F01")
+        self.assertIn("dosya   arch/flows/identity/\n", card)
+        self.assertIn("features/identity/password/service.py", card)
+        self.assertIn(f"crew layout verify {ident} tam", card)
+        # 4. Yazarın izinleri: kendi feature'ının akış klasörü ve kodu evet, başkasınınki hayır
+        wt = self.root.parent / f"{self.root.name}-wt" / "W-0001"
+        self.assertTrue(self.allowed(wt, "arch/flows/identity/password.yaml"))
+        self.assertTrue(self.allowed(wt, "arch/flows/identity/new_concept.yaml"))
+        self.assertTrue(self.allowed(wt, "src/app/features/identity/password/service.py"))
+        self.assertFalse(self.allowed(wt, "arch/flows/mail/mail.yaml"))
+        self.assertFalse(self.allowed(wt, "arch/flows/identity.yaml"))
+        # 5. Kod akışın gösterdiği alt pakete yazılırsa servis bulunur ve yer uyarısı çıkmaz
+        self.write("src/app/features/identity/password/__init__.py", '"""Parola sıfırlama."""\n')
+        self.write("src/app/features/identity/password/service.py", SERVICE)
+        p = lay.archmap().Project(lay.load(self.root), lay.list_files(lay.load(self.root)))
+        rows = {label: ok for label, ok, _ in p.evaluate(p.flow(ident))}
+        self.assertTrue(rows["servis"])
+        self.assertFalse([w for w in lay.check(self.root)[1] if w[0] == "FP"])
+        self.assertNotIn("PasswordService.request_reset yok", self.crew("layout", "plan", ident))
+        # 6. Akış yanlış dosyada kalırsa standart bunu söyler
+        (self.root / "arch/flows/identity/password.yaml").rename(self.root / "arch/flows/identity/reset.yaml")
+        fp = [w for w in lay.check(self.root)[1] if w[0] == "FP"]
+        self.assertTrue(fp and "arch/flows/identity/password.yaml" in fp[0][2])
+
+    def test_draft_and_discovery_write_one_file_per_concept(self):
+        self.write("src/app/features/identity/password/__init__.py", '"""Parola sıfırlama."""\n')
+        self.write("src/app/features/identity/password/service.py", SERVICE)
+        cfg = lay.load(self.root)
+        am = lay.archmap()
+        files = am.draft_files(am.Project(cfg, lay.list_files(cfg)), "identity")
+        for rel in files:
+            self.assertRegex(rel, r"^arch/flows/identity/[a-z_/]+\.yaml$")
+            for line in files[rel].splitlines():
+                m = re.match(r"^([A-Za-z_][\w.]*):", line)
+                if m:
+                    self.assertNotIn(".", m.group(1), f"{rel}: noktalı ad {m.group(1)}")
+
+
+class TextsTeachTheStandard(unittest.TestCase):
+    """Beceri, ajan, belge ve örnekler eski biçimi (tek dosya, iki parçalı kimlik) öğretmez."""
+
+    OLD = re.compile(r"flows/<(feature|özellik)>\.yaml|<feature\.akış>|<kavram\.akış>|(?<![.\w])kavram\.ad\b|"
+                     r"arch/flows/[a-z_]+\.yaml|(?<!/)flows\.yaml")
+    ALLOWED = re.compile(r"eski|migrate|anahtar 'kavram\.ad'", re.I)   # geçiş komutunun kendi açıklaması
+
+    def test_no_text_uses_the_old_flow_layout(self):
+        files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
+        hits = []
+        for name in files:
+            if name.startswith("tests/") or name == "CHANGELOG.md":
+                continue
+            try:
+                text = (PKG / name).read_text()
+            except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
+                continue
+            hits += [f"{name}:{n}: {line.strip()[:120]}" for n, line in enumerate(text.splitlines(), 1)
+                     if self.OLD.search(line) and not self.ALLOWED.search(line)]
+        self.assertEqual(hits, [])
+
+    def test_every_flow_id_named_in_examples_exists(self):
+        ref = re.compile(r"\bflows?: (\[[^\]]*\]|\"[^\"]*\")")
+        for proj in sorted(d for d in EXAMPLES.iterdir() if (d / "arch/flows").is_dir()):
+            cfg = lay.load(proj)
+            ids = {f["id"] for f in lay.archmap().load_flows(cfg)[0]}
+            with self.subTest(proj.name):
+                for path in sorted((proj / "arch").rglob("*.yaml")):
+                    if "flows" in path.relative_to(proj).parts:
+                        continue
+                    for m in ref.finditer(path.read_text()):
+                        for name in re.findall(r"[a-z_][\w.]*", m.group(1)):
+                            if "." in name:
+                                self.assertIn(name, ids, f"{path.relative_to(PKG)}: {name}")
+
+
+if __name__ == "__main__":
+    unittest.main()
