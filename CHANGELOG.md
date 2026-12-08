@@ -1,5 +1,14 @@
 # Değişiklik günlüğü
 
+## 0.6.4 — 2026-12-09
+
+### Düzeltildi
+- `/crew:health` bugünkü davranışı koddan doğrulamadan karar sorusu sormaz: "olabilir", "doğrulayamadım" denen bir durum "böyle kalsın" seçeneğiyle sunulmaz; doğrulama görevi önerilir ve akış `bilmiyorum` kaydedilir. Önceden doğrulanmamış bir hata "böyle kalsın" cevabıyla `doğru` kaydedilebiliyordu.
+- `/crew:health` olası hatayı karar diye sormaz: kişiye yanlış bilgi veren ya da kayıtları çelişkili bırakan davranış (ör. "iptal edildi" postası gider ama abonelik sürer) kanıtıyla söylenir ve düzeltme görevi önerilir.
+
+### Değişti
+- `/crew:health` yalnız okuyan, ürün kararı olmayan akışları (listeleme, gösterme) beşer beşer tek soruda gösterir; para, silme, yetki ya da dış servise yazan akışlar tek tek anlatılır.
+
 ## 0.6.3 — 2026-12-09
 
 ### Düzeltildi
