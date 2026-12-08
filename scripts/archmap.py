@@ -757,17 +757,23 @@ SEGMENT = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def flow_file_parts(rel: str) -> tuple[str, list[str]] | None:
-    """arch/flows/<feature>/<kavram yolu>.yaml -> (feature, [kavram, ...]); yerleşim dışıysa None.
-    Düz feature'ın kavramı kendi adıdır (arch/flows/mail/mail.yaml). Kimlikten dosya: son parçayı at, noktayı '/' yap."""
+    """arch/flows/<feature>/<kavram yolu noktalı>.yaml -> (feature, [kavram, ...]); yerleşim dışıysa None.
+    Her feature tek klasör; alt kavram dosya adında noktayla (catalog.admin.yaml = koddaki features/<f>/catalog/admin/).
+    Düz feature'ın kavramı kendi adıdır (arch/flows/mail/mail.yaml).
+    Kimlikten dosya: ilk parça klasör, son parça dosyadaki ad, aradakiler noktalı dosya adı."""
     if not rel.startswith(FLOWS_DIR + "/") or not rel.endswith(".yaml"):
         return None
     parts = rel[len(FLOWS_DIR) + 1:-len(".yaml")].split("/")
-    return (parts[0], parts[1:]) if len(parts) >= 2 and all(parts) else None
+    if len(parts) != 2 or not all(parts):
+        return None
+    concept = parts[1].split(".")
+    return (parts[0], concept) if all(concept) else None
 
 
 def flow_file_of(ident: str) -> str:
-    """Akış kimliği -> dosyası: identity.password.request_reset -> arch/flows/identity/password.yaml."""
-    return f"{FLOWS_DIR}/{'/'.join(ident.split('.')[:-1])}.yaml"
+    """Akış kimliği -> dosyası: billing.catalog.admin.create -> arch/flows/billing/catalog.admin.yaml."""
+    parts = ident.split(".")
+    return f"{FLOWS_DIR}/{parts[0]}/{'.'.join(parts[1:-1])}.yaml"
 
 
 def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
@@ -779,13 +785,14 @@ def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
         rel = path.relative_to(cfg.project).as_posix()
         parts = flow_file_parts(rel)
         if parts is None:
-            errors.append(("F0", rel, f"akış dosyası {FLOWS_DIR}/<feature>/<kavram>.yaml yerinde olmalı "
-                                      f"(eski tek dosya yerleşimi: crew layout flows-migrate)"))
+            errors.append(("F0", rel, f"akış dosyası {FLOWS_DIR}/<feature>/<kavram>.yaml yerinde olmalı; alt kavram "
+                                      f"klasör değil dosya adında noktayla (<kavram>.<alt>.yaml). Eski yerleşimi "
+                                      f"çevirmek için: crew layout flows-migrate"))
             continue
         feature, concept = parts
         bad = [s for s in [feature, *concept] if not SEGMENT.fullmatch(s)]
         if bad:
-            errors.append(("F0", rel, f"klasör ve dosya adı küçük harf, rakam ve '_' olur (kod paketi gibi): {', '.join(bad)}"))
+            errors.append(("F0", rel, f"klasör ve dosya adı parçaları küçük harf, rakam ve '_' olur (kod paketi gibi): {', '.join(bad)}"))
             continue
         try:
             data = cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
@@ -962,6 +969,33 @@ class Project:
             self._tests = test_index(self.cfg)
         return self._tests
 
+    def test_hits(self, flow: dict, name: str) -> list[tuple[str, str | None, int]]:
+        """Akışın dalındaki test adının dosyaları, en yakından: servisin alt paketinin test klasörü, feature'ın test ağacı,
+        feature'ı import eden test, sonra geri kalan. Aynı adlı test başka feature'da da olabilir (test_service.py:test_create);
+        dönen liste en iyi sıradaki eşleri taşır: birden çoksa (ör. unit/ ve integration/ aynalarında aynı ad) hepsi koşulur.
+        Canlı ortam gruplarındaki (smoke, load, ...) aynı adlı test, başka yoksa sayılır."""
+        hits = self.tests.get(name) or []
+        live = [h for h in hits if set(str(h[0]).split("/")[:-1]) & LIVE_GROUPS]   # smoke, load...: dal testi değil
+        hits = [h for h in hits if h not in live] or live
+        if len(hits) < 2:
+            return list(hits)
+        pkg = "/" + "/".join(["features", flow["feature"], *flow_code_concept(flow)]) + "/"
+        feat = f"/features/{flow['feature']}/"
+
+        def rank(h) -> int:
+            path = "/" + h[0]
+            if pkg in path and "/" not in path.split(pkg, 1)[1]:
+                return 0
+            if feat in path:
+                return 1
+            return 2 if _tests_feature(self, h[0], flow["feature"]) else 3
+        best = min(rank(h) for h in hits)
+        return [h for h in hits if rank(h) == best]
+
+    def test_hit(self, flow: dict, name: str):
+        hits = self.test_hits(flow, name)
+        return hits[0] if hits else None
+
     def flow(self, ident: str) -> dict | None:
         return next((f for f in self.flows if f["id"] == ident), None)
 
@@ -1019,21 +1053,21 @@ class Project:
                           "her hata dalı kodda" if not undeclared and not unraised else
                           "; ".join(x for x in (f"kodda atılıyor, niyette yok: {', '.join(undeclared)}" if undeclared else "",
                                                 f"niyette var, kodda atılmıyor: {', '.join(unraised)}" if unraised else "") if x)))
-        ids = {str(oc["test"]): node_id(self.tests[str(oc["test"])][0], str(oc["test"]))
+        ids = {str(oc["test"]): [node_id(h, str(oc["test"])) for h in self.test_hits(flow, str(oc["test"]))]
                for oc in spec["outcomes"].values() if self.tests.get(str(oc["test"]))}
         results: dict[str, bool] = {}
         if run and ids:  # önce hepsi tek çağrıda; kalırsa hangisi olduğunu bulmak için tek tek
-            if run_tests(self.cfg, run, sorted(set(ids.values()))):
+            if run_tests(self.cfg, run, sorted({n for v in ids.values() for n in v})):
                 results = {k: True for k in ids}
             else:
-                results = {k: run_tests(self.cfg, run, [v]) for k, v in ids.items()}
+                results = {k: run_tests(self.cfg, run, v) for k, v in ids.items()}
         for name, oc in spec["outcomes"].items():
             test = str(oc["test"])
-            hits = self.tests.get(test)
+            hits = self.test_hits(flow, test)
             if not hits:
                 rows.append((f"dal {name}", False, "testi yazılmamış" if test in ("eksik", "TODO") else f"{test} yok"))
                 continue
-            loc = f"{hits[0][0]}:{hits[0][2]}"
+            loc = f"{hits[0][0]}:{hits[0][2]}" + (f" (+{len(hits) - 1} aynı adlı; hepsi koşulur)" if len(hits) > 1 else "")
             if run:
                 ok = results[test]
                 rows.append((f"dal {name}", ok, f"{test}  {loc}  {'geçti' if ok else 'kaldı'}"))
@@ -1414,11 +1448,91 @@ def anchor(p: Project, target: str | None, concept: str | None = None) -> list[s
         for name, oc in (spec.get("outcomes") or {}).items():
             if not isinstance(oc, dict):
                 continue
-            hits = p.tests.get(str(oc.get("test")))
-            where = f"{hits[0][0]}:{hits[0][2]}" if hits else "(test yok)"
+            hit = p.test_hit(f, str(oc.get("test")))
+            where = f"{hit[0]}:{hit[2]}" if hit else "(test yok)"
             what = oc.get("error") or oc.get("returns") or ""
             lines.append(f"    {name:12} {what:28} {oc.get('test')}  {where}")
     return lines
+
+
+FLOW_PARTS = ("intent", "entry", "steps", "outcomes")
+
+
+def _flat(v) -> str:
+    return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+
+def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
+    """Tek akış, dosyayı açmadan: niyet, giriş (kodda nerede), servis, adımlar, dallar ve testleri (dosya:satır).
+    part verilirse yalnız o bölüm. Kimlik tam değilse sonu ya da başı eşleşen tek akış alınır; birden çoksa adaylar."""
+    f = p.flow(ident)
+    if f is None:
+        feature = any(x["feature"] == ident for x in p.flows)
+        group = [x for x in p.flows if ident in (x["id"].rsplit(".", 1)[0], x["id"].rsplit(".", 1)[0].split(".", 1)[-1])]
+        group = [x for x in group if not (feature and x["feature"] == ident)]   # düz feature'ın kendi dosyası: anchor
+        short = [x for x in p.flows if x["id"].endswith("." + ident) and x not in group]
+        if feature and not group and not short:
+            raise ValueError(f"{ident} bir feature: dosyaları ve akışları için crew layout anchor features/{ident}")
+        if group and not short and not feature:   # bir dosyanın (kavramın) adı verildi: içindeki akışlar
+            files = sorted({x["file"] for x in group})
+            return [f"{', '.join(files)}: {len(group)} akış; tekini: crew layout flow <kimlik>"] + \
+                   [f"  {x['id']}" for x in group]
+        if len(short) == 1 and not group and not feature:
+            f = short[0]
+        else:
+            cands = short + group if (short or group) else [x for x in p.flows if x["id"].startswith(ident + ".")]
+            if len(cands) == 1 and not feature:
+                f = cands[0]
+            else:
+                near = ", ".join(x["id"] for x in cands[:12]) + (" ..." if len(cands) > 12 else "")
+                hint = f"; features/{ident} için: crew layout anchor features/{ident}" if feature else ""
+                raise ValueError(f"akış yok: {ident}" + (f"; adaylar: {near}" if cands else
+                                 "; ad biliyorsan: crew layout find <ad>, liste: crew layout anchor features/<feature>") + hint)
+    spec = f["spec"] if isinstance(f["spec"], dict) else {}
+    try:
+        text = (p.cfg.project / f["file"]).read_text(encoding="utf-8").splitlines()
+        line = next((n for n, s in enumerate(text, 1) if (m := _TOP_KEY.match(s)) and m.group(2) == f["key"]), 0)
+    except OSError:
+        line = 0
+    out = [f"akış {f['id']}  ({f['file']}{':' + str(line) if line else ''}; değiştirmek için bu dosya)"]
+    bad = schema_problems(p.cfg, f)
+    if bad:
+        out.append("  tanım geçersiz: " + "; ".join(bad))
+    want = (part,) if part else FLOW_PARTS
+    if "intent" in want:
+        it = spec.get("intent") if isinstance(spec.get("intent"), dict) else {}
+        if it:
+            out += [f"  niyet   {k}: {v}" for k, v in it.items()]
+        elif part:
+            out.append("  niyet   (yazılmamış)")
+    if "entry" in want:
+        try:
+            ok, detail = p.entry_status(f) if spec else (False, "")
+        except (KeyError, AttributeError, TypeError):
+            ok, detail = False, ""
+        d = p.derive(f) if spec else {"service": None}
+        out.append(f"  giriş   {detail or spec.get('entry')}" + ("" if ok else "  (kodda yok)" if ok is False else ""))
+        out.append(f"  servis  {spec.get('service')}  {d['service'] or '(kodda yok)'}")
+    if "steps" in want:
+        raw = spec.get("steps")
+        steps = [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+        out.append(f"  adımlar ({len(steps)})" if steps else "  adımlar (yok: servis başka pakete gitmiyor)")
+        for i, s in enumerate(steps, 1):
+            out.append(f"    {i:2}. " + "  ".join(f"{k}: {_flat(s[k])}" for k in STEP_KEYS if k in s))
+    if "outcomes" in want:
+        out.append("  dallar")
+        raw = spec.get("outcomes")
+        ocs = {str(n): oc for n, oc in raw.items() if isinstance(oc, dict)} if isinstance(raw, dict) else {}
+        width = max((len(str(n)) for n in ocs), default=0)
+        for name, oc in ocs.items():
+            test = str(oc.get("test"))
+            hit = p.test_hit(f, test)
+            where = f"test {test}  {hit[0]}:{hit[2]}" if hit else \
+                "testi yazılmamış" if test in ("eksik", "TODO", "None") else f"test {test}  (testlerde yok)"
+            what = f"hata {oc['error']}" if oc.get("error") else f"döner {oc['returns']}" if oc.get("returns") else ""
+            extra = "  ".join(f"{k}: {_flat(oc[k])}" for k in oc if k not in ("error", "returns", "test"))
+            out.append(f"    {name:{width}}  {what:30} {where}" + (f"  {extra}" if extra else ""))
+    return out
 
 
 # ── Girişler: dışarı açılan her şey (HTTP, CLI, iş, zamanlanmış iş) ve ardındaki servis metotları ────────────
@@ -2085,9 +2199,8 @@ def impact(p: Project, files: list[str], base: str | None) -> dict:
         if f"features/{f['feature']}" in changed_pkgs or targets & changed_pkgs or (targets & surface_changed):
             flows.append(f["id"])
             for oc in (spec.get("outcomes") or {}).values():
-                hits = p.tests.get(str((oc or {}).get("test"))) if isinstance(oc, dict) else None
-                if hits:
-                    tests.add(node_id(hits[0], str(oc["test"])))
+                for h in p.test_hits(f, str(oc.get("test"))) if isinstance(oc, dict) else ():
+                    tests.add(node_id(h, str(oc["test"])))
     return {"changed": sorted(changed_pkgs), "surface_changed": sorted(surface_changed),
             "affected": sorted(affected), "flows": sorted(flows), "tests": _dedupe(tests), "notes": notes}
 
@@ -2152,9 +2265,10 @@ def _split_old_flows(feature: str, text: str) -> tuple[list[str], list[tuple[str
 
 
 def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], list[str]]:
-    """Eski düzen arch/flows/<feature>.yaml -> arch/flows/<feature>/<kavram yolu>.yaml. Metin ve yorumlar korunur;
+    """Eski düzen arch/flows/<feature>.yaml -> arch/flows/<feature>/<kavram>.yaml. Metin ve yorumlar korunur;
     anahtar 'kavram.ad' ise dosya <kavram>.yaml ve anahtar 'ad'; noktasız anahtar <feature>/<feature>.yaml'a gider
-    (kimliği <feature>.<feature>.<ad> olur). Önce bütün hedefler denetlenir, sonra yazılır (yarım kalmaz).
+    (kimliği <feature>.<feature>.<ad> olur). Ara düzendeki alt klasörler (<feature>/<a>/<b>.yaml) <feature>/<a.b>.yaml
+    olur; kimlikler değişmez. Önce bütün hedefler denetlenir, sonra yazılır (yarım kalmaz).
     Taban listesindeki eski yollar ve kimlikler çevrilir.
     Döner: [(eski dosya, [yeni dosyalar])], {eski kimlik: yeni kimlik} (yalnız değişenler), eski kimlik geçen dosyalar."""
     base = cfg.project / FLOWS_DIR
@@ -2168,7 +2282,7 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
         for key, block in blocks:
             *concept, short = key.split(".")
             concept = concept or [feature]
-            rel = f"{FLOWS_DIR}/{feature}/{'/'.join(concept)}.yaml"
+            rel = f"{FLOWS_DIR}/{feature}/{'.'.join(concept)}.yaml"
             k = next(n for n, x in enumerate(block) if _TOP_KEY.match(x))
             m = _TOP_KEY.match(block[k])
             block[k] = short + block[k][m.end() - 1:]      # ':' ve sonrası korunur
@@ -2182,6 +2296,17 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
                 renamed[old_id] = new_id
             paths[f"{path.relative_to(cfg.project).as_posix()}#{key}"] = f"{rel}#{short}"
         plan.append((path, {rel: head + ([""] if head else []) + body for rel, body in files.items()}))
+    # Ara düzen (0.3.0): arch/flows/<feature>/<a>/<b>.yaml -> arch/flows/<feature>/<a.b>.yaml; içerik ve kimlik aynı.
+    for path in sorted(base.glob("*/*/**/*.yaml")) if base.is_dir() else []:
+        parts = path.relative_to(base).as_posix()[:-len(".yaml")].split("/")
+        rel = f"{FLOWS_DIR}/{parts[0]}/{'.'.join(parts[1:])}.yaml"
+        old = path.relative_to(cfg.project).as_posix()
+        plan.append((path, {rel: path.read_text(encoding="utf-8").splitlines()}))
+        paths[old] = rel
+    targets = [rel for _, files in plan for rel in files]
+    twice = sorted({rel for rel in targets if targets.count(rel) > 1})
+    if twice:
+        raise ValueError(f"iki eski dosya aynı yere düşüyor: {', '.join(twice)}; birini elle birleştir (hiçbir şey yazılmadı)")
     clash = sorted(rel for _, files in plan for rel in files if (cfg.project / rel).exists())
     if clash:
         raise ValueError(f"hedef dosya zaten var: {', '.join(clash)}; eski ve yeni düzen birlikte, önce birini kaldır (hiçbir şey yazılmadı)")
@@ -2193,6 +2318,9 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
             dest.write_text("\n".join(body).rstrip("\n") + "\n", encoding="utf-8")
         path.unlink()
         moved.append((path.relative_to(cfg.project).as_posix(), list(files)))
+    for d in sorted((x for x in base.rglob("*") if x.is_dir()), key=lambda x: len(x.parts), reverse=True) if base.is_dir() else []:
+        if d.parent != base and not any(d.iterdir()):
+            d.rmdir()               # boşalan alt kavram klasörü
     if not moved:
         return [], {}, []
     pat = re.compile("|".join(rf"(?<![\w.]){re.escape(o)}{_OLD_ID_END}" for o in sorted(renamed, key=len, reverse=True))) \
@@ -2202,7 +2330,9 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
         rows = json.loads(bl.read_text(encoding="utf-8") or "[]")
         out = []
         for rule, where, msg in rows:
-            out.append((rule, paths.get(where, where), pat.sub(lambda m: renamed[m.group(0)], msg) if pat else msg))
+            file, sep, key = where.partition("#")
+            where = paths.get(where) or (paths[file] + sep + key if file in paths else where)
+            out.append((rule, where, pat.sub(lambda m: renamed[m.group(0)], msg) if pat else msg))
         bl.write_text(json.dumps(sorted(set(out)), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     refs = []
     if pat:
@@ -2425,6 +2555,6 @@ def errors_of(p: Project, feature: str) -> list[str]:
             spec = f["spec"] if isinstance(f["spec"], dict) else {}
             for branch, oc in (spec.get("outcomes") or {}).items():
                 if isinstance(oc, dict) and str(oc.get("error")) in (name, value):
-                    rows = p.tests.get(str(oc.get("test")))
-                    out.append(f"    {f['id']}#{branch} → {oc.get('test')}" + (f"  {rows[0][0]}:{rows[0][2]}" if rows else "  (test yok)"))
+                    hit = p.test_hit(f, str(oc.get("test")))
+                    out.append(f"    {f['id']}#{branch} → {oc.get('test')}" + (f"  {hit[0]}:{hit[2]}" if hit else "  (test yok)"))
     return out

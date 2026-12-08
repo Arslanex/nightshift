@@ -104,6 +104,17 @@ class DevelopmentFlow(unittest.TestCase):
         plan = self.crew("layout", "plan", ident)
         self.assertIn("features/identity/password/service.py", plan)   # kodun yeri akış dosyasının yolundan
         self.assertIn(ident, self.crew("layout", "impact", "arch/flows/identity/password.yaml"))
+        # 2b. Ajan akışın parçasını dosya açmadan alır
+        view = self.crew("layout", "flow", ident)
+        self.assertIn(f"akış {ident}  (arch/flows/identity/password.yaml:1;", view)
+        for part in ("niyet   problem: parolasını unutan", "giriş   POST /v1/auth/password/reset", "servis  PasswordService.request_reset",
+                     "1. call: UsersRepo.find_by_email  uses: infra/store:users  do: kullanıcıyı bul", "ok  döner None"):
+            self.assertIn(part, view)
+        only = self.crew("layout", "flow", "request_reset", "--part", "outcomes")      # kısa ad tek akışa denk gelir
+        self.assertIn("test test_request_reset_ok", only)
+        self.assertNotIn("giriş", only)
+        self.assertIn(ident, self.crew("layout", "flow", "identity.password"))          # dosya adı: içindeki akışlar
+        self.assertIn("crew layout anchor features/identity", self.crew("layout", "flow", "identity", ok=False))
         # 3. Plan ve görev (start: faz planlama)
         self.crew("plan", "init")
         self.crew("plan", "phase", "P1", "--title", "Parola", "--goal", "sıfırlama", "--exit", ident)
@@ -184,6 +195,20 @@ async def request_reset(email: str, c: Container = Depends(container)):
             self.assertIn(f"features/identity/{c}/service.py", p.derive(p.flow(f"identity.{c}.start"))["service"])
         self.assertFalse([w for w in lay.check(self.root)[1] if w[0] == "FP"])
 
+    def test_nested_code_package_uses_a_dotted_flow_file(self):
+        ident = "identity.password.reset.request_reset"
+        self.write("src/app/features/identity/password/__init__.py", '"""Parola."""\n')
+        self.write("src/app/features/identity/password/reset/__init__.py", '"""Sıfırlama."""\n')
+        self.write("src/app/features/identity/password/reset/service.py", SERVICE)
+        self.write("arch/flows/identity/password.reset.yaml", NESTED)
+        errors, warns = lay.check(self.root)
+        self.assertEqual(errors, [])
+        self.assertFalse([w for w in warns if w[0] == "FP"])
+        self.assertIn("features/identity/password/reset/service.py", self.crew("layout", "flow", ident, "--part", "entry"))
+        (self.root / "arch/flows/identity/password.reset.yaml").rename(self.root / "arch/flows/identity/password.yaml")
+        fp = [w for w in lay.check(self.root)[1] if w[0] == "FP"]
+        self.assertTrue(fp and "arch/flows/identity/password.reset.yaml" in fp[0][2], fp)
+
     def test_open_refuses_two_part_backend_ids(self):
         res = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"],
                              cwd=self.root, env=self.env, capture_output=True, text=True)
@@ -203,9 +228,10 @@ class TextsTeachTheStandard(unittest.TestCase):
     """Beceri, ajan, belge ve örnekler eski biçimi (tek dosya, iki parçalı kimlik) öğretmez."""
 
     OLD = re.compile(r"flows/<(feature|özellik)>\.yaml|feature\.akış|kavram\.akış|(?<![.\w])kavram\.ad\b|"
-                     r"arch/flows/[a-z_]+\.yaml|(?<!/)flows\.yaml")
+                     r"arch/flows/[a-z_]+\.yaml|(?<!/)flows\.yaml|"
+                     r"arch/flows/[<\w>]+/[<\w>]+/[<\w.>*]+\.yaml|noktayı `?/`? yap")   # alt klasörlü akış düzeni
     # Eski biçimi yalnız geçiş komutunun kendi açıklaması anabilir.
-    ALLOWED = {"scripts/archmap.py": re.compile(r"Eski düzen|anahtar 'kavram\.ad'"),
+    ALLOWED = {"scripts/archmap.py": re.compile(r"Eski düzen|Ara düzen|anahtar 'kavram\.ad'"),
                "scripts/layout.py": re.compile(r"flows-migrate")}
 
     def test_no_text_uses_the_old_flow_layout(self):

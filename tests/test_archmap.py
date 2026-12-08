@@ -179,10 +179,17 @@ class Contradictions(unittest.TestCase):
         p = Identity()
         flat = p.project().flow("identity.identity.login")
         self.assertEqual((flat["feature"], flat["name"], flat["key"]), ("identity", "identity.login", "login"))
-        p.write("arch/flows/identity/password/reset.yaml", "request:\n  entry: POST /x\n")
+        p.write("arch/flows/identity/password.reset.yaml", "request:\n  entry: POST /x\n")
         f = p.project().flow("identity.password.reset.request")
-        self.assertEqual((f["file"], f["key"]), ("arch/flows/identity/password/reset.yaml", "request"))
-        self.assertEqual(lay.archmap().flow_file_of(f["id"]), f["file"])   # kimlikten dosya: son parçayı at
+        self.assertEqual((f["file"], f["key"]), ("arch/flows/identity/password.reset.yaml", "request"))
+        self.assertEqual(lay.archmap().flow_file_of(f["id"]), f["file"])   # ilk parça klasör, son parça ad, arası dosya adı
+        self.assertEqual(lay.archmap().flow_file_of("identity.identity.login"), FLOWS)
+
+    def test_nested_flow_folder_is_an_error(self):
+        p = Identity()
+        p.write("arch/flows/identity/password/reset.yaml", "request:\n  entry: POST /x\n")
+        got = [(path, m) for r, path, m in lay.check(p.root)[0] if r == "F0"]
+        self.assertTrue(any(path == "arch/flows/identity/password/reset.yaml" and "flows-migrate" in m for path, m in got), got)
 
     def test_old_layout_and_dotted_keys_are_errors(self):
         p = Identity()
@@ -242,12 +249,128 @@ class Contradictions(unittest.TestCase):
         self.assertEqual(row, ["F8", "arch/flows/aaa/aaa.yaml#find", "aaa.aaa.find aaa.aaa.aaa aaa.login.x aaa.aaa.login."])
         self.assertIn("\nlogin:", "\n" + (p.root / "arch/flows/aaa/aaa.yaml").read_text())
 
+    def test_flows_migrate_flattens_nested_folders_without_changing_ids(self):
+        p = Identity()
+        body = "request:\n  entry: POST /x\n"
+        p.write("arch/flows/identity/password/reset.yaml", body)
+        p.write("arch/baseline.json", '[["F8", "arch/flows/identity/password/reset.yaml#request", "x"]]\n')
+        res = p.cli("flows-migrate")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("arch/flows/identity/password/reset.yaml -> arch/flows/identity/password.reset.yaml", res.stdout)
+        self.assertNotIn("kimliği değişen", res.stdout)
+        self.assertEqual((p.root / "arch/flows/identity/password.reset.yaml").read_text(), body)
+        self.assertFalse((p.root / "arch/flows/identity/password").exists())
+        self.assertEqual(json.loads((p.root / "arch/baseline.json").read_text()),
+                         [["F8", "arch/flows/identity/password.reset.yaml#request", "x"]])
+        self.assertIsNotNone(p.project().flow("identity.password.reset.request"))
+        self.assertEqual(p.cli("flows-migrate").stdout.strip(), "flows-migrate: eski düzende akış dosyası yok")
+
+    def test_flows_migrate_keeps_an_approved_card_fresh(self):
+        p = Identity()
+        p.write("arch/flows/identity/password/reset.yaml", "request:\n  entry: POST /x\n")
+        before = lay.archfacts().package_hash(p.project(), "features/identity")
+        self.assertEqual(p.cli("flows-migrate").returncode, 0)
+        self.assertEqual(lay.archfacts().package_hash(p.project(), "features/identity"), before)
+
+    def test_flow_view_survives_bad_specs_and_names_every_reading(self):
+        p = Identity()
+        p.write("arch/flows/identity/bad.yaml", "a:\n  steps: 7\n  outcomes: [x]\nb: text\nc:\n  outcomes:\n    null: {test: t}\n")
+        for ident in ("identity.bad.a", "identity.bad.b", "identity.bad.c"):
+            res = p.cli("flow", ident)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("tanım geçersiz", res.stdout)
+        p.write("arch/flows/identity/login.yaml", "x:\n  entry: POST /y\n")    # dosya adı = başka akışın adı
+        res = p.cli("flow", "login")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("identity.identity.login", res.stderr)
+        self.assertIn("identity.login.x", res.stderr)
+        self.assertIn("anchor features/identity", p.cli("flow", "identity").stderr)
+
+    def test_audit_measures_the_map_and_links_tests_that_exist(self):
+        p = Identity()
+        res = p.cli("audit")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("test bağı   6/6 dal bir teste bağlı (%100)", res.stdout)
+        self.assertIn("niyet=kod   3/3 akış kodla aynı", res.stdout)
+        p.edit(FLOWS, "test: test_register_email_taken", "test: eksik")      # test var, bağı kopmuş
+        p.edit(FLOWS, "test: test_logout_unknown_token", "test: eksik")      # test hata kodunu söylemiyor: bağlanamaz
+        p.edit(FLOWS, "test: test_login_ok", "test: test_logout_unknown_token")   # bağlı test login'i hiç anmıyor
+        out = p.cli("audit", "identity", "--details").stdout
+        self.assertIn("bağsız 2 dal: 1 dalı sınayan test var (bağlanmamış), 0 dalda birden çok aday, 1 dal gerçekten testsiz", out)
+        self.assertIn("bağlanabilir  identity.identity.register taken: test_register_email_taken  "
+                      "tests/unit/features/identity/test_service.py:24", out)
+        self.assertIn("testsiz       identity.identity.logout unknown", out)
+        self.assertIn("şüpheli       identity.identity.login ok: test_logout_unknown_token", out)
+        res = p.cli("audit", "--write-tests")
+        self.assertIn("1 dal testine bağlandı", res.stdout)
+        text = (p.root / FLOWS).read_text()
+        self.assertIn("taken: {error: email_taken, test: test_register_email_taken}", text)
+        self.assertIn("unknown: {error: no_session, test: eksik}", text)    # kanıtsız bağ yazılmaz
+
+    def test_audit_does_not_guess_ok_tests_or_crash(self):
+        p = Identity()
+        tests = "tests/unit/features/identity/test_service.py"
+        p.edit(tests, "def test_logout_ok():", "def _was_logout_ok():")       # ok testi yok
+        p.edit(FLOWS, "test: test_logout_ok", "test: eksik")
+        out = p.cli("audit", "--details").stdout
+        self.assertIn("testsiz       identity.identity.logout ok", out)    # hata testi (raises) ok dalına aday değil
+        p.write("tests/unit/interface/test_routes.py",
+                'URL = "/v1/auth/login"\n\ndef test_login_route(client, uid):\n    client.post(URL)\n\n'
+                'def test_register_route(client, uid):\n    client.post(f"/v1/auth/register?u={uid}")\n')
+        p.edit(FLOWS, "test: test_login_ok", "test: test_login_route")
+        p.edit(FLOWS, "test: test_register_ok", "test: test_register_route")
+        out = p.cli("audit", "--details").stdout
+        self.assertNotIn("şüpheli", out)                                      # modül sabiti ve f-string uç yolu sayılır
+        p.edit(FLOWS, "error: no_session", "error: 42")
+        self.assertEqual(p.cli("audit").returncode, 0)
+        res = p.cli("audit", "nosuch")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("envanterde yok", res.stderr)
+
+    def test_same_test_name_elsewhere_does_not_steal_the_branch(self):
+        p = Identity()
+        own = "tests/unit/features/identity/test_service.py"
+        p.write("tests/unit/aaa/__init__.py", "")
+        p.write("tests/unit/aaa/test_dup.py", "def test_register_ok():\n    assert True\n")   # sırada önce gelir
+        proj = p.project()
+        flow = proj.flow("identity.identity.register")
+        self.assertEqual(proj.test_hit(flow, "test_register_ok")[0], own)
+        rows = {label: detail for label, _, detail in proj.evaluate(flow)}
+        self.assertIn(own, rows["dal ok"])
+        self.assertNotIn("aynı adlı", rows["dal ok"])
+        self.assertIn(own, p.cli("flow", "identity.identity.register", "--part", "outcomes").stdout)
+        self.assertNotIn("belirsiz", p.cli("audit").stdout)
+        p.write("tests/unit/features/identity/test_more.py", "def test_register_ok():\n    assert True\n")   # eşit yakınlık
+        proj = p.project()
+        rows = {label: detail for label, _, detail in proj.evaluate(proj.flow("identity.identity.register"))}
+        self.assertIn("+1 aynı adlı; hepsi koşulur", rows["dal ok"])
+        self.assertIn("belirsiz bağ: 1", p.cli("audit").stdout)
+        (p.root / "tests/unit/features/identity/test_more.py").unlink()
+        p.write("tests/smoke/features/identity/test_live.py", "def test_register_ok():\n    assert True\n")   # canlı grup
+        proj = p.project()
+        self.assertEqual([h[0] for h in proj.test_hits(proj.flow("identity.identity.register"), "test_register_ok")], [own])
+        p.write("arch/flows/identity/password.reset.yaml", "go:\n  entry: cli go\n  service: S.go\n"
+                "  outcomes:\n    ok: {test: test_go}\n")
+        p.write("tests/unit/features/identity/password/test_a.py", "def test_go():\n    pass\n")
+        p.write("tests/unit/features/identity/password/reset/test_b.py", "def test_go():\n    pass\n")
+        proj = p.project()                                                  # noktalı kavram: kendi klasörü önce
+        self.assertEqual(proj.test_hit(proj.flow("identity.password.reset.go"), "test_go")[0],
+                         "tests/unit/features/identity/password/reset/test_b.py")
+
+    def test_flows_migrate_refuses_to_overwrite_a_dotted_file(self):
+        p = Identity()
+        p.write("arch/flows/identity/password/reset.yaml", "request:\n  entry: POST /x\n")
+        p.write("arch/flows/identity/password.reset.yaml", "other:\n  entry: POST /y\n")
+        res = p.cli("flows-migrate")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("hiçbir şey yazılmadı", res.stderr)
+        self.assertTrue((p.root / "arch/flows/identity/password/reset.yaml").exists())
+
     def test_duplicate_ids_and_bad_segments_are_errors(self):
         p = Identity()
-        p.write("arch/flows/identity/a/b.yaml", "k:\n  entry: POST /x\n")
-        p.write("arch/flows/identity/a.b.yaml", "k:\n  entry: POST /x\n")
+        p.write("arch/flows/identity/Bad.x.yaml", "k:\n  entry: POST /x\n")
         got = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
-        self.assertTrue(any("a.b" in m and "küçük harf" in m for m in got))
+        self.assertTrue(any("Bad" in m and "küçük harf" in m for m in got), got)
 
     def test_planned_package_is_a_guess_until_scaffolded(self):
         p = Identity()
@@ -471,7 +594,11 @@ class CrewIntegration(unittest.TestCase):
                                    ("writer", "crew layout init backend", False),
                                    ("tester", "crew layout api features/identity", True),
                                    ("reviewer", "crew layout find IdentityService.login", True),
-                                   ("writer", "crew layout errors identity", True)):
+                                   ("writer", "crew layout errors identity", True),
+                                   ("reviewer", "crew layout flow identity.identity.login --part outcomes", True),
+                                   ("tester", "crew layout flow login", True),
+                                   ("reviewer", "crew layout audit billing --details", True),
+                                   ("writer", "crew layout audit --write-tests", False)):
             if allowed:
                 guard_bash.check_segment(cmd, set(), role)
             else:

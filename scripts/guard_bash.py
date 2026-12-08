@@ -23,7 +23,7 @@ BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all
 CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
-LAYOUT_READ = {"check", "anchor", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
+LAYOUT_READ = {"check", "audit", "anchor", "flow", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
 DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
 LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
 FIND_DENIED = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
@@ -162,6 +162,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             allowed = LAYOUT_WRITER if role == "writer" else LAYOUT_READ
             if lsub not in allowed:
                 raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
+            if lsub == "audit" and any(t.startswith("--w") for t in tokens[3:]):   # kısaltma da (--wr) yazar
+                raise Deny("crew layout audit --write-tests tüm akış dosyalarına yazar; yalnız ana oturum (insan onayıyla)")
             return
         if sub == "discover":
             dsub = tokens[2] if len(tokens) > 2 and not tokens[2].startswith("-") else ""
@@ -279,6 +281,7 @@ def self_test() -> int:
         ("crew:writer", "bash -c 'crew close W-0001'", False), ("crew:writer", "sh -c 'cd x; crew cancel W-0001 y'", False),
         ("crew:writer", "echo W-0001 | xargs crew close", False), ("crew:writer", "X=1 crew close W-0001", False),
         ("crew:writer", "/x/bin/crew layout baseline --accept-growth", False), ("crew:writer", "/x/bin/crew layout check", True),
+        ("crew:reviewer", "crew layout audit --details", True), ("crew:tester", "crew layout audit --write-tests", False), ("crew:writer", "crew layout audit --wr", False), ("crew:writer", "/x/bin/crew layout audit --write-tests", False),
         ("crew:writer", "sed -i s/a/b/ .claude/work/events.jsonl", False), ("crew:writer", "rm -rf .claude/work/locks", False),
         ("crew:writer", "cp x arch/decisions.yaml", False), ("crew:writer", "cat .claude/work/W-0001.yaml", True),
         ("crew:writer", "git push origin x", False), ("crew:writer", "git commit -m 'x'", True),

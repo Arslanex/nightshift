@@ -47,6 +47,7 @@ Yazmadan önce ne yazılacağını söyle ve onay al: `arch/` (envanter, veri sa
 1. **Test komutu.** Keşif `tests.run` satırını kilit dosyasından çıkarır (`uv.lock` → `uv run [--project <klasör>] pytest`, kökte `poetry.lock` → `poetry run pytest`, yoksa düz `pytest`). Tek bir test dosyasıyla dene (komuttaki `{ids}` yerine bir birim testinin yolu); çalışmıyorsa projenin kendi belgesindeki komuta göre düzelt, emin değilsen kullanıcıya sor. Programı bulunmayan komutu `crew layout verify --run` adıyla söyler, testleri "kaldı" saymaz.
 2. `crew layout check`: taban listesi sayesinde temiz çıkmalı. Çıkmıyorsa nedenini söyle; taban listesini büyütme.
 3. `crew layout anchor`: haritayı tek ekranda kullanıcıya göster.
+4. `crew layout audit`: haritanın kalitesini ölç ve kullanıcıya özellik başına tek satır söyle: kaç akış kodla aynı, kaç dal bir teste bağlı, kaç dal gerçekten testsiz. Keşif, dalı sınayan tek test bulduğu yerde bağı kendisi yazar; "birden çok aday" ve "şüpheli bağ" kalanları `crew layout audit --details` dosya:satır ile listeler. Bunları sen düzeltme; `/crew:health` ve test görevleri içindir.
 
 ## 6. Kapanış
 

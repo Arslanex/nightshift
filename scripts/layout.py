@@ -247,6 +247,18 @@ def archmap():
 
 
 _ARCHFACTS = None
+_ARCHAUDIT = None
+
+
+def archaudit():
+    """Harita denetimi (yapı, kapsam, niyet = kod, test bağı, kartlar)."""
+    global _ARCHAUDIT
+    if _ARCHAUDIT is None:
+        loader = importlib.machinery.SourceFileLoader("crew_archaudit", str(PKG / "scripts" / "archaudit.py"))
+        spec = importlib.util.spec_from_loader("crew_archaudit", loader)
+        _ARCHAUDIT = importlib.util.module_from_spec(spec)
+        loader.exec_module(_ARCHAUDIT)
+    return _ARCHAUDIT
 
 
 def archfacts():
@@ -914,9 +926,10 @@ def camel(name: str) -> str:
 PURPOSE = "<amaç: bu paket ne yapar, tek cümle>"
 FLOWS_TEMPLATE = """\
 # Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; crew layout verify kodla karşılaştırır.
-# Dosya yolu koddaki alt paketi izler: düz feature arch/flows/<feature>/<feature>.yaml, alt paket
-# <feature>/<kavram>/ ise arch/flows/<feature>/<kavram>.yaml. Bir dosyada en çok 12 akış.
-# Kimlik = yol + ad (ör. catalog.publish.run -> arch/flows/catalog/publish.yaml#run). Ad noktasızdır.
+# Feature başına tek klasör; dosya adı koddaki alt paketi izler: düz feature arch/flows/<feature>/<feature>.yaml,
+# alt paket <feature>/<kavram>/ ise <kavram>.yaml, iç içe <feature>/<kavram>/<alt>/ ise <kavram>.<alt>.yaml (alt klasör yok).
+# Bir dosyada en çok 12 akış. Kimlik = feature.dosya adı.ad (ör. billing.catalog.admin.create_plan ->
+# arch/flows/billing/catalog.admin.yaml#create_plan). Ad noktasızdır. Okumak için: crew layout flow <kimlik>.
 # <ad>:
 #   entry: POST /yol              # ya da: cli <ad> | job <ad> | schedule <ad> | ws <ad>
 #   service: Sınıf.metot
@@ -1148,7 +1161,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         "# Proje kuralları", "",
         f"- Yerleşim ve import yönü: `crew layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
         "- Mimari haritası `arch/` altındadır; türetilen dosyalar elle düzenlenmez.",
-        "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`).",
+        "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`). Akışı dosyayı açmadan oku: `crew layout flow <kimlik>`.",
         *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
         "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
@@ -1470,6 +1483,9 @@ def code_command(project: Path, args) -> int:
         if args.cmd == "anchor":
             say("\n".join(am.anchor(proj, args.target, args.concept)))
             return 0
+        if args.cmd == "flow":
+            say("\n".join(am.flow_view(proj, args.target, args.part)))
+            return 0
         if args.cmd in ("api", "find", "errors"):
             fn = {"api": am.api, "find": am.find, "errors": am.errors_of}[args.cmd]
             say("\n".join(fn(proj, args.target, args.name) if args.cmd == "api" else fn(proj, args.target)))
@@ -1550,6 +1566,13 @@ def main(argv: list[str], project: Path) -> int:
     v.add_argument("--base", help="bu git ref'ten bu yana değişen paketleri kullanan akışları da ekle")
     v.add_argument("--json", action="store_true")
     v.add_argument("--all", action="store_true", help="tam akışları ve ✓ satırlarını da göster (varsayılan: yalnız eksikler)")
+    fl = sub.add_parser("flow", help="tek akış dosya açmadan: niyet, giriş (kodda nerede), servis, adımlar, dallar ve testleri")
+    fl.add_argument("target", help="akış kimliği (ör. billing.catalog.admin.create_plan); sonu ya da başı tek akışa denk gelirse yeter")
+    fl.add_argument("--part", choices=["intent", "entry", "steps", "outcomes"], help="yalnız bu bölüm (outcomes: dallar ve testleri)")
+    au = sub.add_parser("audit", allow_abbrev=False, help="harita denetimi: yapı, kapsam, niyet = kod, test bağı ve kartlar tek raporda (script; token harcamaz)")
+    au.add_argument("target", nargs="?", help="yalnız bu feature (ör. billing)")
+    au.add_argument("--details", action="store_true", help="her bulguyu dosya:satır ile listele")
+    au.add_argument("--write-tests", action="store_true", help="dalı sınayan tek test bulunan 'test: eksik' satırlarına o testi yaz")
     pl = sub.add_parser("plan", help="akışların kodda eksik kalanları, inşa sırasıyla")
     pl.add_argument("target", nargs="?")
     im = sub.add_parser("impact", help="değişen dosyaların etkilediği paketler, akışlar ve koşulacak testler")
@@ -1577,7 +1600,8 @@ def main(argv: list[str], project: Path) -> int:
     sub.add_parser("packages", help="paket kartları okuma sırasıyla: durum (bekliyor, onaylandı, bayat) ve sıradaki")
     rv = sub.add_parser("review", help="paketi gözden geçirildi işaretle (insan kararı; kartına tarih ve kaynak özeti yazılır)")
     rv.add_argument("package", help="katman/paket (ör. lib/auth)")
-    sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl; "
+    sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl, "
+                                         "iç içe klasörleri noktalı dosya adına (<kavram>.<alt>.yaml) taşı; "
                                          "değişen kimlikleri basar, taban listesini yeni yollara çevirir")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature")
@@ -1597,8 +1621,29 @@ def main(argv: list[str], project: Path) -> int:
                     print(cfg.show(f"HATA   [{r}] {path}: {msg}"), file=sys.stderr)
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı")
             return 1 if errors else 0
-        if args.cmd in ("anchor", "verify", "plan", "impact", "api", "find", "errors"):
+        if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)
+        if args.cmd == "audit":
+            cfg = load(project)
+            if cfg.ts:
+                raise LayoutError("audit frontend için yok; crew layout verify kullan")
+            res_check = check(project)
+            am, aud = archmap(), archaudit()
+            proj = am.Project(cfg, list_files(cfg))
+            try:
+                res = aud.audit(proj, am, archfacts(), res_check, args.target)
+            except ValueError as exc:
+                raise LayoutError(f"audit: {exc}") from None
+            if args.write_tests:
+                done, skipped = aud.write_tests(proj, res)
+                for line in done:
+                    print(cfg.show(f"yazıldı  {line}"))
+                for line in skipped:
+                    print(cfg.show(f"yazılamadı  {line}  (dal satırı bulunamadı ya da test değeri eksik değil: elle yaz)"))
+                print(f"audit: {len(done)} dal testine bağlandı; git diff ile gözden geçir, sonra crew layout facts")
+                return 0
+            print("\n".join(cfg.show(x) for x in aud.render(res, args.details)))
+            return 0
         if args.cmd == "baseline":
             print(baseline(project, args.accept_growth))
             return 0

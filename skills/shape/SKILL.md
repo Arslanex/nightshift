@@ -63,7 +63,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 1. **Kartı tazele.** `arch/product.md`'deki özellik kartını ve önceki fazda öğrenileni oku; kart bayatladıysa düzelt ve kullanıcıya söyle.
 2. **Davranış turu** (tek tur, en çok 4 soru): nasıl başlar, kullanıcı ne alır, boşken, hata olunca, sınır aşılınca, yetkisi olmayan denerse ne olur.
 3. **"Şu durumda şu olur" listesi.** Cevaplardan dalları çıkar, düz dille göster, onaylat. YAML gösterme.
-4. **Akışı yaz:** `arch/flows/<özellik>/<kavram>.yaml` (kavram = servisin yazılacağı alt paket; tek servisli özellikte `<özellik>/<özellik>.yaml`; dosyada noktasız kısa ad, en çok 12 akış; kimlik `<özellik>.<kavram>.<ad>`, görev `--flow` satırları bu kimliği kullanır) (her akışta `intent`, giriş, adımlar, dallar, her dalın testi).
+4. **Akışı yaz:** `arch/flows/<özellik>/<kavram>.yaml` (kavram = servisin yazılacağı alt paket; tek servisli özellikte `<özellik>/<özellik>.yaml`; iç içe alt pakette klasör açılmaz, ad noktayla birleşir: `<özellik>/<kavram>.<alt>.yaml`; dosyada noktasız kısa ad, en çok 12 akış; kimlik `<özellik>.<kavram>.<ad>`, görev `--flow` satırları bu kimliği kullanır) (her akışta `intent`, giriş, adımlar, dallar, her dalın testi).
 5. **Yapıyı sen çıkar:** hangi planlı paket şimdi açılacak, taslak hâlâ doğru mu, yeni paket gerekiyor mu. Kullanıcıya yalnız geri alınmaz olanı sor (veriyi kim görür, silinince ne olur). Taslaktan sapma varsa `planned` ve `owns` satırlarını güncelle.
 6. **Risk yüksekse** (müşteri verisi, ödeme, yetki, şema): özellik tanımını `crew:outsider`'a ver, geri dönüş planını yaz, kod öncesi açık onay al.
 7. **Görevler:** alttan üste; planlı paketi açan görev önce gelir.

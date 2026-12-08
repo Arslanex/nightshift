@@ -1255,6 +1255,13 @@ def write_flows(lay, project: Path) -> tuple[list[str], int]:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text("\n".join(head + lines) + "\n", encoding="utf-8")
             written.append(rel)
+    if written:   # bir test birkaç dalı sınayabilir: taslağın bağlayamadığı dalı sınayan tek test varsa yazılır
+        try:      # yalnız yeni yazılan dosyalar; bağlama başarısız olursa taslak olduğu gibi kalır
+            proj = am.Project(cfg, lay.list_files(cfg))
+            aud = lay.archaudit()
+            aud.write_tests(proj, aud.audit(proj, am, lay.archfacts(), ([], []), files=written))
+        except Exception as exc:   # noqa: BLE001
+            print(f"uyarı: akış taslaklarına test bağlanamadı ({exc}); crew layout audit --details", file=sys.stderr)
     return written, flows
 
 

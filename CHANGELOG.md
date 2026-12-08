@@ -1,5 +1,17 @@
 # Değişiklik günlüğü
 
+## 0.4.0 — 2026-12-08
+
+### Değişti (geriye uyumsuz)
+- Akış dosyalarında feature başına tek klasör var; alt klasör açılmaz. İç içe alt paketin akışları noktalı dosya adına yazılır: `features/billing/catalog/admin/` → `arch/flows/billing/catalog.admin.yaml`. Kimlikler değişmez (`billing.catalog.admin.create_plan`); kimlikten dosya: ilk parça klasör, son parça akışın adı, aradakiler noktalı dosya adı. Alt klasördeki akış dosyası F0 hatasıdır.
+
+### Eklendi
+- `crew layout audit [<feature>] [--details] [--write-tests]`: haritanın kalitesini script ile ölçer (token harcamaz): yapı, kapsam (her giriş bir akışta mı), akışların kodla uyumu, teste bağlı dallar, bağsız dalların kaçının aslında test edildiği (servis metodunu çağıran ve dalın hata kodunu söyleyen test) ve kaçının gerçekten testsiz olduğu, yanlış teste bağlı (şüpheli) ve aynı adlı teste bağlı (belirsiz) dallar, kart durumu. `--write-tests` tek kanıtlı bağları akış dosyalarına yazar; ajanlara kapalıdır. `/crew:health` tabloyu, `/crew:discover` doğrulamayı, `/crew:start` faz planlamayı bununla yapar; yazar bitirmeden, inceleyici incelerken işin feature'ında çalıştırır.
+- Keşif, bir testin birkaç dalı sınadığı yerde (ör. tek test iki hata kodunu dener) bağı artık kurar; önce yalnız bir dala veriyordu ve diğer dallar "test: eksik" kalıyordu.
+- Aynı adlı test birden çok dosyadaysa `verify`, `anchor`, `flow`, `impact` ve `errors` artık alfabetik ilk dosyayı değil akışa en yakın testi kullanır (servisin alt paketinin test klasörü, sonra feature, sonra feature'ı import eden test; smoke gibi canlı gruplar en son); eşit yakınlıkta birden çoksa `verify --run` hepsini koşar.
+- `crew layout flow <kimlik> [--part intent|entry|steps|outcomes]`: tek akışı dosya açmadan verir: niyet, giriş ve servis (kodda dosya:satır), adımlar, dallar ve her dalın testi (dosya:satır). Kısa ad tek akışa denk gelirse yeter; dosya adı verilirse içindeki akışları listeler. Yazar, inceleyici, `/crew:start` ve `/crew:health` akışı bununla okur; dosyayı yalnız değiştirirken açar. Tester ve reviewer da kullanabilir.
+- `crew layout flows-migrate` 0.3.0'ın iç içe klasörlerini noktalı dosya adlarına taşır; içerik ve kimlik aynı kalır, taban listesindeki yollar çevrilir, boşalan klasörler silinir. Hedef dosya zaten varsa hiçbir şey yazmaz. Taşıma onaylı paket kartlarını bayatlatmaz.
+
 ## 0.3.1 — 2026-12-08
 
 ### Değişti

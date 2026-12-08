@@ -93,6 +93,8 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew layout scaffold <katman> <ad>` | Paketi doğru yerde açar ve envantere yazar |
 | `crew layout check` | Yerleşim, ad, import yönü ve feature sözleşmesini denetler |
 | `crew layout anchor [katman/paket]` | Tek ekran proje haritası ya da paketin ayrıntısı |
+| `crew layout audit [özellik] [--details]` | Harita ne kadar doğru: kapsam, kodla uyum, teste bağlı dallar, gerçekten testsiz dallar (script; `--write-tests` var olan testleri eşler) |
+| `crew layout flow <akış> [--part ...]` | Tek akışın girişi, adımları, dalları ve testleri (dosya açmadan) |
 | `crew layout verify [akış] [--run]` | Akış, kod ve testler birbirini tutuyor mu |
 | `crew layout impact <dosyalar>` | Değişikliğin etkilediği paketler, akışlar ve testler |
 | `crew layout ownership [--write]` | Haritadan risk alanları taslağı |
