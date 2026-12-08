@@ -10,5 +10,5 @@ depends: {lib: [], infra: [], features: [], external: []}
 used_by: [features/downloads]
 ports: {}
 operations:
-  "make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.request], used_by: [features/downloads], tests: {unit: 1}, code: "src/app/lib/media_plan/plan.py:13"}
+  "make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.downloads.request], used_by: [features/downloads], tests: {unit: 1}, code: "src/app/lib/media_plan/plan.py:13"}
 types: [MediaPlan, PlanError]

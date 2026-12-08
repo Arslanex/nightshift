@@ -73,7 +73,7 @@ class PlayerContract(unittest.TestCase):
         self.assertEqual(ui.backend.routes["GET /v1/library/{}/link"]["codes"], {"media_not_found": "not_found"})
 
     def test_backend_new_error_code_breaks_frontend(self):
-        self.p.sub("arch/flows/library.yaml", "    not_found: {error: not_found, test: test_link_unknown_media}",
+        self.p.sub("arch/flows/library/library.yaml", "    not_found: {error: not_found, test: test_link_unknown_media}",
                    "    not_found: {error: not_found, test: test_link_unknown_media}\n    expired:   {error: expired, test: test_link_unknown_media}",
                    self.p.backend)
         self.p.sub("src/app/features/library/errors.py", '    not_found = "media_not_found"',
@@ -81,7 +81,7 @@ class PlayerContract(unittest.TestCase):
         self.assertTrue(any(r == "U2" and "media_expired" in m for r, _, m in self.p.errors()))
 
     def test_backend_route_change_and_stale_code(self):
-        self.p.sub("arch/flows/downloads.yaml", "entry: POST /v1/downloads/{download_id}/cancel",
+        self.p.sub("arch/flows/downloads/downloads.yaml", "entry: POST /v1/downloads/{download_id}/cancel",
                    "entry: DELETE /v1/downloads/{download_id}", self.p.backend)
         self.assertIn("U1", self.p.rules())
         p = Player()
@@ -148,7 +148,7 @@ class PlayerContract(unittest.TestCase):
 
     def test_anchor_lists_backend_endpoints(self):
         text = "\n".join(self.p.ui().anchor())
-        self.assertIn("GET /v1/library/{media_id}/link  library.link  hata kodları: media_not_found", text)
+        self.assertIn("GET /v1/library/{media_id}/link  library.library.link  hata kodları: media_not_found", text)
         self.assertIn("/watch/:mediaId", text)
 
 
@@ -223,7 +223,7 @@ class FrontendJobGate(unittest.TestCase):
         text = (PKG / "bin" / "crew").read_text()
         pat = re.search(r're\.fullmatch\(r"([^"]+)", f\)', text).group(1)
         self.assertTrue(re.fullmatch(pat, "widgets.add-download"))
-        self.assertTrue(re.fullmatch(pat, "identity.register"))
+        self.assertTrue(re.fullmatch(pat, "identity.identity.register"))
 
 
 if __name__ == "__main__":

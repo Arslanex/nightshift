@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 0.3.0 — 2026-12-08
+
+### Değişti (geriye uyumsuz)
+- Akış dosyaları tek standarda geçti: her feature bir klasör, dosya yolu koddaki alt paket yolunu izler (`arch/flows/<feature>/<kavram yolu>.yaml`; düz feature `arch/flows/<feature>/<feature>.yaml`). Dosyadaki ad noktasız kısa addır; kimlik `<feature>.<kavram yolu>.<ad>`, kimlikten dosya: son parçayı at, noktayı `/` yap. Böylece büyük feature tek dev dosyada toplanmaz ve okuyan yalnız ilgili kavramın dosyasını açar.
+- Eski tek dosya düzeni (`arch/flows/<feature>.yaml`) ve noktalı anahtar F0 hatasıdır. Düz feature'ların kimliği bir parça uzar (`identity.login` → `identity.identity.login`).
+
+### Eklendi
+- `crew layout flows-migrate`: eski dosyaları yeni düzene böler, yorumları korur, taban listesindeki yolları ve kimlikleri çevirir, eski kimliği hâlâ geçiren dosyaları listeler.
+- Bir dosyada 12'den çok akış FS uyarısı verir.
+- Keşif ve `crew layout draft` taslağı kavram başına ayrı dosya olarak üretir; feature kartının özeti feature'ın bütün akış dosyalarını kapsar.
+
 ## 0.2.3 — 2026-12-08
 
 ### Düzeltildi

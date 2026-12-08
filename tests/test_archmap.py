@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import json
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ PKG = Path(__file__).resolve().parent.parent
 EXAMPLE = PKG / "examples" / "projects" / "identity"
 CREW = [sys.executable, str(PKG / "bin" / "crew")]
 SERVICE = "src/app/features/identity/service.py"
-FLOWS = "arch/flows/identity.yaml"
+FLOWS = "arch/flows/identity/identity.yaml"
 TEST = "tests/unit/features/identity/test_service.py"
 
 
@@ -116,7 +117,7 @@ class ReadTools(unittest.TestCase):
         self.assertIn("metot     features/identity/service.py:", p.cli("find", "IdentityService.login").stdout)
         self.assertIn("sınıf     features/identity/schema.py:", p.cli("find", "UserOut").stdout)
         self.assertIn("uç        interface/api/routes/identity.py:", p.cli("find", "/v1/auth/login").stdout)
-        self.assertIn("akış      arch/flows/identity.yaml  identity.login", p.cli("find", "identity.login").stdout)
+        self.assertIn("akış      arch/flows/identity/identity.yaml  identity.identity.login", p.cli("find", "identity.identity.login").stdout)
         self.assertIn("hata kodu features/identity/errors.py:", p.cli("find", "bad_credentials").stdout)
         self.assertIn("test      tests/unit/features/identity/test_service.py:", p.cli("find", "test_login_bad_password").stdout)
         self.assertIn("bulunamadı", p.cli("find", "nothing_here").stdout)
@@ -125,7 +126,7 @@ class ReadTools(unittest.TestCase):
         p = Identity()
         out = p.cli("errors", "identity").stdout
         self.assertIn("bad_credentials = bad_credentials → 401; atan features/identity/service.py:", out)
-        self.assertIn("identity.login#bad → test_login_bad_password  tests/unit/features/identity/test_service.py:", out)
+        self.assertIn("identity.identity.login#bad → test_login_bad_password  tests/unit/features/identity/test_service.py:", out)
         p.edit("src/app/interface/http/errors.py", '"bad_credentials"', '"bad_credentials_x"')
         self.assertIn("bad_credentials = bad_credentials → HTTP yok", p.cli("errors", "identity").stdout)
 
@@ -138,15 +139,15 @@ class Contradictions(unittest.TestCase):
                '        if getattr(row, "locked", False):\n            raise IdentityError(Code.locked)\n        session = await self.sessions.create(Session(user_id=row.id))')
         p.edit("src/app/features/identity/errors.py", '    no_session = "no_session"', '    no_session = "no_session"\n    locked = "locked"')
         errors = lay.check(p.root)[0]
-        self.assertIn(("F2", "arch/flows/identity.yaml#logout"), {(r, path) for r, path, _ in errors})
-        self.assertIn(("F7", "arch/flows/identity.yaml#login"), {(r, path) for r, path, _ in errors})
-        self.assertFalse(p.verify("identity.logout")["adımlar"][0])
-        self.assertFalse(p.verify("identity.login")["dallar"][0])
+        self.assertIn(("F2", "arch/flows/identity/identity.yaml#logout"), {(r, path) for r, path, _ in errors})
+        self.assertIn(("F7", "arch/flows/identity/identity.yaml#login"), {(r, path) for r, path, _ in errors})
+        self.assertFalse(p.verify("identity.identity.logout")["adımlar"][0])
+        self.assertFalse(p.verify("identity.identity.login")["dallar"][0])
 
     def test_declared_step_missing_from_code(self):
         p = Identity()
         p.edit(SERVICE, "password_hash=hash_password(data.password)", "password_hash=data.password")
-        row = p.verify("identity.register")["adımlar"]
+        row = p.verify("identity.identity.register")["adımlar"]
         self.assertFalse(row[0])
         self.assertIn("kodda yok: lib/passwords", row[1])
 
@@ -154,12 +155,12 @@ class Contradictions(unittest.TestCase):
         p = Identity()
         p.edit(TEST, "def test_logout_ok", "def test_logout_works")
         self.assertEqual(lay.check(p.root)[0], [])
-        self.assertEqual(p.verify("identity.logout")["dal ok"], (False, "test_logout_ok yok"))
+        self.assertEqual(p.verify("identity.identity.logout")["dal ok"], (False, "test_logout_ok yok"))
 
     def test_route_must_call_the_service(self):
         p = Identity()
         p.edit("src/app/interface/api/routes/identity.py", "    await c.identity.logout(token)", "    return None")
-        ok, detail = p.verify("identity.logout")["giriş"]
+        ok, detail = p.verify("identity.identity.logout")["giriş"]
         self.assertFalse(ok)
         self.assertIn("logout() çağırmıyor", detail)
 
@@ -173,6 +174,71 @@ class Contradictions(unittest.TestCase):
         self.assertTrue(any("infra/nope envanterde yok" in m for m in got))
         self.assertTrue(any("ok dalı zorunlu" in m for m in got))
         self.assertTrue(any("error ya da returns zorunlu" in m for m in got))
+
+    def test_flow_file_path_is_the_concept_path(self):
+        p = Identity()
+        flat = p.project().flow("identity.identity.login")
+        self.assertEqual((flat["feature"], flat["name"], flat["key"]), ("identity", "identity.login", "login"))
+        p.write("arch/flows/identity/password/reset.yaml", "request:\n  entry: POST /x\n")
+        f = p.project().flow("identity.password.reset.request")
+        self.assertEqual((f["file"], f["key"]), ("arch/flows/identity/password/reset.yaml", "request"))
+        self.assertEqual(lay.archmap().flow_file_of(f["id"]), f["file"])   # kimlikten dosya: son parçayı at
+
+    def test_old_layout_and_dotted_keys_are_errors(self):
+        p = Identity()
+        p.write("arch/flows/identity.yaml", "login:\n  entry: POST /x\n")
+        p.write("arch/flows/identity/extra.yaml", "a.b:\n  entry: POST /y\n")
+        got = {(path, m) for r, path, m in lay.check(p.root)[0] if r == "F0"}
+        self.assertTrue(any(path == "arch/flows/identity.yaml" and "flows-migrate" in m for path, m in got))
+        self.assertTrue(any(path == "arch/flows/identity/extra.yaml#a.b" and "noktasız" in m for path, m in got))
+
+    def test_too_many_flows_in_one_file_is_a_warning(self):
+        p = Identity()
+        extra = "".join(f"f{i}:\n  entry: POST /v1/auth/register\n  service: IdentityService.register\n" for i in range(11))
+        p.write(FLOWS, (p.root / FLOWS).read_text() + extra)
+        warns = lay.check(p.root)[1]
+        self.assertTrue(any(r == "FS" and path == FLOWS for r, path, _ in warns))
+
+    def test_flows_migrate_splits_old_files(self):
+        p = Identity()
+        text = (p.root / FLOWS).read_text()
+        shutil.rmtree(p.root / "arch/flows/identity")
+        p.write("arch/flows/identity.yaml", text.replace("login:", "session.login:", 1))
+        p.write("arch/baseline.json", '[["F8", "arch/flows/identity.yaml#logout", "x identity.logout"]]\n')
+        res = p.cli("flows-migrate")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("identity.logout -> identity.identity.logout", res.stdout)
+        self.assertNotIn("identity.session.login ->", res.stdout)          # noktalı anahtarın kimliği değişmez
+        self.assertFalse((p.root / "arch/flows/identity.yaml").exists())
+        self.assertIn("\nlogin:", "\n" + (p.root / "arch/flows/identity/session.yaml").read_text())
+        self.assertIn("\nlogout:", (p.root / FLOWS).read_text())
+        self.assertEqual(json.loads((p.root / "arch/baseline.json").read_text()),
+                         [["F8", "arch/flows/identity/identity.yaml#logout", "x identity.identity.logout"]])
+        self.assertEqual(p.project().flow_errors, [])
+
+    def test_flows_migrate_is_all_or_nothing_and_rewrites_ids_once(self):
+        p = Identity()
+        p.write("arch/flows/aaa.yaml", "x:\n  entry: POST /x\n")
+        p.write("arch/flows/identity.yaml", "login:\n  entry: POST /y\n")      # hedefi (identity/identity.yaml) zaten var
+        res = p.cli("flows-migrate")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("hiçbir şey yazılmadı", res.stderr)
+        self.assertTrue((p.root / "arch/flows/aaa.yaml").exists())
+        self.assertFalse((p.root / "arch/flows/aaa").exists())
+        (p.root / "arch/flows/identity.yaml").unlink()
+        p.write("arch/flows/aaa.yaml", "find:\n  entry: a\naaa:\n  entry: b\nlogin.x:\n  entry: c\n\"login\":\n  entry: d\n")
+        p.write("arch/baseline.json", '[["F8", "arch/flows/aaa.yaml#find", "aaa.find aaa.aaa aaa.login.x aaa.login."]]\n')
+        self.assertEqual(p.cli("flows-migrate").returncode, 0)
+        row = json.loads((p.root / "arch/baseline.json").read_text())[0]
+        self.assertEqual(row, ["F8", "arch/flows/aaa/aaa.yaml#find", "aaa.aaa.find aaa.aaa.aaa aaa.login.x aaa.aaa.login."])
+        self.assertIn("\nlogin:", "\n" + (p.root / "arch/flows/aaa/aaa.yaml").read_text())
+
+    def test_duplicate_ids_and_bad_segments_are_errors(self):
+        p = Identity()
+        p.write("arch/flows/identity/a/b.yaml", "k:\n  entry: POST /x\n")
+        p.write("arch/flows/identity/a.b.yaml", "k:\n  entry: POST /x\n")
+        got = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
+        self.assertTrue(any("a.b" in m and "küçük harf" in m for m in got))
 
     def test_planned_package_is_a_guess_until_scaffolded(self):
         p = Identity()
@@ -206,7 +272,7 @@ class Contradictions(unittest.TestCase):
         self.assertEqual(hit("src/app/features/identity/service.py"), ["sensitive"])   # kimlik: inceleme + onay
         self.assertEqual(hit("src/app/infra/store/client.py"), ["sensitive"])           # veri modeli
         self.assertEqual(hit("src/app/interface/api/app.py"), ["code"])
-        self.assertEqual(hit("arch/flows/identity.yaml"), ["arch"])
+        self.assertEqual(hit("arch/flows/identity/identity.yaml"), ["arch"])
         self.assertEqual(hit("README.md"), ["docs"])
         self.assertEqual(own["areas"]["sensitive"]["risk"], "C3")
         self.assertTrue(own["risk"]["C3"]["approval"])
@@ -228,7 +294,7 @@ class Contradictions(unittest.TestCase):
         (p.root / "poetry.lock").unlink()
         # olmayan program: testler "kaldı" diye görünmez, komutun kendisi söylenir
         p.edit("arch/architecture.yaml", 'run: "python -m pytest -q {ids}"', 'run: "yok-boyle-program -q {ids}"')
-        res = p.cli("verify", "identity.logout", "--run")
+        res = p.cli("verify", "identity.identity.logout", "--run")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("test komutu çalışmıyor: 'yok-boyle-program'", res.stdout + res.stderr)
         self.assertIn("tests.run", res.stdout + res.stderr)
@@ -238,7 +304,7 @@ class Contradictions(unittest.TestCase):
         p = Identity()
         p.edit(FLOWS, "register:\n", "register:\n  intent: {problem: \"hesap açmak\", who: \"yeni kullanıcı\", success: \"kayıt tamamlanır\"}\n")
         self.assertEqual(lay.check(p.root)[0], [])
-        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.register").values()))
+        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.identity.register").values()))
         p.edit(FLOWS, "who: \"yeni kullanıcı\"", "owner: \"biri\"")
         self.assertTrue(any("intent yalnız" in m for r, _, m in lay.check(p.root)[0] if r == "F0"))
 
@@ -247,7 +313,7 @@ class Contradictions(unittest.TestCase):
         p.edit(FLOWS, "    taken: {error: email_taken, test: test_register_email_taken}",
                "    taken: {error: email_taken, test: test_register_email_taken}\n    quiet: {returns: UserOut, test: test_register_ok}")
         self.assertEqual(lay.check(p.root)[0], [])
-        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.register").values()))
+        self.assertTrue(all(ok is not False for ok, _ in p.verify("identity.identity.register").values()))
 
     def test_flow_writes_and_steps_respect_ownership(self):
         p = Identity()
@@ -315,7 +381,7 @@ class Greenfield(unittest.TestCase):
         lay.scaffold(p.root, "features", "billing", None, "first")
         p.edit("src/app/features/billing/__init__.py", lay.PURPOSE, "Faturalama.")
         p.edit("arch/architecture.yaml", "  identity: [users, sessions]", "  identity: [users, sessions]\n  billing: [invoices]")
-        p.write("arch/flows/billing.yaml",
+        p.write("arch/flows/billing/billing.yaml",
                 "charge:\n  entry: POST /v1/billing/charge\n  service: BillingService.charge\n  steps:\n"
                 "    - {do: kullanıcı, uses: features/identity}\n    - {do: fatura, uses: 'infra/store:invoices'}\n"
                 "  outcomes:\n    ok: {writes: [invoices], test: test_charge_ok}\n    no_user: {error: user_missing, test: test_charge_no_user}\n")
@@ -333,7 +399,7 @@ class Impact(unittest.TestCase):
         res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
         self.assertEqual(res["surface_changed"], ["lib/passwords"])
         self.assertIn("features/identity", res["affected"])
-        self.assertIn("identity.login", res["flows"])
+        self.assertIn("identity.identity.login", res["flows"])
         self.assertIn("tests/unit/features/identity", res["tests"])
 
     def test_internal_change_stays_local(self):
@@ -366,10 +432,10 @@ class RunTests(unittest.TestCase):
         runner = p.root / "fake_runner.py"
         runner.write_text("import sys\nsys.exit(1 if any('unknown' in a for a in sys.argv) else 0)\n")
         p.edit("arch/architecture.yaml", 'run: "python -m pytest -q {ids}"', f'run: "{sys.executable} fake_runner.py {{ids}}"')
-        rows = p.verify("identity.logout", run=f"{sys.executable} fake_runner.py {{ids}}")
+        rows = p.verify("identity.identity.logout", run=f"{sys.executable} fake_runner.py {{ids}}")
         self.assertEqual(rows["dal ok"][0], True)
         self.assertEqual(rows["dal unknown"][0], False)
-        res = p.cli("verify", "identity.register", "--run", "--all")
+        res = p.cli("verify", "identity.identity.register", "--run", "--all")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("geçti", res.stdout)
 
@@ -397,13 +463,13 @@ class CrewIntegration(unittest.TestCase):
     def test_job_gate_checks_flows_and_flags_contract_changes(self):
         p = Identity()
         base = p.git("rev-parse", "HEAD").strip()
-        self.assertEqual(lay.job_gate(p.root, ["identity.login"], base), ([], []))
-        problems, _ = lay.job_gate(p.root, ["identity.nope"], base)
-        self.assertEqual(problems, ["akış yok: identity.nope (arch/flows/<feature>.yaml)"])
+        self.assertEqual(lay.job_gate(p.root, ["identity.identity.login"], base), ([], []))
+        problems, _ = lay.job_gate(p.root, ["identity.identity.nope"], base)
+        self.assertEqual(problems, ["akış yok: identity.identity.nope (arch/flows/<feature>/<kavram>.yaml)"])
         p.edit(FLOWS, "    bad: {error: bad_credentials, test: test_login_bad_password}\n", "")
         p.edit(TEST, "        run(svc.login(CredentialsIn(\"a@x.io\", \"nope\")))", "        run(svc.login(CredentialsIn(\"a@x.io\", \"nope!\")))")
         p.commit("change")
-        problems, reasons = lay.job_gate(p.root, ["identity.login"], base)
+        problems, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
         self.assertTrue(any("niyette yok: bad_credentials" in x for x in problems))
         self.assertTrue(any("akış sözleşmesi değişti" in r for r in reasons))
         self.assertTrue(any("akış testi değişti" in r and "test_login_bad_password" in r for r in reasons))
@@ -414,10 +480,10 @@ class CrewIntegration(unittest.TestCase):
         bad = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "Login"], cwd=p.root, env=env,
                              capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
-        ok = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"], cwd=p.root, env=env,
+        ok = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.identity.login"], cwd=p.root, env=env,
                             capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
-        self.assertIn("akışlar: identity.login", ok.stdout)
+        self.assertIn("akışlar: identity.identity.login", ok.stdout)
         self.assertIn("flows", ok.stdout)
         shutil.rmtree(p.root.parent / "id-wt", ignore_errors=True)
 
@@ -452,7 +518,7 @@ class WorkerAndCalls(unittest.TestCase):
     def test_missing_worker_registration_fails_entry(self):
         p = Downloader()
         p.edit("src/app/worker/kinds.py", '    "download": lambda c, ref: c.downloads.run(ref),\n', "")
-        ok, detail = p.verify("downloads.run")["giriş"]
+        ok, detail = p.verify("downloads.downloads.run")["giriş"]
         self.assertFalse(ok)
         self.assertIn("worker/kinds.py KINDS tablosunda 'download' yok", detail)
 
@@ -468,10 +534,10 @@ class WorkerAndCalls(unittest.TestCase):
         base = p.git("rev-parse", "HEAD").strip()
         p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:",
                "    async def add(self, data: MediaIn, shelf: str) -> MediaOut:")
-        res = p.cli("verify", "library.add", "--base", base, "--run")
+        res = p.cli("verify", "library.library.add", "--base", base, "--run")
         self.assertEqual(res.returncode, 1)
-        self.assertIn("✗ downloads.run", res.stdout)
-        problems, _ = lay.job_gate(p.root, ["library.add"], base)
+        self.assertIn("✗ downloads.downloads.run", res.stdout)
+        problems, _ = lay.job_gate(p.root, ["library.library.add"], base)
         self.assertEqual(problems, [])  # statik olarak tam; kırılmayı --run'lı kapı yakalar
 
 
@@ -525,7 +591,7 @@ class Adoption(unittest.TestCase):
         self.assertIn("sessiz dal", text)  # request ve run: iki ok adayı -> sessiz dal ipucu
         lib = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "library")
         self.assertIn("girişsiz servis metodu (akış değil, başka akışların adımı): 1 — LibraryService.add", lib)
-        self.assertNotIn("\nadd:", lib)  # library.add yalnız downloads'tan çağrılır: akış değil, downloads'un adımı
+        self.assertNotIn("\nadd:", lib)  # library.library.add yalnız downloads'tan çağrılır: akış değil, downloads'un adımı
 
     def test_live_and_rate_limit_tests_are_not_branch_tests(self):
         am = lay.archmap()
@@ -546,7 +612,7 @@ class Adoption(unittest.TestCase):
         lay.discover(p.root, None)
         cfg = lay.load(p.root)
         text = lay.archmap().draft(lay.archmap().Project(cfg, lay.list_files(cfg)), "downloads")
-        p.write("arch/flows/downloads.yaml", text.replace("test: test_get_unknown_id", "test: TODO"))   # bulunamayan test
+        p.write("arch/flows/downloads/downloads.yaml", text.replace("test: test_get_unknown_id", "test: TODO"))   # bulunamayan test
         msgs = {m for r, _, m in lay.check(p.root)[0] if r == "F0"}
         self.assertTrue(any("TODO" in m for m in msgs))
 
@@ -555,7 +621,7 @@ class Adoption(unittest.TestCase):
         res = p.cli("facts")
         self.assertEqual(res.returncode, 0, res.stderr)
         entries = (p.root / "arch/entries.yaml").read_text()
-        self.assertIn('at: "download", code: "src/app/worker/kinds.py:4", calls: "DownloadsService.run", flow: "downloads.run"', entries)
+        self.assertIn('at: "download", code: "src/app/worker/kinds.py:4", calls: "DownloadsService.run", flow: "downloads.downloads.run"', entries)
         self.assertIn('auth: "public"', entries)
         self.assertIn("public:\n", (p.root / "arch/auth.yaml").read_text())
         tests = (p.root / "arch/tests.yaml").read_text()
@@ -574,10 +640,10 @@ class Adoption(unittest.TestCase):
         self.assertEqual(p.cli("facts").returncode, 0)
         card = (p.root / "arch/packages/lib.media_plan.yaml").read_text()
         self.assertIn("kind: pure", card)
-        self.assertIn('"make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.request], used_by: [features/downloads]', card)
+        self.assertIn('"make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.downloads.request], used_by: [features/downloads]', card)
         feat = (p.root / "arch/packages/features.downloads.yaml").read_text()
         self.assertIn("depends: {lib: [media_plan], infra: [fetcher, objects, store, transcoder], features: [library], external: []}", feat)
-        self.assertIn("flows: [downloads.cancel]", feat)                    # işlem -> onu kullanan akış
+        self.assertIn("flows: [downloads.downloads.cancel]", feat)                    # işlem -> onu kullanan akış
         out = p.cli("packages").stdout
         self.assertIn("onaylandı 0 · kalan 7", out)
         self.assertLess(out.index("infra/store"), out.index("lib/media_plan"))          # okuma sırası: infra, lib, feature
@@ -606,7 +672,7 @@ class Adoption(unittest.TestCase):
         # akış niyeti de onayın parçası: akış dosyası değişince feature kartı bayatlar
         self.assertEqual(p.cli("review", "features/library").returncode, 0)
         self.assertFalse(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
-        flows = p.root / "arch/flows/library.yaml"
+        flows = p.root / "arch/flows/library/library.yaml"
         flows.write_text(flows.read_text() + "\n# niyet değişti\n")
         self.assertTrue(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
 
@@ -634,12 +700,12 @@ class Precision(unittest.TestCase):
         p = Downloader()
         p.edit("src/app/features/downloads/service.py", "            raise DownloadsError(Code.too_long)",
                "            code = Code.too_long\n            raise DownloadsError(code)")
-        self.assertTrue(p.verify("downloads.request")["dallar"][0])
+        self.assertTrue(p.verify("downloads.downloads.request")["dallar"][0])
 
     def test_untyped_dependency_is_reported_with_reason(self):
         p = Downloader()
         p.edit("src/app/features/downloads/service.py", "queue: JobQueue, fetcher: FetcherClient,", "queue: JobQueue, fetcher,")
-        ok, detail = p.verify("downloads.run")["adımlar"]
+        ok, detail = p.verify("downloads.downloads.run")["adımlar"]
         self.assertFalse(ok)
         self.assertIn("tipsiz", detail)
 
@@ -651,7 +717,7 @@ class Precision(unittest.TestCase):
         p.edit(route, "async def logout(token: str, c: Container = Depends(container)):", "async def logout(token: str, c: C):")
         r = next(r for r in p.project().routes if r["path"] == "/logout")
         self.assertIn("IdentityService.logout", r["targets"])
-        self.assertTrue(p.verify("identity.logout")["giriş"][0])
+        self.assertTrue(p.verify("identity.identity.logout")["giriş"][0])
 
 
 class LiveRunRegressions(unittest.TestCase):
@@ -782,8 +848,8 @@ class Surfaces(unittest.TestCase):
         out = p.cli("anchor").stdout.split("girişler")[1]
         self.assertIn("interface/http       çekirdek zincir: request_id · hata tablosu: 5 kod", out)
         self.assertIn("interface/api        /v1 zincir: (çekirdek)", out)
-        self.assertIn("POST /v1/downloads → downloads.request", out)
-        self.assertIn("job download → downloads.run", out)
+        self.assertIn("POST /v1/downloads → downloads.downloads.request", out)
+        self.assertIn("job download → downloads.downloads.run", out)
 
     def test_surface_templates_run_on_fastapi(self):
         py = os.environ.get("CREW_FASTAPI_PYTHON", sys.executable)

@@ -7,5 +7,5 @@ queue:
   evidence: {}
   wake: {}   # uyandırma kanıtı yok: yoklama
 jobs:
-  - {name: "download", runs: "DownloadsService.run", feature: "downloads", code: "src/app/worker/kinds.py:4", flow: "downloads.run"}
+  - {name: "download", runs: "DownloadsService.run", feature: "downloads", code: "src/app/worker/kinds.py:4", flow: "downloads.downloads.run"}
 schedules: []

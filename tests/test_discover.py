@@ -162,13 +162,13 @@ class Discover(unittest.TestCase):
         self.assertIn("layout: mapped", arch)
         self.assertIn("services/orders.py features/order/service.py", arch)
         self.assertIn("services/{name}.py features/{name}/service.py", arch)   # yeni dosyalar da kalıba düşer
-        self.assertTrue((root / "arch/flows/order.yaml").exists())              # akışlar kalıcı, feature klasörü yok
+        self.assertTrue((root / "arch/flows/order/order.yaml").exists())              # akışlar kalıcı, feature klasörü yok
         self.assertTrue((root / "arch/baseline.json").exists())
-        order = (root / "arch/flows/order.yaml").read_text()
+        order = (root / "arch/flows/order/order.yaml").read_text()
         self.assertIn("place:\n  entry: POST /orders\n  service: OrderService.place", order)   # girişten aşağı
         self.assertIn('    - {call: "UserService.get", uses: "features/user"}\n    - {call: "OrderRepo.get", uses: "infra/database:order"}', order)
         entries = (root / "arch/entries.yaml").read_text()                       # türetilenler de yazıldı
-        self.assertIn('at: "POST /orders", code: "backend/app/routers/orders.py:5", auth: "public", flow: "order.place"', entries)
+        self.assertIn('at: "POST /orders", code: "backend/app/routers/orders.py:5", auth: "public", flow: "order.order.place"', entries)
         self.assertIn("http 3", entries)
         self.assertIn("kök: {files: 1, tests: 1}", (root / "arch/tests.yaml").read_text())
         self.assertTrue((root / "arch/auth.yaml").exists() and (root / "arch/runtime.yaml").exists())
@@ -181,7 +181,7 @@ class Discover(unittest.TestCase):
         proj = am.Project(cfg, lay.list_files(cfg))
         self.assertEqual(cfg.show("\n".join(am.find(proj, "OrderService"))).split()[1], "services/orders.py:3")   # gerçek yol
         self.assertIn("OrderService", "\n".join(am.api(proj, "features/order")))
-        rows = dict((a, b) for a, b, _ in proj.evaluate(proj.flow("user.get")))
+        rows = dict((a, b) for a, b, _ in proj.evaluate(proj.flow("user.user.get")))
         self.assertTrue(all(v is not False for v in rows.values()), rows)       # giriş, servis, adım, test eşlendi
         self.assertEqual(rows["dal ok"], True)
         # yeni ihlal engellenir: features -> interface

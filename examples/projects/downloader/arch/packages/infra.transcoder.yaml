@@ -10,5 +10,5 @@ depends: {lib: [], infra: [], features: [], external: []}
 used_by: [features/downloads]
 ports: {}
 operations:
-  "TranscoderClient.convert": {in: "data: bytes, fmt: str", out: "bytes", flows: [downloads.run], used_by: [features/downloads], tests: {}, code: "src/app/infra/transcoder/client.py:4"}
+  "TranscoderClient.convert": {in: "data: bytes, fmt: str", out: "bytes", flows: [downloads.downloads.run], used_by: [features/downloads], tests: {}, code: "src/app/infra/transcoder/client.py:4"}
 types: []

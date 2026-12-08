@@ -10,12 +10,12 @@ depends: {lib: [], infra: [], features: [], external: []}
 used_by: [features/downloads, features/library]
 ports: {}
 operations:
-  "DownloadsRepo.pending_for": {in: "url: str", out: "Download | None", flows: [downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:12"}
-  "DownloadsRepo.add": {in: "download: Download", out: "Download", flows: [downloads.request], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:15"}
-  "DownloadsRepo.get": {in: "download_id: str", out: "Download | None", flows: [downloads.run, downloads.status, downloads.cancel], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:19"}
-  "DownloadsRepo.save": {in: "download: Download", out: "Download", flows: [downloads.run, downloads.cancel], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:22"}
-  "JobQueue.push": {in: "kind: str, ref: str", out: "None", flows: [downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/leases.py:13"}
-  "MediaRepo.add": {in: "media: Media", out: "Media", flows: [library.add], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:12"}
-  "MediaRepo.newest": {in: "limit: int", out: "list[Media]", flows: [library.browse], used_by: [features/library], tests: {}, code: "src/app/infra/store/repos/media.py:17"}
-  "MediaRepo.get": {in: "media_id: str", out: "Media | None", flows: [library.link], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:20"}
+  "DownloadsRepo.pending_for": {in: "url: str", out: "Download | None", flows: [downloads.downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:12"}
+  "DownloadsRepo.add": {in: "download: Download", out: "Download", flows: [downloads.downloads.request], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:15"}
+  "DownloadsRepo.get": {in: "download_id: str", out: "Download | None", flows: [downloads.downloads.run, downloads.downloads.status, downloads.downloads.cancel], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/downloads.py:19"}
+  "DownloadsRepo.save": {in: "download: Download", out: "Download", flows: [downloads.downloads.run, downloads.downloads.cancel], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/repos/downloads.py:22"}
+  "JobQueue.push": {in: "kind: str, ref: str", out: "None", flows: [downloads.downloads.request], used_by: [features/downloads], tests: {}, code: "src/app/infra/store/leases.py:13"}
+  "MediaRepo.add": {in: "media: Media", out: "Media", flows: [library.library.add], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:12"}
+  "MediaRepo.newest": {in: "limit: int", out: "list[Media]", flows: [library.library.browse], used_by: [features/library], tests: {}, code: "src/app/infra/store/repos/media.py:17"}
+  "MediaRepo.get": {in: "media_id: str", out: "Media | None", flows: [library.library.link], used_by: [features/downloads, features/library], tests: {}, code: "src/app/infra/store/repos/media.py:20"}
 types: [Download, Media]

@@ -10,6 +10,6 @@ depends: {lib: [], infra: [], features: [], external: []}
 used_by: [features/downloads, features/library]
 ports: {}
 operations:
-  "ObjectsClient.put": {in: "key: str, data: bytes", out: "str", flows: [downloads.run], used_by: [features/downloads], tests: {}, code: "src/app/infra/objects/client.py:8"}
-  "ObjectsClient.signed_url": {in: "key: str, seconds: int=900", out: "str", flows: [library.link], used_by: [features/library], tests: {}, code: "src/app/infra/objects/client.py:12"}
+  "ObjectsClient.put": {in: "key: str, data: bytes", out: "str", flows: [downloads.downloads.run], used_by: [features/downloads], tests: {}, code: "src/app/infra/objects/client.py:8"}
+  "ObjectsClient.signed_url": {in: "key: str, seconds: int=900", out: "str", flows: [library.library.link], used_by: [features/library], tests: {}, code: "src/app/infra/objects/client.py:12"}
 types: []

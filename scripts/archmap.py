@@ -1,6 +1,6 @@
 """crew layout'un kod zekâsı (yalnız Python backend): çapa, akış denetimi, plan, etki, taban listesi.
 
-Elle tutulan: arch/architecture.yaml (owns, tests) ve arch/flows/<feature>.yaml. Geri kalan her şey koddan üretilir.
+Elle tutulan: arch/architecture.yaml (owns, tests) ve arch/flows/<feature>/<kavram>.yaml. Geri kalan her şey koddan üretilir.
 Yalnız stdlib. layout.py bu modülü yükler; doğrudan çalıştırılmaz.
 """
 from __future__ import annotations
@@ -16,7 +16,8 @@ DATA_DIRS = ("repos", "models", "collections")
 ENTRY = re.compile(r"^(GET|POST|PUT|PATCH|DELETE) (/\S*)$|^cli \S+( \S+)*$|^(job|schedule|ws|tool|event) \S+$|^webhook \S+ \S+$|^call$")
 USES = re.compile(r"^(infra|lib|features)/([a-z][a-z0-9_]*)(?::([a-z][a-z0-9_]*))?$")
 BASELINE = "arch/baseline.json"
-FLOWS_DIR = "arch/flows"      # akışlar: <proje>/arch/flows/<feature>.yaml; anahtar 'kavram.ad' (ör. catalog.publish)
+FLOWS_DIR = "arch/flows"      # akışlar: <proje>/arch/flows/<feature>/<kavram yolu>.yaml; kimlik = yol + anahtar
+FLOW_FILE_CAP = 12            # bir akış dosyasında bundan çok akış: kavramı böl (uyarı)
 INTENT = {"problem", "who", "success", "out_of_scope"}   # akışın isteğe bağlı niyet başlığı
 
 
@@ -737,13 +738,40 @@ def owns_violations(cfg, idx: Index) -> list[tuple[str, str, str]]:
 
 
 # ── Akışlar ──────────────────────────────────────────────────────────────────────────────────
+SEGMENT = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def flow_file_parts(rel: str) -> tuple[str, list[str]] | None:
+    """arch/flows/<feature>/<kavram yolu>.yaml -> (feature, [kavram, ...]); yerleşim dışıysa None.
+    Düz feature'ın kavramı kendi adıdır (arch/flows/mail/mail.yaml). Kimlikten dosya: son parçayı at, noktayı '/' yap."""
+    if not rel.startswith(FLOWS_DIR + "/") or not rel.endswith(".yaml"):
+        return None
+    parts = rel[len(FLOWS_DIR) + 1:-len(".yaml")].split("/")
+    return (parts[0], parts[1:]) if len(parts) >= 2 and all(parts) else None
+
+
+def flow_file_of(ident: str) -> str:
+    """Akış kimliği -> dosyası: identity.password.request_reset -> arch/flows/identity/password.yaml."""
+    return f"{FLOWS_DIR}/{'/'.join(ident.split('.')[:-1])}.yaml"
+
+
 def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
-    """arch/flows/<feature>.yaml -> [{id, feature, file, name, spec}], şema hataları. Kimlik: <feature>.<anahtar>."""
-    flows, errors = [], []
+    """arch/flows/<feature>/<kavram yolu>.yaml -> [{id, feature, file, name, key, spec}], şema hataları.
+    Kimlik: <feature>.<kavram yolu>.<anahtar>; name = <kavram yolu>.<anahtar>; key = dosyadaki kısa ad."""
+    flows, errors, seen = [], [], {}
     base = cfg.project / FLOWS_DIR
-    for path in sorted(base.glob("*.yaml")) if base.is_dir() else []:
+    for path in sorted(base.rglob("*.yaml")) if base.is_dir() else []:
         rel = path.relative_to(cfg.project).as_posix()
-        feature = path.stem
+        parts = flow_file_parts(rel)
+        if parts is None:
+            errors.append(("F0", rel, f"akış dosyası {FLOWS_DIR}/<feature>/<kavram>.yaml yerinde olmalı "
+                                      f"(eski tek dosya yerleşimi: crew layout flows-migrate)"))
+            continue
+        feature, concept = parts
+        bad = [s for s in [feature, *concept] if not SEGMENT.fullmatch(s)]
+        if bad:
+            errors.append(("F0", rel, f"klasör ve dosya adı küçük harf, rakam ve '_' olur (kod paketi gibi): {', '.join(bad)}"))
+            continue
         try:
             data = cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
         except ValueError as exc:
@@ -752,14 +780,27 @@ def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
         if not isinstance(data, dict):
             errors.append(("F0", rel, "akış adı -> tanım eşlemesi olmalı"))
             continue
-        for name, spec in data.items():
-            flows.append({"id": f"{feature}.{name}", "feature": feature, "file": rel, "name": str(name), "spec": spec})
-    seen = set()
-    for f in flows:
-        if f["id"] in seen:
-            errors.append(("F0", f["file"], f"akış adı tekil değil: {f['id']}"))
-        seen.add(f["id"])
+        for key, spec in data.items():
+            key = str(key)
+            if "." in key:
+                errors.append(("F0", f"{rel}#{key}", "akış adı noktasız kısa addır; kavram dosya yolundan gelir"))
+                continue
+            name = ".".join([*concept, key])
+            if f"{feature}.{name}" in seen:
+                errors.append(("F0", f"{rel}#{key}", f"akış kimliği tekil değil: {feature}.{name} ({seen[f'{feature}.{name}']} ile aynı)"))
+                continue
+            seen[f"{feature}.{name}"] = f"{rel}#{key}"
+            flows.append({"id": f"{feature}.{name}", "feature": feature, "file": rel, "name": name, "key": key, "spec": spec})
     return flows, errors
+
+
+def flow_file_warnings(flows: list[dict]) -> list[tuple[str, str, str]]:
+    """FS: tek dosyada FLOW_FILE_CAP'ten çok akış (uyarı)."""
+    count: dict[str, int] = {}
+    for f in flows:
+        count[f["file"]] = count.get(f["file"], 0) + 1
+    return [("FS", rel, f"{n} akış tek dosyada (üst sınır {FLOW_FILE_CAP}): kavramı alt kavramlara böl (uyarı)")
+            for rel, n in sorted(count.items()) if n > FLOW_FILE_CAP]
 
 
 def schema_problems(cfg, flow: dict) -> list[str]:
@@ -1071,7 +1112,7 @@ class Project:
         for f in self.flows:
             problems = schema_problems(self.cfg, f)
             if problems:
-                out += [("F0", f"{f['file']}#{f['name']}", p) for p in problems]
+                out += [("F0", f"{f['file']}#{f['key']}", p) for p in problems]
                 continue
             spec = f["spec"]
             d = self.derive(f)
@@ -1081,10 +1122,10 @@ class Project:
             declared = list(dict.fromkeys(s["uses"] for s in spec["steps"] if s.get("uses")))
             for x in d["deps"]:
                 if not covered(x, declared):
-                    out.append(("F2", f"{f['file']}#{f['name']}", f"gizli bağımlılık: kod {x} kullanıyor, adımlarda yok ({d['service']})"))
+                    out.append(("F2", f"{f['file']}#{f['key']}", f"gizli bağımlılık: kod {x} kullanıyor, adımlarda yok ({d['service']})"))
             for c in d["codes"]:
                 if c not in errors:
-                    out.append(("F7", f"{f['file']}#{f['name']}", f"tanımsız dal: kod {c} atıyor, outcomes'ta yok"))
+                    out.append(("F7", f"{f['file']}#{f['key']}", f"tanımsız dal: kod {c} atıyor, outcomes'ta yok"))
         out += self.unowned_routes()
         out += self.status_gaps()
         return out
@@ -1124,9 +1165,9 @@ class Project:
                     continue  # kod henüz yazılmadı: niyet çelişki değildir; plan 'giriş' adımında STATUS satırını ister
                 code = vals.get(str(oc["error"]), str(oc["error"]))
                 if status is None:
-                    out.append(("F8", f"{f['file']}#{f['name']}", f"HTTP girişli akış var ama interface/http/errors.py STATUS tablosu yok ({code})"))
+                    out.append(("F8", f"{f['file']}#{f['key']}", f"HTTP girişli akış var ama interface/http/errors.py STATUS tablosu yok ({code})"))
                 elif code not in status:
-                    out.append(("F8", f"{f['file']}#{f['name']}", f"'{code}' hata kodu interface/http/errors.py STATUS'ta yok: istemci hangi HTTP durumunu alacak?"))
+                    out.append(("F8", f"{f['file']}#{f['key']}", f"'{code}' hata kodu interface/http/errors.py STATUS'ta yok: istemci hangi HTTP durumunu alacak?"))
         return sorted(set(out))
 
     def unowned_routes(self) -> list[tuple[str, str, str]]:
@@ -1312,14 +1353,15 @@ def anchor(p: Project, target: str | None, concept: str | None = None) -> list[s
             lines.append(f"    {mod.rel:52} {mod.doc}")
     flows = [f for f in p.flows if f["feature"] == key.split("/")[1]] if key.startswith("features/") else []
     if concept:
-        flows = [f for f in flows if f["id"].split(".")[1:2] == [concept] or f["id"] == concept]
+        want = concept.replace("/", ".")
+        flows = [f for f in flows if f["name"].startswith(want + ".") or f["id"] == want or f["name"] == want]
         if not flows:
             raise ValueError(f"{key}: '{concept}' kavramında akış yok")
         lines = [f"{key}  {concept}: {len(flows)} akış"]
     elif len(flows) > FLOW_CAP:
         groups: dict[str, list[str]] = {}
         for f in flows:
-            groups.setdefault(f["id"].split(".")[1] if "." in f["id"] else "-", []).append(f["id"].rsplit(".", 1)[-1])
+            groups.setdefault(f["name"].rsplit(".", 1)[0], []).append(f["key"])
         lines.append(f"  akışlar ({len(flows)}); ayrıntı: crew layout anchor {key} <kavram>")
         for name, ids in groups.items():
             lines.append(f"    {name:20} {', '.join(ids)}")
@@ -1587,7 +1629,16 @@ def _concept(mod: "Module", feature: str) -> list[str]:
 
 
 def draft(p: Project, feature: str) -> str:
-    """Akış taslağı, girişten aşağı: her giriş (HTTP, CLI, iş, zamanlanmış iş) -> bu feature'da çağırdığı servis metodu ->
+    """Taslağın tek metin hâli (ekrana basmak için): dosya başına bölüm."""
+    files = draft_files(p, feature)
+    if not files:
+        return f"# {feature.removeprefix('features/')}: taslak çıkacak yeni giriş yok\n"
+    return "\n".join(f"# ═══ {rel}\n{text}" for rel, text in files.items())
+
+
+def draft_files(p: Project, feature: str) -> dict[str, str]:
+    """Akış taslağı, kavram dosyası başına: {arch/flows/<feature>/<kavram yolu>.yaml: metin}.
+    Akış taslağı, girişten aşağı: her giriş (HTTP, CLI, iş, zamanlanmış iş) -> bu feature'da çağırdığı servis metodu ->
     adımlar (çağrılan Sınıf.metot ve veri) -> dallar (dönen değer, yazılan veri, hata kodları) -> tahmini testler.
     Girişi olmayan metot akış değildir (başka akışın adımıdır); başlıkta sayılır. İnsan gözden geçirir."""
     feature = feature.removeprefix("features/")
@@ -1602,7 +1653,7 @@ def draft(p: Project, feature: str) -> str:
     values = _code_values(p.idx, feature)
     own = owners(p.cfg)
     mine = None if own is None else {t for t, o in own.items() if o in (feature, "shared")}
-    blocks: dict[str, list[str]] = {}
+    blocks: dict[str, list[str]] = {}   # kavram yolu + kısa ad (noktalı) -> satırlar
     served: set[str] = set()
     assigned: dict[str, str] = {}   # test -> akış anahtarı (aynı test iki akışa verilmez)
     for e in entries(p):
@@ -1616,40 +1667,43 @@ def draft(p: Project, feature: str) -> str:
             mod, cls, fn = find_method(p.idx, feature, service)
             if fn is None:
                 continue
-            key = ".".join([*_concept(mod, feature), fn.name])
-            n = 2
-            while key in blocks:
-                key = ".".join([*_concept(mod, feature), f"{fn.name}_{n}"])
-                n += 1
+            concept = _concept(mod, feature)
+            where = concept or [feature]
+            short, n = fn.name, 2
+            while ".".join([*where, short]) in blocks:
+                short, n = f"{fn.name}_{n}", n + 1
+            key = ".".join([*where, short])
             ol = Outline(p.idx, feature)
             ol.walk_function(mod, fn, cls)
-            concept = _concept(mod, feature)
             near = tests
             if concept:  # önce servisin kendi alt kavramının aynası
                 mark = "/" + "/".join(["features", feature, *concept]) + "/"
                 near = {t: h for t, h in tests.items() if any(mark in "/" + x[0] for x in h)} or tests
             by_path = _path_tests(p, entry) if e["kind"] == "http" else {}
-            blocks[key] = _draft_flow(p, near, words, values, ol, fn, key, entry, service, mine, assigned, by_path)
+            blocks[key] = _draft_flow(p, near, words, values, ol, fn, short, entry, service, mine, assigned, by_path)
     skipped = sorted(f"{c.name}.{f.name}" for mod in p.idx.mods.values()
                      if mod.path == f"features/{feature}" or mod.path.startswith(f"features/{feature}/")
                      for c in mod.classes.values() if c.name.endswith(("Service", "Runner"))
                      for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
                      and not f.name.startswith("_") and f"{c.name}.{f.name}" not in served)
     if not blocks:
-        return f"# {feature}: taslak çıkacak yeni giriş yok\n"
-    missing = sum(line.count("test: TODO") for lines in blocks.values() for line in lines)
-    out = [f"# {feature}: {len(blocks)} akış (her biri bir girişten), testi bulunamayan dal: {missing}",
-           "# writes: depo metodunun adından tahmin (add/create/update/delete...); returns: servis imzasından.",
-           f"# girişsiz servis metodu (akış değil, başka akışların adımı): {len(skipped)}"
-           + (f" — {', '.join(skipped[:8])}{' …' if len(skipped) > 8 else ''}" if skipped else "")]
-    group = None
+        return {}
+    by_file: dict[str, list[str]] = {}
     for key in sorted(blocks):
-        head = key.split(".")[0] if "." in key else ""
-        if head != group:
-            out += ["", f"# ── {head or feature}"]
-            group = head
-        out += blocks[key]
-    return "\n".join(out) + "\n"
+        by_file.setdefault(flow_file_of(f"{feature}.{key}"), []).append(key)
+    out = {}
+    for rel, keys in by_file.items():
+        missing = sum(line.count("test: TODO") for k in keys for line in blocks[k])
+        lines = [f"# {feature}/{rel[len(FLOWS_DIR) + len(feature) + 2:-5]}: {len(keys)} akış (her biri bir girişten), "
+                 f"testi bulunamayan dal: {missing}",
+                 "# writes: depo metodunun adından tahmin (add/create/update/delete...); returns: servis imzasından."]
+        if rel == next(iter(by_file)):
+            lines.append(f"# girişsiz servis metodu (akış değil, başka akışların adımı): {len(skipped)}"
+                         + (f" — {', '.join(skipped[:8])}{' …' if len(skipped) > 8 else ''}" if skipped else ""))
+        for k in keys:
+            lines += [""] + blocks[k]
+        out[rel] = "\n".join(lines) + "\n"
+    return out
 
 
 def _all_test_words(p: Project) -> dict[str, set[str]]:
@@ -1961,7 +2015,8 @@ def impact(p: Project, files: list[str], base: str | None) -> dict:
     notes: list[str] = []
     for f in files:
         if f.startswith(FLOWS_DIR + "/") and f.endswith(".yaml"):
-            changed_pkgs.add(f"features/{Path(f).stem}")
+            parts = flow_file_parts(f)
+            changed_pkgs.add(f"features/{parts[0] if parts else Path(f).stem}")
         elif f.startswith(src_prefix):
             rel = f[len(src_prefix):]
             rel = (cfg.view.logical(rel) or rel) if _mapped(cfg) else rel
@@ -2017,6 +2072,107 @@ def load_baseline(cfg) -> set[tuple[str, str, str]]:
     if not path.exists():
         return set()
     return {tuple(x) for x in json.loads(path.read_text(encoding="utf-8"))}
+
+
+_TOP_KEY = re.compile(r"""^(["']?)([A-Za-z_][\w.-]*)\1\s*:""")
+_OLD_ID_END = r"(?!\w|\.\w)"   # kimlik burada biter: ardından harf ya da '.harf' gelmez (cümle sonu noktası serbest)
+
+
+def _split_old_flows(feature: str, text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Eski tek dosyayı böl: (dosya başlığı, [(anahtar, satırlar)]). Bir anahtarın hemen üstündeki sütun-0 yorumları
+    (aradaki boş satırlar dahil) o anahtara gider; içerden girintili yorum önceki bloğun parçasıdır. Dosyanın en üstünde,
+    ilk anahtara boş satırla ayrılan yorum grubu başlıktır ve her yeni dosyaya yazılır. '──' ayraçları atılır."""
+    lines = text.splitlines()
+    keys = [(n, m.group(2)) for n, line in enumerate(lines) if (m := _TOP_KEY.match(line))]
+    if not keys:
+        raise ValueError(f"{FLOWS_DIR}/{feature}.yaml: akış anahtarı bulunamadı; elle taşı")
+    for n, line in enumerate(lines):
+        if line and not line[0].isspace() and not line.startswith("#") and not _TOP_KEY.match(line):
+            raise ValueError(f"{FLOWS_DIR}/{feature}.yaml:{n + 1}: anlaşılmayan üst düzey satır; elle taşı")
+
+    def lead_start(s: int, floor: int, cross_blank: bool) -> int:
+        k = s
+        while k > floor and (lines[k - 1].startswith("#") or (cross_blank and not lines[k - 1].strip())):
+            k -= 1
+        while k < s and not lines[k].strip():
+            k += 1
+        return k
+
+    starts = [lead_start(s, keys[n - 1][0] + 1 if n else 0, n > 0) for n, (s, _) in enumerate(keys)]
+    head = [x for x in lines[:starts[0]] if "──" not in x]
+    while head and not head[-1].strip():
+        head.pop()
+    blocks = []
+    for n, (s, key) in enumerate(keys):
+        b = starts[n + 1] if n + 1 < len(keys) else len(lines)
+        block = [x for x in lines[starts[n]:b] if "──" not in x]
+        while block and not block[0].strip():
+            block.pop(0)
+        while block and not block[-1].strip():
+            block.pop()
+        blocks.append((key, block))
+    return head, blocks
+
+
+def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], list[str]]:
+    """Eski düzen arch/flows/<feature>.yaml -> arch/flows/<feature>/<kavram yolu>.yaml. Metin ve yorumlar korunur;
+    anahtar 'kavram.ad' ise dosya <kavram>.yaml ve anahtar 'ad'; noktasız anahtar <feature>/<feature>.yaml'a gider
+    (kimliği <feature>.<feature>.<ad> olur). Önce bütün hedefler denetlenir, sonra yazılır (yarım kalmaz).
+    Taban listesindeki eski yollar ve kimlikler çevrilir.
+    Döner: [(eski dosya, [yeni dosyalar])], {eski kimlik: yeni kimlik} (yalnız değişenler), eski kimlik geçen dosyalar."""
+    base = cfg.project / FLOWS_DIR
+    plan: list[tuple[Path, dict[str, list[str]]]] = []
+    renamed, paths = {}, {}
+    for path in sorted(base.glob("*.yaml")) if base.is_dir() else []:
+        feature = path.stem
+        head, blocks = _split_old_flows(feature, path.read_text(encoding="utf-8"))
+        files: dict[str, list[str]] = {}
+        for key, block in blocks:
+            *concept, short = key.split(".")
+            concept = concept or [feature]
+            rel = f"{FLOWS_DIR}/{feature}/{'/'.join(concept)}.yaml"
+            k = next(n for n, x in enumerate(block) if _TOP_KEY.match(x))
+            m = _TOP_KEY.match(block[k])
+            block[k] = short + block[k][m.end() - 1:]      # ':' ve sonrası korunur
+            files.setdefault(rel, []).extend(([""] if files.get(rel) else []) + block)
+            old_id, new_id = f"{feature}.{key}", f"{feature}.{'.'.join(concept)}.{short}"
+            if old_id != new_id:
+                renamed[old_id] = new_id
+            paths[f"{path.relative_to(cfg.project).as_posix()}#{key}"] = f"{rel}#{short}"
+        plan.append((path, {rel: head + ([""] if head else []) + body for rel, body in files.items()}))
+    clash = sorted(rel for _, files in plan for rel in files if (cfg.project / rel).exists())
+    if clash:
+        raise ValueError(f"hedef dosya zaten var: {', '.join(clash)}; eski ve yeni düzen birlikte, önce birini kaldır (hiçbir şey yazılmadı)")
+    moved = []
+    for path, files in plan:
+        for rel, body in files.items():
+            dest = cfg.project / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text("\n".join(body).rstrip("\n") + "\n", encoding="utf-8")
+        path.unlink()
+        moved.append((path.relative_to(cfg.project).as_posix(), list(files)))
+    if not moved:
+        return [], {}, []
+    pat = re.compile("|".join(rf"(?<![\w.]){re.escape(o)}{_OLD_ID_END}" for o in sorted(renamed, key=len, reverse=True))) \
+        if renamed else None
+    bl = cfg.project / BASELINE
+    if bl.exists():
+        rows = json.loads(bl.read_text(encoding="utf-8") or "[]")
+        out = []
+        for rule, where, msg in rows:
+            out.append((rule, paths.get(where, where), pat.sub(lambda m: renamed[m.group(0)], msg) if pat else msg))
+        bl.write_text(json.dumps(sorted(set(out)), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    refs = []
+    if pat:
+        for d in (cfg.project / "arch", cfg.project / ".claude" / "plan", cfg.project / ".claude" / "work"):
+            for f in sorted(d.rglob("*")) if d.is_dir() else []:
+                rel = f.relative_to(cfg.project).as_posix()
+                derived = rel in ("arch/entries.yaml", "arch/auth.yaml", "arch/tests.yaml", "arch/runtime.yaml", BASELINE) \
+                    or rel.startswith(("arch/packages/", FLOWS_DIR + "/"))
+                if f.is_file() and f.suffix in (".yaml", ".md", ".json") and not derived \
+                        and pat.search(f.read_text(encoding="utf-8", errors="ignore")):
+                    refs.append(rel)
+    return moved, renamed, refs
 
 
 def write_baseline(cfg, errors: list[tuple[str, str, str]]) -> Path:

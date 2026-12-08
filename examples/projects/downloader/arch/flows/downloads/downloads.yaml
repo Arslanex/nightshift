@@ -1,4 +1,5 @@
 # İndirme akışları: istek HTTP'den gelir, ağır iş worker'da koşar.
+
 request:
   entry: POST /v1/downloads
   service: DownloadsService.request
@@ -16,6 +17,7 @@ request:
     duplicate: {returns: DownloadOut, test: test_request_same_url_returns_existing}
     bad_url:   {error: invalid_url, test: test_request_rejects_non_youtube_url}
     too_long:  {error: too_long, test: test_request_rejects_too_long_video}
+
 run:
   entry: job download
   service: DownloadsService.run
@@ -33,6 +35,7 @@ run:
     ok:        {writes: [downloads], test: test_run_stores_and_adds_to_library}
     cancelled: {returns: None, test: test_run_skips_cancelled}
     failed:    {error: fetch_failed, writes: [downloads], test: test_run_marks_failed_on_fetch_error}
+
 status:
   entry: GET /v1/downloads/{download_id}
   service: DownloadsService.get
@@ -42,6 +45,7 @@ status:
   outcomes:
     ok:        {returns: DownloadOut, test: test_get_returns_status}
     not_found: {error: not_found, test: test_get_unknown_id}
+
 cancel:
   entry: POST /v1/downloads/{download_id}/cancel
   service: DownloadsService.cancel

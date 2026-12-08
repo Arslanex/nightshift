@@ -3,12 +3,12 @@
 # tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)
 http:
   downloads:
-    - {at: "GET /v1/downloads/{download_id}", code: "src/app/interface/api/routes/downloads.py:17", auth: "public", flow: "downloads.status", tests: {}}
-    - {at: "POST /v1/downloads", code: "src/app/interface/api/routes/downloads.py:12", auth: "public", flow: "downloads.request", tests: {unit: 1}}
-    - {at: "POST /v1/downloads/{download_id}/cancel", code: "src/app/interface/api/routes/downloads.py:22", auth: "public", flow: "downloads.cancel", tests: {}}
+    - {at: "GET /v1/downloads/{download_id}", code: "src/app/interface/api/routes/downloads.py:17", auth: "public", flow: "downloads.downloads.status", tests: {}}
+    - {at: "POST /v1/downloads", code: "src/app/interface/api/routes/downloads.py:12", auth: "public", flow: "downloads.downloads.request", tests: {unit: 1}}
+    - {at: "POST /v1/downloads/{download_id}/cancel", code: "src/app/interface/api/routes/downloads.py:22", auth: "public", flow: "downloads.downloads.cancel", tests: {}}
   library:
-    - {at: "GET /v1/library", code: "src/app/interface/api/routes/library.py:11", auth: "public", flow: "library.browse", tests: {unit: 1}}
-    - {at: "GET /v1/library/{media_id}/link", code: "src/app/interface/api/routes/library.py:16", auth: "public", flow: "library.link", tests: {unit: 1}}
+    - {at: "GET /v1/library", code: "src/app/interface/api/routes/library.py:11", auth: "public", flow: "library.library.browse", tests: {unit: 1}}
+    - {at: "GET /v1/library/{media_id}/link", code: "src/app/interface/api/routes/library.py:16", auth: "public", flow: "library.library.link", tests: {unit: 1}}
 job:
   downloads:
-    - {at: "download", code: "src/app/worker/kinds.py:4", calls: "DownloadsService.run", flow: "downloads.run", tests: {}}
+    - {at: "download", code: "src/app/worker/kinds.py:4", calls: "DownloadsService.run", flow: "downloads.downloads.run", tests: {}}

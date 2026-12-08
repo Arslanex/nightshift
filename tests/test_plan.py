@@ -76,13 +76,13 @@ class Repo:
         self.out("plan", "init")
         self.commit("plan init")
         self.out("plan", "phase", "P1", "--title", "MVP: indirme", "--goal", "Link ver, izle.",
-                 "--exit", "library.browse", "--exit", "downloads.request", "--activate")
+                 "--exit", "library.library.browse", "--exit", "downloads.downloads.request", "--activate")
         for args in (["--title", "Medya planı", "--touch", "lib/media_plan"],
                      ["--title", "Depo", "--touch", "infra/store"],
                      ["--title", "Çekici", "--touch", "infra/fetcher"],
-                     ["--title", "Kütüphane", "--touch", "features/library", "--flow", "library.browse"],
-                     ["--title", "İndirme isteği", "--touch", "features/downloads", "--flow", "downloads.request", "--after", "P1-F01"],
-                     ["--kind", "test", "--title", "Bilinmeyen indirme", "--touch", "features/downloads", "--flow", "downloads.status#not_found"]):
+                     ["--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse"],
+                     ["--title", "İndirme isteği", "--touch", "features/downloads", "--flow", "downloads.downloads.request", "--after", "P1-F01"],
+                     ["--kind", "test", "--title", "Bilinmeyen indirme", "--touch", "features/downloads", "--flow", "downloads.downloads.status#not_found"]):
             self.out("plan", "add", "P1", *args)
 
 
@@ -137,7 +137,7 @@ class Plan(unittest.TestCase):
         test_card = r.out("plan", "show", "P1-F03")
         self.assertIn("dal     not_found: hata not_found, test test_get_unknown_id", test_card)
         self.assertNotIn("kayıt", test_card)
-        self.assertIn("dosya   arch/flows/downloads.yaml", test_card)
+        self.assertIn("dosya   arch/flows/downloads/\n", test_card)
 
     def test_registries_open_together_merge_by_union_and_only_grow(self):
         r = Repo()
@@ -194,8 +194,8 @@ class Plan(unittest.TestCase):
         r = Repo()
         r.out("plan", "init")
         r.commit("plan")
-        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.browse", "--activate")
-        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.browse")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.library.browse", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
         r.out("take", "P1-F01")
         self.assertEqual(r.finish("W-0001", gates=("test", "flows")).returncode, 0)
         self.assertIn("P1   done", r.out("plan"))
@@ -213,9 +213,9 @@ class Plan(unittest.TestCase):
     def test_check_catches_plan_and_architecture_contradictions(self):
         r = Repo()
         r.out("plan", "init")
-        r.out("plan", "phase", "P1", "--title", "x", "--exit", "library.browse", "--exit", "library.missing")
+        r.out("plan", "phase", "P1", "--title", "x", "--exit", "library.library.browse", "--exit", "library.missing")
         r.out("plan", "add", "P1", "--title", "Yok", "--touch", "infra/ghost")
-        r.out("plan", "add", "P1", "--title", "A", "--touch", "features/library", "--flow", "library.browse")
+        r.out("plan", "add", "P1", "--title", "A", "--touch", "features/library", "--flow", "library.library.browse")
         res = r.crew("plan", "check", ok=False)
         self.assertEqual(res.returncode, 1)
         self.assertIn("P1-I01: infra/ghost envanterde yok", res.stdout)
@@ -238,11 +238,11 @@ class Plan(unittest.TestCase):
         r.commit("iptal yok")
         r.out("plan", "init")
         r.commit("plan")
-        r.out("plan", "phase", "P1", "--title", "İptal", "--exit", "downloads.cancel", "--activate")
-        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.cancel")
-        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--flow", "downloads.cancel")
+        r.out("plan", "phase", "P1", "--title", "İptal", "--exit", "downloads.downloads.cancel", "--activate")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
+        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--flow", "downloads.downloads.cancel")
         r.out("plan", "add", "P1", "--kind", "test", "--title", "Worker dalı", "--touch", "features/downloads",
-              "--flow", "downloads.run#cancelled", "--after", "P1-F01")
+              "--flow", "downloads.downloads.run#cancelled", "--after", "P1-F01")
         r.out("take", "P1-F01")
         card = r.out("plan", "show", "P1-F01")
         self.assertIn("rotası yok  → P1-E01 yazar, sen yazma", card)
@@ -255,15 +255,15 @@ class Plan(unittest.TestCase):
             original_tests.replace(original_tests[original_tests.index("def test_run_skips_cancelled"):original_tests.index("def test_run_marks_failed")], ""))
         res = r.finish("W-0001", gates=("test", "flows"))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("ertelendi: giriş:downloads.cancel → P1-E01", res.stdout)
-        self.assertIn("ertelendi: dal:downloads.run#cancelled → P1-F02", res.stdout)
+        self.assertIn("ertelendi: giriş:downloads.downloads.cancel → P1-E01", res.stdout)
+        self.assertIn("ertelendi: dal:downloads.downloads.run#cancelled → P1-F02", res.stdout)
         before = r.out("plan")
         self.assertIn("P1   active", before)
         r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
         r.out("plan", "drop", "P1-F02", "--why", "vazgeçildi")
         self.assertNotIn("P1   done", r.out("plan"))               # ertelenen eksik sahipsiz kaldı
         res = r.crew("plan", "check", ok=False)
-        self.assertIn("giriş:downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
+        self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
 
 
 class AuditFixes(unittest.TestCase):

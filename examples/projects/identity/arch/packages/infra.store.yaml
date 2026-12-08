@@ -10,8 +10,8 @@ depends: {lib: [], infra: [], features: [], external: []}
 used_by: [features/identity]
 ports: {}
 operations:
-  "SessionsRepo.create": {in: "session: Session", out: "Session", flows: [identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:10"}
-  "SessionsRepo.delete": {in: "token: str", out: "bool", flows: [identity.logout], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:15"}
-  "UsersRepo.find_by_email": {in: "email: str", out: "User | None", flows: [identity.register, identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:8"}
-  "UsersRepo.insert": {in: "user: User", out: "User", flows: [identity.register], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:11"}
+  "SessionsRepo.create": {in: "session: Session", out: "Session", flows: [identity.identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:10"}
+  "SessionsRepo.delete": {in: "token: str", out: "bool", flows: [identity.identity.logout], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/sessions.py:15"}
+  "UsersRepo.find_by_email": {in: "email: str", out: "User | None", flows: [identity.identity.register, identity.identity.login], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:8"}
+  "UsersRepo.insert": {in: "user: User", out: "User", flows: [identity.identity.register], used_by: [features/identity], tests: {}, code: "src/app/infra/store/repos/users.py:11"}
 types: [Session, StoreClient, User]

@@ -222,7 +222,7 @@ class Plan:
             if kind != "test":
                 files.append(f"{root}/{pkg}/" if name else f"{root}/{layer}/")
             if layer == "features" and name:
-                files.append(f"{lay.FLOWS_DIR}/{name}.yaml")   # akış sözleşmesi (değişikliği insan onayı ister)
+                files.append(f"{lay.FLOWS_DIR}/{name}/")   # akış sözleşmesi (değişikliği insan onayı ister)
                 if kind != "test" and not entry_later:
                     for unit, u in (cfg.units or {}).items():
                         if u.get("handlers") and (cfg.src / unit).is_dir():

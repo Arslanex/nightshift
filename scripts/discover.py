@@ -11,7 +11,7 @@ Aşamalar (her biri bir önceki aşamanın notunu okur, kodu yeniden okumaz):
   S6 eşleme   mapping.json   crew standardına göre fark ve taslak arch/architecture.yaml
 
 Geçici: <proje>/.claude/discover/ (gitignore; finalize siler). Kalıcı (finalize, açık soru kalmayınca): arch/ altında
-architecture.yaml, flows/<feature>.yaml, decisions.yaml (cevaplar ve gerekçeleri), baseline.json ve koddan türetilen
+architecture.yaml, flows/<feature>/<kavram>.yaml, decisions.yaml (cevaplar ve gerekçeleri), baseline.json ve koddan türetilen
 entries.yaml, auth.yaml, tests.yaml, runtime.yaml. Yeniden keşif decisions.yaml'ı önceki cevaplar olarak okur.
 Yalnız stdlib."""
 from __future__ import annotations
@@ -1236,26 +1236,25 @@ def layout_check(project: Path, crew_root: Path) -> dict:
 
 
 def write_flows(lay, project: Path) -> tuple[list[str], int]:
-    """Her feature için arch/flows/<feature>.yaml: girişten aşağı akışlar (crew layout draft). Var olan dosyaya dokunmaz.
+    """Her feature için arch/flows/<feature>/<kavram yolu>.yaml: girişten aşağı akışlar (crew layout draft).
+    Dosya yolu feature'ın koddaki alt paket yolunu izler. Var olan dosyaya dokunmaz.
     Testi bulunamayan dal 'test: eksik' olur (uydurulmaz)."""
     cfg = lay.load(project)
     am = lay.archmap()
     proj = am.Project(cfg, lay.list_files(cfg))
     written, flows = [], 0
+    head = ["# Akışlar: crew discover koddan çıkardı (bugünkü davranış). 'test: eksik' = bu dalın testi bulunamadı.",
+            "# Niyet değişirse önce burası değişir (insan onayı); crew layout verify kod ve testle karşılaştırır."]
     for feat in cfg.inventory.get("features", []):
-        text = am.draft(proj, feat)
-        if "yeni giriş yok" in text.splitlines()[0]:
-            continue
-        dest = project / am.FLOWS_DIR / f"{feat}.yaml"
-        if dest.exists():
-            continue
-        lines = [line.replace("test: TODO", "test: eksik") for line in text.splitlines()]
-        flows += sum(1 for line in lines if re.match(r"^[a-z_]", line))
-        head = ["# Akışlar: crew discover koddan çıkardı (bugünkü davranış). 'test: eksik' = bu dalın testi bulunamadı.",
-                "# Niyet değişirse önce burası değişir (insan onayı); crew layout verify kod ve testle karşılaştırır."]
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("\n".join(head + lines) + "\n", encoding="utf-8")
-        written.append(dest.relative_to(project).as_posix())
+        for rel, text in am.draft_files(proj, feat).items():
+            dest = project / rel
+            if dest.exists():
+                continue
+            lines = [line.replace("test: TODO", "test: eksik") for line in text.splitlines()]
+            flows += sum(1 for line in lines if re.match(r"^[a-z_]", line))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text("\n".join(head + lines) + "\n", encoding="utf-8")
+            written.append(rel)
     return written, flows
 
 

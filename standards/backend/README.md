@@ -103,7 +103,7 @@ Kinds: `features` flat | engine, `lib` engine | pure, `infra` client | store. `i
 
 ### Yüzeyler (kapalı liste)
 
-| Yüzey | Kim başlatır | Giriş dosyası | İşleyici klasörü (dosya adı) | Kayıt tablosu | Akış girişi (`arch/flows/<feature>.yaml`) |
+| Yüzey | Kim başlatır | Giriş dosyası | İşleyici klasörü (dosya adı) | Kayıt tablosu | Akış girişi (`arch/flows/<feature>/<kavram>.yaml`) |
 |---|---|---|---|---|---|
 | `http` | — (çekirdek) | `server.py` + `errors.py`, `deps.py` | — | `STATUS` | — |
 | `api` | tarayıcı, mobil, frontend | `app.py` (`PREFIX=/v1`) | `routes/<feature>.py` | `HANDLERS` | `POST /v1/downloads` |
@@ -127,7 +127,7 @@ interface/<yüzey>/
   <işleyiciler>/<ad>.py ince: girdi al, servisi çağır, dön; HANDLERS'ta değilse S3, adı feature değilse S1
 ```
 
-Yol tek kaynaktan kurulur: yüzey `PREFIX` + router `prefix` + uç yolu. Akış dosyası (`arch/flows/<feature>.yaml`) tam yolu yazar (`/v1` + `/downloads` + `""` = `POST /v1/downloads`); öneki değiştirmek akışları kırar ve `verify` bunu gösterir.
+Yol tek kaynaktan kurulur: yüzey `PREFIX` + router `prefix` + uç yolu. Akış dosyası (`arch/flows/<feature>/<kavram>.yaml`) tam yolu yazar (`/v1` + `/downloads` + `""` = `POST /v1/downloads`); öneki değiştirmek akışları kırar ve `verify` bunu gösterir.
 
 ### Ara katman (middleware) üç seviyededir
 

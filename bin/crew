@@ -1015,9 +1015,9 @@ def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
 
 
 def deferred_flow(path: str, defer: dict[str, str]) -> bool:
-    """F8 ihlali (arch/flows/<feature>.yaml#<kavram.ad>) girişi ertelenmiş bir akışa mı ait?"""
+    """F8 ihlali (arch/flows/<feature>/<kavram>.yaml#<ad>) girişi ertelenmiş bir akışa mı ait?"""
     file, _, name = path.rpartition("#")
-    ident = f"{Path(file).stem}.{name}"
+    ident = ".".join([*file.removeprefix("arch/flows/").removesuffix(".yaml").split("/"), name])
     return any(k.startswith("giriş:") and k[6:] == ident for k in defer)
 
 

@@ -10,7 +10,7 @@ depends: {lib: [passwords], infra: [store], features: [], external: []}
 used_by: [interface/api]
 ports: {}
 operations:
-  "IdentityService.register": {in: "data: CredentialsIn", out: "UserOut", raises: [email_taken], effects: ["infra/store:users", "lib/passwords"], flows: [identity.register], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:14"}
-  "IdentityService.login": {in: "data: CredentialsIn", out: "SessionOut", raises: [bad_credentials], effects: ["infra/store:users", "lib/passwords", "infra/store:sessions"], flows: [identity.login], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:20"}
-  "IdentityService.logout": {in: "token: str", out: "None", raises: [no_session], effects: ["infra/store:sessions"], flows: [identity.logout], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:27"}
+  "IdentityService.register": {in: "data: CredentialsIn", out: "UserOut", raises: [email_taken], effects: ["infra/store:users", "lib/passwords"], flows: [identity.identity.register], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:14"}
+  "IdentityService.login": {in: "data: CredentialsIn", out: "SessionOut", raises: [bad_credentials], effects: ["infra/store:users", "lib/passwords", "infra/store:sessions"], flows: [identity.identity.login], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:20"}
+  "IdentityService.logout": {in: "token: str", out: "None", raises: [no_session], effects: ["infra/store:sessions"], flows: [identity.identity.logout], used_by: [interface/api], tests: {unit: 1}, code: "src/app/features/identity/service.py:27"}
 types: [CredentialsIn]

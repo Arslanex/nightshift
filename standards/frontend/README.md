@@ -55,7 +55,7 @@ pages/<ad>/page.ts ─► templates/<ad> ─► widgets/<ad>/states.yaml ◄─�
 | Rota, hangi widget hangi slotta | `pages/<ad>/page.ts` | yalnız veri (`definePage`) |
 | Sayfa iskeleti, slot adları | `templates/<ad>/meta.ts` + `Template.tsx` | |
 | Backend çağrıları | `widgets/<ad>/api.ts` | yalnız `shared/api` yardımcıları (`get/post/put/patch/del`) |
-| Uçlar ve hata kodları | backend `arch/flows/*.yaml` | `arch/architecture.yaml → api.backend` |
+| Uçlar ve hata kodları | backend `arch/flows/<feature>/*.yaml` | `arch/architecture.yaml → api.backend` |
 | Widget sözleşmesi | `widgets/<ad>/states.yaml` | insan/ajan niyeti; değişmesi onay ister |
 | Kullanıcıya görünen metin | `widgets/<ad>/labels.ts` | hata kodu = anahtar (ya da `label`) |
 | Veri yükleme hâlleri | `shared/hooks/useLoad.ts` | loading → ok \| error |

@@ -433,9 +433,9 @@ def package_hash(p, pkg: str) -> str:
             text = m.text
         h.update(m.rel.encode() + b"\0" + text.encode() + b"\0")
     if pkg.startswith("features/"):   # akış niyeti de onayın parçası: akış dosyası değişirse kart bayatlar
-        flows = p.cfg.project / "arch" / "flows" / f"{pkg.split('/', 1)[1]}.yaml"
-        if flows.exists():
-            h.update(b"flows\0" + flows.read_bytes())
+        flows = p.cfg.project / "arch" / "flows" / pkg.split('/', 1)[1]
+        for f in sorted(flows.rglob("*.yaml")) if flows.is_dir() else []:
+            h.update(b"flows\0" + f.relative_to(flows).as_posix().encode() + b"\0" + f.read_bytes())
     return h.hexdigest()[:12]
 
 

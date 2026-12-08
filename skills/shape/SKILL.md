@@ -63,7 +63,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 1. **Kartı tazele.** `arch/product.md`'deki özellik kartını ve önceki fazda öğrenileni oku; kart bayatladıysa düzelt ve kullanıcıya söyle.
 2. **Davranış turu** (tek tur, en çok 4 soru): nasıl başlar, kullanıcı ne alır, boşken, hata olunca, sınır aşılınca, yetkisi olmayan denerse ne olur.
 3. **"Şu durumda şu olur" listesi.** Cevaplardan dalları çıkar, düz dille göster, onaylat. YAML gösterme.
-4. **Akışı yaz:** `arch/flows/<özellik>.yaml` (her akışta `intent`, giriş, adımlar, dallar, her dalın testi).
+4. **Akışı yaz:** `arch/flows/<özellik>/<kavram>.yaml` (kavram = koddaki alt paket; düz özellikte `<özellik>/<özellik>.yaml`; dosyada noktasız kısa ad, en çok 12 akış) (her akışta `intent`, giriş, adımlar, dallar, her dalın testi).
 5. **Yapıyı sen çıkar:** hangi planlı paket şimdi açılacak, taslak hâlâ doğru mu, yeni paket gerekiyor mu. Kullanıcıya yalnız geri alınmaz olanı sor (veriyi kim görür, silinince ne olur). Taslaktan sapma varsa `planned` ve `owns` satırlarını güncelle.
 6. **Risk yüksekse** (müşteri verisi, ödeme, yetki, şema): özellik tanımını `crew:outsider`'a ver, geri dönüş planını yaz, kod öncesi açık onay al.
 7. **Görevler:** alttan üste; planlı paketi açan görev önce gelir.
@@ -79,7 +79,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
    | Orta | var olan yapıya yeni özellik, ekran ya da akış | "Özellik tasarımı" adımı (yukarıda). Ürün belgesi varsa özellik kartı eklenir. |
    | Yüksek | müşteri verisi, ödeme, yetki, veri şeması, hesaplar arası ayrım | Tam süreç: iki göz, davranış soruları, teknik tasarım (akışlar + kararlar), geri dönüş planı, kod öncesi açık onay. Taze göze yalnız özellik tanımını ver. |
 
-3. **Özellik tanımı** (orta ve yüksekte), akışın `intent` alanında: `problem`, `who`, `success`, `out_of_scope` (her biri tek cümle; `arch/flows/<feature>.yaml` içinde akışın altında). Başarı ölçüsü yazılamıyorsa özellik hazır değildir; bunu söyle.
+3. **Özellik tanımı** (orta ve yüksekte), akışın `intent` alanında: `problem`, `who`, `success`, `out_of_scope` (her biri tek cümle; `arch/flows/<feature>/<kavram>.yaml` içinde akışın altında). Başarı ölçüsü yazılamıyorsa özellik hazır değildir; bunu söyle.
 4. **Onay**, sonra plan: etkin faza görev ekle ya da tek iş olarak `/crew:start`.
 
 ## Faz kuralları

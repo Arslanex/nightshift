@@ -106,7 +106,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 |---|---|---|
 | `arch/product.md` | Ürün tanımı, özellik kartları, fazlar | Sen onaylarsın |
 | `arch/architecture.yaml` | Katmanlar, paket envanteri, planlı paketler, veri sahipliği | Sen onaylarsın |
-| `arch/flows/<özellik>.yaml` | Her akışın girişi, adımları, dalları ve testleri | Sen onaylarsın |
+| `arch/flows/<özellik>/<kavram>.yaml` | Her akışın girişi, adımları, dalları ve testleri | Sen onaylarsın |
 | `arch/decisions.yaml` | Onayladığın kararlar ve gerekçeleri | Sen onaylarsın |
 | `arch/packages/`, `entries`, `auth`, `tests`, `runtime` | Koddan türetilen harita | Script |
 | `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar | Taslağı script, onayı sen |

@@ -837,6 +837,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
+        w2 = w2 + am.flow_file_warnings(proj.flows)
         w2 = w2 + archfacts().drift(proj, am)   # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır)
     return cfg, errors, warns + w2
 
@@ -913,7 +914,10 @@ def camel(name: str) -> str:
 PURPOSE = "<amaç: bu paket ne yapar, tek cümle>"
 FLOWS_TEMPLATE = """\
 # Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; crew layout verify kodla karşılaştırır.
-# <kavram.akış> (ör. catalog.publish; tek kavramlı feature'da yalnız <akış>):
+# Dosya yolu koddaki alt paketi izler: düz feature arch/flows/<feature>/<feature>.yaml, alt paket
+# <feature>/<kavram>/ ise arch/flows/<feature>/<kavram>.yaml. Bir dosyada en çok 12 akış.
+# Kimlik = yol + ad (ör. catalog.publish.run -> arch/flows/catalog/publish.yaml#run). Ad noktasızdır.
+# <ad>:
 #   entry: POST /yol              # ya da: cli <ad> | job <ad> | schedule <ad> | ws <ad>
 #   service: Sınıf.metot
 #   steps:                        # sırayla; uses: infra|lib|features/<paket>[:veri]
@@ -1144,7 +1148,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         "# Proje kuralları", "",
         f"- Yerleşim ve import yönü: `crew layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
         "- Mimari haritası `arch/` altındadır; türetilen dosyalar elle düzenlenmez.",
-        "- Akışın niyeti `arch/flows/<feature>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`).",
+        "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`).",
         *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
         "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
@@ -1201,8 +1205,8 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(body, encoding="utf-8")
         made.append(out.relative_to(project).as_posix())
-    flows = project / FLOWS_DIR / f"{name}.yaml"
-    if layer == "features" and not cfg.ts and not flows.exists():  # akışlar arch/flows/<feature>.yaml'da
+    flows = project / FLOWS_DIR / name / f"{name}.yaml"
+    if layer == "features" and not cfg.ts and not flows.parent.exists():  # akışlar arch/flows/<feature>/<kavram>.yaml'da
         flows.parent.mkdir(parents=True, exist_ok=True)
         flows.write_text(FLOWS_TEMPLATE, encoding="utf-8")
         made.append(flows.relative_to(project).as_posix())
@@ -1380,7 +1384,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     for ident in [*flows, *[a for a in affected if a not in flows]]:
         f = proj.flow(ident)
         if f is None:
-            problems.append(f"akış yok: {ident} (arch/flows/<feature>.yaml)")
+            problems.append(f"akış yok: {ident} (arch/flows/<feature>/<kavram>.yaml)")
             continue
         for label, ok, detail in proj.evaluate(f):
             if ok is False and defer and (label == "giriş" and f"giriş:{ident}" in defer
@@ -1493,7 +1497,7 @@ def code_command(project: Path, args) -> int:
         for target in args.target or ([] if args.base else [None]):
             got = proj.select(target)
             if not got:
-                raise LayoutError(f"akış yok: {target or '(proje)'}; arch/flows/<feature>.yaml yaz")
+                raise LayoutError(f"akış yok: {target or '(proje)'}; arch/flows/<feature>/<kavram>.yaml yaz")
             flows += [f for f in got if f not in flows]
         if args.base:
             for ident in am.impact(proj, am.changed_files(cfg, args.base), args.base)["flows"]:
@@ -1573,7 +1577,9 @@ def main(argv: list[str], project: Path) -> int:
     sub.add_parser("packages", help="paket kartları okuma sırasıyla: durum (bekliyor, onaylandı, bayat) ve sıradaki")
     rv = sub.add_parser("review", help="paketi gözden geçirildi işaretle (insan kararı; kartına tarih ve kaynak özeti yazılır)")
     rv.add_argument("package", help="katman/paket (ör. lib/auth)")
-    d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>.yaml) üret; yazmaz, ekrana basar")
+    sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl; "
+                                         "değişen kimlikleri basar, taban listesini yeni yollara çevirir")
+    d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature")
     args = p.parse_args(argv)
     try:
@@ -1595,6 +1601,25 @@ def main(argv: list[str], project: Path) -> int:
             return code_command(project, args)
         if args.cmd == "baseline":
             print(baseline(project, args.accept_growth))
+            return 0
+        if args.cmd == "flows-migrate":
+            cfg = load(project)
+            try:
+                moved, renamed, refs = archmap().migrate_flows(cfg)
+            except ValueError as exc:
+                raise LayoutError(f"flows-migrate: {exc}") from None
+            if not moved:
+                print("flows-migrate: eski düzende akış dosyası yok")
+                return 0
+            for old, new in moved:
+                print(f"{old} -> {', '.join(new)}")
+            if renamed:
+                print(f"kimliği değişen {len(renamed)} akış (düz feature: kavram = feature adı):")
+                for o, n in renamed.items():
+                    print(f"  {o} -> {n}")
+            for rel in refs:
+                print(f"uyarı: {rel} eski kimlik geçiriyor; elle güncelle")
+            print("sonra: crew layout facts (türetilen dosyalar yeni kimlikleri alır), crew layout check")
             return 0
         if args.cmd == "ownership":
             print("\n".join(write_ownership(project)) if args.write else ownership_draft(project)[0])
