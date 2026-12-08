@@ -1262,7 +1262,8 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
         raise LayoutError(f"standart yok: {std}")
     dest = project / MANIFEST
     if has_manifest(project):
-        raise LayoutError(f"{MANIFEST} zaten var")
+        raise LayoutError(f"{MANIFEST} zaten var: proje zaten bağlı, init hiçbir şey yazmadı. "
+                          "Haritayı denetlemek için: crew layout check; özellik tasarlamak için: /crew:shape")
     text = (base / "template" / "architecture.yaml").read_text(encoding="utf-8")
     want_root = root or re.search(r"(?m)^root:\s*(\S+)", text).group(1)
     code = existing_code(project / want_root)

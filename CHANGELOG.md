@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.6.3 — 2026-12-09
+
+### Düzeltildi
+- `/crew:describe` akışın üstündeki yorumu özete çevirirken bilgiyi korur: belge atıfları (`§ 3`), sayılar, adlar ve gerekçeler özete aynen girer; özete sığmayan gerekçe varsa yorum yerinde kalır. Türkçe ve doğru `do` metinlerine dokunmaz. Önceden atıflar ve "neden" kısmı sadelik için siliniyordu.
+- `crew layout init` bağlı projede (`arch/architecture.yaml` varken) yalnız "zaten var" demez: hiçbir şey yazmadığını ve ne yapılacağını (`crew layout check`, `/crew:shape`) söyler.
+
 ## 0.6.2 — 2026-12-09
 
 ### Düzeltildi
