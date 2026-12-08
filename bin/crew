@@ -519,8 +519,9 @@ def cmd_open(project: Project, a) -> int:
     gates = a.gate or [g for g in ("lint", "test") if (area_row or {}).get(g)]
     flows = list(dict.fromkeys(a.flow or []))
     for f in flows:
-        if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+", f):
-            raise Refuse(f"geçersiz akış kimliği: {f} (backend feature.akış, ör. identity.register; frontend widgets.<ad>)", 2)
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+", f) or (not f.startswith("widgets.") and f.count(".") < 2):
+            raise Refuse(f"geçersiz akış kimliği: {f} (backend <feature>.<kavram>.<ad>, ör. identity.identity.register, "
+                         f"identity.password.request_reset; frontend widgets.<ad>)", 2)
     if flows and "flows" not in gates:
         gates = [*gates, "flows"]
     locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
@@ -1270,7 +1271,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--risk")
     s.add_argument("--gate", action="append")
     s.add_argument("--lock", action="append", help="aynı anda tek işin tutabileceği kaynak adı")
-    s.add_argument("--flow", action="append", help="işin teslim edeceği akış (backend feature.akış, frontend widgets.<ad>; yinelenebilir); kapanışta verify zorunlu")
+    s.add_argument("--flow", action="append", help="işin teslim edeceği akış (backend <feature>.<kavram>.<ad>, frontend widgets.<ad>; yinelenebilir); kapanışta verify zorunlu")
     s.add_argument("--review", action="store_true", help="incelemeyi zorunlu kıl")
     s.add_argument("--approval", action="store_true", help="insan onayını zorunlu kıl")
     s.add_argument("--owner")

@@ -1545,7 +1545,7 @@ def main(argv: list[str], project: Path) -> int:
     a.add_argument("target", nargs="?", help="katman/paket (ör. features/billing)")
     a.add_argument("concept", nargs="?", help="yalnız bu kavramın akışları ayrıntılı (ör. orders); büyük feature'da")
     v = sub.add_parser("verify", help="akış kontrol listesi (niyet = kod = test)")
-    v.add_argument("target", nargs="*", help="akış kimlikleri ya da feature'lar (ör. identity.register billing); boşsa hepsi")
+    v.add_argument("target", nargs="*", help="akış kimlikleri ya da feature'lar (ör. identity.identity.register identity.password billing); boşsa hepsi")
     v.add_argument("--run", action="store_true", help="her dalın testini koş (tests.run)")
     v.add_argument("--base", help="bu git ref'ten bu yana değişen paketleri kullanan akışları da ekle")
     v.add_argument("--json", action="store_true")

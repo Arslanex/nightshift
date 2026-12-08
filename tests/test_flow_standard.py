@@ -137,26 +137,76 @@ class DevelopmentFlow(unittest.TestCase):
         fp = [w for w in lay.check(self.root)[1] if w[0] == "FP"]
         self.assertTrue(fp and "arch/flows/identity/password.yaml" in fp[0][2])
 
-    def test_draft_and_discovery_write_one_file_per_concept(self):
+    def add_reset_route(self):
         self.write("src/app/features/identity/password/__init__.py", '"""Parola sıfırlama."""\n')
         self.write("src/app/features/identity/password/service.py", SERVICE)
+        route = self.root / "src/app/interface/api/routes/identity.py"
+        route.write_text(route.read_text() + '''
+
+@router.post("/password/reset", operation_id="request_reset")
+async def request_reset(email: str, c: Container = Depends(container)):
+    await c.password.request_reset(email)
+''')
+        boot = self.root / "src/app/bootstrap.py"
+        text = boot.read_text().replace("    identity: IdentityService\n", "    identity: IdentityService\n    password: PasswordService\n")
+        boot.write_text(text.replace("from app.features.identity import IdentityService\n",
+                                     "from app.features.identity import IdentityService\n"
+                                     "from app.features.identity.password.service import PasswordService\n"))
+
+    def test_draft_and_discovery_write_one_file_per_concept(self):
+        sys.path.insert(0, str(PKG / "scripts"))
+        import discover  # noqa: PLC0415
+        self.add_reset_route()
         cfg = lay.load(self.root)
         am = lay.archmap()
         files = am.draft_files(am.Project(cfg, lay.list_files(cfg)), "identity")
-        for rel in files:
-            self.assertRegex(rel, r"^arch/flows/identity/[a-z_/]+\.yaml$")
-            for line in files[rel].splitlines():
-                m = re.match(r"^([A-Za-z_][\w.]*):", line)
-                if m:
-                    self.assertNotIn(".", m.group(1), f"{rel}: noktalı ad {m.group(1)}")
+        self.assertEqual(list(files), ["arch/flows/identity/password.yaml"])   # yeni giriş yalnız alt pakette
+        self.assertRegex(files["arch/flows/identity/password.yaml"], r"(?m)^request_reset:")
+        shutil.rmtree(self.root / "arch/flows")
+        written, n = discover.write_flows(lay, self.root)
+        self.assertEqual(sorted(written), ["arch/flows/identity/identity.yaml", "arch/flows/identity/password.yaml"])
+        self.assertEqual(n, 4)
+        for rel in written:
+            keys = re.findall(r"(?m)^([A-Za-z_][\w.]*):", (self.root / rel).read_text())
+            self.assertTrue(keys and all("." not in k for k in keys), rel)
+        self.assertEqual(lay.check(self.root)[0], [])
+        self.assertFalse([w for w in lay.check(self.root)[1] if w[0] == "FP"])
+
+    def test_same_class_name_in_two_concepts_binds_each_flow_to_its_own_code(self):
+        two = "class Service:\n    async def start(self) -> None:\n        return None\n"
+        for c in ("password", "session"):
+            self.write(f"src/app/features/identity/{c}/__init__.py", f'"""{c}."""\n')
+            self.write(f"src/app/features/identity/{c}/service.py", two)
+            self.write(f"arch/flows/identity/{c}.yaml", "start:\n  entry: cli start\n  service: Service.start\n"
+                                                         "  outcomes:\n    ok: {returns: None, test: test_x}\n")
+        p = lay.archmap().Project(lay.load(self.root), lay.list_files(lay.load(self.root)))
+        for c in ("password", "session"):
+            self.assertIn(f"features/identity/{c}/service.py", p.derive(p.flow(f"identity.{c}.start"))["service"])
+        self.assertFalse([w for w in lay.check(self.root)[1] if w[0] == "FP"])
+
+    def test_open_refuses_two_part_backend_ids(self):
+        res = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"],
+                             cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("identity.identity.register", res.stderr)
+
+    def test_migrate_refuses_two_keys_with_the_same_new_name(self):
+        shutil.rmtree(self.root / "arch/flows")
+        self.write("arch/flows/identity.yaml", "login:\n  entry: a\nidentity.login:\n  entry: b\n")
+        res = subprocess.run([*CREW, "layout", "flows-migrate"], cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("hiçbir şey yazılmadı", res.stderr)
+        self.assertTrue((self.root / "arch/flows/identity.yaml").exists())
 
 
 class TextsTeachTheStandard(unittest.TestCase):
     """Beceri, ajan, belge ve örnekler eski biçimi (tek dosya, iki parçalı kimlik) öğretmez."""
 
-    OLD = re.compile(r"flows/<(feature|özellik)>\.yaml|<feature\.akış>|<kavram\.akış>|(?<![.\w])kavram\.ad\b|"
+    OLD = re.compile(r"flows/<(feature|özellik)>\.yaml|feature\.akış|kavram\.akış|(?<![.\w])kavram\.ad\b|"
                      r"arch/flows/[a-z_]+\.yaml|(?<!/)flows\.yaml")
-    ALLOWED = re.compile(r"eski|migrate|anahtar 'kavram\.ad'", re.I)   # geçiş komutunun kendi açıklaması
+    # Eski biçimi yalnız geçiş komutunun kendi açıklaması anabilir.
+    ALLOWED = {"scripts/archmap.py": re.compile(r"Eski düzen|anahtar 'kavram\.ad'"),
+               "scripts/layout.py": re.compile(r"flows-migrate")}
 
     def test_no_text_uses_the_old_flow_layout(self):
         files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
@@ -169,7 +219,7 @@ class TextsTeachTheStandard(unittest.TestCase):
             except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
                 continue
             hits += [f"{name}:{n}: {line.strip()[:120]}" for n, line in enumerate(text.splitlines(), 1)
-                     if self.OLD.search(line) and not self.ALLOWED.search(line)]
+                     if self.OLD.search(line) and not (name in self.ALLOWED and self.ALLOWED[name].search(line))]
         self.assertEqual(hits, [])
 
     def test_every_flow_id_named_in_examples_exists(self):

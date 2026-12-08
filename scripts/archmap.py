@@ -560,8 +560,11 @@ def step_text(row: dict) -> str:
     return "{" + ", ".join(parts) + "}"
 
 
-def find_method(idx: Index, feature: str, service: str):
+def find_method(idx: Index, feature: str, service: str, concept: list[str] | None = None):
+    """Feature'da Sınıf.metot. concept verilirse (akış dosyasının yolu) önce o alt paketin modülleri aranır:
+    iki alt pakette aynı adlı sınıf olduğunda akış kendi kavramının koduna bağlanır."""
     cls_name, _, meth = service.partition(".")
+    hits = []
     for mod in idx.mods.values():
         if not mod.path.startswith(f"features/{feature}/") and mod.path != f"features/{feature}":
             continue
@@ -570,8 +573,20 @@ def find_method(idx: Index, feature: str, service: str):
             continue
         for f in cls.body:
             if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == meth:
-                return mod, cls, f
+                if concept is None:
+                    return mod, cls, f
+                hits.append((mod, cls, f))
+    if concept is not None:
+        return next((h for h in hits if _concept(h[0], feature) == concept), hits[0] if hits else (None, None, None))
     return None, None, None
+
+
+def flow_code_concept(flow: dict) -> list[str]:
+    """Akış dosyasının yolundan servisin olması gereken alt paket ([] = feature kökü)."""
+    parts = flow_file_parts(flow["file"])
+    if not parts:
+        return []
+    return [] if parts[1] == [flow["feature"]] else parts[1]
 
 
 # ── Rotalar ve testler ───────────────────────────────────────────────────────────────────────
@@ -810,7 +825,7 @@ def flow_place_warnings(p: "Project") -> list[tuple[str, str, str]]:
     for f in p.flows:
         spec = f["spec"] if isinstance(f["spec"], dict) else {}
         try:
-            mod, _, fn = find_method(p.idx, f["feature"], str(spec.get("service", "")))
+            mod, _, fn = find_method(p.idx, f["feature"], str(spec.get("service", "")), flow_code_concept(f))
         except (KeyError, AttributeError, ValueError):
             continue
         if fn is None or mod is None:
@@ -958,7 +973,7 @@ class Project:
 
     def derive(self, flow: dict) -> dict:
         spec = flow["spec"] if isinstance(flow["spec"], dict) else {}
-        mod, cls, fn = find_method(self.idx, flow["feature"], str(spec.get("service", "")))
+        mod, cls, fn = find_method(self.idx, flow["feature"], str(spec.get("service", "")), flow_code_concept(flow))
         res = {"service": None, "deps": [], "codes": []}
         if fn is not None:
             ol = Outline(self.idx, flow["feature"])
@@ -1029,7 +1044,7 @@ class Project:
     def order_status(self, flow: dict) -> tuple[bool, str]:
         """Yazılı adımlar kodun bugünkü sırasıyla aynı mı (in, call, check, raises, uses, out). do/note/writes insanındır."""
         spec = flow["spec"]
-        mod, cls, fn = find_method(self.idx, flow["feature"], spec["service"])
+        mod, cls, fn = find_method(self.idx, flow["feature"], spec["service"], flow_code_concept(flow))
         derived = Steps(self.idx, flow["feature"]).run(mod, fn, cls)
         keys = ("in", "call", "check", "raises", "uses", "out")
         want = [tuple(str(r.get(k, "")) for k in keys) for r in derived]
@@ -1683,7 +1698,8 @@ def draft_files(p: Project, feature: str) -> dict[str, str]:
             entry = e["name"] if e["kind"] == "http" else f"{e['kind']} {e['name']}"
             if (entry, service) in known:
                 continue
-            mod, cls, fn = find_method(p.idx, feature, service)
+            home = p.idx.by_path.get(e["where"].get(service, ""))
+            mod, cls, fn = find_method(p.idx, feature, service, _concept(home, feature) if home else None)
             if fn is None:
                 continue
             concept = _concept(mod, feature)
@@ -2148,6 +2164,7 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
         feature = path.stem
         head, blocks = _split_old_flows(feature, path.read_text(encoding="utf-8"))
         files: dict[str, list[str]] = {}
+        taken: set[tuple[str, str]] = set()
         for key, block in blocks:
             *concept, short = key.split(".")
             concept = concept or [feature]
@@ -2155,6 +2172,10 @@ def migrate_flows(cfg) -> tuple[list[tuple[str, list[str]]], dict[str, str], lis
             k = next(n for n, x in enumerate(block) if _TOP_KEY.match(x))
             m = _TOP_KEY.match(block[k])
             block[k] = short + block[k][m.end() - 1:]      # ':' ve sonrası korunur
+            if (rel, short) in taken:
+                raise ValueError(f"{path.relative_to(cfg.project).as_posix()}: '{key}' ve başka bir anahtar {rel} içinde "
+                                 f"aynı ada ({short}) düşüyor; birini yeniden adlandır (hiçbir şey yazılmadı)")
+            taken.add((rel, short))
             files.setdefault(rel, []).extend(([""] if files.get(rel) else []) + block)
             old_id, new_id = f"{feature}.{key}", f"{feature}.{'.'.join(concept)}.{short}"
             if old_id != new_id:
