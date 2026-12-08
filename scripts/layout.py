@@ -1524,24 +1524,32 @@ def code_command(project: Path, args) -> int:
         if args.run:
             run = str((cfg.manifest.get("tests") or {}).get("run") or test_command(project, cfg.manifest.get("root")))
             check_test_command(cfg, run)
-        report, failed = [], 0
+        report, failed, blocked = [], 0, 0
         for f in flows:
             rows = proj.evaluate(f, run)
             bad = any(r[1] is False for r in rows)
+            stuck = run is not None and any(r[1] is None and r[0].startswith("dal ") for r in rows)
             failed += bad
-            report.append({"flow": f["id"], "ok": not bad, "rows": [{"check": a, "ok": b, "detail": c} for a, b, c in rows]})
+            blocked += stuck and not bad
+            ok = None if stuck and not bad else not bad
+            report.append({"flow": f["id"], "ok": ok, "rows": [{"check": a, "ok": b, "detail": c} for a, b, c in rows]})
         if args.json:
             say(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             for r in report:  # varsayılan: yalnız eksik akışlar ve eksik satırları (--all: her satır)
                 if r["ok"] and not args.all:
                     continue
-                say(f"{'✓' if r['ok'] else '✗'} {r['flow']}")
+                say(f"{MARK[r['ok']]} {r['flow']}")
                 for row in r["rows"]:
                     if args.all or row["ok"] is not True:
                         say(f"   {MARK[row['ok']]} {row['check']:12} {row['detail']}")
-            say(f"verify: {len(flows) - failed}/{len(flows)} akış tam" + ("" if args.all or not flows else "  (her satır: --all)"))
-        return 1 if failed else 0
+            say(f"verify: {len(flows) - failed - blocked}/{len(flows)} akış tam"
+                + (f"; {blocked} akışın testi koşulamadı" if blocked else "")
+                + ("" if args.all or not flows else "  (her satır: --all)"))
+            if proj.env_note:
+                say(f"ortam hazır değil: testler veritabanına ya da bir servise bağlanamadı ({proj.env_note}). "
+                    "Bu dallar ne geçti ne kaldı; servisleri başlatıp --run'ı yeniden koş.")
+        return 1 if failed or blocked else 0
     except ValueError as exc:
         raise LayoutError(str(exc))
 

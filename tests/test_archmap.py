@@ -660,6 +660,39 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIn("job download  worker/kinds.py:", res.stdout)
         self.assertIn("call: LibraryService dışa açık; kullanan: features/downloads", res.stdout)
 
+    def test_unreachable_database_is_not_a_red_test(self):
+        p = Downloader()
+        p.edit("arch/architecture.yaml", 'run: "python3 tests/runner.py {ids}"',
+               'run: "python3 tests/down.py {ids}"')
+        (p.root / "tests/down.py").write_text(
+            "import sys\nprint('E   ConnectionRefusedError: [Errno 61] Connect call failed (127.0.0.1, 5432)')\nsys.exit(1)\n")
+        res = p.cli("verify", "--run")
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("  kaldı\n", res.stdout)
+        self.assertIn("koşulamadı: ortam hazır değil", res.stdout)
+        self.assertIn("ortam hazır değil: testler veritabanına", res.stdout)
+        self.assertIn("akışın testi koşulamadı", res.stdout)
+        self.assertRegex(res.stdout, r"verify: 0/\d+ akış tam")
+
+    def test_real_failure_still_counts_as_red(self):
+        p = Downloader()
+        p.edit("arch/architecture.yaml", 'run: "python3 tests/runner.py {ids}"',
+               'run: "python3 tests/down.py {ids}"')
+        (p.root / "tests/down.py").write_text("import sys\nprint('AssertionError: 2 != 3')\nsys.exit(1)\n")
+        res = p.cli("verify", "--run")
+        self.assertIn("  kaldı\n", res.stdout)
+        self.assertNotIn("ortam hazır değil", res.stdout)
+
+    def test_env_failure_needs_every_failed_test_to_be_env(self):
+        archmap = load("archmap_env", PKG / "scripts" / "archmap.py")
+        env = "_____ ERROR at setup of test_db _____\nE   ConnectionRefusedError: [Errno 61] Connect call failed\n"
+        red = ("_____ test_msg _____\n    assert 'Connection refused' in str(e)\n"
+               "E   AssertionError: assert 'Connection refused' in 'timeout'\n")
+        self.assertIn("ConnectionRefusedError", archmap.env_down("=== ERRORS ===\n" + env + env.replace("test_db", "test_b")))
+        self.assertIsNone(archmap.env_down("=== FAILURES ===\n" + red))
+        self.assertIsNone(archmap.env_down("=== ERRORS ===\n" + env + red))
+        self.assertIsNone(archmap.env_down("E   AssertionError: 2 != 3\n"))
+
     def test_missing_worker_registration_fails_entry(self):
         p = Downloader()
         p.edit("src/app/worker/kinds.py", '    "download": lambda c, ref: c.downloads.run(ref),\n', "")

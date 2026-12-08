@@ -956,6 +956,7 @@ class Project:
         self.flows, self.flow_errors = load_flows(cfg)
         self._routes = None
         self._tests = None
+        self.env_note = ""  # verify --run: ortam hazır değilse ilk hata satırı
 
     @property
     def routes(self):
@@ -1055,12 +1056,14 @@ class Project:
                                                 f"niyette var, kodda atılmıyor: {', '.join(unraised)}" if unraised else "") if x)))
         ids = {str(oc["test"]): [node_id(h, str(oc["test"])) for h in self.test_hits(flow, str(oc["test"]))]
                for oc in spec["outcomes"].values() if self.tests.get(str(oc["test"]))}
-        results: dict[str, bool] = {}
+        results: dict[str, bool | None] = {}
         if run and ids:  # önce hepsi tek çağrıda; kalırsa hangisi olduğunu bulmak için tek tek
-            if run_tests(self.cfg, run, sorted({n for v in ids.values() for n in v})):
+            if run_tests(self.cfg, run, sorted({n for v in ids.values() for n in v}))[0]:
                 results = {k: True for k in ids}
             else:
-                results = {k: run_tests(self.cfg, run, v) for k, v in ids.items()}
+                for k, v in ids.items():
+                    results[k], note = run_tests(self.cfg, run, v)
+                    self.env_note = self.env_note or note
         for name, oc in spec["outcomes"].items():
             test = str(oc["test"])
             hits = self.test_hits(flow, test)
@@ -1070,7 +1073,8 @@ class Project:
             loc = f"{hits[0][0]}:{hits[0][2]}" + (f" (+{len(hits) - 1} aynı adlı; hepsi koşulur)" if len(hits) > 1 else "")
             if run:
                 ok = results[test]
-                rows.append((f"dal {name}", ok, f"{test}  {loc}  {'geçti' if ok else 'kaldı'}"))
+                said = "geçti" if ok else "kaldı" if ok is False else "koşulamadı: ortam hazır değil"
+                rows.append((f"dal {name}", ok, f"{test}  {loc}  {said}"))
             else:
                 rows.append((f"dal {name}", True, f"{test}  {loc}"))
         return rows
@@ -1297,12 +1301,56 @@ class Project:
         return list(mod.all or []) if mod else []
 
 
-def run_tests(cfg, template: str, ids: list[str]) -> bool:
+# Testin kendisi değil, koştuğu ortam hazır değil: veritabanı, kuyruk ya da başka bir servise bağlanılamadı.
+ENV_DOWN = re.compile(
+    r"Connection refused|ConnectionRefusedError|ECONNREFUSED|could not connect to server|connection to server at .{0,80}failed"
+    r"|Cannot connect to the Docker daemon|Temporary failure in name resolution|nodename nor servname provided"
+    r"|Name or service not known|Error \d+ connecting to", re.I)
+
+
+SECTION = re.compile(r"^_{3,} (.+?) _{3,}$", re.M)      # pytest: her kalan ya da hatalı testin bölüm başlığı
+ASSERTED = re.compile(r"^E\s+(AssertionError|assert\b)", re.M)
+
+
+def _env_line(text: str) -> str | None:
+    """Metin bir ortam hatasıyla bitiyorsa o satır; test bir doğrulamada kaldıysa (assert) None."""
+    if ASSERTED.search(text):
+        return None
+    m = ENV_DOWN.search(text)
+    if not m:
+        return None
+    start = text.rfind("\n", 0, m.start()) + 1
+    end = text.find("\n", m.end())
+    return text[start:end if end >= 0 else None].strip()[:160]
+
+
+def env_down(output: str) -> str | None:
+    """Koşu yalnız ortam yüzünden kaldıysa ilk ortam hatası satırı; tek bir test bile başka sebeple kaldıysa None.
+    pytest çıktısında her kalan test ayrı bölümdür ve hepsi ortam hatası olmalı; bölüm yoksa tüm çıktıya bakılır."""
+    heads = list(SECTION.finditer(output))
+    if not heads:
+        return _env_line(output)
+    tail = re.search(r"^=+ short test summary info =+$", output, re.M)
+    stop = tail.start() if tail else len(output)
+    notes = []
+    for i, h in enumerate(heads):
+        if h.start() >= stop:
+            break
+        end = min(heads[i + 1].start() if i + 1 < len(heads) else stop, stop)
+        notes.append(_env_line(output[h.end():end]))
+    return notes[0] if notes and all(notes) else None
+
+
+def run_tests(cfg, template: str, ids: list[str]) -> tuple[bool | None, str]:
+    """(True, "") geçti, (False, "") kaldı, (None, neden) koşulamadı: ortam hazır değil."""
     if not ids:
-        return True
+        return True, ""
     cmd = template.replace("{ids}", " ".join(_q(i) for i in ids))
     res = subprocess.run(cmd, shell=True, cwd=cfg.project, capture_output=True, text=True)
-    return res.returncode == 0
+    if res.returncode == 0:
+        return True, ""
+    note = env_down(res.stdout + "\n" + res.stderr)
+    return (None, note) if note else (False, "")
 
 
 def _q(text: str) -> str:

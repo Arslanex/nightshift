@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.5.1 — 2026-12-08
+
+### Düzeltildi
+- `crew layout verify --run`: testler veritabanına ya da bir servise bağlanamayınca dallar "kaldı" diye görünüyordu. Artık "koşulamadı: ortam hazır değil" yazar, akış ne tam ne kırmızı sayılır, sonda bağlantı hatası ve "servisleri başlatıp yeniden koş" önerisi çıkar; çıkış kodu yine 1'dir.
+- `/crew:health <özellik>`: tablo ve test koşusu yalnız hedef özelliği kapsar (önce bütün projenin testleri koşuyordu). Sayılar tek kaynaktan (`audit`) verilir. Kapanışta da akış kimliği, hata kodu, komut ya da iç terim yazılmaz.
+
 ## 0.5.0 — 2026-12-08
 
 ### Eklendi

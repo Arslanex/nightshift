@@ -636,7 +636,7 @@ class PluginBundle(unittest.TestCase):
     def test_health_skill_separates_script_answers_from_human_answer(self):
         root = Path(__file__).resolve().parent.parent
         health = (root / "skills" / "health" / "SKILL.md").read_text()
-        for must in ("crew layout verify --run", "crew layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
+        for must in ("crew layout verify --run <özellik>", "ortam hazır değil", "iç terim yazma", "crew layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
             self.assertIn(must, health, must)
 
     def test_discover_skill_looks_before_recommending_and_asks_before_writing(self):
