@@ -1,5 +1,13 @@
 # Değişiklik günlüğü
 
+## 0.5.3 — 2026-12-08
+
+### Eklendi
+- Akış başına gözden geçirme kaydı. `/crew:health` her akışın sonunda kullanıcının cevabını `crew layout review <akış> --state doğru|yanlış|bilmiyorum --note "<kararlar>"` ile `arch/reviews.yaml`'a yazar. Kayıtta akışın niyetinin ve kodunun o anki özeti de tutulur; biri değişirse akış "bayat" olur ve yeniden sorulur, yalnız açıklama değişikliği bayatlatmaz. `crew layout reviews [özellik]` akış akış durumu verir. `crew layout audit` tablosunda "gözden geçirme N/M" satırı var. `/crew:health` artık doğru diye bakılmış akışı yeniden sormaz; önce bayat, sonra "bilmiyorum" denen, sonra hiç bakılmayan akışlar gelir.
+
+### Not
+- 0.5.2'den sonra paket kartları ölçüm ve log nesnelerini artık bağımlılık saymaz. Güncellenen projede `crew layout check`, türetilen dosyalar için "kodla uyuşmuyor" ve taban listesi için "eski ihlal düzelmiş" uyarıları verebilir. Ana dalda `crew layout facts` ve `crew layout baseline` ile yenilenir.
+
 ## 0.5.2 — 2026-12-08
 
 ### Düzeltildi

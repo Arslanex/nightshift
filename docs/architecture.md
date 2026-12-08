@@ -77,6 +77,7 @@ Ajanın projeyi dosya dosya gezmeden bilmesi için. Kalıcı mimari bilgisi tek 
 | `arch/auth.yaml` | auth kanıtları (çerez, bearer, jwt, totp, parola özeti… dosya:satır), koruyucular ve uç sayıları, ara katman önekleri, açık uçlar | koddan türetilir |
 | `arch/tests.yaml` | test türleri (unit, integration, e2e, smoke, özel) dosya/test sayısı, testi olmayan girişler, `verified` (yalnız `crew layout facts --run` testleri gerçekten koşunca: sonuç, commit, tarih) | koddan türetilir; verified koşudan |
 | `arch/runtime.yaml` | süreçler (api, worker, cli), kuyruk arka ucu ve kanıtı (db `SKIP LOCKED` / redis / kütüphane), uyandırma (pg-notify, pub/sub), işler ve zamanlanmış işler (runner, feature, akış) | koddan türetilir |
+| `arch/reviews.yaml` | akış başına gözden geçirme: `state` (doğru, yanlış, bilmiyorum), `at`, `hash` (niyet ve kod özeti), `note` (kullanıcının kararları) | yalnız `crew layout review <akış>` (kullanıcının cevabı); elle düzenlenmez |
 | `arch/packages/<katman>.<paket>.yaml` | paket kartı: amaç, tür (pure, engine, adapter, data, feature), `depends`, `used_by`, `ports`, `operations` (in, out, raises, effects, flows, used_by, tests, kod yeri), `types`; `depends.external` dış kütüphaneleri kilit dosyasındaki (`uv.lock`, `poetry.lock`, `requirements.txt`) kurulu sürümle yazar; insan alanları `contracts`, `notes` ve `review {state, at, hash}` yeniden üretimde korunur | koddan türetilir; `review` yalnız `crew layout review` (insan) |
 | paket `__init__.py` | ilk satır amaç, `__all__` yüzey | writer |
 
@@ -149,7 +150,7 @@ Plandan önceki adım: istek, kod yazılmadan önce kullanıcıyla konuşularak 
 
 ## Sağlık gözden geçirmesi (`/crew:health`)
 
-Var olan akışlar için üç soru ayrı yerden cevaplanır: "tamam mı" ve "testler geçiyor mu" `crew layout verify --run` ile, "doğru mu" yalnız kullanıcıyla. Keşifle gelen akış koddan çıkarıldığı için doğrulaması her zaman tutar; bu yüzden her akış düz dille anlatılıp kullanıcıya onaylatılır. Onaylanan özelliğin paket kartı `crew layout review` ile işaretlenir; feature kartının özeti koda ek olarak akış dosyasını da kapsar, ikisinden biri değişince kart bayatlar. Yanlış ya da eksik çıkan akış düzeltme görevi olarak önerilir; beceri kod ya da akış dosyası yazmaz.
+Var olan akışlar için üç soru ayrı yerden cevaplanır: "tamam mı" ve "testler geçiyor mu" `crew layout verify --run` ile, "doğru mu" yalnız kullanıcıyla. Keşifle gelen akış koddan çıkarıldığı için doğrulaması her zaman tutar; bu yüzden her akış düz dille anlatılıp kullanıcıya onaylatılır. Her akışın sonunda kullanıcının cevabı (`doğru`, `yanlış`, `bilmiyorum`) ve kararları `crew layout review <akış> --state … --note …` ile `arch/reviews.yaml`'a yazılır; kayıt akışın niyet ve kod özetini taşır, biri değişince akış `bayat` olur ve yeniden sorulur, `crew layout reviews` akış akış durumu verir. Bakılmış akış yeniden sorulmaz. Onaylanan özelliğin paket kartı `crew layout review` ile işaretlenir; feature kartının özeti koda ek olarak akış dosyasını da kapsar, ikisinden biri değişince kart bayatlar. Yanlış ya da eksik çıkan akış düzeltme görevi olarak önerilir; beceri kod ya da akış dosyası yazmaz.
 
 ## Plan: fazlar ve görevler (`crew plan`, `scripts/plan.py`)
 

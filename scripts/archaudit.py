@@ -7,7 +7,8 @@
 - test bağı: her dal var olan bir teste bağlı mı; bağsız dal için o dalı gerçekten sınayan test var mı
   (feature'ın testi, servis metodunu çağırıyor ve dalın hata kodunu söylüyor; ok dalında hiçbir hata kodunu söylemiyor);
   bağlı test o metodu hiç anmıyorsa şüpheli; aynı adlı test akışa eşit yakınlıkta birden çok dosyadaysa belirsiz;
-- kartlar: paket kartlarının durumu (onaylandı, bekliyor, bayat).
+- kartlar: paket kartlarının durumu (onaylandı, bekliyor, bayat);
+- gözden geçirme: akışların kullanıcıyla gözden geçirme durumu (doğru, yanlış, bilmiyorum, bayat, bakılmadı).
 """
 from __future__ import annotations
 
@@ -232,6 +233,10 @@ def audit(p, am, af, check_result, target: str | None = None, files: list[str] |
                 st["untested"] += 1
                 res["untested"].append((f["id"], name, test))
     res["cards"] = Counter(state for pkg, state, _ in af.review_states(p) if not feat or pkg == f"features/{feat}")
+    try:
+        res["reviews"] = Counter(st for _, st, _, _ in af.flow_review_states(p, am, feat))
+    except ValueError as exc:   # bozuk kayıt dosyası: denetim yine çalışır, satır sorunu söyler
+        res["reviews"], res["reviews_error"] = Counter(), str(exc)
     return res
 
 
@@ -261,6 +266,14 @@ def render(res: dict, details: bool = False) -> list[str]:
     c = res["cards"]
     out.append(f"  kartlar     {sum(c.values())} paket: {c.get('onaylandı', 0)} onaylı, {c.get('bekliyor', 0)} bekliyor, "
                f"{c.get('bayat', 0)} bayat" + (f", {c['kart yok']} kartsız" if c.get("kart yok") else ""))
+    r = res.get("reviews") or Counter()
+    if res.get("reviews_error"):
+        out.append(f"  gözden geçirme {res['reviews_error']}")
+    elif r:
+        out.append(f"  gözden geçirme {sum(r.values()) - r.get('bakılmadı', 0)}/{sum(r.values())} akış kullanıcıyla bakıldı: "
+                   + ", ".join(f"{k} {r[k]}" for k in ("doğru", "yanlış", "bilmiyorum", "bayat") if r.get(k))
+                   + ("" if sum(r.values()) - r.get("bakılmadı", 0) else "henüz yok")
+                   + (" (bayat: bakıldıktan sonra niyet ya da kod değişti, yeniden sorulur)" if r.get("bayat") else ""))
     if len(res["features"]) > 1:
         out.append("  özellik     akış  kodla aynı  dal  bağlı  bağlanabilir  testsiz")
         for name, st in sorted(res["features"].items(), key=lambda kv: (kv[1]["linked"] / (kv[1]["branches"] or 1), kv[0])):

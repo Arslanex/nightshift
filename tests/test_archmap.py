@@ -746,6 +746,60 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("gizli bağımlılık: infra/telemetry", detail)
 
+    def test_flow_review_is_remembered_and_goes_stale_when_code_changes(self):
+        p = Downloader()
+        res = p.cli("review", "library.library.add")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("--state", res.stdout + res.stderr)
+        res = p.cli("review", "library.library.add", "--state", "doğru", "--note", 'kayıt eklenir: "böyle kalsın"')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        listing = p.cli("reviews", "library").stdout
+        self.assertIn("doğru", listing)
+        self.assertIn('kayıt eklenir: "böyle kalsın"', listing)
+        self.assertIn("bakılmadı  library.library.browse", listing)
+        self.assertIn("gözden geçirme 1/3 akış kullanıcıyla bakıldı: doğru 1", p.cli("audit", "library").stdout)
+        p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:\n",
+               '    async def add(self, data: MediaIn) -> MediaOut:\n        """Kaydı ekler."""\n')
+        self.assertIn("doğru      library.library.add", p.cli("reviews", "library").stdout)  # yalnız açıklama: bayatlamaz
+        p.edit("src/app/features/library/service.py", "seconds=data.seconds))", "seconds=data.seconds or 0))")
+        out = p.cli("reviews", "library").stdout
+        self.assertIn("bayat      library.library.add", out)
+        self.assertIn("bayat 1", p.cli("audit", "library").stdout)
+
+    def test_flow_review_hash_follows_behaviour_not_tests_or_comments(self):
+        p = Downloader()
+        self.assertEqual(p.cli("review", "library.library.add", "--state", "doğru").returncode, 0)
+        state = lambda: next(l.split()[0] for l in p.cli("reviews", "library").stdout.splitlines()
+                             if l.strip().endswith("library.library.add") or " library.library.add " in l + " ")
+        p.edit("arch/flows/library/library.yaml", "test: test_add_records_media}", "test: test_add_records_media_again}")
+        self.assertEqual(state(), "doğru")   # test bağı niyet değildir
+        p.edit("src/app/features/library/service.py", "def _out(row: Media) -> MediaOut:\n",
+               'def _out(row: Media) -> MediaOut:\n    """Kaydı çıktıya çevirir."""\n')
+        self.assertEqual(state(), "doğru")   # yardımcının yalnız açıklaması
+        p.edit("src/app/features/library/service.py", "seconds=row.seconds)", "seconds=row.seconds or 0)")
+        self.assertEqual(state(), "bayat")   # yardımcının mantığı değişti
+
+    def test_broken_review_file_is_reported_and_never_overwritten(self):
+        p = Downloader()
+        self.assertEqual(p.cli("review", "library.library.add", "--state", "doğru",
+                               "--note", "a\u2028b\nc").returncode, 0)
+        text = (p.root / "arch/reviews.yaml").read_text()
+        self.assertIn('note: "a b c"', text)
+        (p.root / "arch/reviews.yaml").write_text(text + "  bozuk satır {\n")
+        broken = (p.root / "arch/reviews.yaml").read_text()
+        res = p.cli("review", "library.library.browse", "--state", "doğru")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("okunamadı", res.stdout + res.stderr)
+        self.assertEqual((p.root / "arch/reviews.yaml").read_text(), broken)
+        self.assertNotEqual(p.cli("reviews", "library").returncode, 0)
+        self.assertIn("gözden geçirme arch/reviews.yaml okunamadı", p.cli("audit", "library").stdout)
+
+    def test_package_review_still_works_and_rejects_flow_options(self):
+        p = Downloader()
+        res = p.cli("review", "features/library", "--state", "doğru")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(p.cli("review", "features/library").returncode, 0)
+
     def test_missing_worker_registration_fails_entry(self):
         p = Downloader()
         p.edit("src/app/worker/kinds.py", '    "download": lambda c, ref: c.downloads.run(ref),\n', "")

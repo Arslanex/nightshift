@@ -1608,8 +1608,12 @@ def main(argv: list[str], project: Path) -> int:
     f = sub.add_parser("facts", help="arch/entries, auth, tests, runtime dosyalarını koddan yeniden üret")
     f.add_argument("--run", nargs="*", metavar="TÜR", help="bu test türlerini koş ve tests.yaml verified'a yaz (boşsa hepsi)")
     sub.add_parser("packages", help="paket kartları okuma sırasıyla: durum (bekliyor, onaylandı, bayat) ve sıradaki")
-    rv = sub.add_parser("review", help="paketi gözden geçirildi işaretle (insan kararı; kartına tarih ve kaynak özeti yazılır)")
-    rv.add_argument("package", help="katman/paket (ör. lib/auth)")
+    rv = sub.add_parser("review", help="paketi ya da akışı gözden geçirildi işaretle (insan kararı; tarih ve kaynak özeti yazılır)")
+    rv.add_argument("package", help="katman/paket (ör. lib/auth) ya da akış kimliği (ör. billing.reconcile.run)")
+    rv.add_argument("--state", choices=["doğru", "yanlış", "bilmiyorum"], help="akış için: kullanıcının cevabı (akışta zorunlu)")
+    rv.add_argument("--note", default="", help="akış için: kullanıcının kararları, kısa (ör. \"rapor her koşuda gider: böyle kalsın\")")
+    rs = sub.add_parser("reviews", help="akışların gözden geçirme durumu: bakılmadı, doğru, yanlış, bilmiyorum, bayat")
+    rs.add_argument("target", nargs="?", help="feature ya da akış (ör. billing)")
     sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl, "
                                          "iç içe klasörleri noktalı dosya adına (<kavram>.<alt>.yaml) taşı; "
                                          "değişen kimlikleri basar, taban listesini yeni yollara çevirir")
@@ -1701,12 +1705,40 @@ def main(argv: list[str], project: Path) -> int:
             changed = af.write(proj, am)
             print("facts: " + (", ".join(changed) + " yenilendi" if changed else "hepsi güncel"))
             return 0
-        if args.cmd in ("packages", "review"):
+        if args.cmd in ("packages", "review", "reviews"):
             cfg = load(project)
             am, af = archmap(), archfacts()
             proj = am.Project(cfg, list_files(cfg))
+            if args.cmd == "reviews":
+                try:
+                    rows = af.flow_review_states(proj, am, args.target)
+                except ValueError as exc:
+                    raise LayoutError(str(exc))
+                if not rows:
+                    raise LayoutError(f"akış yok: {args.target or '(proje)'}")
+                count = {}
+                for _, st, _, _ in rows:
+                    count[st] = count.get(st, 0) + 1
+                done = count.get("doğru", 0)
+                print(f"akışlar: {len(rows)} · doğru {done} · " + " · ".join(
+                    f"{k} {count[k]}" for k in ("yanlış", "bilmiyorum", "bayat", "bakılmadı") if count.get(k)))
+                for ident, st, at, note in rows:
+                    print(f"  {st:10} {ident}" + (f"  {at}" if at else "") + (f"  {note}" if note else ""))
+                return 0
+            if args.cmd == "review" and proj.flow(args.package):
+                from datetime import date
+                if not args.state:
+                    raise LayoutError("akış için --state doğru|yanlış|bilmiyorum gerekir (kullanıcının cevabı)")
+                try:
+                    path = af.record_review(proj, am, args.package, args.state, args.note, date.today().isoformat())
+                except ValueError as exc:
+                    raise LayoutError(str(exc))
+                print(f"{args.package}: {args.state} ({path})")
+                return 0
             if args.cmd == "review":
                 from datetime import date
+                if args.state or args.note:
+                    raise LayoutError(f"akış yok: {args.package} (--state ve --note yalnız akış içindir)")
                 try:
                     print(f"onaylandı: {af.approve(proj, am, args.package.rstrip('/'), date.today().isoformat())}")
                 except ValueError as exc:

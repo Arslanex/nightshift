@@ -697,6 +697,121 @@ def review_states(p) -> list[tuple[str, str, str]]:
     return out
 
 
+# ── akış gözden geçirmeleri (/crew:health) ─────────────────────────────────────────────────────
+REVIEWS = "arch/reviews.yaml"
+FLOW_STATES = ("doğru", "yanlış", "bilmiyorum")
+
+
+HASH_SKIP = {"test", "note"}   # dal testi ve açıklama: değişmesi niyet değişikliği değildir
+
+
+def _behaviour(spec):
+    """Akış tanımının davranışı belirleyen kısmı: test bağları ve açıklama notları çıkar (audit --write-tests bayatlatmaz)."""
+    if isinstance(spec, dict):
+        return {k: _behaviour(v) for k, v in spec.items() if k not in HASH_SKIP}
+    if isinstance(spec, list):
+        return [_behaviour(v) for v in spec]
+    return spec
+
+
+def _code_dump(fn) -> str:
+    """Fonksiyonun sözdizim ağacı, docstring'ler hariç; Python sürümünden bağımsız (3.13 boş alanları yazmıyor)."""
+    import ast
+    import copy
+    node = copy.deepcopy(fn)
+    for n in ast.walk(node):
+        body = getattr(n, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and \
+                isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+            n.body = body[1:] or [ast.Pass()]
+    try:
+        return ast.dump(node, show_empty=True)
+    except TypeError:   # 3.12 ve öncesi: boş alanlar zaten yazılır
+        return ast.dump(node)
+
+
+def flow_hash(p, am, flow: dict) -> str:
+    """Akışın niyeti ve kodunun özeti: gözden geçirmeden sonra biri değişti mi. Niyet: akış tanımı (test bağları ve notlar
+    hariç). Kod: servis metodu ve onun çağırdığı feature içi her yardımcının sözdizim ağacı (docstring hariç); dış
+    bağımlılıklar çağrı olarak bunların içindedir. Yalnız açıklama değişikliği bayatlatmaz."""
+    import hashlib
+    spec = flow.get("spec") if isinstance(flow.get("spec"), dict) else {}
+    h = hashlib.sha1(json.dumps(_behaviour(flow.get("spec")), sort_keys=True, ensure_ascii=False, default=str).encode())
+    try:
+        mod, cls, fn = am.find_method(p.idx, flow["feature"], str(spec.get("service", "")), am.flow_code_concept(flow))
+    except (KeyError, AttributeError, TypeError, ValueError):
+        mod = fn = None
+    if fn is None:
+        return h.hexdigest()[:12]
+    st = am.Steps(p.idx, flow["feature"])
+    try:
+        st.run(mod, fn, cls)
+    except (KeyError, AttributeError, TypeError, ValueError, RecursionError):
+        st.seen = {(mod.path, f"{cls.name if cls else ''}.{fn.name}")}
+    for path, name in sorted(st.seen):
+        m = p.idx.by_path.get(path)
+        cname, _, meth = name.partition(".")
+        owner = m.classes.get(cname) if m and cname else None
+        node = next((f for f in owner.body if getattr(f, "name", None) == meth), None) if owner else \
+            (m.funcs.get(meth) if m else None)
+        if node is not None:
+            h.update(f"\0{path}:{name}\0".encode() + _code_dump(node).encode())
+    return h.hexdigest()[:12]
+
+
+LINE_BREAKS = re.compile(r"[\r\n\u0085\u2028\u2029]+")
+
+
+def load_reviews(p) -> dict[str, dict]:
+    """Kayıtlı gözden geçirmeler. Dosya bozuksa ValueError: sessizce boş sayılırsa sonraki kayıt hepsini siler."""
+    path = p.cfg.project / REVIEWS
+    if not path.exists():
+        return {}
+    try:
+        data = p.cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
+    except ValueError as exc:
+        raise ValueError(f"{REVIEWS} okunamadı ({exc}); düzeltilmeden yeni kayıt yazılmaz") from None
+    flows = data.get("flows") if isinstance(data, dict) else None
+    return {str(k): v for k, v in flows.items() if isinstance(v, dict)} if isinstance(flows, dict) else {}
+
+
+def record_review(p, am, ident: str, state: str, note: str, today: str) -> str:
+    """Akışın gözden geçirme sonucunu yazar (kullanıcının cevabı; elle düzenlenmez). note: kullanıcının kararları."""
+    flow = p.flow(ident)
+    if flow is None:
+        raise ValueError(f"akış yok: {ident}")
+    if state not in FLOW_STATES:
+        raise ValueError(f"sonuç {', '.join(FLOW_STATES)} olmalı: {state}")
+    rows = load_reviews(p)
+    rows[ident] = {"state": state, "at": today, "hash": flow_hash(p, am, flow), "note": LINE_BREAKS.sub(" ", note).strip()}
+    lines = ["# Akış gözden geçirmeleri (/crew:health): kullanıcının cevabı. Elle düzenlenmez; crew layout review <akış> yazar.",
+             "# hash: o anki niyet ve kod özeti; biri değişirse akış bayat sayılır ve yeniden sorulur.", "flows:"]
+    for k in sorted(rows):
+        r = rows[k]
+        lines.append(f"  {q(k)}: {{state: {q(r.get('state', ''))}, at: {q(r.get('at', ''))}, hash: {q(r.get('hash', ''))}, "
+                     f"note: {q(LINE_BREAKS.sub(' ', str(r.get('note', ''))))}}}")
+    path = p.cfg.project / REVIEWS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return REVIEWS
+
+
+def flow_review_states(p, am, target: str | None = None) -> list[tuple[str, str, str, str]]:
+    """(akış, durum, tarih, not): bakılmadı | doğru | yanlış | bilmiyorum | bayat (bakıldıktan sonra niyet ya da kod değişti)."""
+    rows = load_reviews(p)
+    out = []
+    for f in p.select(target):
+        r = rows.get(f["id"])
+        if r is None:
+            out.append((f["id"], "bakılmadı", "", ""))
+            continue
+        state = str(r.get("state") or "bakılmadı")
+        if str(r.get("hash") or "") != flow_hash(p, am, f):
+            state = "bayat"
+        out.append((f["id"], state, str(r.get("at") or ""), str(r.get("note") or "")))
+    return out
+
+
 def approve(p, am, pkg: str, today: str) -> str:
     """Paketi gözden geçirildi işaretler (insan kararı): tarih ve o anki kaynak özeti karta yazılır."""
     if pkg not in packages(p):
