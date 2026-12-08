@@ -69,6 +69,8 @@ class Cfg:
         self.pkgname = self.src.name
         self.layers = core.get("layers") or {}
         self.inventory = {k: list(v or []) for k, v in (manifest.get("inventory") or {}).items()}
+        # planlı paket: tasarımda öngörülen, kodu henüz açılmamış (tahmin; scaffold envantere taşır)
+        self.planned = {k: list(v or []) for k, v in (manifest.get("planned") or {}).items()}
         self.confine = {**(core.get("confine") or {}), **(profile.get("confine") or {}), **(manifest.get("confine") or {})}
         self.units = core.get("units") or {}
         self.shapes = {**unit_shapes(self.units), **(core.get("shapes") or {}), **(profile.get("shapes") or {})}
@@ -300,12 +302,18 @@ def load(project: Path) -> Cfg:
     for layer in cfg.inventory:
         if not (cfg.layers.get(layer) or {}).get("inventory"):
             raise LayoutError(f"{MANIFEST}: inventory.{layer} geçersiz; envanteri olan katmanlar: {', '.join(k for k, v in cfg.layers.items() if v.get('inventory'))}")
+    for layer, names in cfg.planned.items():
+        if not (cfg.layers.get(layer) or {}).get("inventory"):
+            raise LayoutError(f"{MANIFEST}: planned.{layer} geçersiz; envanteri olan katmanlar: {', '.join(k for k, v in cfg.layers.items() if v.get('inventory'))}")
+        both = sorted(set(names) & set(cfg.inventory.get(layer, [])))
+        if both:
+            raise LayoutError(f"{MANIFEST}: {layer}/{both[0]} hem inventory hem planned içinde; kodu açılan paket planned'dan çıkar")
     owns = manifest.get("owns") or {}
     if not isinstance(owns, dict):
         raise LayoutError(f"{MANIFEST}: owns 'feature: [veri, ...]' eşlemesi olmalı")
     seen: dict[str, str] = {}
     for feat, tables in owns.items():
-        if feat != "shared" and feat not in cfg.inventory.get("features", []):
+        if feat != "shared" and feat not in cfg.inventory.get("features", []) + cfg.planned.get("features", []):
             raise LayoutError(f"{MANIFEST}: owns.{feat} envanterde yok")
         for tbl in tables or []:
             if tbl in seen:
@@ -411,7 +419,9 @@ def placement_violations(cfg: Cfg, rels: list[str], whole: bool = True) -> list[
         spec = cfg.layers[layer] or {}
         pkg = pkg_of(rel)
         if pkg is not None:
-            if spec.get("inventory") and pkg not in cfg.inventory.get(layer, []):
+            if spec.get("inventory") and pkg in cfg.planned.get(layer, []):
+                out.append(("A1", rel, f"'{layer}/{pkg}' planlı paket, kodu henüz açılmadı: crew layout scaffold {layer} {pkg} envantere taşır"))
+            elif spec.get("inventory") and pkg not in cfg.inventory.get(layer, []):
                 out.append(("A1", rel, f"'{layer}/{pkg}' envanterde yok: önce crew layout scaffold {layer} {pkg}, yapısal değişiklik insan onayı ister"))
             if spec.get("children") and pkg not in spec["children"]:
                 out.append(("A1", rel, f"'{layer}/{pkg}' izinli değil (izinliler: {', '.join(spec['children'])})"))
@@ -1003,11 +1013,28 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
     return kinds[kind]
 
 
+def unplan(cfg: Cfg, layer: str, name: str) -> bool:
+    """Kodu açılan paketi planned bloğundan çıkarır."""
+    if name not in cfg.planned.get(layer, []):
+        return False
+    path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
+    text = path.read_text(encoding="utf-8")
+    start = re.search(r"(?m)^planned:", text)
+    m = start and re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$").search(text, start.end())
+    if not m:
+        raise LayoutError(f"{MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı; {name} adını elle çıkar")
+    items = [i.strip() for i in m.group(2).split(",") if i.strip() and i.strip() != name]
+    path.write_text(text[:m.start()] + f"{m.group(1)}[{', '.join(items)}]{m.group(3)}" + text[m.end():], encoding="utf-8")
+    cfg.planned[layer].remove(name)
+    return True
+
+
 def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
     path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
     text = path.read_text(encoding="utf-8")
     pat = re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$")
-    m = pat.search(text)
+    start = re.search(r"(?m)^inventory:", text)
+    m = pat.search(text, start.end() if start else 0)
     if not m:
         raise LayoutError(f"{MANIFEST} içinde 'inventory.{layer}: [...]' satırı bulunamadı; adı elle ekle")
     items = [i.strip() for i in m.group(2).split(",") if i.strip()]
@@ -1016,6 +1043,94 @@ def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
     items = [name, *items] if position == "first" else [*items, name]
     path.write_text(text[: m.start()] + f"{m.group(1)}[{', '.join(items)}]{m.group(3)}" + text[m.end():], encoding="utf-8")
     return True
+
+
+# ── Sahiplik taslağı (.claude/ownership.yaml) ────────────────────────────────────────────────
+OWNERSHIP = ".claude/ownership.yaml"
+RULES_FILE = ".claude/rules/project.md"
+SENSITIVE = re.compile(r"(auth|identity|session|permission|role|tenant|billing|payment|subscription|invoice|"
+                       r"user|account|admin|secret|token|crypt|password|credential)", re.I)
+DATA_PKGS = {"store", "database", "db", "storage"}
+
+
+def ownership_draft(project: Path) -> tuple[str, list[str], str]:
+    """Haritadan risk alanları taslağı: (ownership.yaml metni, hassas paketler ve nedenleri, kural dosyası metni).
+    Tahmindir: hassas sayılan paketler ad ve katmandan çıkar; insan gözden geçirir."""
+    cfg = load(project)
+    files = list_files(cfg)
+    src = cfg.src.relative_to(project).as_posix()
+    why: dict[str, str] = {}
+    for layer, names in cfg.inventory.items():
+        for pkg in names:
+            if layer == "infra" and pkg in DATA_PKGS:
+                why[f"{layer}/{pkg}"] = "veri modeli"
+            elif SENSITIVE.search(pkg):
+                why[f"{layer}/{pkg}"] = "kimlik, yetki ya da para"
+    paths: list[str] = []
+    for key in why:
+        if not cfg.mapped:
+            paths.append(f"{src}/{key}/**")
+            continue
+        mine = {cfg.real(r) for r in files if r.startswith(key + "/") or strip_ext(r) == key}
+        rest = {cfg.real(r) for r in files} - mine
+        for d in sorted({os.path.dirname(r) for r in mine}):   # klasörün tamamı bu paketinse klasörü, değilse dosyaları yaz
+            inside = {r for r in mine if os.path.dirname(r) == d}
+            shared = any(r.startswith(d + "/") for r in rest)
+            paths += [f"{src}/{d}/**"] if d and not shared else sorted(f"{src}/{r}" for r in inside)
+    locks = []
+    for name in ("migrations", "alembic"):
+        if any(name in dirs for _, dirs, _ in os.walk(project) if ".git" not in _ and "node_modules" not in _):
+            paths.append(f"**/{name}/**")
+            locks = ["migrations"]
+    paths = list(dict.fromkeys(paths))
+    tests = cfg.manifest.get("tests") or {}
+    troot = tests.get("root") or "tests"
+    run = str(tests["run"]).replace("{ids}", troot) if tests.get("run") else None
+    top = src.split("/")[0]
+    q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
+    common = [f"    rules: {RULES_FILE}", '    lint: ["crew layout check"]'] + ([f"    test: {q([run])}"] if run else [])
+    out = ["# crew layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
+           "version: 1", "max_rounds: 2", "budget_minutes: 60", "areas:"]
+    if paths:
+        out += ["  sensitive:            # " + "; ".join(f"{k}: {v}" for k, v in why.items()),
+                f"    paths: {q(paths)}", "    risk: C3", *common] + ([f"    locks: {q(locks)}"] if locks else [])
+    out += ["  arch:                 # mimari haritası, kurallar ve bu dosya: yapısal değişiklik",
+            '    paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
+            "  code:", f"    paths: {q(list(dict.fromkeys([top + '/**', troot + '/**'])))}"]
+    if paths:
+        out.append(f"    exclude: {q(paths)}")
+    out += ["    risk: C2", *common,
+            "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {RULES_FILE}",
+            "# Hiçbir alana girmeyen dosyalar (kök yapılandırma, CI, dağıtım): crew unowned listeler; alana ekle ya da buraya yaz.",
+            "unowned: []",
+            "risk:",
+            '  C0: {review: false, approval: false, note: "belge, yorum"}',
+            '  C2: {review: true, approval: false, note: "uygulama kodu"}',
+            '  C3: {review: true, approval: true, note: "veri modeli, kimlik, yetki, para, mimari"}', ""]
+    rules = "\n".join([
+        "# Proje kuralları", "",
+        f"- Yerleşim ve import yönü: `crew layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
+        "- Mimari haritası `arch/` altındadır; türetilen dosyalar elle düzenlenmez.",
+        "- Akışın niyeti `arch/flows/<feature>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`).",
+        *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
+        "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
+    return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
+
+
+def write_ownership(project: Path) -> list[str]:
+    dest = project / OWNERSHIP
+    if dest.exists():
+        raise LayoutError(f"{OWNERSHIP} zaten var; taslağı görmek için: crew layout ownership")
+    text, why, rules = ownership_draft(project)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+    made = [OWNERSHIP]
+    rf = project / RULES_FILE
+    if not rf.exists():
+        rf.parent.mkdir(parents=True, exist_ok=True)
+        rf.write_text(rules, encoding="utf-8")
+        made.append(RULES_FILE)
+    return made + [f"hassas (inceleme + onay): {', '.join(why) or 'yok: elle işaretle'}"]
 
 
 def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> list[str]:
@@ -1035,6 +1150,7 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
         if not spec.get("inventory"):
             raise LayoutError(f"{layer} envanter taşımaz")
         register(cfg, layer, name, position if layer in (cfg.core.get("ordered") or []) else "last")
+        unplan(cfg, layer, name)
         where = sorted({r.split()[0] for r in cfg.manifest.get("map") or [] if f"{layer}/{{name}}" in str(r)})
         return [f"{MANIFEST} (envanter: {layer}/{name}; yapısal değişiklik, insan onayı ister)",
                 "eşlemeli yerleşim: dosyaları projenin düzeninde aç" + (f" ({', '.join(w.replace('{name}', name) for w in where)})" if where else "")]
@@ -1045,6 +1161,7 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
     if layer not in (cfg.core.get("ordered") or []):
         position = "last"  # sırasız katmanda ekleme sırası korunur
     changed = register(cfg, layer, name, position) if spec.get("inventory") else False
+    unplan(cfg, layer, name)
     made = []
     for rel, body in files.items():
         out = target / rel
@@ -1398,6 +1515,8 @@ def main(argv: list[str], project: Path) -> int:
     im.add_argument("files", nargs="*", help="proje-göreli yollar (boşsa git diff)")
     im.add_argument("--base", help="karşılaştırılacak git ref (yüzey değişimi için)")
     im.add_argument("--json", action="store_true")
+    o = sub.add_parser("ownership", help="haritadan risk alanları taslağı (.claude/ownership.yaml); --write yoksa yalnız basar")
+    o.add_argument("--write", action="store_true", help="dosya yoksa yaz (insan gözden geçirir)")
     b = sub.add_parser("baseline", help="mevcut ihlalleri taban listesine yaz (yalnız küçülür)")
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
     i = sub.add_parser("init", help="architecture.yaml kur")
@@ -1439,6 +1558,9 @@ def main(argv: list[str], project: Path) -> int:
             return code_command(project, args)
         if args.cmd == "baseline":
             print(baseline(project, args.accept_growth))
+            return 0
+        if args.cmd == "ownership":
+            print("\n".join(write_ownership(project)) if args.write else ownership_draft(project)[0])
             return 0
         if args.cmd == "scaffold":
             for line in scaffold(project, args.layer, args.name, args.kind, args.position):

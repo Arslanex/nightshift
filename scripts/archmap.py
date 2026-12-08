@@ -801,7 +801,7 @@ def schema_problems(cfg, flow: dict) -> list[str]:
             out.append(f"adım {i}: uses 'katman/paket[:veri]' olmalı: {step['uses']}")
             continue
         layer, pkg, detail = m.groups()
-        if pkg not in inv.get(layer, []):
+        if pkg not in inv.get(layer, []) + cfg.planned.get(layer, []):   # planlı paket yazılabilir; verify kodu arar
             out.append(f"adım {i}: {layer}/{pkg} envanterde yok")
         if layer == "features":
             order = inv.get("features", [])
@@ -1283,6 +1283,11 @@ def anchor(p: Project, target: str | None, concept: str | None = None) -> list[s
                     by = sorted(k for k in used.get(key, ()) if not k.startswith("interface/"))
                     if by:
                         bits.append("← " + ", ".join(k.split("/")[1] if k.startswith("features/") else k for k in by))
+                lines.append("  ·  ".join(bits))
+            for pkg in cfg.planned.get(layer, []):   # tasarımda öngörülen, kodu yok: güvenme, görevi açınca kurulur
+                bits = [f"{layer + '/' + pkg:28} (planlı: kodu yok)"]
+                if layer == "features" and own.get(pkg):
+                    bits.append("veri: " + ", ".join(own[pkg]))
                 lines.append("  ·  ".join(bits))
         return lines + entry_map(p)
     key = target.strip("/")

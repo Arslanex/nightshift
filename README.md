@@ -1,82 +1,144 @@
 # crew
 
-Claude Code için rol tabanlı iş akışı eklentisi. Üç yürütme rolü (writer, tester, reviewer) ve şekillendirmede bir taze göz (outsider), iş kaydı, atomik kilit, iş başına git worktree ve kapanış kapıları sağlar. Projeye özgü bilgi projenin `.claude/` klasöründe durur; paket genel kalır. Ayrıntı: [docs/architecture.md](docs/architecture.md).
+Claude Code için bir eklenti: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir.
 
-## Deneme
-```bash
-claude --plugin-dir /path/to/crew
+- **Önce sorar, sonra yazar.** İstek, kod yazılmadan önce sorularla ürün ya da özellik tanımına ve fazlara çevrilir; onayın olmadan dosya açılmaz.
+- **Mimari bilgisi projede kalır.** Envanter, akışlar, kararlar ve paket kartları projenin `arch/` klasöründe durur; ajanlar dosya gezmek yerine haritayı okur.
+- **Roller ayrıdır.** Yazan (writer), koşan (tester), inceleyen (reviewer) ve belgeye yabancı gözle bakan (outsider) ayrı ajanlardır.
+- **Kurallar metinde kalmaz.** Dosya kilidi, kapsam sınırı, katman sırası, faz sırası ve kapanış kapıları script ve hook'larla zorlanır.
+
+Adım adım kullanım: [docs/guide.md](docs/guide.md) · İç yapı: [docs/architecture.md](docs/architecture.md) · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
+
+## Gereksinimler
+
+- Claude Code
+- Python 3.10 ya da üstü (yalnız standart kütüphane; kurulacak paket yok)
+- git (her iş ayrı bir worktree'de yürür)
+
+## Kurulum
+
+Claude Code içinde:
+
+```text
+/plugin install crew --marketplace Arslanex/saas-crew
 ```
-Düzenlemeden sonra oturumda `/reload-plugins`. Doğrulama:
+
+Eski sürümlerde iki adım:
+
+```text
+/plugin marketplace add Arslanex/saas-crew
+/plugin install crew@saas-crew
+```
+
+Yerel kopyadan denemek için:
+
 ```bash
+claude --plugin-dir /path/to/saas-crew
+```
+
+Kurulumdan sonra `/crew:shape`, `/crew:start`, `/crew:work` ve `/crew:health` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
+
+## Hızlı başlangıç
+
+### Sıfırdan proje
+
+```text
+/crew:shape girişimciler için mentor eşleştirme platformu
+```
+
+crew isteği özetler, en çok dört turda sorar (sorun ve ölçü, özellikler, ilk sürümün davranışı), `arch/product.md` belgesini yazar ve fazları önerir. Onayından sonra iskeleti kurar ve ilk fazın görevlerini çıkarır. Ardından:
+
+```text
+/crew:start <ilk görev>
+```
+
+### Var olan proje
+
+```bash
+crew discover run          # projeyi koddan okur; cevaplayamadığını sorar
+crew discover finalize     # arch/ haritasını ve risk alanları taslağını yazar
+```
+
+```text
+/crew:shape <ilk istek>
+```
+
+İlk kullanımda crew risk alanlarını, özellik haritasını ve ürün belgesini seninle bir kez doğrular; sonra isteği işler.
+
+### Var olan özelliklerin sağlığı
+
+```text
+/crew:health            # tüm özellikler
+/crew:health billing    # tek özellik
+```
+
+Her akış düz dille anlatılır; sen "doğru", "yanlış" ya da "eksik" dersin. Yanlış çıkan düzeltme görevine dönüşür.
+
+## Komutlar
+
+| Komut | Ne yapar |
+|---|---|
+| `/crew:shape <istek>` | İsteği sorularla tanıma, fazlara ve onaya çevirir; kod yazmaz |
+| `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır |
+| `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |
+| `/crew:health [özellik]` | Var olan akışları seninle gözden geçirir |
+
+Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
+
+| Komut | Ne yapar |
+|---|---|
+| `crew layout init <backend\|frontend>` | Mimari iskeletini ve `arch/architecture.yaml` dosyasını kurar |
+| `crew layout scaffold <katman> <ad>` | Paketi doğru yerde açar ve envantere yazar |
+| `crew layout check` | Yerleşim, ad, import yönü ve feature sözleşmesini denetler |
+| `crew layout anchor [katman/paket]` | Tek ekran proje haritası ya da paketin ayrıntısı |
+| `crew layout verify [akış] [--run]` | Akış, kod ve testler birbirini tutuyor mu |
+| `crew layout impact <dosyalar>` | Değişikliğin etkilediği paketler, akışlar ve testler |
+| `crew layout ownership [--write]` | Haritadan risk alanları taslağı |
+| `crew discover run` / `finalize` | Var olan projeyi okur ve `arch/` üretir |
+| `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi |
+| `crew status` | Açık işler, kilitler, engeller |
+
+## Projede neler oluşur
+
+| Yer | İçerik | Kim yazar |
+|---|---|---|
+| `arch/product.md` | Ürün tanımı, özellik kartları, fazlar | Sen onaylarsın |
+| `arch/architecture.yaml` | Katmanlar, paket envanteri, planlı paketler, veri sahipliği | Sen onaylarsın |
+| `arch/flows/<özellik>.yaml` | Her akışın girişi, adımları, dalları ve testleri | Sen onaylarsın |
+| `arch/decisions.yaml` | Onayladığın kararlar ve gerekçeleri | Sen onaylarsın |
+| `arch/packages/`, `entries`, `auth`, `tests`, `runtime` | Koddan türetilen harita | Script |
+| `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar | Taslağı script, onayı sen |
+| `.claude/work/`, `.claude/plan/` | İş kayıtları, kilitler, plan | Script |
+
+Mimari standardı (katmanlar, dosya adları, feature sözleşmesi): [standards/backend/README.md](standards/backend/README.md) ve `standards/frontend/`. Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü).
+
+## Elle bağlama (ayrıntı)
+
+Keşif ve şekillendirme aşağıdakilerin çoğunu senin yerine üretir; elle kurmak ya da düzeltmek istersen:
+
+1. **`.claude/ownership.yaml`.** Taslağı `crew layout ownership --write` haritadan üretir (keşif kendisi yazar); gözden geçir. Alanlar (yollar, kural dosyası, kontrol dosyaları, risk, test ve lint komutları, kaynak kilitleri), `unowned` listesi ve risk tablosu. Örnek: [examples/.claude/ownership.yaml](examples/.claude/ownership.yaml). Kontrol: `crew area <yol>...` ve `crew unowned`.
+2. **Kural dosyaları** (`.claude/rules/*.md`): yerleşim, yasaklar, test kuralı. Örnek: [examples/.claude/rules/api.md](examples/.claude/rules/api.md).
+3. **Kontrol dosyaları** (`.claude/rules/checks/*.md`): reviewer'ın diff'e uyguladığı maddeler. Örnek: [examples/.claude/rules/checks/security.md](examples/.claude/rules/checks/security.md).
+4. **`AGENTS.md` satırları:** örnek [examples/AGENTS.snippet.md](examples/AGENTS.snippet.md).
+5. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
+
+`crew cancel` yalnız insan içindir; ajanlar işi iptal edemez ve onay veremez.
+
+## Geliştirme
+
+```bash
+python3 -m unittest discover tests            # yaklaşık 75 saniye
+python3 scripts/guard_bash.py --self-test
+python3 scripts/guard_scope.py --self-test
 claude plugin validate .
 ```
 
-## Fazlar
-| Faz | Kapsam | Durum |
-|---|---|---|
-| 1 | İskelet, mimari notu | tamam |
-| 2 | `bin/crew`, şemalar, testler | tamam |
-| 3 | Roller, koruma hook'ları | tamam |
-| 4 | `shape`, `start` ve `work` skill'leri | tamam |
-| 5 | Bir projeye bağlama | tamam (bkz. aşağıda) |
-| 6 | Ölçüm düzeneği ([benchmarks/](benchmarks/)) | hazır, koşu yok |
+Düzenlemeden sonra açık oturumda `/reload-plugins`. Ölçüm düzeneği: [benchmarks/tasks.md](benchmarks/tasks.md).
 
-## Bir projeye bağlama
-Paket genel kalır; projeye özgü her şey projenin kendi deposundadır. Örnekler [examples/](examples/) altındadır.
+## Gizlilik
 
-1. **Kurulum.** Projenin `.claude/settings.json` dosyasında eklentiyi aç (`enabledPlugins`) ve paketin bulunduğu katalogu `extraKnownMarketplaces` ile tanıt.
-2. **`.claude/ownership.yaml`.** Alanlar (yollar, kural dosyası, kontrol dosyaları, risk, test ve lint komutları, kaynak kilitleri), `unowned` listesi ve risk tablosu. Örnek: [examples/.claude/ownership.yaml](examples/.claude/ownership.yaml). Kontrol: `crew area <yol>...` ve `crew unowned` (her izlenen dosya bir alanda ya da `unowned` içinde olmalı).
-3. **Kural dosyaları** (`.claude/rules/*.md`): yerleşim, yasaklar, test kuralı. Her yasağın yanında onu zorlayan testin adı ya da `inceleme` yazar. Örnek: [examples/.claude/rules/api.md](examples/.claude/rules/api.md).
-4. **Kontrol dosyaları** (`.claude/rules/checks/*.md`): reviewer'ın diff'e uyguladığı maddeler. Örnek: [examples/.claude/rules/checks/security.md](examples/.claude/rules/checks/security.md).
-5. **`AGENTS.md` satırları:** ownership, kural ve kontrol dosyalarının yeri ile `crew status`. Örnek: [examples/AGENTS.snippet.md](examples/AGENTS.snippet.md).
-6. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` çalıştırır; iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
-7. **Deneme:** `/crew:start <istek> --plan` hiçbir şey yazmadan planı gösterir.
-8. **Büyük iş:** yeni ürün ya da riskli özellik için `/crew:shape <istek>`: crew önce sorar (ne, kim için, ilk sürümde ne var, nasıl davranır), fazlara böler, onayını alır; kod ondan sonra `/crew:start` ile yazılır.
+crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarı giden tek bağlantı, writer ajanının kütüphane dokümanı için kullandığı Context7 sunucusudur ve kapatılabilir. Ayrıntı: [PRIVACY.md](PRIVACY.md).
 
-İş kaydı, kilit ve olay dosyaları `.claude/work/` altına yazılır; `crew cancel` yalnız insan içindir.
+## Lisans
 
-## Mimari standardı
-
-Her projede aynı klasör iskeleti ve import yönü; değişen yalnız projenin `arch/architecture.yaml` envanteri.
-
-```bash
-crew layout init backend --profile nosql     # ya da: init frontend
-crew layout scaffold features chat           # paketi doğru yerde aç, envantere yaz
-crew layout check                            # yerleşim, ad ve import kuralları
-```
-
-- `standards/backend/` ve `standards/frontend/`: çekirdek kurallar, profiller (`nosql`, `sql`), şablonlar.
-- Writer yeni dosyayı kapalı yerleşim dışına yazamaz (`guard_scope`); `crew close` aynı denetimi çalıştırır.
-- `arch/architecture.yaml` değişirse iş onay ister (yapısal değişiklik).
-- Örnekler: `examples/architecture/` (sohbet botu, mesajlaşma, indirici, React arayüzü).
-
-Proje haritası (Python backend): elle tutulan yalnız `arch/architecture.yaml` (`owns`, `tests`), `arch/flows/<feature>.yaml` (akış niyeti, kod sırasıyla adımlar) ve `arch/decisions.yaml` (onaylı kararlar); geri kalanı (`entries`, `auth`, `tests`, `runtime`, `packages/` kartları) `crew layout facts` koddan üretir. Tablo: `docs/architecture.md`.
-
-```bash
-crew layout anchor [features/billing]     # tek ekran harita; paketin yüzeyi, kullananları, dosyaları, akışları, testleri
-crew layout plan identity.register        # niyette olup kodda olmayanlar, inşa sırasıyla
-crew layout verify identity --run         # akış kontrol listesi: giriş, servis, adımlar, dallar, her dalın testi
-crew layout impact --base main            # değişen paketler, yüzeyi değişenler, etkilenen akışlar ve testler
-crew layout baseline                      # var olan projede eski ihlalleri dondur (yalnız küçülür)
-```
-
-- `crew open --flow identity.register`: işe `flows` kapısı eklenir; kapanışta akış tam olmalı.
-- Akış dosyasının değişmesi, taban listesinin büyümesi ya da bir akış testinin değişmesi insan onayı ister.
-- Örnekler: `examples/projects/identity/` (kayıt, giriş, çıkış), `examples/projects/downloader/` (YouTube indirici: HTTP, worker, iki feature; sıfırdan kuruldu).
-
-Sıfırdan: `init` → `scaffold` (amaç satırını yaz) → `arch/flows/<feature>.yaml` (niyet) → `plan` → kod ve testler → `verify --run`.
-Var olan projede:
-
-```bash
-crew layout init backend --discover       # envanter, feature sırası, profil, veri sahipliği koddan
-crew layout check && crew layout baseline # eski ihlaller donar; yenileri engellenir
-crew layout draft downloads               # dokunulan feature için akış taslağı; TODO'lar doldurulmadan geçmez
-```
-
-## Ölçüm
-`benchmarks/` altında deneme deposu, beş görev, gizli kabul testleri ve koşturucu bulunur: [benchmarks/tasks.md](benchmarks/tasks.md). `python3 benchmarks/run.py --selftest` API'ye gitmeden her görevin kabul testini sınar.
-
-## Test
-```bash
-python3 -m unittest discover tests
-```
+[MIT](LICENSE). Üçüncü taraf bildirimleri: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -432,6 +432,10 @@ def package_hash(p, pkg: str) -> str:
         except SyntaxError:
             text = m.text
         h.update(m.rel.encode() + b"\0" + text.encode() + b"\0")
+    if pkg.startswith("features/"):   # akış niyeti de onayın parçası: akış dosyası değişirse kart bayatlar
+        flows = p.cfg.project / "arch" / "flows" / f"{pkg.split('/', 1)[1]}.yaml"
+        if flows.exists():
+            h.update(b"flows\0" + flows.read_bytes())
     return h.hexdigest()[:12]
 
 

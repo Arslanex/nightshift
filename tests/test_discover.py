@@ -61,7 +61,7 @@ FLAT = {  # standart dışı: katman klasörlü düz yapı (routers/services/mod
                                       "@router.post('')\nasync def place(u: str, svc: OrderService):\n    return await svc.place(u)\n",
     "backend/app/routers/health.py": "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('/health')\nasync def health():\n    return {}\n",
     "backend/app/cli/manage.py": "import argparse\n",
-    "backend/tests/test_users.py": "from app.services.users import UserService\ndef test_get():\n    assert client.get('/users/1')\n",
+    "backend/tests/test_users.py": "from app.services.users import UserService\ndef test_get():\n    assert client.get('/orders')\n",
     "frontend/package.json": '{"dependencies": {"react": "18"}}',
     "frontend/src/main.tsx": "export {}\n",
 }
@@ -142,6 +142,7 @@ class Discover(unittest.TestCase):
             if other["path"] not in json.loads((root / ".claude/discover/answers.json").read_text()):
                 run(root, "answer", other["id"], other["options"][0], "--why", "test")
         self.assertEqual(run(root, "finalize"), 0)
+        self.assertTrue((root / ".claude/ownership.yaml").exists())               # risk alanları taslağı keşifle gelir
         self.assertTrue((root / "arch/architecture.yaml").exists())
         self.assertFalse((root / ".claude/discover").exists())             # geçici notlar silindi
         dec = (root / "arch/decisions.yaml").read_text()                    # cevaplar gerekçeleriyle kalıcı

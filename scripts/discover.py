@@ -1635,6 +1635,11 @@ def main(argv: list[str]) -> int:
         print(f"akışlar: {n} akış, {len(written)} dosya (arch/flows/)")
         print(f"türetilenler: {', '.join(facts) or '-'}")
         print(f"taban: {base} (bugünkü ihlaller dondu; yenileri engellenir)")
+        if not (project / lay.OWNERSHIP).exists():
+            try:
+                print("risk alanları (taslak): " + "; ".join(lay.write_ownership(project)))
+            except lay.LayoutError as exc:
+                print(f"discover: risk alanları taslağı yazılamadı: {exc}", file=sys.stderr)
         print("gözden geçir, insan onayıyla commit'le. Sonra: crew layout anchor, crew layout verify")
         return 0
     if args.cmd == "clean":

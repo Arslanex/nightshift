@@ -174,6 +174,46 @@ class Contradictions(unittest.TestCase):
         self.assertTrue(any("ok dalı zorunlu" in m for m in got))
         self.assertTrue(any("error ya da returns zorunlu" in m for m in got))
 
+    def test_planned_package_is_a_guess_until_scaffolded(self):
+        p = Identity()
+        man = "arch/architecture.yaml"
+        p.edit(man, "owns:", "planned:\n  infra: [mail]\n  features: [calendar]\nowns:")
+        p.edit(man, "  identity: [users, sessions]", "  identity: [users, sessions]\n  calendar: [slots]")
+        self.assertEqual(lay.check(p.root), ([], []))                 # kodsuz planlı paket ne hata ne uyarı
+        out = p.cli("anchor").stdout
+        self.assertIn("infra/mail", out)
+        self.assertIn("(planlı: kodu yok)", out)
+        self.assertIn("veri: slots", out)
+        p.write("src/app/infra/mail/client.py", "x = 1\n")            # elle açılamaz
+        self.assertTrue(any("planlı paket" in m for r, _, m in lay.check(p.root)[0] if r == "A1"))
+        (p.root / "src/app/infra/mail/client.py").unlink()
+        (p.root / "src/app/infra/mail").rmdir()
+        lay.scaffold(p.root, "infra", "mail", "client", "last")       # scaffold envantere taşır
+        cfg = lay.load(p.root)
+        self.assertIn("mail", cfg.inventory["infra"])
+        self.assertEqual(cfg.planned["infra"], [])
+        self.assertEqual(cfg.planned["features"], ["calendar"])
+        p.edit(man, "  infra: []", "  infra: [store]")               # iki yerde birden olamaz
+        with self.assertRaises(lay.LayoutError):
+            lay.load(p.root)
+
+    def test_ownership_draft_marks_sensitive_packages(self):
+        p = Identity()
+        made = lay.write_ownership(p.root)
+        self.assertEqual(made[:2], [".claude/ownership.yaml", ".claude/rules/project.md"])
+        own = lay.CREW.parse_yaml((p.root / ".claude/ownership.yaml").read_text())
+        hit = lambda path: lay.CREW.areas_of(own["areas"], path)
+        self.assertEqual(hit("src/app/features/identity/service.py"), ["sensitive"])   # kimlik: inceleme + onay
+        self.assertEqual(hit("src/app/infra/store/client.py"), ["sensitive"])           # veri modeli
+        self.assertEqual(hit("src/app/interface/api/app.py"), ["code"])
+        self.assertEqual(hit("arch/flows/identity.yaml"), ["arch"])
+        self.assertEqual(hit("README.md"), ["docs"])
+        self.assertEqual(own["areas"]["sensitive"]["risk"], "C3")
+        self.assertTrue(own["risk"]["C3"]["approval"])
+        self.assertIn("crew layout check", (p.root / ".claude/rules/project.md").read_text())
+        with self.assertRaises(lay.LayoutError):                                        # var olanın üstüne yazmaz
+            lay.write_ownership(p.root)
+
     def test_flow_intent_is_optional_and_checked(self):
         p = Identity()
         p.edit(FLOWS, "register:\n", "register:\n  intent: {problem: \"hesap açmak\", who: \"yeni kullanıcı\", success: \"kayıt tamamlanır\"}\n")
@@ -529,6 +569,12 @@ class Adoption(unittest.TestCase):
         warns = lay.check(p.root)[1]
         self.assertTrue(any(w[0] == "PK" and "lib/media_plan" in w[2] for w in warns), warns)
         self.assertIn("lib/media_plan                   bayat", p.cli("packages").stdout)
+        # akış niyeti de onayın parçası: akış dosyası değişince feature kartı bayatlar
+        self.assertEqual(p.cli("review", "features/library").returncode, 0)
+        self.assertFalse(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
+        flows = p.root / "arch/flows/library.yaml"
+        flows.write_text(flows.read_text() + "\n# niyet değişti\n")
+        self.assertTrue(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
 
     def test_route_decorator_is_not_a_service_call(self):
         p = Downloader()

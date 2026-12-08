@@ -1,9 +1,9 @@
 {
-  "name": "crew-local",
+  "name": "saas-crew",
   "owner": {
     "name": "Arslanex"
   },
-  "description": "crew eklentisinin yerel kurulum kataloğu.",
+  "description": "crew eklentisinin kataloğu.",
   "plugins": [
     {
       "name": "crew",

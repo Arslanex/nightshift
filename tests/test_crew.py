@@ -627,10 +627,29 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("Çözüm önerme", outsider)
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
         for must in ("crew:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
-                     "arşivlenmeden", "AskUserQuestion"):
+                     "arşivlenmeden", "AskUserQuestion", "özellik kartı", "planned:", "Özellik tasarımı",
+                     "Yeni özellik düşük sayılmaz", "## Bağlama", "crew layout ownership --write"):
             self.assertIn(must, shape, must)
         self.assertIn("/crew:shape", (root / "skills" / "start" / "SKILL.md").read_text())
         self.assertIn("/crew:shape", (root / "README.md").read_text())
+
+    def test_health_skill_separates_script_answers_from_human_answer(self):
+        root = Path(__file__).resolve().parent.parent
+        health = (root / "skills" / "health" / "SKILL.md").read_text()
+        for must in ("crew layout verify --run", "crew layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
+            self.assertIn(must, health, must)
+
+    def test_repo_ships_what_publishing_needs(self):
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual(manifest["license"], "MIT")
+        self.assertIn("MIT License", (root / "LICENSE").read_text())
+        self.assertIn(manifest["version"], (root / "CHANGELOG.md").read_text())
+        readme = (root / "README.md").read_text()
+        for must in ("/plugin install crew", "LICENSE", "PRIVACY.md", "docs/guide.md", "/crew:health"):
+            self.assertIn(must, readme, must)
+        for name in ("PRIVACY.md", "docs/guide.md", "THIRD_PARTY_NOTICES.md"):
+            self.assertTrue((root / name).exists(), name)
 
 
 if __name__ == "__main__":
