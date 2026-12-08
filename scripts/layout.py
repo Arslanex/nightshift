@@ -1045,6 +1045,39 @@ def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
     return True
 
 
+# ── Test komutu ──────────────────────────────────────────────────────────────────────────────
+def test_command(project: Path, src: str | None = None) -> str:
+    """Projenin test komutu. Araç kilit dosyasından çıkar; kaynak kökünden proje köküne doğru aranır
+    (monorepo'da backend/uv.lock gibi). Komut proje kökünden koşar; {ids} proje köküne göre yollardır."""
+    d = project / src if src and (project / src).is_dir() else project
+    while True:
+        rel = d.relative_to(project).as_posix()
+        if (d / "uv.lock").exists():
+            return "uv run" + ("" if rel == "." else f" --project {rel}") + " pytest -q {ids}"
+        if (d / "poetry.lock").exists() and rel == ".":
+            return "poetry run pytest -q {ids}"
+        if d == project:
+            break
+        d = d.parent
+    return ("python" if shutil.which("python") else "python3") + " -m pytest -q {ids}"
+
+
+def check_test_command(cfg: "Cfg", template: str) -> None:
+    """Komutun ilk programı yoksa testler 'kaldı' diye görünür ve kod suçlanır; koşmadan önce söyle."""
+    import shlex
+    try:
+        words = [w for w in shlex.split(template) if "=" not in w.split("/")[0] or w.startswith("{")]
+    except ValueError:
+        words = []
+    first = words[0] if words else ""
+    if not first or "/" in first or first in ("cd", "env", "exec", "sh", "bash"):
+        return
+    if not shutil.which(first):
+        hint = test_command(cfg.project, cfg.manifest.get("root"))
+        raise LayoutError(f"test komutu çalışmıyor: '{first}' bu makinede yok. {MANIFEST} içindeki tests.run satırını düzelt"
+                          + (f' (öneri: "{hint}")' if hint != template else ""))
+
+
 # ── Sahiplik taslağı (.claude/ownership.yaml) ────────────────────────────────────────────────
 OWNERSHIP = ".claude/ownership.yaml"
 RULES_FILE = ".claude/rules/project.md"
@@ -1190,6 +1223,8 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
         text = re.sub(r"(?m)^profile:\s*\S+", f"profile: {profile}", text)
     if root:
         text = re.sub(r"(?m)^root:\s*\S+", f"root: {root}", text)
+    if std == "backend":
+        text = text.replace('run: "python -m pytest -q {ids}"', f'run: "{test_command(project, root)}"')
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
     made = [MANIFEST]
@@ -1312,6 +1347,7 @@ def discover(project: Path, root: str | None) -> list[str]:
     text = (STANDARDS / "backend" / "template" / "architecture.yaml").read_text(encoding="utf-8")
     text = re.sub(r"(?m)^profile:\s*\S+", f"profile: {profile}", text)
     text = re.sub(r"(?m)^root:\s*\S+", f"root: {root}", text)
+    text = text.replace('run: "python -m pytest -q {ids}"', f'run: "{test_command(project, root)}"')
     inv = "inventory:\n" + "".join(f"  {layer}: [{', '.join(names)}]\n" for layer, names in inventory.items())
     text = re.sub(r"(?m)^inventory:\n(?:  .*\n)+", lambda _: inv, text)
     own = "owns:\n" + "".join(f"  {f}: [{', '.join(tables)}]\n" for f, tables in owns.items()) if owns else "owns: {}\n"
@@ -1466,7 +1502,8 @@ def code_command(project: Path, args) -> int:
                     flows.append(f)
         run = None
         if args.run:
-            run = str((cfg.manifest.get("tests") or {}).get("run") or "python -m pytest -q {ids}")
+            run = str((cfg.manifest.get("tests") or {}).get("run") or test_command(project, cfg.manifest.get("root")))
+            check_test_command(cfg, run)
         report, failed = [], 0
         for f in flows:
             rows = proj.evaluate(f, run)

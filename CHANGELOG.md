@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.2.2 — 2026-12-08
+
+### Düzeltildi
+- Test komutu artık projeden çıkarılıyor: keşif ve `crew layout init` kilit dosyasına bakar (`uv.lock`, alt klasörde de; kökte `poetry.lock`) ve `tests.run` satırını ona göre yazar. Önceden her projeye `python -m pytest` yazılıyordu.
+- `crew layout verify --run`, test komutunun programı makinede yoksa bunu adıyla söyler; önceden her test "kaldı" görünüyordu.
+
 ## 0.2.1 — 2026-12-08
 
 ### Eklendi

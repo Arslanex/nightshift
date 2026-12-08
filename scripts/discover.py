@@ -1106,6 +1106,13 @@ def build_map(project: Path, src: str, profile: str) -> tuple[list[str], dict, d
     return explicit + patterns, {k: sorted(v) for k, v in inventory.items()}, {k: sorted(v) for k, v in owns.items()}
 
 
+def _test_command(project: Path, src: str) -> str:
+    """Test komutu layout ile aynı yerden çıkar (kilit dosyasından araç)."""
+    import importlib
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    return importlib.import_module("layout").test_command(project, src)
+
+
 def stage_mapping(project: Path, crew_root: Path) -> dict:
     groups = load(project, "groups.json")
     asis = load(project, "asis.json")
@@ -1182,7 +1189,7 @@ def stage_mapping(project: Path, crew_root: Path) -> dict:
     yaml.append("owns:" if owns else "owns: {}")
     yaml += [f"  {k}: [{', '.join(sorted(v))}]" for k, v in sorted(owns.items())]
     yaml += ["tests:", f"  root: {tests or 'tests'}", f"  groups: [{', '.join(groups_found)}]",
-             '  run: "python -m pytest -q {ids}"', "exceptions: []", "allow_files: []", "confine: {}"]
+             f'  run: "{_test_command(project, src)}"', "exceptions: []", "allow_files: []", "confine: {}"]
     data = {"same_layers": same, "rows": rows, "architecture_yaml": "\n".join(yaml) + "\n", "check": None}
     save(project, "mapping.json", data)
     return {"aynı_katmanlar": same, "eşlenmeyen": [r["from"] for r in rows if r["to"] is None]}

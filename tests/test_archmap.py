@@ -214,6 +214,26 @@ class Contradictions(unittest.TestCase):
         with self.assertRaises(lay.LayoutError):                                        # var olanın üstüne yazmaz
             lay.write_ownership(p.root)
 
+    def test_test_command_comes_from_the_project_and_a_missing_one_is_named(self):
+        p = Identity()
+        self.assertRegex(lay.test_command(p.root, "src/app"), r"^python3? -m pytest -q \{ids\}$")   # kilit yok: düz pytest
+        (p.root / "src" / "uv.lock").write_text("")                                                   # monorepo: araç alt klasörde
+        self.assertEqual(lay.test_command(p.root, "src/app"), "uv run --project src pytest -q {ids}")
+        (p.root / "src" / "uv.lock").unlink()
+        (p.root / "uv.lock").write_text("")
+        self.assertEqual(lay.test_command(p.root, "src/app"), "uv run pytest -q {ids}")
+        (p.root / "uv.lock").unlink()
+        (p.root / "poetry.lock").write_text("")
+        self.assertEqual(lay.test_command(p.root, "src/app"), "poetry run pytest -q {ids}")
+        (p.root / "poetry.lock").unlink()
+        # olmayan program: testler "kaldı" diye görünmez, komutun kendisi söylenir
+        p.edit("arch/architecture.yaml", 'run: "python -m pytest -q {ids}"', 'run: "yok-boyle-program -q {ids}"')
+        res = p.cli("verify", "identity.logout", "--run")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("test komutu çalışmıyor: 'yok-boyle-program'", res.stdout + res.stderr)
+        self.assertIn("tests.run", res.stdout + res.stderr)
+        lay.check_test_command(lay.load(p.root), "PYTHONPATH=src sh -c true {ids}")                    # ortam değişkeni ve kabuk atlanır
+
     def test_flow_intent_is_optional_and_checked(self):
         p = Identity()
         p.edit(FLOWS, "register:\n", "register:\n  intent: {problem: \"hesap açmak\", who: \"yeni kullanıcı\", success: \"kayıt tamamlanır\"}\n")

@@ -44,7 +44,7 @@ Yazmadan önce ne yazılacağını söyle ve onay al: `arch/` (envanter, veri sa
 
 ## 5. Yazılanı doğrula
 
-1. **Test komutu.** `arch/architecture.yaml` içindeki `tests.run` projenin gerçek test komutu olmalı ve `{ids}` içermeli. Projenin kullandığı aracı manifestten çıkar (ör. `uv.lock` varsa `uv run pytest -q {ids}`); emin değilsen kullanıcıya sor. Yanlış komutla testler koşmaz ve `/crew:health` bunu söyleyemez.
+1. **Test komutu.** Keşif `tests.run` satırını kilit dosyasından çıkarır (`uv.lock` → `uv run [--project <klasör>] pytest`, kökte `poetry.lock` → `poetry run pytest`, yoksa düz `pytest`). Tek bir test dosyasıyla dene (komuttaki `{ids}` yerine bir birim testinin yolu); çalışmıyorsa projenin kendi belgesindeki komuta göre düzelt, emin değilsen kullanıcıya sor. Programı bulunmayan komutu `crew layout verify --run` adıyla söyler, testleri "kaldı" saymaz.
 2. `crew layout check`: taban listesi sayesinde temiz çıkmalı. Çıkmıyorsa nedenini söyle; taban listesini büyütme.
 3. `crew layout anchor`: haritayı tek ekranda kullanıcıya göster.
 
