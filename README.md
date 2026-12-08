@@ -73,7 +73,7 @@ crew projeyi koddan okur, bulduklarını özetler, cevaplayamadığını sana so
 /crew:health billing    # tek özellik
 ```
 
-Her akış düz dille anlatılır; sen "doğru", "yanlış" ya da "eksik" dersin. Yanlış çıkan düzeltme görevine dönüşür.
+Her akış kullanıcının gözünden bir senaryo olarak anlatılır; sana yalnız ürün kararı olan durumlar seçenekli sorulur. Değiştirmek istediğin davranış düzeltme görevine dönüşür.
 
 ## Komutlar
 

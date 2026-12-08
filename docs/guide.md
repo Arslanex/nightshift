@@ -133,7 +133,7 @@ Bunların dışında sana üç durumda dönülür: bir kural isteğinle çelişi
 | Testler geçiyor mu? | Script: her dalın testi koşulur |
 | Davranış doğru mu? | Yalnız sen |
 
-Üçüncü soru önemlidir: keşifle gelen projede akışlar koddan çıkarıldığı için doğrulama her zaman tutar; koddaki hata da niyet olarak kaydedilmiştir. Bu yüzden her akış sana düz dille anlatılır ve "doğru", "yanlış", "eksik" ya da "bilmiyorum" dersin.
+Üçüncü soru önemlidir: keşifle gelen projede akışlar koddan çıkarıldığı için doğrulama her zaman tutar; koddaki hata da niyet olarak kaydedilmiştir. Bu yüzden her akış sana kullanıcının gözünden, numaralı bir senaryo olarak anlatılır; kod adı ve teknik terim gösterilmez. Sonra yalnız ürün kararı olan durumlar tek tek sorulur: önce neye karar vermen istendiği, sonra bugün ne olduğu, sonra seçenekler ("böyle kalsın", bir iki alternatif ve sonuçları, "bilmiyorum"). Teknik ayrıntılar sana sorulmaz.
 
 - Hepsi doğru çıkan özelliğin kartı onaylı işaretlenir. Kod ya da akış dosyası sonradan değişirse kart kendiliğinden "bayat"a düşer.
 - Yanlış ya da eksik çıkan, düzeltme görevi olarak önerilir.

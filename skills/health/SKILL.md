@@ -10,8 +10,17 @@ Hedef: $ARGUMENTS
 
 1. **Tablo.** `crew layout verify --run` (tüm akışlar; çıktı yalnız eksikleri basar) ve `crew layout packages` (kartların durumu) çalıştır. Test komutu koşmuyorsa (ortam kurulu değil) bunu açıkça söyle ve `--run` olmadan devam et; "testler geçiyor" deme. Kullanıcıya özellik başına tek satır göster: akış sayısı, tam olanlar, testi eksik ya da kırmızı dallar, kart durumu (onaylandı, bekliyor, bayat). İç terim kullanma.
 2. **Sıra.** Hedef verilmediyse en sorunlu özellikten başlamayı öner; kullanıcı seçer.
-3. **Akış akış anlat.** `crew layout anchor features/<özellik>` ve `crew layout errors <özellik>` ile oku; her akışı düz dille, YAML göstermeden anlat: nasıl başlar, sırayla ne olur, hangi durumda hangi hata döner, hangi durumun testi yok. Bir seferde en çok üç akış.
-4. **Her akış için tek cevap iste** (`AskUserQuestion`): "doğru", "yanlış: şöyle olmalı", "eksik: şu durum da var", "bilmiyorum: sonra bakarız". Kullanıcı yanlış ya da eksik derse nedenini bir kez sor; tartışma, kaydet.
+3. **Akışı senaryo olarak anlat.** `crew layout anchor features/<özellik> <kavram>` ve `crew layout errors <özellik>` ile oku. Kullanıcı koddaki adları bilmez; YAML, akış kimliği, sınıf ya da hata kodu gösterme. Bir seferde tek akış:
+   - **Başlık, ne işe yaradığıyla:** "Hesap açma" gibi; akışın kod adıyla değil.
+   - **Senaryo, numaralı adımlarla, kullanıcının gözünden:** "1. Kişi e-posta ve parolasını girer. 2. Sistem robot olmadığını kontrol eder (CAPTCHA kutusu). 3. …". Teknik terimi kelime kelime çevirme; ne yaptığını söyle ve gerekirse yaygın adını paranteze yaz (challenge "sınav" değil, "robot doğrulaması (CAPTCHA)"; rate limit "çok sık denemeyi engelleme"). Ne olduğunu koddan anlayamadığın bir adı uydurma: "kodda X adıyla geçen bir kontrol var, ne olduğunu çıkaramadım" de.
+   - **Sonra dallar, tek tek:** "Bu e-posta zaten kayıtlıysa: …", "Parola zayıfsa: …".
+   - **Teknik dallar ayrı:** kullanıcının yargılayamayacağı dallar (yeniden deneme, kuyruk, iç zaman aşımı) tek satırda "teknik; senden karar gerekmiyor" diye geçer, soru olmaz.
+   - **Testi olmayan dal:** "bu durum hiç denenmemiş" diye söyle.
+4. **Karar iste, onay değil** (`AskUserQuestion`). "Bu akış doğru mu?" diye toptan sorma. Senaryodan yalnız ürün kararı olan dalları seç (bir akışta genelde 1–3 tane) ve her biri ayrı soru olsun, `/crew:shape`'teki biçimle:
+   - ilk cümle **neye karar vermesini istediğin**: "Kayıtlı bir e-postayla yeniden kayıt denenirse ne olacağına karar vermeni istiyorum.";
+   - bugün ne olduğu, tek cümle: "Şu an: ekranda hata gösterilmiyor, hesabın sahibine 'biri bu adresle kayıt denedi' postası gidiyor.";
+   - seçenekler: "Böyle kalsın" (bugünkü davranış), bir ya da iki gerçek alternatif (her birinin sonucuyla, ör. "ekranda 'bu adres kayıtlı' yaz: daha anlaşılır ama kimin kayıtlı olduğu dışarıdan öğrenilebilir"), ve "Bilmiyorum, sonra bakarız".
+   Akışın geri kalanı için en sonda tek soru: "Senaryoda yanlış ya da eksik gördüğün bir adım var mı?" Kullanıcı bir şeyi anlamadığını söylerse aynı soruyu tekrarlama; o adımı daha basit, örnekle anlat. Yanlış ya da eksik denirse nedenini bir kez sor; tartışma, kaydet.
 5. **Sonucu yaz.**
    - Hepsi doğru çıkan özellik: `crew layout review features/<özellik>` kartı onaylı işaretler. Bu kullanıcının kararıdır; yalnız onun sözüyle çalıştır. Kod ya da akış dosyası sonradan değişirse kart kendiliğinden bayatlar.
    - Yanlış ya da eksik akış: düzeltme, etkin faza görev olarak önerilir (`crew plan add`); etkin faz yoksa `/crew:shape <düzeltme>` öner. Akış dosyasını burada değiştirme: niyet değişikliği onay ister ve görevin işidir.
