@@ -7,3 +7,5 @@ queue:
   wake: {}   # uyandırma kanıtı yok: yoklama
 jobs: []
 schedules: []
+services: {}   # CI'da ya da development compose'da port yayımlayan servis yok
+start: []

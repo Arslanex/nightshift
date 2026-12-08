@@ -292,6 +292,7 @@ class Contradictions(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("test bağı   6/6 dal bir teste bağlı (%100)", res.stdout)
         self.assertIn("niyet=kod   3/3 akış kodla aynı", res.stdout)
+        self.assertIn("tam         3/3 akış eksiksiz", res.stdout)
         p.edit(FLOWS, "test: test_register_email_taken", "test: eksik")      # test var, bağı kopmuş
         p.edit(FLOWS, "test: test_logout_unknown_token", "test: eksik")      # test hata kodunu söylemiyor: bağlanamaz
         p.edit(FLOWS, "test: test_login_ok", "test: test_logout_unknown_token")   # bağlı test login'i hiç anmıyor
@@ -301,6 +302,10 @@ class Contradictions(unittest.TestCase):
                       "tests/unit/features/identity/test_service.py:24", out)
         self.assertIn("testsiz       identity.identity.logout unknown", out)
         self.assertIn("şüpheli       identity.identity.login ok: test_logout_unknown_token", out)
+        tam = next(ln for ln in p.cli("audit").stdout.splitlines() if ln.startswith("  tam"))
+        ver = p.cli("verify").stdout.strip().splitlines()[-1]             # iki komut aynı sayıyı söyler
+        self.assertEqual(tam.split()[1], ver.split()[1])
+        self.assertIn("1/3", tam)
         res = p.cli("audit", "--write-tests")
         self.assertIn("1 dal testine bağlandı", res.stdout)
         text = (p.root / FLOWS).read_text()
@@ -778,6 +783,55 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertEqual(state(), "doğru")   # yardımcının yalnız açıklaması
         p.edit("src/app/features/library/service.py", "seconds=row.seconds)", "seconds=row.seconds or 0)")
         self.assertEqual(state(), "bayat")   # yardımcının mantığı değişti
+
+    def test_descriptions_do_not_stale_reviews_and_flow_diff_tells_them_apart(self):
+        p = Downloader()
+        lib = "arch/flows/library/library.yaml"
+        self.assertEqual(p.cli("review", "library.library.add", "--state", "doğru").returncode, 0)
+        p.commit("review")
+        state = lambda: next(l.split()[0] for l in p.cli("reviews", "library").stdout.splitlines() if " library.library.add " in l + " ")
+        self.assertIn("açıklama    0/3 akışın", p.cli("audit", "library").stdout)
+        p.edit(lib, "add:\n  entry: call", 'add:\n  summary: "Tamamlanan video kitaplığa kaydedilir."\n  entry: call')
+        p.edit(lib, 'do: "videoyu kaydet"}', 'do: "Video kaydı (media) yazılır."}')
+        p.edit(lib, "writes: [media], test: test_add_records_media}", 'writes: [media], test: test_add_records_media, summary: "kayıt döner"}')
+        self.assertEqual(lay.check(p.root)[0], [])
+        self.assertEqual(state(), "doğru")                          # açıklama gözden geçirmeyi bayatlatmaz
+        res = p.cli("flow-diff")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("add: yalnız açıklama", res.stdout)
+        flow = p.cli("flow", "library.library.add").stdout
+        self.assertIn("özet    Tamamlanan video kitaplığa kaydedilir.", flow)
+        self.assertIn("1. Video kaydı (media) yazılır.", flow)
+        self.assertIn("kayıt döner", flow)
+        self.assertIn("açıklama    1/3 akışın", p.cli("audit", "library").stdout)
+        p.edit(lib, 'out: "row", do: "Video kaydı', 'out: "media", do: "Video kaydı')   # davranış alanı
+        res = p.cli("flow-diff")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("add: davranış değişti", res.stdout)
+        res = p.cli("flow-diff", "--base=--output=x")
+        self.assertEqual(res.returncode, 2)
+        self.assertFalse((p.root / "x").exists())
+        self.assertEqual(state(), "bayat")
+        p.edit(lib, 'summary: "Tamamlanan video', 'summary: "TODO listesindeki video')     # serbest metin
+        self.assertFalse(any("TODO" in m for r, _, m in lay.check(p.root)[0] if r == "F0"))
+        p.edit(lib, 'summary: "TODO listesindeki', 'summary: ""\n  x_summary: "Tamamlanan')
+        self.assertTrue(any("summary akışı anlatan" in m for r, _, m in lay.check(p.root)[0] if r == "F0"))
+
+    def test_review_written_by_older_version_stays_fresh(self):
+        p = Downloader()
+        lib = "arch/flows/library/library.yaml"
+        p.edit(lib, 'do: "videoyu kaydet"}', 'do: "videoyu kaydet", note: "n"}')
+        self.assertEqual(p.cli("review", "library.library.add", "--state", "doğru").returncode, 0)
+        proj, af = p.project(), lay.archfacts()
+        flow = proj.flow("library.library.add")
+        new, old = af.flow_hash(proj, lay.archmap(), flow), af.flow_hash(proj, lay.archmap(), flow, legacy=True)
+        self.assertNotEqual(new, old)                               # eski özet 'do'yu sayardı
+        path = p.root / "arch/reviews.yaml"
+        path.write_text(path.read_text().replace(new, old))         # 0.6.0'ın yazdığı kayıt
+        self.assertIn("doğru      library.library.add", p.cli("reviews", "library").stdout)
+        self.assertIn("1 kayıt yeni özete", p.cli("reviews", "library", "--rehash").stdout)
+        p.edit(lib, 'do: "videoyu kaydet", note: "n"}', 'do: "Video kaydı yazılır.", note: "n"}')   # sonra açıklama
+        self.assertIn("doğru      library.library.add", p.cli("reviews", "library").stdout)
 
     def test_broken_review_file_is_reported_and_never_overwritten(self):
         p = Downloader()

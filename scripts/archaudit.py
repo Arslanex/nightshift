@@ -197,6 +197,9 @@ def audit(p, am, af, check_result, target: str | None = None, files: list[str] |
         if not isinstance(spec, dict) or not isinstance(spec.get("outcomes"), dict):
             res["drift"]["şema"] += 1
             continue
+        steps = [s for s in spec.get("steps") or [] if isinstance(s, dict)] if isinstance(spec.get("steps"), list) else []
+        text = lambda v: isinstance(v, str) and bool(v.strip())
+        st["described"] += text(spec.get("summary")) and all(text(s.get("do")) for s in steps)
         try:
             rows = p.evaluate(f)
             service_file = (p.derive(f)["service"] or "").partition(":")[0]
@@ -232,6 +235,7 @@ def audit(p, am, af, check_result, target: str | None = None, files: list[str] |
             else:
                 st["untested"] += 1
                 res["untested"].append((f["id"], name, test))
+        st["complete"] += all(r[1] is not False for r in rows)   # verify'ın "tam"ı: değerlendirmenin her satırı doğru
     res["cards"] = Counter(state for pkg, state, _ in af.review_states(p) if not feat or pkg == f"features/{feat}")
     try:
         res["reviews"] = Counter(st for _, st, _, _ in af.flow_review_states(p, am, feat))
@@ -255,6 +259,10 @@ def render(res: dict, details: bool = False) -> list[str]:
                + (f"; ayrılan {res['flows'] - tot['code_ok']} akış, sebebe göre akış sayısı (bir akışta birden çok sebep olabilir): "
                   f"{rules(res['drift'])}" if res["drift"] else ""))
     out.append(f"  test bağı   {tot['linked']}/{tot['branches']} dal bir teste bağlı ({pct(tot['linked'], tot['branches'])})")
+    out.append(f"  tam         {tot['complete']}/{res['flows']} akış eksiksiz: kodla aynı, her dalın testi var ({pct(tot['complete'], res['flows'])}; "
+               "verify ile aynı sayı); testlerin geçtiğini verify --run söyler")
+    out.append(f"  açıklama    {tot['described']}/{res['flows']} akışın insan dilinde özeti ve her adımının cümlesi var "
+               f"({pct(tot['described'], res['flows'])}; yazmak: /crew:describe <özellik>)")
     missing = tot["branches"] - tot["linked"]
     if missing:
         out.append(f"              bağsız {missing} dal: {tot['linkable']} dalı sınayan test var (bağlanmamış), "
@@ -275,9 +283,9 @@ def render(res: dict, details: bool = False) -> list[str]:
                    + ("" if sum(r.values()) - r.get("bakılmadı", 0) else "henüz yok")
                    + (" (bayat: bakıldıktan sonra niyet ya da kod değişti, yeniden sorulur)" if r.get("bayat") else ""))
     if len(res["features"]) > 1:
-        out.append("  özellik     akış  kodla aynı  dal  bağlı  bağlanabilir  testsiz")
+        out.append("  özellik     akış  kodla aynı  tam  dal  bağlı  bağlanabilir  testsiz")
         for name, st in sorted(res["features"].items(), key=lambda kv: (kv[1]["linked"] / (kv[1]["branches"] or 1), kv[0])):
-            out.append(f"    {name:16} {st['flows']:4}  {st['code_ok']:10}  {st['branches']:3}  {st['linked']:5}  "
+            out.append(f"    {name:16} {st['flows']:4}  {st['code_ok']:10}  {st['complete']:3}  {st['branches']:3}  {st['linked']:5}  "
                        f"{st['linkable']:12}  {st['untested']:7}")
     if details:
         for f, name, test, rel, line in res["linkable"]:

@@ -865,16 +865,30 @@ def flow_place_warnings(p: "Project") -> list[tuple[str, str, str]]:
     return out
 
 
+def _no_descriptions(spec):
+    if not isinstance(spec, dict):
+        return spec
+    out = {k: v for k, v in spec.items() if k != "summary"}
+    if isinstance(out.get("steps"), list):
+        out["steps"] = [{k: v for k, v in s.items() if k not in ("do", "note")} if isinstance(s, dict) else s for s in out["steps"]]
+    if isinstance(out.get("outcomes"), dict):
+        out["outcomes"] = {n: ({k: v for k, v in o.items() if k != "summary"} if isinstance(o, dict) else o)
+                           for n, o in out["outcomes"].items()}
+    return out
+
+
 def schema_problems(cfg, flow: dict) -> list[str]:
     spec, feat = flow["spec"], flow["feature"]
     if not isinstance(spec, dict):
         return ["tanım bir eşleme olmalı"]
     out = []
-    if "TODO" in json.dumps(spec, ensure_ascii=False):
+    if "TODO" in json.dumps(_no_descriptions(spec), ensure_ascii=False):   # açıklama cümlesinde "TODO" serbest metindir
         out.append("taslakta doldurulmamış TODO var (do, uses, entry ya da test)")
-    extra = set(spec) - {"entry", "service", "steps", "outcomes", "intent"}
+    extra = set(spec) - {"entry", "service", "steps", "outcomes", "intent", "summary"}
     if extra:
         out.append(f"bilinmeyen alan: {', '.join(sorted(extra))}")
+    if "summary" in spec and not (isinstance(spec["summary"], str) and spec["summary"].strip()):
+        out.append("summary akışı anlatan bir cümle olmalı")
     if "intent" in spec:      # şekillendirmede yazılan niyet: sorun, kim, ölçü, kapsam dışı (koda karşı denetlenmez)
         it = spec["intent"]
         bad = set(it) - INTENT if isinstance(it, dict) else {"eşleme değil"}
@@ -895,6 +909,8 @@ def schema_problems(cfg, flow: dict) -> list[str]:
         if not isinstance(step, dict) or set(step) - set(STEP_KEYS) or not ({"uses", "call", "check"} & set(step)):
             out.append(f"adım {i}: alanlar {', '.join(STEP_KEYS)}; uses, call ya da check zorunlu")
             continue
+        if "do" in step and not (isinstance(step["do"], str) and step["do"].strip()):
+            out.append(f"adım {i}: do adımı anlatan bir cümle olmalı")
         if "check" in step and not step.get("raises"):
             out.append(f"adım {i}: check bir hata kodu atar (raises)")
         if "uses" not in step:
@@ -925,9 +941,11 @@ def schema_problems(cfg, flow: dict) -> list[str]:
         if not isinstance(oc, dict):
             out.append(f"dal {name}: eşleme olmalı")
             continue
-        bad = set(oc) - {"returns", "error", "writes", "test"}
+        bad = set(oc) - {"returns", "error", "writes", "test", "summary"}
         if bad:
             out.append(f"dal {name}: bilinmeyen alan {', '.join(sorted(bad))}")
+        if "summary" in oc and not (isinstance(oc["summary"], str) and oc["summary"].strip()):
+            out.append(f"dal {name}: summary dalı anlatan bir cümle olmalı")
         if not oc.get("test"):
             out.append(f"dal {name}: test zorunlu")
         if name == "ok" and oc.get("error"):
@@ -1588,6 +1606,8 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
     except OSError:
         line = 0
     out = [f"akış {f['id']}  ({f['file']}{':' + str(line) if line else ''}; değiştirmek için bu dosya)"]
+    if isinstance(spec.get("summary"), str) and not part:
+        out.append(f"  özet    {spec['summary']}")
     bad = schema_problems(p.cfg, f)
     if bad:
         out.append("  tanım geçersiz: " + "; ".join(bad))
@@ -1611,7 +1631,11 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
         steps = [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
         out.append(f"  adımlar ({len(steps)})" if steps else "  adımlar (yok: servis başka pakete gitmiyor)")
         for i, s in enumerate(steps, 1):
-            out.append(f"    {i:2}. " + "  ".join(f"{k}: {_flat(s[k])}" for k in STEP_KEYS if k in s))
+            if isinstance(s.get("do"), str):   # insan cümlesi önce, teknik satır altında
+                out.append(f"    {i:2}. {s['do']}")
+                out.append("        " + "  ".join(f"{k}: {_flat(s[k])}" for k in STEP_KEYS if k in s and k != "do"))
+            else:
+                out.append(f"    {i:2}. " + "  ".join(f"{k}: {_flat(s[k])}" for k in STEP_KEYS if k in s))
     if "outcomes" in want:
         out.append("  dallar")
         raw = spec.get("outcomes")
@@ -1623,8 +1647,10 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
             where = f"test {test}  {hit[0]}:{hit[2]}" if hit else \
                 "testi yazılmamış" if test in ("eksik", "TODO", "None") else f"test {test}  (testlerde yok)"
             what = f"hata {oc['error']}" if oc.get("error") else f"döner {oc['returns']}" if oc.get("returns") else ""
-            extra = "  ".join(f"{k}: {_flat(oc[k])}" for k in oc if k not in ("error", "returns", "test"))
+            extra = "  ".join(f"{k}: {_flat(oc[k])}" for k in oc if k not in ("error", "returns", "test", "summary"))
             out.append(f"    {name:{width}}  {what:30} {where}" + (f"  {extra}" if extra else ""))
+            if isinstance(oc.get("summary"), str):
+                out.append(f"    {'':{width}}  {oc['summary']}")
     return out
 
 

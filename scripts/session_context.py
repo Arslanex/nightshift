@@ -34,7 +34,7 @@ def table() -> str:
         "crew izin tablosu (bu proje crew ile yönetiliyor; arch/architecture.yaml var). Ana oturum bu tabloya göre davranır.",
         "",
         "Sormadan yapılır (okuma ve ölçme):",
-        "- crew layout check, audit, verify, flow, anchor, api, find, errors, plan, impact, packages, reviews, deploy; crew plan (görüntüleme), crew next, crew digest.",
+        "- crew layout check, audit, verify, flow, anchor, api, find, errors, plan, impact, packages, reviews, flow-diff, deploy; crew plan (görüntüleme), crew next, crew digest.",
         "- git status, diff, log; kod ve test dosyalarını okumak; testleri koşmak.",
         "",
         "Kullanıcının açık onayı gerekir (her biri ayrı sorulur; bir onay sonrakine geçmez):",

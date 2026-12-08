@@ -162,17 +162,29 @@ def is_deploy_file(rel: str) -> bool:
 
 
 def classify(rel: str, spec: Spec | None) -> list[tuple[str, str]]:
-    """deploy/ altındaki tek bir dosyanın kural ihlalleri: [(kod, ileti)]. Yol proje köküne göre."""
+    """deploy/ ve .github/workflows/ altındaki tek bir dosyanın kural ihlalleri: [(kod, ileti)]. Yol proje köküne göre.
+    Workflow'larda yalnız ortam adlı olanlar denetlenir; projenin başka workflow'ları (codeql, release) serbesttir."""
+    if rel.startswith(WF):
+        stem = ENV_ALIASES.get(rel[len(WF):].rpartition(".")[0], rel[len(WF):].rpartition(".")[0])
+        if spec is None or "/" in rel[len(WF):]:
+            return []
+        if stem in KNOWN_ENVS and spec.scenario == "single":
+            return [("P3", "single senaryosunda ortam workflow'u yok: kurulum sunucuda deploy-release.sh ile")]
+        if stem in KNOWN_ENVS and stem not in spec.deployed:
+            return [("P3", _not_deployed(stem, spec, "workflow'u"))]
+        if stem == "deploy" and spec.scenario != "staged":
+            return [("P3", "deploy.yml (ortak kurulum adımları) yalnız staged senaryosunda")]
+        return []
     if not rel.startswith(ROOT + "/"):
         return []
     inner = rel[len(ROOT) + 1:]
     parts = inner.split("/")
     name = parts[-1]
     if SECRET.match(name) and not name.endswith(SECRET_OK):
-        return [("P4", "sır dosyası depoda: gerçek .env sunucuda ya da CI sırlarında durur; depoda yalnız .env.example")]
+        return [("P4", P4_TEXT)]
     if "seed" in parts[:-1]:
         return [("P5", "seed verisi dağıtım dosyası değil: proje kökündeki seed/ klasörüne taşı")]
-    hint = suggest(inner)
+    hint = suggest(inner, spec)
     move = f" → {ROOT}/{hint}" if hint and not hint.startswith("../") else (f" → {hint[3:]}" if hint else "")
     if spec is None:
         return []
@@ -193,7 +205,7 @@ def classify(rel: str, spec: Spec | None) -> list[tuple[str, str]]:
         if kind == "monitoring":
             return [] if spec.monitoring else [("P3", "izleme bildirilmemiş: deploy bloğunda monitoring: true yok")]
         if spec.scenario == "single":
-            return [("P2", "single senaryosunda uygulama servisleri tek dosyadadır: compose.yaml (büyütmek mimari karardır: deploy bloğunu değiştir)")]
+            return [("P2", "single senaryosunda uygulama servisleri tek dosyadadır: compose.yaml (senaryo değişikliği mimari karardır: deploy bloğunu değiştir)")]
         if kind == "base":
             return [] if spec.scenario == "staged" else [("P2", "compose.base.yaml yalnız staged senaryosunda")]
         if kind in KNOWN_ENVS:
@@ -225,12 +237,15 @@ def classify(rel: str, spec: Spec | None) -> list[tuple[str, str]]:
     if top == "scripts":
         if len(parts) < 3 or parts[1] not in SCRIPT_GROUPS:
             return [("P2", f"betikler scripts/<grup>/ altında durur; gruplar: {', '.join(SCRIPT_GROUPS)}{move}")]
-        if hint:
-            return [("P2", f"standart ad farklı{move}")]
         bad = [p for p in parts[2:] if p != "README.md" and not (KEBAB.match(p) if p == name else re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", p))]
         if bad:
-            return [("P6", f"ad küçük harf ve tireyle yazılır (ör. start-services.sh): {bad[0]}")]
+            return [("P6", f"ad küçük harf ve tireyle yazılır (ör. start-services.sh): {bad[0]}{move}")]
+        if hint:
+            return [("P2", f"standart ad farklı{move}")]
         return []
+    if spec.scenario == "single" and re.fullmatch(r"(docker-)?compose[.-][a-z]+\.ya?ml", name):
+        return [("P2", "single senaryosunda tek compose dosyası var (docker/compose.yaml): bu dosyanın farkları oraya birleştirilir, "
+                       "ortam farkı .env'dedir; ayrı dosya gerekiyorsa senaryo local-prod ya da staged'dir")]
     return [("P2", f"deploy/ altında yalnız README.md, docker/, edge/, data/, monitoring/, scripts/ durur{move}")]
 
 
@@ -238,9 +253,27 @@ MONITORING_TOOLS = {"alloy", "prometheus", "grafana", "loki", "promtail", "tempo
 ENV_ALIASES = {"dev": "development", "prod": "production", "stage": "staging"}
 
 
-def suggest(inner: str) -> str | None:
+SCRIPT_HINTS = (("server", ("deploy", "release", "backup", "restore", "rollback", "migrate")),
+                ("dev", ("start", "dev", "seed", "local")),
+                ("ci", ("ci", "test", "lint", "build")),
+                ("setup", ("setup", "install", "bootstrap")),
+                ("checks", ("check", "health", "smoke")),
+                ("load", ("load", "bench", "stress")))
+
+
+def kebab(name: str) -> str:
+    """Deploy_Prod.sh -> deploy-prod.sh"""
+    stem, dot, ext = name.rpartition(".") if "." in name else (name, "", "")
+    stem = stem.translate(str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU"))
+    stem = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", stem)
+    stem = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")
+    return stem + dot + ext.lower()
+
+
+def suggest(inner: str, spec: "Spec | None" = None) -> str | None:
     """deploy/ köküne göre bir yolun standarttaki yeri (bilinen eski yerlerden); yoksa None. Doğru yerdeki dosyaya
-    öneri yapılmaz; ad değişikliği (site-staging.conf -> staging.conf) yalnız eski yerden taşınırken önerilir."""
+    öneri yapılmaz; ad değişikliği (site-staging.conf -> staging.conf) yalnız eski yerden taşınırken önerilir.
+    spec verilirse compose adı senaryoya göre seçilir (single: compose.yaml; öbürleri: compose.<ortam>.yaml)."""
     new, moved = inner, False
     for old, dst in MOVES:
         if old.endswith("/") and new.startswith(old):
@@ -257,40 +290,75 @@ def suggest(inner: str) -> str | None:
             new, moved = "data/" + "/".join(parts[2:]), True
         elif parts[1] in ("nginx", "cloudflare", "cloudflared"):
             new, moved = "edge/" + ("nginx" if parts[1] == "nginx" else "cloudflare") + "/" + "/".join(parts[2:]), True
-    m = re.fullmatch(r"(?:docker/)?(?:docker-)?compose(?:[.-]([a-z]+))?\.(ya?ml)", new)
+    m = re.fullmatch(r"(?:docker/)?(docker-)?compose(?:[.-]([a-z]+))?\.(ya?ml)", new)
     if m:
-        env = ENV_ALIASES.get(m.group(1) or "", m.group(1))
-        target = f"docker/compose.{env}.yaml" if env else "docker/compose.yaml"
-        if target != new:
-            new = target
+        env = ENV_ALIASES.get(m.group(2) or "", m.group(2))
+        legacy = bool(m.group(1)) or not new.startswith("docker/")
+        if env is None:
+            # eski tek dosya: single'da compose.yaml; öbür senaryolarda yerel servisler (sunucu dosyası ayrıca yazılır).
+            # Yerindeki docker/compose.yaml senaryo büyürken taşınmaz: bölünür (deploy-init söyler).
+            target = "docker/compose.yaml" if spec is None or spec.scenario == "single" else (
+                "docker/compose.development.yaml" if legacy else new)
+        elif spec is not None and spec.scenario == "single" and env not in ("monitoring",):
+            target = new   # single'da ortam dosyası olmaz: compose.yaml'a birleştirilir (insan kararı)
+        else:
+            target = f"docker/compose.{env}.yaml"
+        new = target
+    parts = new.split("/")
+    if parts[0] == "scripts" and parts[-1] != "README.md":
+        if len(parts) == 2:
+            group = next((g for g, keys in SCRIPT_HINTS if any(k in kebab(parts[1]).split("-") or kebab(parts[1]).startswith(k) for k in keys)), None)
+            if group and not kebab(parts[1]).startswith("."):
+                new, moved = f"scripts/{group}/{kebab(parts[1])}", True
+        elif parts[1] in SCRIPT_GROUPS and not KEBAB.match(parts[-1]) and KEBAB.match(kebab(parts[-1])):
+            new, moved = "/".join(parts[:-1] + [kebab(parts[-1])]), True
     m = re.fullmatch(r"edge/nginx/conf\.d/[a-z0-9-]*?-(staging|production|qa)\.conf", new)
     if m and moved:
         new = f"edge/nginx/conf.d/{m.group(1)}.conf"
     return new if new != inner else None
 
 
+WF = ".github/workflows/"
+
+
+def suggest_workflow(name: str) -> str | None:
+    """Eski workflow adı -> standart adı (ci.yml -> test.yml, prod.yaml -> production.yml); yoksa None."""
+    stem, _, ext = name.rpartition(".")
+    if ext not in ("yml", "yaml"):
+        return None
+    stem = ENV_ALIASES.get(stem, stem)
+    if stem in ("ci", "tests", "test"):
+        stem = "test"
+    elif stem not in KNOWN_ENVS and stem != "deploy":
+        return None
+    target = f"{stem}.yml"
+    return target if target != name else None
+
+
 # ── Proje okuma ──────────────────────────────────────────────────────────────────────────────
 def files(project: Path) -> list[str]:
-    """deploy/ altındaki dosyalar (git'in yok saydıkları hariç), proje köküne göre."""
+    """deploy/ ve .github/workflows/ altındaki dosyalar (git'in yok saydıkları hariç), proje köküne göre."""
     base = project / ROOT
-    if not base.is_dir():
+    if not base.is_dir() and not (project / WF).is_dir():
         return []
     try:
-        out = subprocess.run(["git", "-C", str(project), "ls-files", "-z", "-co", "--exclude-standard", "--", ROOT],
+        out = subprocess.run(["git", "-C", str(project), "ls-files", "-z", "-co", "--exclude-standard", "--", ROOT, WF],
                              capture_output=True, text=True, timeout=30)
         if out.returncode == 0:
             rows = [r for r in out.stdout.split("\0") if r and (project / r).is_file()]
             return sorted(r for r in rows if not SKIP_PARTS & set(r.split("/")) and r.rsplit("/", 1)[-1] not in JUNK)
     except (OSError, subprocess.SubprocessError):
         pass
-    return sorted(p.relative_to(project).as_posix() for p in base.rglob("*")
+    wf = project / WF
+    extra = [p for p in wf.iterdir() if p.is_file()] if wf.is_dir() else []
+    return sorted(p.relative_to(project).as_posix() for p in [*base.rglob("*"), *extra]
                   if p.is_file() and not SKIP_PARTS & set(p.relative_to(project).parts) and not p.name.endswith(".pyc")
                   and p.name not in JUNK)
 
 
 def guess(project: Path) -> str | None:
     """deploy bloğu yokken var olan dosyalardan senaryo tahmini (yalnız öneri)."""
-    names = {Path(r).name for r in files(project)}
+    names = {Path(suggest(r[len(ROOT) + 1:]) or r).name for r in files(project) if r.startswith(ROOT + "/")}
     if "compose.staging.yaml" in names or "compose.staging.yml" in names:
         return "staged"
     if {"compose.production.yaml", "compose.production.yml"} & names:
@@ -300,12 +368,45 @@ def guess(project: Path) -> str | None:
     return None
 
 
+def tracked(project: Path) -> set[str]:
+    try:
+        out = subprocess.run(["git", "-C", str(project), "ls-files", "-z"], capture_output=True, text=True, timeout=30)
+        return set(out.stdout.split("\0")) if out.returncode == 0 else set()
+    except (OSError, subprocess.SubprocessError):
+        return set()
+
+
+def p4_text(rel: str, kept: set[str]) -> str:
+    if rel in kept:
+        return ("sır dosyası depoya kayıtlı: git rm --cached " + rel + " ve .gitignore'a ekle; sır git geçmişinde kalır, "
+                "değerleri değiştir (rotate)")
+    return P4_TEXT
+
+
+def secret_files(project: Path) -> list[str]:
+    """Depoya girebilecek sır dosyaları (.env, .env.<ad>; örnekler hariç): git'in yok saymadığı her yerde."""
+    try:
+        out = subprocess.run(["git", "-C", str(project), "ls-files", "-z", "-co", "--exclude-standard"],
+                             capture_output=True, text=True, timeout=30)
+        rows = out.stdout.split("\0") if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        rows = None
+    if rows is None:
+        rows = [p.name for p in project.glob(".env*")]
+    return sorted(r for r in rows if r and SECRET.match(r.rsplit("/", 1)[-1]) and not r.endswith(SECRET_OK)
+                  and not SKIP_PARTS & set(r.split("/")))
+
+
+P4_TEXT = "sır dosyası depoda: gerçek .env sunucuda ya da CI sırlarında durur; depoda yalnız .env.example (.gitignore'a ekle)"
+
+
 def check(project: Path, block) -> tuple[list, list]:
-    """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı."""
-    errors, warns = [], []
+    """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı ve P4 hatası."""
+    kept = tracked(project)
+    errors, warns = [("P4", r, p4_text(r, kept)) for r in secret_files(project)], []
     present = files(project)
     if block is None:
-        if present:
+        if any(r.startswith(ROOT + "/") for r in present):
             g = guess(project)
             warns.append(("P0", ROOT, "deploy/ var ama arch/architecture.yaml'da deploy: bloğu yok; senaryo kullanıcıyla seçilir "
                           f"(/crew:shape){f', dosyalardan tahmin: {g}' if g else ''}; taşıma önerileri: crew layout deploy (uyarı)"))
@@ -349,7 +450,8 @@ def collapse_seed(rows: list) -> list:
     return out
 
 
-def group_moves(rows: list[tuple[str, str]], present: list[str] | None = None) -> list[tuple[str, str, int]]:
+def group_moves(rows: list[tuple[str, str]], present: list[str] | None = None,
+                project: Path | None = None) -> list[tuple[str, str, int]]:
     """Taşımaları klasör başına toplar: (eski, yeni, dosya sayısı); tek dosyalık ad değişikliği kendi satırında.
     Klasör satırı yalnız o klasörün bütün dosyaları aynı yere gidiyorsa yazılır (present: deploy/ dosyaları)."""
     moved = dict(rows)
@@ -364,6 +466,8 @@ def group_moves(rows: list[tuple[str, str]], present: list[str] | None = None) -
             po, pn = "/".join(o2) + "/", "/".join(n2) + "/"
             if any(r.startswith(po) and moved.get(r) != pn + r[len(po):] for r in present):
                 break   # klasörde yerinde kalan ya da başka yere giden dosya var
+            if project is not None and (project / pn).exists():
+                break   # hedef klasör var: 'git mv eski yeni' eskiyi yeninin içine koyar; dosya dosya taşınır
             o, n = o2, n2
         whole = "/".join(o) == old
         key = ("/".join(o) + ("" if whole else "/"), "/".join(n) + ("" if whole else "/"))
@@ -385,27 +489,36 @@ def _head(path: Path) -> str:
         return ""
 
 
-def moves(project: Path) -> list[tuple[str, str]]:
-    """Var olan deploy/ dosyalarından taşıma önerileri: (eski yol, yeni yol), proje köküne göre."""
-    present = files(project)
+def _hints(project: Path, spec: Spec | None) -> list[tuple[str, str]]:
     out = []
-    for rel in present:
-        hint = suggest(rel[len(ROOT) + 1:])
+    for rel in files(project):
+        if rel.startswith(WF):
+            hint = suggest_workflow(rel[len(WF):]) if "/" not in rel[len(WF):] else None
+            if hint and spec is not None and classify(WF + hint, spec):
+                hint = None   # taşınınca da kurala uymaz (ör. bildirilmemiş ortam): öneri yok, check söyler
+            if hint:
+                out.append((rel, WF + hint))
+            continue
+        hint = suggest(rel[len(ROOT) + 1:], spec)
         if hint:
             out.append((rel, hint[3:] if hint.startswith("../") else f"{ROOT}/{hint}"))
+    return out
+
+
+def moves(project: Path, spec: Spec | None = None) -> list[tuple[str, str]]:
+    """Var olan deploy/ ve workflow dosyalarından taşıma önerileri: (eski yol, yeni yol), proje köküne göre."""
+    out = _hints(project, spec)
     targets: dict[str, int] = {}
     for _, new in out:
         targets[new] = targets.get(new, 0) + 1
     return [(o, n) for o, n in out if targets[n] == 1 and not (project / n).exists()]
 
 
-def move_conflicts(project: Path) -> list[str]:
+def move_conflicts(project: Path, spec: Spec | None = None) -> list[str]:
     """Önerilemeyen taşımalar: hedef zaten var ya da iki dosya aynı hedefe gidiyor (insan karar verir)."""
     out, seen = [], {}
-    for rel in files(project):
-        hint = suggest(rel[len(ROOT) + 1:])
-        if hint:
-            seen.setdefault(hint[3:] if hint.startswith("../") else f"{ROOT}/{hint}", []).append(rel)
+    for rel, new in _hints(project, spec):
+        seen.setdefault(new, []).append(rel)
     for new, olds in sorted(seen.items()):
         if len(olds) > 1:
             out.append(f"{', '.join(olds)} -> {new}: aynı hedef, birini seç")
@@ -421,11 +534,15 @@ def commands(spec: Spec) -> list[tuple[str, str]]:
            ("yerelde uygulama", f"bash {ROOT}/scripts/dev/start-dev.sh")]
     if spec.scenario == "single":
         out.append(("doğrula", f"docker compose --env-file .env.example -f {d}/compose.yaml config --quiet"))
+        if spec.monitoring:
+            out.append(("doğrula (izleme)", f"docker compose --env-file .env.example -f {d}/compose.monitoring.yaml config --quiet"))
         return out
     for e in spec.envs:   # ortam dosyası tek başına çalışır; staged'de servisleri extends ile base'ten alır (örnek değerlerle)
         out.append((f"doğrula ({e})", f"docker compose --env-file .env.example -f {d}/compose.{e}.yaml config --quiet"))
     if "nginx" in spec.edge:   # deployer koşmaz: yapılandırma include ile başka dosya okutabilir; tester ya da kullanıcı koşar
-        out.append(("doğrula (nginx, tester ya da kullanıcı)", f"nginx -t -c <proje>/{ROOT}/edge/nginx/nginx.conf"))
+        out.append(("doğrula (nginx, tester ya da kullanıcı)", f'nginx -t -c "$PWD/{ROOT}/edge/nginx/nginx.conf"'))
+    if spec.monitoring:
+        out.append(("doğrula (izleme)", f"docker compose --env-file .env.example -f {d}/compose.monitoring.yaml config --quiet"))
     if "cloudflare" in spec.edge:
         out += [(f"doğrula (tünel {e})", f"cloudflared tunnel --config {ROOT}/edge/cloudflare/tunnel.{e}.yaml ingress validate") for e in spec.deployed]
     out.append(("betikler", f"shellcheck {ROOT}/scripts/<grup>/<betik>.sh; bash -n <betik>"))
@@ -446,6 +563,16 @@ def skeleton(rel: str, spec: Spec) -> str:
                 f"Senaryo: **{spec.scenario}** · ortamlar: {envs}\n\n| Ne | Komut |\n|---|---|\n{rows}\n")
     if name == "Dockerfile":
         return f"# {why}.\n# {TODO}: tek Dockerfile; geliştirme ve canlı farkı build target ile (FROM ... AS dev / AS prod).\n"
+    if re.search(r"/compose(\.[a-z]+)?\.yaml$", rel):
+        return f"# {why}.\n# {TODO}: servisleri yaz; doğrula: crew layout deploy doğrulama komutları.\nservices: {{}}\n"
+    if rel.startswith(WF):
+        trigger = "workflow_call" if name == "deploy.yml" else "workflow_dispatch"
+        return (f"# {why}.\n# {TODO}: işi yaz. İskelet yalnız elle tetiklenir ve bilerek kalır.\nname: {name[:-4]}\non: {trigger}\n"
+                "jobs:\n  todo:\n    runs-on: ubuntu-latest\n    steps:\n"
+                f"      - run: \"echo '{TODO} - bu workflow henüz yazılmadı' && exit 1\"\n")
+    if "/edge/cloudflare/" in rel:
+        return (f"# {why}.\n# {TODO}: tunnel kimliği ve giriş kurallarını yaz; doğrula: cloudflared tunnel --config <bu dosya> ingress validate\n"
+                "ingress:\n  - service: http_status:404\n")
     if rel.endswith(".conf"):
         return f"# {why}.\n# {TODO}: yapılandırmayı yaz; doğrula: nginx -t\n"
     return f"# {why}.\n# {TODO}: içeriği yaz; resmi dokümana göre doğrula (crew layout deploy doğrulama komutlarını verir).\n"
@@ -495,3 +622,141 @@ def detect_apps(project: Path) -> list[str]:
     return sorted(d.name for d in project.iterdir()
                   if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules")
                   and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))))
+
+
+# ── Test ve geliştirme servisleri (crew layout facts -> arch/runtime.yaml; verify --run ortam notu) ──
+SERVICE_SOURCES = ("deploy/docker/compose.development.yaml", "deploy/docker/compose.yaml",
+                   "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+_VAR = re.compile(r"\$\{\w+:?-([^}]*)\}")
+
+
+def _port(item: str) -> tuple[str, str] | None:
+    """'127.0.0.1:${PORT:-55442}:5432' -> ('55442', '5432'); '5432' -> ('5432', '5432'); okunamazsa (aralık) None."""
+    item = _VAR.sub(lambda m: m.group(1), _nocomment(item).strip().strip("'\"")).split("/")[0]
+    parts = item.split(":")
+    if not all(p.isdigit() for p in parts[-2:]) or not parts[-1].isdigit():
+        return None
+    return (parts[-2], parts[-1]) if len(parts) >= 2 and parts[-2].isdigit() else (parts[-1], parts[-1])
+
+
+def _nocomment(s: str) -> str:
+    """YAML satır sonu yorumu (' #') çıkar; tırnak içindeki # korunur."""
+    quote = None
+    for i, ch in enumerate(s):
+        if ch in "'\"" and quote in (None, ch):
+            quote = None if quote else ch
+        elif ch == "#" and quote is None and (i == 0 or s[i - 1] in " \t"):
+            return s[:i].rstrip()
+    return s
+
+
+def services_in(text: str) -> list[dict]:
+    """YAML metnindeki her 'services:' bloğunun servisleri: ad, imaj, portlar, satır. Tam YAML okumaz; compose
+    dosyası ve GitHub Actions iş servisleri için yeter (services: altındaki ilk girinti servis adlarıdır)."""
+    lines = text.splitlines()
+    out: list[dict] = []
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^(\s*)services:\s*(#.*)?$", lines[i])
+        i += 1
+        if not m:
+            continue
+        base, child, cur, in_ports = len(m.group(1)), None, None, None
+        while i < len(lines):
+            line = lines[i]
+            if not line.strip() or line.lstrip().startswith("#"):
+                i += 1
+                continue
+            ind = len(line) - len(line.lstrip())
+            if ind <= base:
+                break
+            child = child or ind
+            s = line.strip()
+            s = _nocomment(s)
+            if ind == child:
+                n = re.match(r"^([\w.-]+):\s*(\{.*\})?\s*$", s)
+                cur = {"name": n.group(1), "image": "", "ports": [], "line": i + 1} if n else None
+                if cur:
+                    out.append(cur)
+                    m = re.search(r"\bimage:\s*([^,}]+)", n.group(2) or "")
+                    cur["image"] = m.group(1).strip().strip("'\"").split("@")[0] if m else ""
+                    m = re.search(r"\bports:\s*\[([^\]]*)\]", n.group(2) or "")
+                    cur["ports"] = [x for x in (_port(v) for v in (m.group(1).split(",") if m else [])) if x]
+                in_ports = None
+            elif cur is not None:
+                if in_ports is not None and ind >= in_ports and (s.startswith("-") or ind > in_ports):
+                    item = s[1:].strip() if s.startswith("-") else s
+                    long = re.match(r"^(published|target):\s*[\"']?(\d+)", item)
+                    if long:   # uzun biçim: - target: 5432 / published: 55442 (sıra serbest)
+                        if s.startswith("-") or not cur.get("_long"):
+                            cur["_long"] = {}
+                            cur["ports"].append(None)
+                        cur["_long"][long.group(1)] = long.group(2)
+                        tgt = cur["_long"].get("target")
+                        cur["ports"][-1] = (cur["_long"].get("published", tgt), tgt) if tgt else None
+                    elif s.startswith("-"):
+                        cur.pop("_long", None)
+                        p = _port(item)
+                        if p and p not in cur["ports"]:
+                            cur["ports"].append(p)
+                    i += 1
+                    continue
+                in_ports = None
+                key, _, val = s.partition(":")
+                if key == "image":
+                    cur["image"] = val.strip().strip("'\"").split("@")[0]
+                elif key == "ports":
+                    val = val.split("#")[0].strip()
+                    if val.startswith("["):
+                        for x in val.strip("[]").split(","):
+                            p = _port(x)
+                            if p and p not in cur["ports"]:
+                                cur["ports"].append(p)
+                    else:
+                        in_ports = ind
+            i += 1
+    for s in out:
+        s.pop("_long", None)
+        s["ports"] = list(dict.fromkeys(x for x in s["ports"] if x))
+    return out
+
+
+def test_services(project: Path) -> tuple[list[dict], list[dict]]:
+    """(servisler, başlatma betikleri). Servis: {name, image, ports: [(makine, container)], sources: [dosya:satır]};
+    kaynaklar CI iş servisleri, development compose dosyası ve proje kökündeki compose dosyası. Betik:
+    deploy/scripts/dev/ altında adında 'service' geçen betik ve 'up -d' ile başlattığı servisler."""
+    found: dict[str, dict] = {}
+    wf = project / ".github" / "workflows"
+    paths = sorted(wf.glob("*.y*ml")) if wf.is_dir() else []
+    paths += [project / r for r in SERVICE_SOURCES if (project / r).is_file()]
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = path.relative_to(project).as_posix()
+        for s in services_in(text):
+            if rel.startswith(".github/") and not s["image"]:
+                continue  # workflow'da 'services:' başka bir anlamda (ör. input) geçebilir
+            d = found.setdefault(s["name"], {"name": s["name"], "image": "", "ports": [], "sources": []})
+            d["image"] = d["image"] or s["image"]
+            d["ports"] += [p for p in s["ports"] if p not in d["ports"]]
+            d["sources"].append(f"{rel}:{s['line']}")
+    scripts = []
+    dev = project / ROOT / "scripts" / "dev"
+    for path in sorted(dev.glob("*service*")) if dev.is_dir() else []:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        starts = []
+        for m in re.finditer(r"\bup\s+(?:-\S+\s+)*([\w .-]+)", text):
+            starts += [w for w in m.group(1).split() if w in found and w not in starts]
+        scripts.append({"script": path.relative_to(project).as_posix(), "starts": starts})
+    return sorted(found.values(), key=lambda d: d["name"]), scripts
+
+
+def services_for_port(services: list[dict], port: str) -> list[dict]:
+    """Makinede bu portu yayımlayan servisler (önce makine portu; yayın yoksa container portu)."""
+    hit = [s for s in services if any(h == port for h, _ in s["ports"])]
+    return hit or [s for s in services if any(c == port and h == c for h, c in s["ports"])]

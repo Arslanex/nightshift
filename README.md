@@ -36,7 +36,7 @@ Yerel kopyadan denemek için:
 claude --plugin-dir /path/to/saas-crew
 ```
 
-Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work` ve `/crew:health` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
+Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work`, `/crew:health` ve `/crew:describe` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
 
 ## Hızlı başlangıç
 
@@ -84,6 +84,7 @@ Her akış kullanıcının gözünden bir senaryo olarak anlatılır; sana yaln�
 | `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır; onaylı planı sormadan sonuna kadar yürütür |
 | `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |
 | `/crew:health [özellik]` | Var olan akışları seninle gözden geçirir |
+| `/crew:describe <özellik>` | Akışlara insan dilinde açıklama yazar (her akışa özet, her adıma cümle); davranışa dokunmaz |
 
 Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 

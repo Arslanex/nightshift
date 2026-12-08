@@ -389,7 +389,25 @@ def runtime_doc(p, am) -> str:
             feats = sorted(set(am.entry_feature(e).values())) or ["-"]
             out.append(f"  - {{name: {q(e['name'])}, runs: {q(', '.join(sorted(e['where'])))}, feature: {q(','.join(feats))}, "
                        f"code: {q(loc(p, e['file']) + ':' + str(e['line']))}, flow: {q(flow_of(p, e))}}}")
+    services, scripts = _deploymap().test_services(p.cfg.project)
+    services = [s for s in services if s["ports"]]
+    out.append("services:   # makinede port yayımlayan test/geliştirme servisleri (CI iş servisleri, development compose)"
+               if services else "services: {}   # CI'da ya da development compose'da port yayımlayan servis yok")
+    for s in services:
+        ports = ", ".join(q(f"{h}:{c}") for h, c in s["ports"])
+        out.append(f"  {s['name']}: {{image: {q(s['image'] or '-')}, ports: [{ports}], from: [{', '.join(q(x) for x in s['sources'])}]}}")
+    out.append("start:   # servisleri başlatan betikler" if scripts else "start: []")
+    for s in scripts:
+        out.append(f"  - {{script: {q(s['script'])}, starts: [{', '.join(q(x) for x in s['starts'])}]}}")
     return "\n".join(out) + "\n"
+
+
+def _deploymap():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("crew_deploymap_facts", Path(__file__).with_name("deploymap.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ── paket kartları ──────────────────────────────────────────────────────────────────────────────
@@ -702,16 +720,37 @@ REVIEWS = "arch/reviews.yaml"
 FLOW_STATES = ("doğru", "yanlış", "bilmiyorum")
 
 
-HASH_SKIP = {"test", "note"}   # dal testi ve açıklama: değişmesi niyet değişikliği değildir
+HASH_SKIP = {"test", "note"}   # 0.6.1 öncesi özet: dal testi ve not çıkarılırdı (eski kayıtlar bununla karşılaştırılır)
+# İnsan dilindeki açıklama alanları: yeri belli, davranış değildir; değişmesi gözden geçirmeyi bayatlatmaz.
+DESCRIBE = {"flow": ("summary",), "step": ("do", "note"), "outcome": ("summary", "test")}
+
+
+def _behaviour_legacy(spec):
+    if isinstance(spec, dict):
+        return {k: _behaviour_legacy(v) for k, v in spec.items() if k not in HASH_SKIP}
+    if isinstance(spec, list):
+        return [_behaviour_legacy(v) for v in spec]
+    return spec
 
 
 def _behaviour(spec):
-    """Akış tanımının davranışı belirleyen kısmı: test bağları ve açıklama notları çıkar (audit --write-tests bayatlatmaz)."""
-    if isinstance(spec, dict):
-        return {k: _behaviour(v) for k, v in spec.items() if k not in HASH_SKIP}
-    if isinstance(spec, list):
-        return [_behaviour(v) for v in spec]
-    return spec
+    """Akış tanımının davranışı belirleyen kısmı: açıklamalar (summary, adım do/note) ve dal test bağları çıkar
+    (audit --write-tests ve /crew:describe bayatlatmaz). Yalnız kendi yerlerindeki alanlar çıkar: 'summary' adlı bir dal kalır."""
+    if not isinstance(spec, dict):
+        return spec
+    out = {k: v for k, v in spec.items() if k not in DESCRIBE["flow"]}
+    if isinstance(out.get("steps"), list):
+        out["steps"] = [{k: v for k, v in s.items() if k not in DESCRIBE["step"]} if isinstance(s, dict) else s
+                        for s in out["steps"]]
+    if isinstance(out.get("outcomes"), dict):
+        out["outcomes"] = {n: ({k: v for k, v in oc.items() if k not in DESCRIBE["outcome"]} if isinstance(oc, dict) else oc)
+                           for n, oc in out["outcomes"].items()}
+    return out
+
+
+def described_only(old, new) -> bool:
+    """İki akış tanımı yalnız açıklama alanlarında mı ayrılıyor (davranış aynı)."""
+    return json.dumps(_behaviour(old), sort_keys=True, default=str) == json.dumps(_behaviour(new), sort_keys=True, default=str)
 
 
 def _code_dump(fn) -> str:
@@ -730,13 +769,13 @@ def _code_dump(fn) -> str:
         return ast.dump(node)
 
 
-def flow_hash(p, am, flow: dict) -> str:
+def flow_hash(p, am, flow: dict, legacy: bool = False) -> str:
     """Akışın niyeti ve kodunun özeti: gözden geçirmeden sonra biri değişti mi. Niyet: akış tanımı (test bağları ve notlar
     hariç). Kod: servis metodu ve onun çağırdığı feature içi her yardımcının sözdizim ağacı (docstring hariç); dış
     bağımlılıklar çağrı olarak bunların içindedir. Yalnız açıklama değişikliği bayatlatmaz."""
     import hashlib
     spec = flow.get("spec") if isinstance(flow.get("spec"), dict) else {}
-    h = hashlib.sha1(json.dumps(_behaviour(flow.get("spec")), sort_keys=True, ensure_ascii=False, default=str).encode())
+    h = hashlib.sha1(json.dumps((_behaviour_legacy if legacy else _behaviour)(flow.get("spec")), sort_keys=True, ensure_ascii=False, default=str).encode())
     try:
         mod, cls, fn = am.find_method(p.idx, flow["feature"], str(spec.get("service", "")), am.flow_code_concept(flow))
     except (KeyError, AttributeError, TypeError, ValueError):
@@ -784,6 +823,28 @@ def record_review(p, am, ident: str, state: str, note: str, today: str) -> str:
         raise ValueError(f"sonuç {', '.join(FLOW_STATES)} olmalı: {state}")
     rows = load_reviews(p)
     rows[ident] = {"state": state, "at": today, "hash": flow_hash(p, am, flow), "note": LINE_BREAKS.sub(" ", note).strip()}
+    return _write_reviews(p, rows)
+
+
+def rehash_reviews(p, am, target: str | None = None) -> int:
+    """0.6.0 ve öncesinin kayıtlarını yeni özete çevirir: eski özet bugünkü tanımla tutuyorsa (akış bakıldığından beri
+    değişmedi) yeni özet yazılır. Böylece sonradan yalnız açıklama eklemek kaydı bayatlatmaz. Bayat kayda dokunulmaz."""
+    rows = load_reviews(p)
+    n = 0
+    for f in p.select(target):
+        r = rows.get(f["id"])
+        if r is None:
+            continue
+        new = flow_hash(p, am, f)
+        if str(r.get("hash") or "") != new and str(r.get("hash") or "") == flow_hash(p, am, f, legacy=True):
+            r["hash"] = new
+            n += 1
+    if n:
+        _write_reviews(p, rows)
+    return n
+
+
+def _write_reviews(p, rows: dict) -> str:
     lines = ["# Akış gözden geçirmeleri (/crew:health): kullanıcının cevabı. Elle düzenlenmez; crew layout review <akış> yazar.",
              "# hash: o anki niyet ve kod özeti; biri değişirse akış bayat sayılır ve yeniden sorulur.", "flows:"]
     for k in sorted(rows):
@@ -806,8 +867,9 @@ def flow_review_states(p, am, target: str | None = None) -> list[tuple[str, str,
             out.append((f["id"], "bakılmadı", "", ""))
             continue
         state = str(r.get("state") or "bakılmadı")
-        if str(r.get("hash") or "") != flow_hash(p, am, f):
-            state = "bayat"
+        stored = str(r.get("hash") or "")
+        if stored != flow_hash(p, am, f) and stored != flow_hash(p, am, f, legacy=True):
+            state = "bayat"   # eski sürümün özeti de kabul: yükseltme tek başına kaydı bayatlatmaz
         out.append((f["id"], state, str(r.get("at") or ""), str(r.get("note") or "")))
     return out
 

@@ -277,6 +277,7 @@ class CheckTests(unittest.TestCase):
         errors, _ = p.deploy_rows()
         missing = {e[1] for e in errors if e[0] == "P1"}
         self.assertEqual(missing, set(dm.required(dm.parse_spec({"scenario": "single", "apps": ["backend"]}))))
+        (p.root / "backend").mkdir(exist_ok=True)
         res = p.cli("deploy-init", "single", "--app", "backend")
         self.assertEqual(res.returncode, 0, res.stderr)
         errors, warns = p.deploy_rows()
@@ -410,6 +411,190 @@ class TextTests(unittest.TestCase):
             self.assertIn(f"| {code} |", std)
         ctx = load("session_ctx_deploy", "scripts/session_context.py").table()
         self.assertIn("crew layout deploy-init", ctx)
+
+
+LEGACY = {"deploy/docker-compose.yml": "services: {}\n", "deploy/docker-compose.prod.yml": "services: {}\n",
+          "deploy/nginx/nginx.conf": "x\n", "deploy/nginx/conf.d/default.conf": "x\n",
+          "deploy/scripts/Deploy_Prod.sh": "x\n", ".github/workflows/ci.yml": "x\n", "backend/Dockerfile": "FROM x\n"}
+
+
+def legacy() -> Proj:
+    p = Proj()
+    for rel, text in LEGACY.items():
+        p.write(rel, text)
+    return p
+
+
+def apply_moves(p: Proj) -> None:
+    """crew layout deploy'un önerdiği taşımaları olduğu gibi uygular (geliştiricinin yapacağı gibi)."""
+    out = p.cli("deploy").stdout
+    rows = out.split("taşıma önerileri", 1)[1].split("önerilemeyen", 1)[0].splitlines()[1:] if "taşıma önerileri" in out else []
+    for row in rows:
+        if " -> " not in row:
+            break   # "uygulamak için" komutları
+        old, _, new = row.strip().partition(" -> ")
+        new = new.split("  (")[0]
+        (p.root / new.rstrip("/")).parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "mv", old.rstrip("/"), new.rstrip("/")], cwd=p.root, check=True, capture_output=True)
+
+
+class FollowSuggestionsTests(unittest.TestCase):
+    """Geliştirici denemesi: önerileri izleyen kişi temiz denetime varmalı (tek tur)."""
+
+    def run_scenario(self, scenario: str, *flags: str):
+        p = legacy()
+        subprocess.run(["git", "add", "-A"], cwd=p.root, check=True)
+        res = p.cli("deploy-init", scenario, "--app", "backend", *flags)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        apply_moves(p)
+        return p, p.deploy_rows()
+
+    def test_local_prod_and_staged_are_clean_after_one_round(self):
+        for scenario, flags in (("local-prod", ()), ("staged", ("--edge", "nginx", "--monitoring"))):
+            with self.subTest(scenario=scenario):
+                p, (errors, warns) = self.run_scenario(scenario, *flags)
+                self.assertEqual(errors, [])
+                self.assertTrue(all(w[0] in ("P8",) for w in warns), warns)
+                self.assertTrue((p.root / "deploy/docker/compose.development.yaml").read_text().startswith("services"))
+                self.assertTrue((p.root / "deploy/edge/nginx/conf.d/default.conf").is_file())   # iç içe nginx/nginx değil
+                self.assertTrue((p.root / "deploy/scripts/server/deploy-prod.sh").is_file())
+                self.assertTrue((p.root / ".github/workflows/test.yml").is_file())
+
+    def test_single_leaves_only_the_merge_decision(self):
+        p, (errors, _) = self.run_scenario("single")
+        self.assertEqual([(e[0], e[1]) for e in errors], [("P2", "deploy/docker-compose.prod.yml")])
+        self.assertIn("birleştirilir", errors[0][2])
+
+    def test_edge_detected_and_guess_reads_legacy_names(self):
+        p = legacy()
+        self.assertIn("tahmin: local-prod", p.cli("deploy").stdout)
+        out = p.cli("deploy-init", "local-prod", "--app", "backend", "--dry-run").stdout
+        self.assertIn("edge: [nginx]", out)
+        self.assertIn("yeni blok:", out)
+
+    def test_unchanged_block_and_missing_app(self):
+        p = legacy()
+        p.cli("deploy-init", "local-prod", "--app", "backend")
+        self.assertIn("değişmiyor", p.cli("deploy-init", "local-prod", "--dry-run").stdout)
+        res = p.cli("deploy-init", "local-prod", "--app", "nope", "--dry-run")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("klasörü yok", res.stderr)
+
+    def test_scenario_change_lists_what_breaks(self):
+        p = Proj("deploy:\n  scenario: single\n")
+        p.write("deploy/docker/compose.yaml", "services: {}\n")
+        out = p.cli("deploy-init", "staged", "--dry-run").stdout
+        self.assertIn("compose.yaml bölünecek", out)
+        self.assertIn("yerinde olmayan", out)
+
+    def test_secret_anywhere_and_workflow_envs(self):
+        p = Proj("deploy:\n  scenario: local-prod\n")
+        p.write(".env")
+        p.write("backend/.env.local")
+        p.write(".env.example")
+        p.write(".github/workflows/staging.yml")
+        p.write(".github/workflows/codeql.yml")
+        errors, _ = p.deploy_rows()
+        self.assertEqual({e[1] for e in errors if e[0] == "P4"}, {".env", "backend/.env.local"})
+        self.assertIn(("P3", ".github/workflows/staging.yml"), {(e[0], e[1]) for e in errors})
+        self.assertNotIn(".github/workflows/codeql.yml", {e[1] for e in errors})
+        (p.root / ".gitignore").write_text(".env\n")
+        self.assertNotIn(".env", {e[1] for e in p.deploy_rows()[0] if e[0] == "P4"})
+
+    def test_workflows_alone_do_not_warn_without_block(self):
+        p = Proj()
+        p.write(".github/workflows/ci.yml")
+        self.assertEqual(p.deploy_rows(), ([], []))
+
+    def test_shrink_flags_staged_only_workflows_and_tracked_secret(self):
+        p = Proj("deploy:\n  scenario: single\n")
+        p.write(".github/workflows/deploy.yml")
+        p.write(".github/workflows/production.yml")
+        p.write(".env")
+        (p.root / ".gitignore").write_text(".env\n")
+        subprocess.run(["git", "add", "-f", ".env"], cwd=p.root, check=True)
+        errors, _ = p.deploy_rows()
+        got = {(e[0], e[1]) for e in errors}
+        self.assertIn(("P3", ".github/workflows/deploy.yml"), got)
+        self.assertIn(("P3", ".github/workflows/production.yml"), got)
+        self.assertIn("git rm --cached .env", next(e[2] for e in errors if e[0] == "P4"))
+
+    def test_move_commands_create_folders(self):
+        p = legacy()
+        p.cli("deploy-init", "local-prod", "--app", "backend")
+        out = p.cli("deploy").stdout
+        self.assertIn("mkdir -p deploy/docker && git mv deploy/docker-compose.yml deploy/docker/compose.development.yaml", out)
+        p.write("frontend/Dockerfile", "FROM x\n")
+        self.assertIn("listede olmayan: frontend", p.cli("deploy-init", "local-prod", "--app", "backend", "--dry-run").stdout)
+
+    def test_script_names_get_group_and_kebab_target(self):
+        self.assertEqual(dm.suggest("scripts/Deploy_Prod.sh"), "scripts/server/deploy-prod.sh")
+        self.assertEqual(dm.suggest("scripts/dev/StartAll.sh"), "scripts/dev/start-all.sh")
+        self.assertIsNone(dm.suggest("scripts/mystery.sh"))
+
+    def test_compose_suggestion_follows_scenario(self):
+        single, staged = dm.parse_spec({"scenario": "single"}), dm.parse_spec({"scenario": "staged"})
+        self.assertEqual(dm.suggest("docker-compose.yml", single), "docker/compose.yaml")
+        self.assertEqual(dm.suggest("docker-compose.yml", staged), "docker/compose.development.yaml")
+        self.assertIsNone(dm.suggest("docker-compose.prod.yml", single))
+        self.assertIsNone(dm.suggest("docker/compose.yaml", staged))   # bölünür, taşınmaz
+
+    def test_skeletons_validate(self):
+        spec = dm.parse_spec({"scenario": "staged"})
+        self.assertIn("services: {}", dm.skeleton("deploy/docker/compose.qa.yaml", spec))
+        wf = dm.skeleton(".github/workflows/production.yml", spec)
+        self.assertIn("on: workflow_dispatch", wf)
+        self.assertIn("on: workflow_call", dm.skeleton(".github/workflows/deploy.yml", spec))
+        self.assertIn(dm.TODO, wf)
+        self.assertIn("http_status:404", dm.skeleton("deploy/edge/cloudflare/tunnel.qa.yaml", spec))
+
+
+class ReviewFindingsTests(unittest.TestCase):
+    def test_workflow_skeleton_run_is_quoted(self):
+        wf = dm.skeleton(".github/workflows/production.yml", dm.parse_spec({"scenario": "staged"}))
+        run = next(l for l in wf.splitlines() if "- run:" in l)
+        self.assertTrue(run.split("- run: ", 1)[1].startswith('"'))
+
+    def test_compose_port_forms(self):
+        y = ("services:\n  pg:\n    image: postgres:16  # pinned\n    ports:\n    - 5432:5432  # pg\n"
+             "  db: {image: \"mysql:8\", ports: [\"3306:3306\"]}\n"
+             "  api:\n    ports:\n      - published: 8020\n        target: 8000\n      - 8000-8010:80\n")
+        by = {s["name"]: s for s in dm.services_in(y)}
+        self.assertEqual((by["pg"]["image"], by["pg"]["ports"]), ("postgres:16", [("5432", "5432")]))
+        self.assertEqual((by["db"]["image"], by["db"]["ports"]), ("mysql:8", [("3306", "3306")]))
+        self.assertEqual(by["api"]["ports"], [("8020", "8000")])
+
+    def test_no_workflow_move_into_an_error(self):
+        p = Proj("deploy:\n  scenario: local-prod\n")
+        p.write(".github/workflows/stage.yml")
+        spec = dm.parse_spec({"scenario": "local-prod"})
+        self.assertEqual(dm.moves(p.root, spec), [])
+
+    def test_kebab_keeps_turkish_letters_readable(self):
+        self.assertEqual(dm.kebab("Başla_Şimdi.sh"), "basla-simdi.sh")
+        self.assertIsNone(dm.suggest("scripts/___.sh"))
+
+
+class ServicesTests(unittest.TestCase):
+    def test_ci_and_compose_services_and_start_script(self):
+        p = Proj()
+        p.write(".github/workflows/test.yml", "jobs:\n  t:\n    services:\n      postgres:\n        image: postgres:16@sha256:ab\n"
+                "        ports: [\"55442:5432\"]\n    steps:\n      - run: x\n")
+        p.write("deploy/docker/compose.development.yaml", "services:\n  redis:\n    image: redis:7\n    ports:\n"
+                "      - \"127.0.0.1:${REDIS_PORT:-56389}:6379\"\n  app:\n    build: .\n")
+        p.write("deploy/scripts/dev/start-test-services.sh", "docker compose -f x up -d postgres redis\n")
+        services, scripts = dm.test_services(p.root)
+        by = {s["name"]: s for s in services}
+        self.assertEqual(by["postgres"]["ports"], [("55442", "5432")])
+        self.assertEqual(by["postgres"]["image"], "postgres:16")
+        self.assertEqual(by["redis"]["ports"], [("56389", "6379")])
+        self.assertEqual(by["postgres"]["sources"], [".github/workflows/test.yml:4"])
+        self.assertEqual(scripts, [{"script": "deploy/scripts/dev/start-test-services.sh", "starts": ["postgres", "redis"]}])
+        hint = lay.env_hint(p.root, ["localhost:56389", "localhost:9999"])
+        self.assertIn("-> redis (deploy/docker/compose.development.yaml:2)", hint[0])
+        self.assertIn("bulunamadı", hint[1])
+        self.assertIn("start-test-services.sh", hint[2])
+        self.assertNotIn("PostgreSQL", "\n".join(hint))
 
 
 if __name__ == "__main__":

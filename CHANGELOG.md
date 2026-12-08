@@ -1,5 +1,32 @@
 # Değişiklik günlüğü
 
+## 0.6.1 — 2026-12-09
+
+### Eklendi
+- Akışlara insan dilinde açıklama: akışta `summary` (tek cümle: kim neyi başlatır, sonunda ne olur), her adımda `do` (ne okunur, yazılır, gönderilir), gerekirse dalda `summary`. `/crew:describe <özellik>` bunları dosya dosya yazar. `crew layout flow` önce özeti, her adımda önce cümleyi gösterir. Açıklama alanları gözden geçirme kayıtlarını bayatlatmaz; 0.6.0'ın yazdığı kayıtlar da bayatlamaz.
+- `crew layout reviews --rehash`: eski sürümün gözden geçirme kayıtlarını, akış o günden beri değişmemişse yeni özete çevirir; `/crew:describe` açıklama yazmadan önce koşar, böylece ilk açıklama eski kayıtları bayatlatmaz.
+- `crew layout flow-diff [--base REF]`: akış dosyalarındaki değişiklik yalnız açıklama mı, davranış mı değişti; davranış değiştiyse 1 ile çıkar.
+- `crew layout audit`: `tam` satırı (verify ile aynı sayı: kodla aynı ve her dalın testi var) ve `açıklama` satırı. Özellik tablosunda `tam` sütunu.
+- `arch/runtime.yaml` artık projenin test ve geliştirme servislerini taşır (`services:` ve `start:`): CI iş servisleri ve development compose'dan ad, imaj, makine portu ve kaynak dosya:satır; `deploy/scripts/dev/` altındaki servis betikleri ve başlattıkları servisler.
+- Servis okuyucu compose ve Actions'taki yaygın port biçimlerini tanır: `ports:` ile aynı girintideki liste, satır sonu yorumu, uzun biçim (`published`/`target`), tek satırlık servis (`db: {image: ..., ports: [...]}`); aralıklar atlanır.
+- `verify --run` ortam hazır değilse bağlanılamayan adresi projenin kendi servisine bağlar (`localhost:55442 -> postgres (.github/workflows/test.yml:61)`) ve başlatma betiğini söyler; projede karşılığı yoksa servis adı tahmin edilmez. `/crew:health` yalnız bu satırları kullanır.
+
+### Düzeltildi (dağıtım; ilk kullanıcı denemesi)
+- Taşıma önerileri senaryoya uyar: eski `docker-compose.yml` single'da `compose.yaml`'a, öbür senaryolarda `compose.development.yaml`'a gider; single'da ayrı ortam dosyası önerilmez, birleştirilmesi söylenir. Önerileri izleyen kişi local-prod ve staged'de tek turda temiz denetime varır.
+- Hedef klasör varken klasör taşıması önerilmez (`git mv` eski klasörü yenisinin içine koyuyordu); dosya dosya önerilir. Öneriler kopyalanıp koşulacak `mkdir -p … && git mv …` satırlarıyla da verilir.
+- Grupsuz betik için hedef önerilir (`scripts/Deploy_Prod.sh -> scripts/server/deploy-prod.sh`); ad düzeltmesi P6 satırında `→` ile gösterilir.
+- `.github/workflows/` denetime girdi: bildirilmemiş ortamın workflow'u, single'da ortam workflow'u ve staged dışında `deploy.yml` P3; `ci.yml` için `test.yml` taşıma önerisi. Projenin başka workflow'ları serbesttir.
+- P4 bütün depoda aranır (kökteki `.env` dahil; `.gitignore`'dakiler hariç). Depoya kayıtlı sır dosyası için `git rm --cached` ve değerleri değiştirme söylenir.
+- `deploy-init`: ilk yazımda var olan nginx, Cloudflare ve izleme dosyalarından kenarı ve izlemeyi bulur; `--dry-run` yazılacak bloğu gösterir; blok değişmiyorsa öyle söyler; yeni blokla yerinde kalmayacak dosyaları ve `compose.yaml`'ın bölünmesi gibi elle yapılacak işi yazmadan önce listeler; olmayan `--app` klasörünü reddeder.
+- Senaryo tahmini eski adları okur (`docker-compose.prod.yml` local-prod demektir).
+- İskeletler doğrulamadan geçer: compose iskeletinde `services: {}`, tünel iskeletinde tek yakalama kuralı; workflow iskeleti yalnız elle tetiklenir ve bilerek kalır. `--app` listesinde olmayan ama Dockerfile'ı olan uygulama söylenir.
+- Doğrulama komutlarında izleme compose'u ve `$PWD` ile nginx yolu.
+### Not
+- Güncellenen projede `crew layout check` `arch/runtime.yaml` için "kodla uyuşmuyor" uyarısı verir (yeni `services:` bölümü); ana dalda `crew layout facts` ile yenilenir.
+
+### Düzeltildi (belge)
+- Dağıtım belgesi: dış göz okumasındaki belirsizlikler (dosya adı kuralı, hata ve uyarı ayrımı, sırların yeri, `deploy-init` seçeneklerinin yeniden koşulunca davranışı, varsayılan düzen).
+
 ## 0.6.0 — 2026-12-09
 
 ### Eklendi

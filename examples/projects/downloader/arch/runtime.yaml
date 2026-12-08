@@ -9,3 +9,5 @@ queue:
 jobs:
   - {name: "download", runs: "DownloadsService.run", feature: "downloads", code: "src/app/worker/kinds.py:4", flow: "downloads.downloads.run"}
 schedules: []
+services: {}   # CI'da ya da development compose'da port yayımlayan servis yok
+start: []

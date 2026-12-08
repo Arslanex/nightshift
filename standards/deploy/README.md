@@ -1,8 +1,10 @@
 # Dağıtım standardı (deploy/)
 
-**Dosya adları her senaryoda aynıdır; senaryo yalnız hangi dosyaların var olacağını söyler.** Proje büyüdükçe dosya eklenir, var olanın adı değişmez (tek istisna: single'dan çıkarken `compose.yaml` ikiye bölünür).
+**Bir dosyanın adı, hangi senaryoda olursa olsun aynıdır; senaryo yalnız hangi dosyaların var olacağını söyler.** Örneğin production compose dosyası local-prod'da da staged'de de `deploy/docker/compose.production.yaml`'dır; local-prod'dan staged'e geçince yalnız `compose.staging.yaml` ve `compose.base.yaml` eklenir. Tek istisna single'dan çıkmaktır: single'ın tek `compose.yaml`'ı, `compose.production.yaml`'a (ve staged'de ortak kısmı `compose.base.yaml`'a) bölünür.
 
-Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır. Bu blok bir mimari karardır: `/crew:shape` kullanıcıya sorar, `crew layout deploy-init` yazar. Blok yoksa denetim yalnız uyarır (P0).
+Bu standart şu düzeni varsayar: Docker Compose, GitHub Actions, ortam başına bir sunucu; nginx ve cloudflare isteğe bağlı kenardır. Başka bir CI ya da barındırma kullanan proje `deploy:` bloğunu yazmaz; o zaman yalnız P0 uyarısı ve P4 (sır dosyası) hatası kalır.
+
+Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır. Bu blok bir mimari karardır: crew'ün şekillendirme adımı (`/crew:shape`) kullanıcıya sorar, `crew layout deploy-init` komutu yazar. Blok yoksa P4 dışındaki bütün kurallar yalnız uyarır.
 
 ```yaml
 deploy:
@@ -17,7 +19,7 @@ deploy:
 
 | Senaryo | Ne zaman | Yerelde | Sunucuda |
 |---|---|---|---|
-| `single` | ilk sürüm, küçük proje | `compose.yaml` (aynı dosya) | `compose.yaml`, farklı `.env` |
+| `single` | ilk sürüm, küçük proje | `compose.yaml` (aynı dosya) | `compose.yaml`, farklı `.env`; kurulum sunucuda elle `deploy-release.sh` ile |
 | `local-prod` | tek sunucu, hızlı geliştirme | uygulama doğrudan (`uvicorn`, `npm run dev`); docker yalnız servisler | `compose.production.yaml` |
 | `staged` | canlıdan önce deneme ortamı | aynı | `compose.staging.yaml`, `compose.production.yaml` (servisler `compose.base.yaml`'dan `extends` ile) |
 
@@ -38,7 +40,7 @@ deploy/
   docker/
     compose.yaml                 (yalnız single) bütün servisler
     compose.base.yaml            (yalnız staged) ortak servis tanımları
-    compose.<ortam>.yaml         development, qa, staging, production; tek başına çalışır
+    compose.<ortam>.yaml         development, qa, staging, production; tek -f ile çalışır (staged'de base'i extends ile kendisi çeker)
     compose.monitoring.yaml      (monitoring: true)
   edge/
     nginx/nginx.conf, conf.d/<ortam>.conf, conf.d/<ad>.conf, snippets/<ad>.conf
@@ -60,9 +62,9 @@ Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile
 |---|---|---|
 | `crew layout deploy` | senaryo, dosyaların durumu, doğrulama komutları, kurala uymayanlar, taşıma önerileri | herkes (yazmaz) |
 | `crew layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya ve taşınınca gelecek dosyaya dokunmaz | ana oturum, kullanıcı onayıyla |
-| `crew layout check` | aşağıdaki P kurallarını backend/frontend kurallarıyla birlikte denetler | herkes |
+| `crew layout check` | aşağıdaki P kurallarını projenin öbür yerleşim kurallarıyla (backend, frontend) birlikte denetler; hata varsa 1 ile çıkar | herkes |
 
-İçeriği `crew:deployer` ajanı yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` tester'ın ya da kullanıcının işidir.
+İçeriği crew'ün dağıtım yazarı (`crew:deployer` ajanı) yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` tester'ın ya da kullanıcının işidir.
 
 ## Zorunlu denetim (P kodları)
 
@@ -70,13 +72,15 @@ Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile
 |---|---|
 | P0 | deploy/ var ama `deploy:` bloğu yok (uyarı) |
 | P1 | senaryonun zorunlu dosyası yok |
-| P2 | dosya kapalı yerleşimin dışında (doğru yer biliniyorsa `→` ile gösterilir) |
+| P2 | dosya yukarıdaki ağacın dışında (doğru yer biliniyorsa `→` ile gösterilir). `data/` ve `monitoring/` içi serbesttir; `docker/`, `edge/`, `scripts/` içi ağaçtaki adlara uyar |
 | P3 | bildirilmemiş ortam, kenar ya da izleme dosyası |
-| P4 | sır dosyası depoda (`.env`, `.env.production`; `.example` hariç) |
+| P4 | sır dosyası depoda: `.env` ve her `.env.<ad>` (`.example`, `.sample`, `.template` hariç). Blok olsun olmasın hatadır. Dosyayı silmek yetmez: sır git geçmişinde kalır, değiştirilmesi (rotate) gerekir |
 | P5 | seed verisi deploy/ altında (blok yokken uyarı) |
 | P6 | betik adı küçük harf ve tireyle değil |
 | P7 | `Dockerfile.<x>`: tek Dockerfile ve build target (uyarı) |
 | P8 | iskelet doldurulmamış: `crew:todo` işareti duruyor (uyarı) |
 | P9 | `deploy:` bloğu geçersiz |
 
-Dağıtım hataları taban listesine girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede: `crew layout deploy` taşıma önerilerini verir; senaryo onaylanınca `deploy-init` bloğu yazar (taşınınca gelecek dosyaya iskelet açmaz); yerinde olmayan dosyalar o andan P2 hatasıdır, bu yüzden taşımalar ilk deployer görevidir. `deploy-init` yeniden koşulunca verilmeyen seçenekler (`--edge`, `--monitoring`, `--app`, `--env`) eski bloktan gelir; kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`.
+Uyarı yazanlar dışındaki kodlar hatadır. Dağıtım hataları taban listesine (var olan hataları dondurup yalnız yenilerini sayan liste) girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede: `crew layout deploy` taşıma önerilerini verir; senaryo onaylanınca `deploy-init` bloğu yazar (taşınınca gelecek dosyaya iskelet açmaz); yerinde olmayan dosyalar o andan P2 hatasıdır, bu yüzden taşımalar ilk deployer görevidir. `deploy-init` yeniden koşulunca verilmeyen seçenekler (`--edge`, `--monitoring`, `--app`, `--env`) eski bloktan gelir; verilen seçenek eski değerin yerini alır (ör. `--app api` verilince apps yalnız `[api]` olur); senaryonun kendi ortamları her zaman vardır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`; qa'yı kaldırmak için blok elle düzeltilir.
+
+Sunucudaki gerçek `.env`'i kullanıcı koyar (sunucuda ya da GitHub ortam sırlarında); crew ve ajanları ona dokunmaz. `<ortam>.yml` workflow'unu kimin tetikleyebileceği ve production'a onay gerekip gerekmediği GitHub'ın ortam koruma kurallarıyla (environment protection rules) ayarlanır; bu, depo sahibinin kararıdır.

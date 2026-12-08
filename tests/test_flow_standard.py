@@ -108,7 +108,7 @@ class DevelopmentFlow(unittest.TestCase):
         view = self.crew("layout", "flow", ident)
         self.assertIn(f"akış {ident}  (arch/flows/identity/password.yaml:1;", view)
         for part in ("niyet   problem: parolasını unutan", "giriş   POST /v1/auth/password/reset", "servis  PasswordService.request_reset",
-                     "1. call: UsersRepo.find_by_email  uses: infra/store:users  do: kullanıcıyı bul", "ok  döner None"):
+                     "1. kullanıcıyı bul\n        call: UsersRepo.find_by_email  uses: infra/store:users", "ok  döner None"):
             self.assertIn(part, view)
         only = self.crew("layout", "flow", "request_reset", "--part", "outcomes")      # kısa ad tek akışa denk gelir
         self.assertIn("test test_request_reset_ok", only)

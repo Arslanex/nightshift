@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1575,12 +1576,79 @@ def code_command(project: Path, args) -> int:
                 + ("" if args.all or not flows else "  (her satır: --all)"))
             if proj.env_note:
                 say("ortam hazır değil: testler bağlanamadı; bu dallar ne geçti ne kaldı, servisleri başlatıp --run'ı yeniden koş.")
-                say("  bağlanılamayan adres: " + (", ".join(proj.env_hosts) if proj.env_hosts else
-                                                  "çıktıda adres yok; hangi servis olduğu bilinmiyor"))
+                for line in env_hint(project, proj.env_hosts):
+                    say(line)
                 say(f"  ilk hata: {proj.env_note}")
         return 1 if failed or blocked else 0
     except ValueError as exc:
         raise LayoutError(str(exc))
+
+
+def env_hint(project: Path, hosts: list[str]) -> list[str]:
+    """verify --run ortam notu: bağlanılamayan adresi projenin kendi servisine bağlar (CI iş servisleri,
+    development compose), başlatma betiğini söyler. Projede karşılığı yoksa yalnız adres ve bilinen varsayılan port."""
+    if not hosts:
+        return ["  bağlanılamayan adres: çıktıda adres yok; hangi servis olduğu bilinmiyor"]
+    dm = deploymap()
+    services, scripts = dm.test_services(project)
+    out, names = [], []
+    for h in hosts:
+        port = re.search(r":(\d+)", h).group(1)
+        hit = dm.services_for_port(services, port)
+        if hit:
+            names += [s["name"] for s in hit if s["name"] not in names]
+            out.append(f"  bağlanılamayan adres: {h.split(' ')[0]} -> " + ", ".join(
+                f"{s['name']} ({s['sources'][0]})" for s in hit))
+        else:
+            out.append(f"  bağlanılamayan adres: {h} (projede bu portu yayımlayan servis bulunamadı)")
+    starts = [s["script"] for s in scripts if set(names) & set(s["starts"])] or [s["script"] for s in scripts]
+    if starts:
+        out.append("  başlatmak için: " + " ya da ".join(starts))
+    return out
+
+
+def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
+    """Akış dosyalarını base ile karşılaştırır: her akış için 'yalnız açıklama' ya da 'davranış değişti'.
+    /crew:describe sonrası denetim: açıklama yazarken niyet değişmemeli."""
+    af = archfacts()
+    if base.startswith("-") or not re.fullmatch(r"[\w./@^~{}-]+", base):
+        raise LayoutError(f"--base bir git ref'i olmalı (ör. HEAD, main, HEAD~1): {base!r}")
+    try:
+        names = subprocess.run(["git", "-C", str(project), "diff", "--name-only", base, "--", "arch/flows"],
+                               capture_output=True, text=True, check=True).stdout.split()
+        names += subprocess.run(["git", "-C", str(project), "ls-files", "-o", "--exclude-standard", "--", "arch/flows"],
+                                capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise LayoutError(f"git diff okunamadı ({base}): {getattr(exc, 'stderr', '') or exc}")
+    lines, changed = [], False
+    for rel in sorted(set(n for n in names if n.endswith(".yaml"))):
+        try:
+            old_text = subprocess.run(["git", "-C", str(project), "show", f"{base}:{rel}"], capture_output=True, text=True,
+                                      check=True).stdout
+            old = CREW.parse_yaml(old_text) or {}
+        except subprocess.CalledProcessError:
+            old = {}
+        except ValueError as exc:
+            raise LayoutError(f"{rel} ({base}) okunamadı: {exc}")
+        path = project / rel
+        try:
+            new = CREW.parse_yaml(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+        except ValueError as exc:
+            lines.append(f"✗ {rel}: okunamadı: {exc}")
+            changed = True
+            continue
+        old, new = (old if isinstance(old, dict) else {}), (new if isinstance(new, dict) else {})
+        for key in sorted(set(old) | set(new)):
+            if key not in old or key not in new:
+                lines.append(f"✗ {rel} {key}: akış {'eklendi' if key in new else 'silindi'}")
+                changed = True
+            elif old[key] != new[key]:
+                same = af.described_only(old[key], new[key])
+                changed = changed or not same
+                lines.append(f"{'✓' if same else '✗'} {rel} {key}: {'yalnız açıklama' if same else 'davranış değişti'}")
+    lines.append("flow-diff: " + ("davranış değişikliği var (niyet değişikliği onay ister)" if changed else
+                                  "yalnız açıklama değişti" if lines else "akış dosyası değişmedi"))
+    return lines, changed
 
 
 # ── Dağıtım ──────────────────────────────────────────────────────────────────────────────────
@@ -1590,6 +1658,7 @@ def deploy_report(project: Path) -> list[str]:
     path = manifest_path(project)
     block = read_yaml(path).get("deploy") if path.exists() else None
     lines: list[str] = []
+    spec = None
     if block is None:
         g = dm.guess(project)
         lines.append("deploy: bloğu yok. Senaryo kullanıcıyla seçilir (single | local-prod | staged)"
@@ -1614,11 +1683,14 @@ def deploy_report(project: Path) -> list[str]:
     if other:
         lines.append(f"kurala uymayan {len(other)} dosya:")
         lines += [f"  [{c}] {rel}: {m}" for c, rel, m in other]
-    mv = dm.group_moves(dm.moves(project), dm.files(project))
+    mv = dm.group_moves(dm.moves(project, spec), dm.files(project), project)
     if mv:
         lines.append("taşıma önerileri (klasör satırında içindeki dosyalar aynı alt yollarla taşınır; betik ve workflow içindeki yol atıfları ayrıca güncellenir):")
         lines += [f"  {o} -> {n}" + (f"  ({c} dosya)" if c > 1 else "") for o, n, c in mv]
-    clash = dm.move_conflicts(project)
+        lines.append("uygulamak için (proje kökünde):")
+        lines += [f"  mkdir -p {shlex.quote(str(Path(n.rstrip('/')).parent))} && git mv {shlex.quote(o.rstrip('/'))} {shlex.quote(n.rstrip('/'))}"
+                  for o, n, _ in mv]
+    clash = dm.move_conflicts(project, spec)
     if clash:
         lines.append("önerilemeyen taşımalar (insan karar verir):")
         lines += [f"  {c}" for c in clash]
@@ -1638,24 +1710,33 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if not envs:
         envs = [e for e in (prev.get("environments") or []) if isinstance(e, str) and e not in dm.SCENARIOS[scenario]
                 and e in dm.OPTIONAL_ENVS.get(scenario, ())]
+    found_edge, found_mon = deploy_detect(project)
     if edge is None:
-        edge = list(prev.get("edge") or [])
+        edge = list(prev.get("edge") or []) if prev else found_edge
     if monitoring is None:
-        monitoring = bool(prev.get("monitoring"))
+        monitoring = bool(prev.get("monitoring")) if prev else found_mon
     if apps is None:
         apps = list(prev.get("apps") or []) or dm.detect_apps(project)
-        root_top = str(read_yaml(path).get("root") or "").split("/")[0]
+        root_top = str(read_yaml(path).get("root") or "").strip("./").split("/")[0]
         if not prev.get("apps") and root_top and root_top not in apps and (project / root_top).is_dir() and root_top not in ("src", dm.ROOT):
             apps.append(root_top)
+    else:
+        absent = [a for a in apps if not (project / a).is_dir()]
+        if absent:
+            raise LayoutError(f"uygulama klasörü yok: {', '.join(absent)} (--app var olan bir klasör olmalı; verilen liste eskisinin yerini alır)")
     try:
         spec = dm.parse_spec({"scenario": scenario, "environments": list(dm.SCENARIOS[scenario]) + envs,
                               "edge": edge, "monitoring": monitoring, "apps": sorted(apps)})
     except ValueError as exc:
         raise LayoutError(str(exc))
     text, old = dm.set_block(path.read_text(encoding="utf-8"), spec)
-    incoming = {new: old_ for old_, new in dm.moves(project)}   # taşınınca gelecek dosyaya iskelet açılmaz
-    head = "yazılacak" if dry else "yazıldı"
-    out = [f"{path.relative_to(project)}: deploy bloğu {head}" + (" (eski blok değişti)" if old and old != dm.block_text(spec) else "")]
+    planned = dm.moves(project, spec)
+    incoming = {new: old_ for old_, new in planned}   # taşınınca gelecek dosyaya iskelet açılmaz
+    same = old is not None and old == dm.block_text(spec)
+    head = "değişmiyor" if same else ("yazılacak" if dry else "yazıldı")
+    out = [f"{path.relative_to(project)}: deploy bloğu {head}" + (" (eski blok değişti)" if old and not same else "")]
+    if not same:
+        out.append(("yeni blok:\n" if dry else "blok:\n") + "".join("  " + ln for ln in dm.block_text(spec).splitlines(keepends=True)).rstrip("\n"))
     missing = []
     for rel in dm.required(spec):
         if (project / rel).exists():
@@ -1678,11 +1759,50 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
                 target.chmod(0o755)
     if not dry:
         path.write_text(text, encoding="utf-8")
+    out += scenario_notes(project, prev.get("scenario"), spec, planned)
     if old and old != dm.block_text(spec):
         out.append("eski blok:\n" + "".join("  " + ln for ln in old.splitlines(keepends=True)).rstrip("\n"))
-    out.append(f"uygulamalar (Dockerfile zorunlu): {', '.join(spec.apps) or 'yok'}; yanlışsa --app ile ver")
-    out.append("var olan dosyalara dokunulmadı" + (f"; {len(dm.moves(project))} dosya için taşıma önerisi var: crew layout deploy" if dm.moves(project) else ""))
+    out.append(f"uygulamalar (Dockerfile zorunlu): {', '.join(spec.apps) or 'yok'}; yanlışsa --app ile ver (liste eskisinin yerini alır)")
+    left = [a for a in dm.detect_apps(project) if a not in spec.apps]
+    if left:
+        out.append(f"Dockerfile'ı olup listede olmayan: {', '.join(left)} (dağıtılıyorsa --app ile ekle)")
+    out.append("var olan dosyalara dokunulmadı" + (f"; {len(planned)} dosya için taşıma önerisi var: crew layout deploy" if planned else ""))
     out.append("sonra: crew layout check (P1 eksik, P8 doldurulmamış iskelet); içerik crew:deployer işidir")
+    return out
+
+
+def deploy_detect(project: Path) -> tuple[list[str], bool]:
+    """Blok ilk kez yazılırken var olan dosyalardan kenar ve izleme (eski yerdekiler önerilen yerleriyle)."""
+    dm = deploymap()
+    edge, mon = [], False
+    for rel in dm.files(project):
+        if not rel.startswith(dm.ROOT + "/"):
+            continue
+        inner = rel[len(dm.ROOT) + 1:]
+        target = dm.suggest(inner) or inner
+        for e in dm.EDGES:
+            if target.startswith(f"edge/{e}/") and e not in edge:
+                edge.append(e)
+        mon = mon or target.startswith("monitoring/") or target == "docker/compose.monitoring.yaml"
+    return [e for e in dm.EDGES if e in edge], mon
+
+
+def scenario_notes(project: Path, before, spec, planned: list[tuple[str, str]]) -> list[str]:
+    """Yeni blokla yerinde kalmayacak dosyalar ve senaryo değişikliğinin elle yapılacak işi (yazmadan önce görünür)."""
+    dm = deploymap()
+    out = []
+    moving = {o for o, _ in planned}
+    bad = [(rel, m) for rel in dm.files(project) if rel not in moving
+           for c, m in dm.classify(rel, spec) if c in ("P2", "P3")]
+    if bad:
+        out.append(f"yeni blokla yerinde olmayan {len(bad)} dosya (check hata sayar; taşıma ya da birleştirme deployer görevidir):")
+        out += [f"  {rel}: {m}" for rel, m in bad[:12]] + ([f"  … {len(bad) - 12} dosya daha"] if len(bad) > 12 else [])
+    single = project / dm.ROOT / "docker" / "compose.yaml"
+    if spec.scenario != "single" and single.is_file():
+        out.append("compose.yaml bölünecek: yerel servisler compose.development.yaml'a, sunucu servisleri compose.production.yaml'a"
+                   + (" (ortak tanımlar compose.base.yaml'a; ortam dosyaları extends ile alır)" if spec.scenario == "staged" else ""))
+    if spec.scenario == "staged" and before not in (None, "staged") and (project / dm.ROOT / "docker" / "compose.production.yaml").is_file():
+        out.append("staged: var olan compose.production.yaml servisleri compose.base.yaml'dan extends ile alacak biçimde düzenlenir")
     return out
 
 
@@ -1742,8 +1862,13 @@ def main(argv: list[str], project: Path) -> int:
     rv.add_argument("package", help="katman/paket (ör. lib/auth) ya da akış kimliği (ör. billing.reconcile.run)")
     rv.add_argument("--state", choices=["doğru", "yanlış", "bilmiyorum"], help="akış için: kullanıcının cevabı (akışta zorunlu)")
     rv.add_argument("--note", default="", help="akış için: kullanıcının kararları, kısa (ör. \"rapor her koşuda gider: böyle kalsın\")")
+    fd = sub.add_parser("flow-diff", help="akış dosyalarındaki değişiklik yalnız açıklama mı (summary, do, note): "
+                                          "davranış değiştiyse 1 ile çıkar")
+    fd.add_argument("--base", default="HEAD", help="karşılaştırılacak git ref (varsayılan HEAD: commit'lenmemiş değişiklik)")
     rs = sub.add_parser("reviews", help="akışların gözden geçirme durumu: bakılmadı, doğru, yanlış, bilmiyorum, bayat")
     rs.add_argument("target", nargs="?", help="feature ya da akış (ör. billing)")
+    rs.add_argument("--rehash", action="store_true", help="eski sürümün kayıtlarını yeni özete çevir (açıklama yazmadan önce; "
+                                                          "yalnız bakıldığından beri değişmemiş akışlar)")
     sub.add_parser("flows-migrate", help="eski arch/flows/<feature>.yaml dosyalarını <feature>/<kavram>.yaml düzenine böl, "
                                          "iç içe klasörleri noktalı dosya adına (<kavram>.<alt>.yaml) taşı; "
                                          "değişen kimlikleri basar, taban listesini yeni yollara çevirir")
@@ -1843,10 +1968,22 @@ def main(argv: list[str], project: Path) -> int:
             changed = af.write(proj, am)
             print("facts: " + (", ".join(changed) + " yenilendi" if changed else "hepsi güncel"))
             return 0
+        if args.cmd == "flow-diff":
+            lines, changed = flow_diff(project, args.base)
+            for line in lines:
+                print(line)
+            return 1 if changed else 0
         if args.cmd in ("packages", "review", "reviews"):
             cfg = load(project)
             am, af = archmap(), archfacts()
             proj = am.Project(cfg, list_files(cfg))
+            if args.cmd == "reviews" and args.rehash:
+                try:
+                    n = af.rehash_reviews(proj, am, args.target)
+                except ValueError as exc:
+                    raise LayoutError(str(exc))
+                print(f"reviews: {n} kayıt yeni özete çevrildi" if n else "reviews: çevrilecek eski kayıt yok")
+                return 0
             if args.cmd == "reviews":
                 try:
                     rows = af.flow_review_states(proj, am, args.target)
