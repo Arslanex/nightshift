@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.2.3 — 2026-12-08
+
+### Düzeltildi
+- Akış taslağı, çalışan sunucu ya da yük isteyen test gruplarından (`smoke`, `load`, `perf`, `bench`, `stress`) dal testi seçmez; bu testler olağan koşuda çalışmaz.
+- Adı sınır ya da durum kodu söyleyen test (`flood`, `rate_limited`, `locked`, `exceeds`, `429`, `503` ...) başarılı dalın testi sayılmaz.
+
 ## 0.2.2 — 2026-12-08
 
 ### Düzeltildi

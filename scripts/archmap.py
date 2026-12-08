@@ -1594,9 +1594,10 @@ def draft(p: Project, feature: str) -> str:
     if feature not in p.cfg.inventory.get("features", []):
         raise ValueError(f"feature envanterde yok: {feature}")
     known = {(str(f["spec"].get("entry")), str(f["spec"].get("service"))) for f in p.flows if isinstance(f["spec"], dict)}
-    tests = {name: hits for name, hits in p.tests.items() if any(f"/features/{feature}/" in "/" + h[0] for h in hits)}
+    usable = _branch_tests(p.tests)
+    tests = {name: hits for name, hits in usable.items() if any(f"/features/{feature}/" in "/" + h[0] for h in hits)}
     if _mapped(p.cfg):  # testler aynalı değil: feature'ın gerçek modüllerini import eden test dosyaları
-        tests = {name: hits for name, hits in p.tests.items() if any(_tests_feature(p, h[0], feature) for h in hits)}
+        tests = {name: hits for name, hits in usable.items() if any(_tests_feature(p, h[0], feature) for h in hits)}
     words = _test_words(p, tests)
     values = _code_values(p.idx, feature)
     own = owners(p.cfg)
@@ -1663,7 +1664,10 @@ def _path_tests(p: Project, entry: str) -> dict[str, set[str]]:
     method, _, path = entry.partition(" ")
     route = [x for x in path.split("/") if x]
     out = {}
+    usable = _branch_tests(p.tests)
     for name, ws in _all_test_words(p).items():
+        if name not in usable:
+            continue
         for w in ws:
             if not w.startswith("/"):
                 continue
@@ -1675,7 +1679,21 @@ def _path_tests(p: Project, entry: str) -> dict[str, set[str]]:
 
 
 NEGATIVE = re.compile(r"(^|_)(rejects?|rejected|errors?|fails?|failed|invalid|denied|denies|forbidden|unauthori[sz]ed|conflicts?|"
-                      r"missing|not_found|unknown|raises|refuses?|blocked|expired|too_)(_|$)")
+                      r"missing|not_found|unknown|raises|refuses?|blocked|expired|too_|"
+                      r"flood(ed|s)?|throttled?|rate_limit(ed)?|limited|locked|exceed(s|ed)?|[45]\d\d)(_|$)")
+
+# Çalışan sunucu ya da yük isteyen test grupları: akış dalının testi olamaz (olağan koşuda çalışmazlar).
+LIVE_GROUPS = {"smoke", "load", "perf", "performance", "bench", "benchmark", "stress"}
+
+
+def _branch_tests(tests: dict) -> dict:
+    """Dal testi adayı olabilecek testler: canlı ortam isteyen gruplardaki dosyalar düşer."""
+    out = {}
+    for name, hits in tests.items():
+        keep = [h for h in hits if not (set(str(h[0]).split("/")[:-1]) & LIVE_GROUPS)]
+        if keep:
+            out[name] = keep
+    return out
 
 
 SILENT = re.compile(r"(^|_)(skips?|skipped|ignores?|noop|nothing|without|already|existing|unchanged|idempotent|again|twice)(_|$)")

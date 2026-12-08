@@ -527,6 +527,20 @@ class Adoption(unittest.TestCase):
         self.assertIn("girişsiz servis metodu (akış değil, başka akışların adımı): 1 — LibraryService.add", lib)
         self.assertNotIn("\nadd:", lib)  # library.add yalnız downloads'tan çağrılır: akış değil, downloads'un adımı
 
+    def test_live_and_rate_limit_tests_are_not_branch_tests(self):
+        am = lay.archmap()
+        tests = {"test_reset_ok": [("tests/unit/features/identity/test_service.py", 10)],
+                 "test_auth_flood_gets_429_with_retry_after": [("tests/smoke/test_edge.py", 67)],
+                 "test_both": [("tests/smoke/test_edge.py", 5), ("tests/unit/test_x.py", 9)]}
+        usable = am._branch_tests(tests)                                 # çalışan sunucu isteyen grup dal testi olamaz
+        self.assertEqual(sorted(usable), ["test_both", "test_reset_ok"])
+        self.assertEqual(usable["test_both"], [("tests/unit/test_x.py", 9)])
+        for name in ("test_auth_flood_gets_429_with_retry_after", "test_login_rate_limited", "test_upload_exceeds_quota",
+                     "test_account_locked_after_five_tries", "test_returns_503_when_down"):
+            self.assertTrue(am.NEGATIVE.search(name), name)             # adı sınır ya da hata söyleyen test ok dalının testi değil
+        for name in ("test_reset_ok", "test_register_creates_user", "test_list_returns_page"):
+            self.assertFalse(am.NEGATIVE.search(name), name)
+
     def test_unfinished_draft_cannot_pass(self):
         p = self.legacy()
         lay.discover(p.root, None)
