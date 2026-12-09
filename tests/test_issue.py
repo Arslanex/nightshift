@@ -97,6 +97,13 @@ class IssueFlow(unittest.TestCase):
         self.assertIn("<proje dosyası (.py)>", text)
         self.assertTrue(any(r.startswith("gizli anahtar") for r in rec["removed"]))
 
+    def test_scrubber_keeps_crew_standard_files_and_tool_paths(self):
+        text, _ = issue.scrub('`arch/architecture.yaml` tests.run; test: ["node_modules/.bin/vitest run src"]; '
+                              '.claude/ownership.yaml; src/shop/billing.py', self.root)
+        for kept in ("arch/architecture.yaml", "node_modules/.bin/vitest", ".claude/ownership.yaml"):
+            self.assertIn(kept, text, kept)
+        self.assertNotIn("billing.py", text)
+
     def test_names_from_absolute_paths_are_scrubbed_everywhere(self):
         text = "Başlık: zeytin-app kapısı kırık\n/home/kemal/work/zeytin-app/backend/x.py çöktü; zeytin-app yine"
         names = issue.path_names(text)

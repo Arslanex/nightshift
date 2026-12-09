@@ -673,6 +673,14 @@ class E2EFixes(Base):
         self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
         self.assertTrue((self.r.wt() / "web" / "node_modules").is_symlink())
 
+    def test_open_warns_about_an_unfilled_placeholder_in_a_gate(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace('test: ["python3 -m unittest"]', 'test: ["vitest run --outputFile={report} src"]'))
+        self.r.git("commit", "-qam", "gate")
+        res = self.r.crew("open", "--title", "x", "--file", "src/a.py")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("doldurulmamış yer tutucu ({report})", res.stderr)
+
     def test_folder_without_slash_gets_the_narrow_area_inside_it(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("areas:\n", "areas:\n  secret:\n    paths: [\"src/pw/**\"]\n    risk: C3\n", 1))

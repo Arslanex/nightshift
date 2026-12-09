@@ -7,7 +7,8 @@ satırı basılır; değer hiçbir çıktıya girmez. Yazma yalnız tek anahtar�
   crew env set KEY [--file F] (--value V | --stdin)   anahtarı yazar ya da değiştirir; çıktı yalnız anahtar adı
   crew env unset KEY [--file F]              anahtarı siler
 
-Dosya verilmezse proje kökünde ve bir alt klasörde (backend/.env gibi) bulunan .env dosyaları gezilir. Sır değeri için
+--file ana proje köküne göre çözülür, iş worktree'sinden koşulsa da: .env git dışıdır, worktree'de yoktur, tek kopyası
+ana dizindedir. Dosya verilmezse proje kökünde ve bir alt klasörde (backend/.env gibi) bulunan .env dosyaları gezilir. Sır değeri için
 --stdin: değer komut satırına ve konuşmaya girmez (kullanıcı kendi terminalinde koşar).
 """
 from __future__ import annotations

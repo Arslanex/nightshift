@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.8.5
+
+- Issue temizleyicisi crew'un kendi standart yollarını silmiyor: `arch/architecture.yaml`, `.claude/ownership.yaml` gibi crew belge ve kodunda geçen yollar ile `node_modules/.bin/<araç>` olduğu gibi kalır; önceden `<proje dosyası (.yaml)>` ve `<proje yolu>` oluyor, metin okunmaz hâle geliyordu. Çıplak dosya adı yine yalnız crew'un gerçek dosyasıysa kalır.
+- `crew open` iş kapısında doldurulmamış `{report}` ya da `{ids}` görürse uyarır ve düzeltme yolunu söyler (eski sürümle yazılmış ownership.yaml kalıntısı; Arslanex/saas-crew#1).
+- `crew env` yardımı `--file`'ın worktree'den koşulsa da ana proje köküne göre çözüldüğünü söyler (canlı denemede belirsiz kalmıştı).
+
 ## 0.8.4
 
 - Güvenlik: sonu `/` olmayan klasör yolu (`--file src/app/lib/passwords`) içindeki dar alanın sınıfını alır; önceden genel kod alanına (C2) düşüyor, C3 iş insan onayı istemeden kapanabiliyordu. `crew open` var olan klasörü `<yol>/` olarak kaydeder; `crew area` da aynı hesabı yapar.

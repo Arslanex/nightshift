@@ -645,6 +645,11 @@ def cmd_open(project: Project, a) -> int:
     if loose:
         print("uyarı: alansız dosya, kapı yok ve sınıf bilinmiyor (.claude/ownership.yaml'a alan ekle; "
               "crew layout ownership taslak verir): " + ", ".join(loose), file=sys.stderr)
+    holes = sorted({m for g in gates for c in commands.get(g) or [] for m in re.findall(r"\{(?:report|ids)\}", c)})
+    if holes:   # verify --run şablonu kapıya kopyalanmış: tester komutu değiştiremez, yer tutucu ağaçta dosya olur
+        print(f"uyarı: kapı komutunda doldurulmamış yer tutucu ({', '.join(holes)}): tester onu olduğu gibi koşar ve "
+              "ağaçta o adla dosya kalır, kapanış reddedilir. .claude/ownership.yaml'daki komuttan çıkar, sonra crew rescope "
+              f"{ident}", file=sys.stderr)
     shown = [f"{g} ({' && '.join(commands[g])})" if commands.get(g) else g for g in gates]
     print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(shown) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else ""))
     return 0

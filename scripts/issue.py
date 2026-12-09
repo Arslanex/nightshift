@@ -91,9 +91,13 @@ def crew_vocab() -> tuple[set[str], set[str]]:
                 except OSError:
                     continue
                 words.update(IDENT.findall(text))
-                if f.suffix == ".md":   # belgelerde adı geçen standart yollar (arch/flows, deploy/edge)
-                    for q in PATH.findall(text):
-                        paths.add("/".join(seg for seg in q.lstrip("./").split("/") if "." not in seg))
+                if f.suffix in (".md", ".py"):   # crew'un belge ve kodunda adı geçen standart yollar: arch/flows,
+                    for q in PATH.findall(text):   # arch/architecture.yaml, .claude/ownership.yaml
+                        q = q.lstrip("./")
+                        paths.add("/".join(seg for seg in q.split("/") if "." not in seg))
+                        if "{" not in q and "<" not in q:
+                            paths.add(q)
+        paths.update(f"node_modules/.bin/{t}" for t in ("vitest", "tsc", "vite", "eslint", "oxlint", "prettier", "biome"))
         _VOCAB, _PATHS = words, paths
     return _VOCAB, _PATHS
 
@@ -199,7 +203,7 @@ def scrub(text: str, project: Path, extra: set[str] = frozenset()) -> tuple[str,
             return w
         count["ident"] += 1
         return "<ad>"
-    crew_files = {q.rsplit("/", 1)[-1] for q in crew_paths}
+    crew_files = {q.rsplit("/", 1)[-1] for q in crew_paths if (PLUGIN / q).is_file()}   # çıplak ad yalnız crew'un gerçek dosyasıysa kalır
 
     def host(m: re.Match) -> str:
         h = m.group(0)
