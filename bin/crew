@@ -17,7 +17,10 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import signal
+import time
 import re
+import shlex
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -31,7 +34,7 @@ BLOCK_STATES = ("eksik-baglam", "yetki-yok", "karar-celiskisi", "dogrulama-basar
 ROLES = ("writer", "tester", "reviewer")
 VERDICTS = ("uygun", "düzeltilmeli")
 EXIT_LIMIT, EXIT_BUDGET, EXIT_CONFLICT = 3, 4, 5
-DEFAULTS = {"max_rounds": 2, "budget_minutes": 120, "stale_after_seconds": 1800}
+DEFAULTS = {"max_rounds": 2, "budget_minutes": 120, "stale_after_seconds": 1800, "gate_timeout_minutes": 20}
 
 
 class Refuse(Exception):
@@ -678,6 +681,8 @@ def cmd_claim(project: Project, a) -> int:
             rec["rounds"] = 0   # kullanıcı engeli cevapladı: düzeltme turları yeniden başlar
         rec["status"], rec["block"] = "in_progress", None
         rec.pop("waiting_on", None)
+        # süre bütçesi çalışma süresidir: kenarda ya da kesik geçen saatler sayılmaz; devralan bugünkü bütçeyle başlar
+        rec["deadline"] = (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S")
         project.save(rec)
         project.event(a.who, a.id, "status", **{"from": previous, "to": "in_progress", "why": a.why or "devralındı"})
         plan_sync(project)
@@ -694,17 +699,47 @@ def relink(project: Project, rec: dict) -> None:
             print(f"  bağımlılık: {rel} ana kopyadan bağlandı")
 
 
+def rescope_from_ownership(project: Project, rec: dict, a) -> int:
+    """Plan görevine bağlı olmayan açık iş: insan sahiplik dosyasında kapı komutunu ya da sınıfı değiştirdiyse iş kaydı
+    onu izler (dosya eklenmez; kapsam değişikliği için iş yeniden açılır). Sınıf ancak yükselir. Çağıran mutex'i tutar."""
+    areas = project.ownership().get("areas") or {}
+    files = rec.get("files") or []
+    commands = {}
+    for g in ("lint", "test"):
+        cmds = [c for n in dict.fromkeys(n for f in files for n in path_areas(areas, f)) for c in (areas[n].get(g) or [])]
+        if cmds:
+            commands[g] = list(dict.fromkeys(cmds))
+    changed = []
+    if commands and commands != (rec.get("gate_commands") or {}):
+        rec["gate_commands"] = commands
+        rec["gates"] = list(dict.fromkeys([*(rec.get("gates") or []), *commands]))
+        changed.append("kapı komutları: " + "; ".join(f"{g}: {', '.join(c)}" for g, c in commands.items()))
+    top = strictest(project, [file_risk(project, files, rec.get("area"), None), rec.get("risk")])
+    if top != rec.get("risk"):
+        req = requires_for(project, top)
+        rec["risk"] = top
+        rec["requires"] = {k: bool((rec.get("requires") or {}).get(k)) or bool(req.get(k)) for k in ("review", "approval")}
+        changed.append(f"sınıf yükseldi: {top} (inceleme: {rec['requires']['review']}, onay: {rec['requires']['approval']})")
+    if not changed:
+        print(f"{rec['id']}: kapılar ve sınıf güncel (plan dışı işte kapsam değişmez; dosya eklemek için işi iptal edip yeniden aç)")
+        return 0
+    project.save(rec)
+    project.event(a.who, rec["id"], "note", why="iş kaydı sahiplik dosyasıyla eşitlendi", data={"kind": "rescope"})
+    print(f"{rec['id']} " + "\n  ".join(changed) + "\n  kapıları yeniden koştur (eski tester raporu eski komutladır)")
+    return 0
+
+
 def cmd_rescope(project: Project, a) -> int:
     """Plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişletir (yalnız ekler): görev sonradan
     akış aldıysa ya da crew görev dosyalarını genişlettiyse iş iptal edilmeden sürer. Çakışma denetlenir."""
     pl = the_plan(project)
-    pl.require()
     with project.mutex():
         rec = open_record(project, a.id)
         relink(project, rec)
         tid = rec.get("task")
-        if not tid:
-            raise Refuse(f"{a.id} bir plan görevine bağlı değil; kapsam değişikliği için işi iptal edip yeniden aç")
+        if not tid:   # plan dışı iş: dosyalar aynı kalır, kapı komutları ve sınıf sahiplik dosyasının bugünkü hâlinden
+            return rescope_from_ownership(project, rec, a)
+        pl.require()
         _, _, t = pl.find(tid)
         files, shared = pl.task_files(t, tid)
         have = set(rec.get("files") or [])
@@ -890,6 +925,9 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None) -> li
         return problems + [str(exc)]
     if dirty:
         problems.append(f"çalışma ağacı temiz değil ({dirty} dosya)")
+    if rec.get("base") and head == rec["base"]:   # yazar hiçbir şey commit'lemedi: "done" + "birleşti" yanıltır
+        problems.append("dalda commit yok (yazar değişiklik yapmadı); değişiklik gerekmiyorsa: "
+                        f"crew close {ident} --abandon --why \"<neden gerekmedi>\"")
     try:
         stray = out_of_scope(project, rec)
     except Refuse as exc:
@@ -1204,6 +1242,47 @@ def cmd_status(project: Project, a) -> int:
     if info["block_counts"]:
         print("engel sayıları: " + ", ".join(f"{k}={v}" for k, v in sorted(info["block_counts"].items())))
     return 0
+
+
+def cmd_gate(project: Project, a) -> int:
+    """İş kaydındaki kapı komutunu worktree'de süre sınırıyla koşar (tester bununla koşar). Asılı ya da sonsuz bekleyen
+    komut süre dolunca bütün süreç grubuyla öldürülür; kapı "süre aşıldı" ile düşer (çıkış 124). Çıktı olduğu gibi akar."""
+    rec = project.record(a.id)
+    if a.gate == "flows":
+        raise Refuse("flows kapısı crew layout verify <akışlar> --base <base> --run ile koşulur (her dalın kendi süre sınırı var)")
+    cmds = (rec.get("gate_commands") or {}).get(a.gate)
+    if not cmds:
+        raise Refuse(f"{a.id} kaydında '{a.gate}' kapı komutu yok (kapılar: {', '.join((rec.get('gate_commands') or {}).keys()) or '-'})")
+    wt = project.worktree_of(rec)
+    if not wt.exists():
+        raise Refuse(f"çalışma klasörü yok: {wt}")
+    line = " && ".join(cmds) + ("" if not a.args else " " + " ".join(shlex.quote(x) for x in a.args))
+    limit = float(project.setting("gate_timeout_minutes"))
+    limit = int(limit) if limit == int(limit) else limit
+    print(f"crew gate {a.gate}: {line}  (süre sınırı {limit} dk)", flush=True)
+    started = time.monotonic()
+    proc = subprocess.Popen(line, shell=True, cwd=str(wt), start_new_session=True)
+    try:
+        rc = proc.wait(timeout=limit * 60)
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                proc.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        print(f"crew gate: {a.gate} süre sınırını aştı ({limit} dk; komut ve alt süreçleri durduruldu). "
+              f"Rapor: --gate {a.gate}=fail:süre aşıldı ({limit} dk). Sınır .claude/ownership.yaml gate_timeout_minutes", flush=True)
+        return 124
+    except KeyboardInterrupt:
+        os.killpg(proc.pid, signal.SIGKILL)
+        raise
+    print(f"crew gate {a.gate}: çıkış {rc}, {int(time.monotonic() - started)} sn", flush=True)
+    return rc
 
 
 def cmd_scope(project: Project, a) -> int:
@@ -1607,7 +1686,28 @@ def cmd_digest(project: Project, a) -> int:
             into = merged_elsewhere(project, r)
             state = f"birleşti (elle) → {', '.join(into)}" if into else "birleştirilmedi"
         print(f"  {r['id']} {r.get('task') or '':8} {state}" + (f"; onay: {how}" if how else "") + f"  {r.get('title') or ''}")
-    running = [r for r in recs if r.get("status") == "in_progress"]
+    limit = timedelta(seconds=int(project.setting("stale_after_seconds")))
+
+    def silent(r: dict) -> timedelta | None:   # yaşam sinyali kesik mi (yalnız okur; durumu crew status düşürür)
+        if r.get("status") == "stalled":
+            lock = project.lock_path(r["id"])
+            return timedelta(seconds=datetime.now().timestamp() - lock.stat().st_mtime) if lock.exists() else \
+                datetime.now() - parse_stamp(r.get("updated") or stamp())
+        if r.get("status") != "in_progress" or not r.get("worktree"):
+            return None
+        lock = project.lock_path(r["id"])
+        age = timedelta(seconds=datetime.now().timestamp() - lock.stat().st_mtime) if lock.exists() else limit + timedelta(seconds=1)
+        return age if age > limit else None
+    cut = {r["id"]: age for r in recs if (age := silent(r)) is not None}
+    if cut:
+        print("kesik işler (ajan durmuş, iş yarım):")
+    for r in recs:
+        if r["id"] in cut:
+            hours = int(cut[r["id"]].total_seconds() // 3600)
+            ago = f"{hours // 24} gün" if hours >= 48 else f"{hours} saat" if hours else "az önce"
+            print(f"  {r['id']} {r.get('task') or '':8} son sinyal {ago} önce; sıradaki: {r.get('next') or '?'}  {r.get('title') or ''}")
+            asks.append(f"{r['id']} kesik ({ago}): devam için crew claim {r['id']}, gerekmiyorsa crew cancel {r['id']} \"<neden>\"")
+    running = [r for r in recs if r.get("status") == "in_progress" and r["id"] not in cut]
     if running:
         print("açık işler:")
     for r in running:
@@ -1620,7 +1720,7 @@ def cmd_digest(project: Project, a) -> int:
         print(f"  {r['id']} {r.get('task') or '':8} ({b.get('state', '?')}): {b.get('question', '')}")
         if b.get("state") != "bagimlilik-bekliyor":
             asks.append(f"{r['id']}{' (' + r['task'] + ')' if r.get('task') else ''}: {b.get('question', '')}")
-    awaiting = [r for r in recs if r.get("status") == "in_progress" and (r.get("requires") or {}).get("approval")
+    awaiting = [r for r in recs if r.get("status") == "in_progress" and r["id"] not in cut and (r.get("requires") or {}).get("approval")
                 and latest_report(project.all_events(r["id"]), "tester") and not plan_approval(project, r, False)]
     for r in awaiting:
         asks.append(f"{r['id']} insan onayı bekliyor: {r.get('title')} (risk {r.get('risk') or '?'}); onay için crew approve {r['id']}")
@@ -1678,7 +1778,7 @@ def archive_phases(project: Project, pl) -> list[str]:
 def cmd_archive(project: Project, a) -> int:
     """Biten fazları ve kapanmış iş kayıtlarını arşive taşır; hiçbir şey silinmez (tam geçmiş git'te)."""
     limit = timedelta(days=a.days)
-    moved_phases, moved_work = [], []
+    moved_phases, moved_work, branches = [], [], []
     with project.mutex():
         pl = plan_module().Plan(sys.modules[__name__], project)
         live_tasks: set[str] = set()
@@ -1700,6 +1800,8 @@ def cmd_archive(project: Project, a) -> int:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
             (project.work / rec["_file"]).unlink()
             moved_work.append(rec["id"])
+            if rec.get("branch"):
+                branches.append((rec["branch"], rec.get("worktree")))
         if moved_work and project.events.exists():
             gone = set(moved_work)
             with open(project.events, "r+", encoding="utf-8") as handle:
@@ -1712,6 +1814,19 @@ def cmd_archive(project: Project, a) -> int:
                 finally:
                     fcntl.flock(handle, fcntl.LOCK_UN)
     print(f"arşivlenen faz: {', '.join(moved_phases) or '-'}; arşivlenen iş: {len(moved_work)}" + (f" ({moved_work[0]} … {moved_work[-1]})" if moved_work else ""))
+    # arşivlenen işin dalı: ana dala girmişse silinir (git branch -d yalnız birleşmişi siler); girmemişse durur, söylenir
+    deleted, kept = [], []
+    for branch, wt in branches:
+        if git(["rev-parse", "--verify", "-q", f"refs/heads/{branch}"], project.root)[0] != 0:
+            continue
+        if wt and Path(wt).exists():
+            git(["worktree", "remove", wt], project.root)   # --force yok: kirli worktree durur, dal da silinemez
+        rc, _ = git(["branch", "-d", branch], project.root)
+        (deleted if rc == 0 else kept).append(branch)
+    if deleted:
+        print(f"silinen dal (ana dala birleşmiş): {len(deleted)}")
+    if kept:
+        print("duran dal (birleşmemiş ya da worktree'si kirli; elle bak): " + ", ".join(kept))
     return 0
 
 
@@ -1748,7 +1863,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--id")
     s = add("claim", cmd_claim)
     s.add_argument("--why")
-    add("rescope", cmd_rescope, help="plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişlet (ana oturum)")
+    add("rescope", cmd_rescope, help="açık işi eşitle: plan görevinin bugünkü dosyaları ve akışları; her işte sahiplik dosyasındaki kapı komutu ve sınıf (ana oturum)")
     add("beat", cmd_beat)
     add("round", cmd_round)
     s = add("block", cmd_block)
@@ -1775,6 +1890,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--remove-worktree", action="store_true")
     s = add("status", cmd_status, ident=False)
     s.add_argument("--json", action="store_true")
+    s = add("gate", cmd_gate, help="iş kaydındaki kapı komutunu worktree'de süre sınırıyla koş (tester)")
+    s.add_argument("gate", help="kapı adı: lint | test")
+    s.add_argument("args", nargs=argparse.REMAINDER, help="komutun sonuna eklenecek argümanlar (-- ile)")
     s = add("scope", cmd_scope, ident=False, help="değişen dosyalar iş kaydı kapsamında mı")
     s.add_argument("id", nargs="?")
     s.add_argument("--base")

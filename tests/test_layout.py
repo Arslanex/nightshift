@@ -203,6 +203,21 @@ class InitOnExistingProject(unittest.TestCase):
         self.assertEqual(lay.check(wt)[0], [])             # worktree'nin eski kopyası onu görmezden gelmez
 
 
+    def test_worktree_reads_tests_run_from_main(self):
+        p = Proj(std="backend", profile="sql")
+        g = lambda *a, cwd=p.root: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+        g("init", "-q"); g("add", "-A"); g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+        wt = p.root.parent / (p.root.name + "-wt2")
+        g("worktree", "add", "-q", "-b", "w2", str(wt))
+        self.addCleanup(__import__("shutil").rmtree, wt, True)
+        self.assertIsNone(lay.main_tests_run(lay.load(p.root)))                 # ana dizinde: kendi dosyası
+        man = p.root / lay.MANIFEST
+        text = man.read_text()
+        man.write_text(text.replace("tests:\n", 'tests:\n  run: "venv/bin/python -m pytest -q {ids}"\n', 1) if "  run:" not in text
+                       else __import__("re").sub(r"^  run: .*$", '  run: "venv/bin/python -m pytest -q {ids}"', text, flags=__import__("re").M))
+        self.assertEqual(lay.main_tests_run(lay.load(wt)), "venv/bin/python -m pytest -q {ids}")
+
+
 class BackendRules(unittest.TestCase):
     def setUp(self):
         self.p = Proj("chatbot")

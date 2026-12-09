@@ -1016,6 +1016,33 @@ def test_tree_warnings(cfg: Cfg) -> list[Violation]:
     return sorted(set(out))
 
 
+def main_checkout(cfg: Cfg) -> Path | None:
+    """İş worktree'sindeyse ana checkout'taki aynı proje klasörü; değilse None."""
+    proc = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+                          cwd=cfg.project, capture_output=True, text=True)
+    lines = proc.stdout.split("\n")
+    if proc.returncode != 0 or len(lines) < 2:
+        return None
+    main, here = Path(lines[0]).parent, Path(lines[1])
+    if main.resolve() == here.resolve():
+        return None
+    return main / cfg.project.resolve().relative_to(here.resolve())
+
+
+def main_tests_run(cfg: Cfg) -> str | None:
+    """tests.run ortam ayarıdır (yorumlayıcı, veritabanı adresi), kod değil: insan onu ana dizinde düzeltir ve açık işin
+    eski dalı da bugünkü komutla koşar (kapı komutlarının sahiplik dosyasından gelmesi gibi)."""
+    root = main_checkout(cfg)
+    if not root:
+        return None
+    try:
+        man = CREW.parse_yaml((root / MANIFEST).read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return None
+    run = (man.get("tests") or {}).get("run") if isinstance(man, dict) else None
+    return str(run) if run else None
+
+
 def main_baseline(cfg: Cfg) -> set[Violation]:
     """İş worktree'sindeyken ana checkout'un taban listesi de geçerlidir: tabanı büyütmek insan kararıdır ve ana
     dizinde verilir; iş dalındaki eski kopya onu görmezden gelmesin. Yazar ana dizine yazamaz (guard)."""
@@ -1372,7 +1399,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     common = [f"    rules: {RULES_FILE}", '    lint: ["crew layout check"]'] + ([f"    test: {q([run])}"] if run else [])
     out = ["# crew layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
-           "version: 1", "max_rounds: 2", "budget_minutes: 60", "areas:"]
+           "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
     if paths:
         out += ["  sensitive:            # " + "; ".join(f"{k}: {v}" for k, v in why.items()),
                 f"    paths: {q(paths)}", "    risk: C3", *common] + ([f"    locks: {q(locks)}"] if locks else [])
@@ -1905,7 +1932,11 @@ def code_command(project: Path, args) -> int:
                     flows.append(f)
         run = None
         if args.run:
-            run = str((cfg.manifest.get("tests") or {}).get("run") or test_command(project, cfg.manifest.get("root")))
+            here = (cfg.manifest.get("tests") or {}).get("run")
+            main_run = main_tests_run(cfg)
+            run = str(main_run or here or test_command(project, cfg.manifest.get("root")))
+            if main_run and here and str(here) != main_run:
+                say("not: tests.run ana dizindeki güncel hâliyle koşuluyor (iş dalındaki kopya eski)")
             check_test_command(cfg, run)
         report, failed, blocked = [], 0, 0
         for f in flows:
@@ -1929,6 +1960,9 @@ def code_command(project: Path, args) -> int:
             say(f"verify: {len(flows) - failed - blocked}/{len(flows)} akış tam"
                 + (f"; {blocked} akışın testi koşulamadı" if blocked else "")
                 + ("" if args.all or not flows else "  (her satır: --all)"))
+            if proj.run_note:
+                say(f"test komutu test koşamadı: {proj.run_note}. Kod değil komut ya da ortam (yorumlayıcı, bağımlılık): "
+                    f"{MANIFEST} tests.run satırını kapının test komutuyla aynı yorumlayıcıya getir; bu dallar ne geçti ne kaldı.")
             if proj.env_note:
                 say("ortam hazır değil: testler bağlanamadı; bu dallar ne geçti ne kaldı, servisleri başlatıp --run'ı yeniden koş.")
                 for line in env_hint(project, proj.env_hosts):

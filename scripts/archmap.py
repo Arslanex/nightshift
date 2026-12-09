@@ -211,7 +211,8 @@ def _class_fields(idx: Index, mod: Module, cls: ast.ClassDef) -> dict[str, tuple
             t = _ann_type(idx, mod, n.annotation)
             if t:
                 fields[n.target.id] = t
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "__init__":
+        # __init__ ve bağlam girişi (__enter__/__aenter__: UnitOfWork gibi depoları orada kuran sınıflar)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ("__init__", "__enter__", "__aenter__"):
             params = {a.arg: _ann_type(idx, mod, a.annotation) for a in n.args.args + n.args.kwonlyargs}
             for s in ast.walk(n):
                 if isinstance(s, ast.Assign) and len(s.targets) == 1:
@@ -219,6 +220,10 @@ def _class_fields(idx: Index, mod: Module, cls: ast.ClassDef) -> dict[str, tuple
                     if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
                         if isinstance(s.value, ast.Name) and params.get(s.value.id):
                             fields[t.attr] = params[s.value.id]
+                        elif isinstance(s.value, ast.Call) and isinstance(s.value.func, (ast.Name, ast.Attribute)):
+                            got = _ann_type(idx, mod, s.value.func)   # self.x = Sınıf(...): alanın tipi o sınıf
+                            if got and got[1] and isinstance(idx.definition(*got)[1], ast.ClassDef):
+                                fields.setdefault(t.attr, got)
                 elif isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Attribute):
                     t2 = _ann_type(idx, mod, s.annotation)
                     if t2:
@@ -281,6 +286,7 @@ class Outline:
         self.codes: list[str] = []
         self.calls: dict[str, list[str]] = {}   # bağımlılık -> çağrılan Sınıf.metot adları (sırayla)
         self.seen: set[tuple[str, str]] = set()
+        self.via: list[str] = []   # başka feature'ın çağrılan metodundan geçen hata kodları (ekip dışına 404 gibi)
 
     def own(self, path: str) -> bool:
         return bool(self.feature) and (path == f"features/{self.feature}" or path.startswith(f"features/{self.feature}/"))
@@ -321,6 +327,11 @@ class Outline:
                 self._expand(path, name, call.func, depth)
             elif step_target(idx, path, name, call.func):
                 self.add(path, name)
+                other = path.split("/")[1] if path.startswith("features/") and path.count("/") >= 1 else None
+                if other and name and "." in name and depth < 3:   # öbür feature'ın attığı kod bu akıştan da çıkar
+                    sub = Outline(idx, other)
+                    sub._expand(path, name, None, depth)
+                    self.via += [c for c in [*sub.codes, *sub.via] if c not in self.via]
 
     def scope(self, mod: Module, fn, cls: ast.ClassDef | None):
         """Fonksiyonun içindeki adların tipleri: sınıf alanları, parametre tipleri ve x = Sınıf(...) / x = kur(...) -> Sınıf."""
@@ -332,6 +343,13 @@ class Outline:
             if t:
                 local[a.arg] = t
         for s in ast.walk(fn):
+            if isinstance(s, (ast.With, ast.AsyncWith)):   # with Sınıf(...) as x: x, __enter__'ın döndüğü tip (yoksa sınıfın kendisi)
+                for item in s.items:
+                    if isinstance(item.optional_vars, ast.Name):
+                        t = self.with_type(mod, item.context_expr, fields, local, isinstance(s, ast.AsyncWith))
+                        if t:
+                            local[item.optional_vars.id] = t
+                continue
             if not (isinstance(s, ast.Assign) and len(s.targets) == 1):
                 continue
             tgt, val = s.targets[0], s.value
@@ -344,6 +362,28 @@ class Outline:
                     if t:
                         local[t_node.id] = t
         return fields, local
+
+    def with_type(self, mod: Module, expr, fields, local, is_async: bool) -> tuple[str, str] | None:
+        """with ifadesinin as hedefinin tipi: bağlam sınıfının __enter__ (async'te __aenter__) dönüş bildirimi; bildirim
+        yoksa ya da 'self'/sınıfın kendi adıysa sınıfın kendisi."""
+        idx = self.idx
+        t = self.expr_type(mod, expr, fields, local)
+        if not (t and t[1]):
+            return None
+        d_mod, d_node = idx.definition(*t)
+        if not isinstance(d_node, ast.ClassDef) or d_mod is None:
+            return None
+        enter = next((f for f in d_node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                      and f.name == ("__aenter__" if is_async else "__enter__")), None)
+        if enter is None or enter.returns is None:
+            return t
+        ret = enter.returns
+        name = ret.value if isinstance(ret, ast.Constant) and isinstance(ret.value, str) else \
+            ret.id if isinstance(ret, ast.Name) else None
+        if name in (d_node.name, "Self", "typing.Self"):
+            return t
+        got = _ann_type(idx, d_mod, ret)
+        return got if got and got[1] and isinstance(idx.definition(*got)[1], ast.ClassDef) else t
 
     def expr_type(self, mod: Module, expr, fields, local) -> tuple[str, str] | None:
         """İfadenin sınıf tipi: Sınıf(...), kur(...) -> dönüş tipi, ya da deps.a.b alan zinciri."""
@@ -1015,6 +1055,7 @@ class Project:
         self._tests = None
         self.env_note = ""  # verify --run: ortam hazır değilse ilk hata satırı
         self.env_hosts: list[str] = []  # verify --run: bağlanılamayan adresler
+        self.run_note = ""  # verify --run: test komutu hiç test koşamadıysa (import, yorumlayıcı) ilk hata satırı
 
     @property
     def routes(self):
@@ -1067,11 +1108,11 @@ class Project:
     def derive(self, flow: dict) -> dict:
         spec = flow["spec"] if isinstance(flow["spec"], dict) else {}
         mod, cls, fn = find_method(self.idx, flow["feature"], str(spec.get("service", "")), flow_code_concept(flow))
-        res = {"service": None, "deps": [], "codes": []}
+        res = {"service": None, "deps": [], "codes": [], "via": []}
         if fn is not None:
             ol = Outline(self.idx, flow["feature"])
             ol.walk_function(mod, fn, cls)
-            res = {"service": f"{mod.rel}:{fn.lineno}", "deps": ol.deps, "codes": ol.codes}
+            res = {"service": f"{mod.rel}:{fn.lineno}", "deps": ol.deps, "codes": ol.codes, "via": ol.via}
         return res
 
     def evaluate(self, flow: dict, run: str | None = None) -> list[tuple[str, bool | None, str]]:
@@ -1102,12 +1143,13 @@ class Project:
             rows.append(("sıra", *self.order_status(flow)))
         errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
         known = error_codes(self.idx, flow["feature"])
-        unknown = [e for e in errors if known is not None and e not in known]
+        via = d.get("via") or []
+        unknown = [e for e in errors if known is not None and e not in known and e not in via]
         if unknown:
             rows.append(("hata kodları", False, f"ErrorCode listesinde yok: {', '.join(unknown)}"))
         if d["service"] is not None:
             undeclared = [c for c in d["codes"] if c not in errors]
-            unraised = [e for e in errors if e not in d["codes"]]
+            unraised = [e for e in errors if e not in d["codes"] and e not in via]   # çağrılan feature'dan geçen dal da atılmıştır
             rows.append(("dallar", not undeclared and not unraised,
                           "her hata dalı kodda" if not undeclared and not unraised else
                           "; ".join(x for x in (f"kodda atılıyor, niyette yok: {', '.join(undeclared)}" if undeclared else "",
@@ -1115,12 +1157,17 @@ class Project:
         ids = {str(oc["test"]): [node_id(h, str(oc["test"])) for h in self.test_hits(flow, str(oc["test"]))]
                for oc in spec["outcomes"].values() if self.tests.get(str(oc["test"]))}
         results: dict[str, bool | None] = {}
+        broken: dict[str, str] = {}
         if run and ids:  # önce hepsi tek çağrıda; kalırsa hangisi olduğunu bulmak için tek tek
             if run_tests(self.cfg, run, sorted({n for v in ids.values() for n in v}))[0]:
                 results = {k: True for k in ids}
             else:
                 for k, v in ids.items():
                     results[k], note = run_tests(self.cfg, run, v)
+                    if note.startswith("komut: "):   # test hiç koşmadı: ortam değil komut ya da import sorunu
+                        self.run_note = self.run_note or note[len("komut: "):]
+                        broken[k] = note[len("komut: "):]
+                        continue
                     self.env_note = self.env_note or note.partition("\n")[0][:200]
                     self.env_hosts += [h for h in endpoints(note) if h not in self.env_hosts]
         for name, oc in spec["outcomes"].items():
@@ -1132,7 +1179,8 @@ class Project:
             loc = f"{hits[0][0]}:{hits[0][2]}" + (f" (+{len(hits) - 1} aynı adlı; hepsi koşulur)" if len(hits) > 1 else "")
             if run:
                 ok = results[test]
-                said = "geçti" if ok else "kaldı" if ok is False else "koşulamadı: ortam hazır değil"
+                said = "geçti" if ok else "kaldı" if ok is False else \
+                    f"koşulamadı: {broken[test]}" if test in broken else "koşulamadı: ortam hazır değil"
                 rows.append((f"dal {name}", ok, f"{test}  {loc}  {said}"))
             else:
                 rows.append((f"dal {name}", True, f"{test}  {loc}"))
@@ -1442,8 +1490,32 @@ def run_tests(cfg, template: str, ids: list[str]) -> tuple[bool | None, str]:
     res = subprocess.run(cmd, shell=True, cwd=cfg.project, capture_output=True, text=True)
     if res.returncode == 0:
         return True, ""
-    note = env_down(res.stdout + "\n" + res.stderr)
-    return (None, note) if note else (False, "")
+    out = res.stdout + "\n" + res.stderr
+    note = env_down(out)
+    if note:
+        return None, note
+    broken = run_broken(res.returncode, out)
+    return (None, "komut: " + broken) if broken else (False, "")
+
+
+BROKEN = re.compile(r"(ModuleNotFoundError: .*|ImportError: .*|ImportError while importing .*|command not found.*|"
+                    r"No such file or directory.*|ERROR: (?:usage|file or directory not found).*|no tests ran.*|"
+                    r"SyntaxError: .*)", re.I)
+
+
+def run_broken(code: int, output: str) -> str | None:
+    """Test komutu hiç test koşmadıysa (yorumlayıcı ya da modül yok, import ya da toplama hatası, pytest 2-5, kabuk 126/127)
+    ilk hata satırı: bu "kaldı" değil "koşulamadı"dır. Testler koşup kaldıysa None."""
+    if code == 1 and re.search(r"\b\d+ (?:passed|failed)\b", output) and \
+            not re.search(r"^ERROR collecting|errors? during collection", output, re.M):
+        return None   # testler koştu, en az biri kaldı: gerçek "kaldı"
+    m = BROKEN.search(output)
+    if m:
+        return m.group(1).strip()[:200]
+    if code in (2, 3, 4, 5, 126, 127):
+        line = next((ln.strip() for ln in output.splitlines() if ln.strip()), "")
+        return f"çıkış {code}" + (f": {line[:180]}" if line else "")
+    return None
 
 
 def _q(text: str) -> str:

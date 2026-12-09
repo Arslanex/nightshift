@@ -932,6 +932,46 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIsNone(archmap.env_down("=== ERRORS ===\n" + env + red))
         self.assertIsNone(archmap.env_down("E   AssertionError: 2 != 3\n"))
 
+    def test_a_test_command_that_ran_no_test_is_not_a_failure(self):
+        archmap = load("archmap_broken", PKG / "scripts" / "archmap.py")
+        self.assertIn("fastapi", archmap.run_broken(2, "ERROR collecting tests/x.py\nE   ModuleNotFoundError: No module named 'fastapi'\n1 error"))
+        self.assertIn("command not found", archmap.run_broken(127, "sh: python: command not found"))
+        self.assertIsNone(archmap.run_broken(1, "FAILED tests/x.py::t - assert 1 == 2\n1 failed, 1 passed in 0.1s"))
+        self.assertIsNone(archmap.run_broken(1, "E  AssertionError: ImportError: x\n1 failed in 0.1s"))
+
+    def test_with_target_and_context_built_fields_resolve_to_repo_calls(self):
+        p = Identity()
+        p.write("src/app/infra/store/uow.py",
+                '"""İşlem birimi."""\nfrom .repos.users import UsersRepo\n\n\nclass Uow:\n'
+                '    async def __aenter__(self) -> "Uow":\n        self.users = UsersRepo(None)\n        return self\n\n'
+                '    async def __aexit__(self, *exc) -> None:\n        return None\n')
+        p.edit("src/app/features/identity/service.py", "    async def logout(self, token: str) -> None:",
+               "    async def probe(self, email: str):\n        from app.infra.store.uow import Uow\n"
+               "        async with Uow() as u:\n            return await u.users.find_by_email(email)\n\n"
+               "    async def logout(self, token: str) -> None:")
+        proj = p.project()
+        mod = proj.idx.by_path["features/identity/service"]
+        cls = mod.classes["IdentityService"]
+        fn = next(f for f in cls.body if getattr(f, "name", "") == "probe")
+        steps = lay.archmap().Steps(proj.idx, "identity").run(mod, fn, cls)
+        self.assertIn("UsersRepo.find_by_email", [s.get("call") for s in steps])
+
+    def test_error_raised_in_a_called_feature_passes_through(self):
+        p = Identity()
+        p.write("src/app/features/audit/__init__.py", '"""Denetim."""\n')
+        p.write("src/app/features/audit/service.py",
+                "from app.features.identity.service import IdentityService\n\n\nclass AuditService:\n"
+                "    def __init__(self, identity: IdentityService) -> None:\n        self.identity = identity\n\n"
+                "    async def drop(self, token: str) -> None:\n        await self.identity.logout(token)\n")
+        proj = p.project()
+        mod = proj.idx.by_path["features/audit/service"]
+        cls = mod.classes["AuditService"]
+        fn = next(f for f in cls.body if getattr(f, "name", "") == "drop")
+        ol = lay.archmap().Outline(proj.idx, "audit")
+        ol.walk_function(mod, fn, cls)
+        self.assertIn("no_session", ol.via)
+        self.assertNotIn("no_session", ol.codes)
+
     def test_module_level_metric_is_neither_step_nor_hidden_dependency(self):
         p = Downloader()
         tel = p.root / "src/app/infra/telemetry"

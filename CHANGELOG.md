@@ -1,5 +1,20 @@
 # Değişiklik günlüğü
 
+## 0.8.6
+
+Yavaş ve asılı kapılar, çok sayıda paralel iş, günlerce kullanım ve gerçek Postgres ile yapılan denemelerin bulguları.
+
+- `crew gate W-xxxx <lint|test>`: iş kaydındaki kapı komutunu worktree'de süre sınırıyla koşar; tester kapıları bununla koşar. Asılı ya da sonsuz bekleyen komut süre dolunca bütün süreç grubuyla durdurulur, kapı "süre aşıldı" ile düşer (çıkış 124). Önceden Bash aracı zaman aşımında süreci öldürmüyor, arka plana alıyordu; tester sessizce bekliyordu. Sınır `.claude/ownership.yaml` `gate_timeout_minutes` (varsayılan 20; taslak yazar).
+- `crew claim` süre bütçesini yeniden başlatır: bütçe çalışma süresidir, kenarda ya da kesik geçen saatler sayılmaz. Önceden kullanıcı engeli birkaç saat sonra cevapladığında iş devralınır devralınmaz "bütçe aşıldı" diye duruyordu.
+- `crew rescope` plan görevine bağlı olmayan işte de kapı komutlarını ve sınıfı sahiplik dosyasının bugünkü hâlinden alır (dosya eklemez). Önceden kullanıcı kapı komutunu düzeltince açık iş insan iptal edene kadar kilitli kalıyordu.
+- `crew digest` kesik işleri gösterir ("kesik işler", son sinyalin ne kadar önce olduğu, `senden beklenen`'de devral ya da iptal) ve durumu değiştirmez; yaşam sinyali kesik ama `crew status` henüz koşmamış iş de kesik sayılır. Önceden gece ajanı ölen iş sabah raporunda hiç görünmüyordu.
+- `crew archive` arşivlediği işlerin ana dala birleşmiş dallarını siler (`git branch -d`; birleşmemiş ya da worktree'si kirli dal durur ve söylenir). Önceden her işin dalı sonsuza dek kalıyordu.
+- `crew layout verify --run` hiç test koşamayan komutu (yorumlayıcı ya da modül yok, import ya da toplama hatası) "kaldı" saymaz: dal "koşulamadı: <ilk hata satırı>" olur ve sonunda `tests.run` satırını düzeltme notu çıkar. Önceden kodla ilgisi olmayan bir import hatası her dalı nedensiz kırmızı gösteriyordu.
+- `crew layout verify --run` iş worktree'sinde `tests.run`'ı ana dizindeki güncel `arch/architecture.yaml`'dan okur (ortam ayarıdır, kod değil; kapı komutlarının sahiplik dosyasından gelmesi gibi). Önceden kullanıcı test komutunu ana dalda düzeltince açık işin eski dalı eski komutla koşmaya devam ediyor, iş ancak ana dal elle birleştirilince ilerliyordu.
+- Akış adımları `with Sınıf(...) as x:` (async dahil) hedefinin tipini `__enter__`/`__aenter__` dönüş bildiriminden ya da sınıfın kendisinden çıkarır; `__init__` ve bağlam girişinde `self.x = Sınıf(...)` ile kurulan alanların tipi de bilinir. Önceden `with UnitOfWork(...) as uow: uow.memberships.find(...)` gibi depo çağrıları akışta görünmüyor, yazar tipli yardımcı metotlarla dolanmak zorunda kalıyordu. Yükseltmeden sonra bu tür bir çağrıyı yazmamış eski bir akış kırmızıya dönebilir: `crew layout draft` ile koddan yeniden çıkar.
+- Akış başka bir feature'ın servis metodunu çağırıyorsa o metodun attığı hata kodları da bu akışın dalı sayılır (ekip dışına 404 gibi); önceden çağıran akış bu dalı "niyette var, kodda atılmıyor" diye kırmızı gösteriyordu.
+- `crew close` dalında hiç commit olmayan işi kapatmaz ("yazar değişiklik yapmadı"); değişiklik gerekmiyorsa `--abandon --why`. Önceden "done" ve "yerelde birleşti" diyordu.
+
 ## 0.8.5
 
 - Issue temizleyicisi crew'un kendi standart yollarını silmiyor: `arch/architecture.yaml`, `.claude/ownership.yaml` gibi crew belge ve kodunda geçen yollar ile `node_modules/.bin/<araç>` olduğu gibi kalır; önceden `<proje dosyası (.yaml)>` ve `<proje yolu>` oluyor, metin okunmaz hâle geliyordu. Çıplak dosya adı yine yalnız crew'un gerçek dosyasıysa kalır.

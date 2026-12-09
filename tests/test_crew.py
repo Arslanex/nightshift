@@ -2,6 +2,8 @@
 import importlib.machinery
 import importlib.util
 import json
+import re
+from datetime import datetime, timedelta
 import os
 import subprocess
 import sys
@@ -171,6 +173,18 @@ class CloseTests(Base):
         self.assertFalse((self.r.root / ".claude/work/locks/W-0001.lock").exists())
         self.assertEqual(self.r.open("src/a.py", title="yeni").returncode, 0)
 
+    def test_close_refuses_a_branch_without_commits_but_abandon_works(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt("W-0001")).strip()
+        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "lint=pass")
+        res = self.r.crew("close", "W-0001", "--merge")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("dalda commit yok", res.stderr)
+        self.assertEqual(self.r.git("rev-parse", "HEAD").strip(), head)
+        res = self.r.crew("close", "W-0001", "--abandon", "--why", "zaten doğruydu")
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_close_refuses_stale_commit(self):
         self.r.low()
         self.r.open("src/a.py")
@@ -306,6 +320,83 @@ class ScopeTests(Base):
         res = self.r.crew("scope", "--base", "main")
         self.assertEqual(res.returncode, 1)
         self.assertIn("iş kaydı yok", res.stderr)
+
+
+class AgingTests(Base):
+    def age(self, ident, days):
+        f = next((self.r.root / ".claude/work").glob(f"{ident}-*.yaml"))
+        old = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+        f.write_text(re.sub(r"^updated: .*$", f"updated: {old}", f.read_text(), flags=re.M))
+
+    def test_claim_restarts_the_budget_after_a_long_block(self):
+        self.r.open("src/a.py")
+        f = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
+        past = (datetime.now() - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%S")
+        f.write_text(re.sub(r"^deadline: .*$", f"deadline: {past}", f.read_text(), flags=re.M))
+        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 4)                    # bütçe aşıldı
+        self.r.crew("block", "W-0001", "dogrulama-basarisiz", "veritabanı yok")
+        self.assertEqual(self.r.crew("claim", "W-0001").returncode, 0)
+        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 0)                    # kullanıcı cevapladı: bütçe yeniden
+
+    def test_archive_deletes_merged_branches_and_keeps_unmerged(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        self.full_pass("W-0001", reviewer=False)
+        self.assertEqual(self.r.crew("close", "W-0001", "--merge", "--remove-worktree").returncode, 0)
+        self.r.open("src/b.py", title="iki")
+        self.r.commit_in_wt("W-0002", name="src/b.py", text="y = 42  # yaşlanma\n")
+        self.r.crew("report", "W-0002", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertEqual(self.r.crew("close", "W-0002").returncode, 0)                 # birleştirilmedi
+        self.age("W-0001", 10)
+        self.age("W-0002", 10)
+        res = self.r.crew("archive", "--days", "7")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("silinen dal (ana dala birleşmiş): 1", res.stdout)
+        self.assertIn("duran dal", res.stdout)
+        branches = self.r.git("branch", "--format=%(refname:short)").split()
+        self.assertNotIn("crew/W-0001", branches)
+        self.assertIn("crew/W-0002", branches)
+
+    def test_digest_shows_a_silent_job_without_changing_it(self):
+        self.r.open("src/a.py")
+        lock = self.r.root / ".claude/work/locks/W-0001.lock"
+        old = time.time() - 3 * 86400
+        os.utime(lock, (old, old))
+        out = self.r.crew("digest").stdout
+        self.assertIn("kesik işler", out)
+        self.assertIn("W-0001 kesik (3 gün)", out)
+        self.assertIn("status: in_progress", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+
+
+class RescopeOutsidePlanTests(Base):
+    def test_rescope_refreshes_gate_command_of_a_job_without_task(self):
+        self.r.open("src/a.py")
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace('test: ["python3 -m unittest"]', 'test: ["python3 -m unittest -v"]'))
+        res = self.r.crew("rescope", "W-0001")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("python3 -m unittest -v", res.stdout)
+        self.assertIn("python3 -m unittest -v", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        self.assertIn("güncel", self.r.crew("rescope", "W-0001").stdout)
+
+
+class GateTests(Base):
+    def test_gate_runs_the_recorded_command_and_kills_a_hanging_one(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace('test: ["python3 -m unittest"]',
+                                         'test: ["python3 -c \\"import time; time.sleep(600)\\""]')
+                       .replace("max_rounds: 2\n", "max_rounds: 2\ngate_timeout_minutes: 0.05\n"))
+        self.r.git("commit", "-qam", "asılı kapı")
+        self.r.open("src/a.py")
+        t0 = time.monotonic()
+        res = self.r.crew("gate", "W-0001", "test")
+        self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
+        self.assertLess(time.monotonic() - t0, 30)
+        self.assertIn("süre sınırını aştı", res.stdout)
+        ok = self.r.crew("gate", "W-0001", "lint")
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("çıkış 0", ok.stdout)
+        self.assertEqual(self.r.crew("gate", "W-0001", "deploy").returncode, 1)
 
 
 class RoundBlockTests(Base):

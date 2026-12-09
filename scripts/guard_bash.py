@@ -22,7 +22,7 @@ READONLY = {"grep", "rg", "cat", "ls", "find", "head", "tail", "wc", "pwd", "cd"
 GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "blame", "cat-file", "describe",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
-CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
+CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next", "gate"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
@@ -782,6 +782,7 @@ def self_test() -> int:
         ("crew:deployer", "git -C /p/dl-wt/W-0001 mv frontend/Dockerfile.prod frontend/main.ts", False),
         ("crew:deployer", "git -C /p/dl-wt/W-0001 mv backend/.env.local backend/.env.example", False),
         ("crew:writer", "crew rescope W-0001", False), ("crew:deployer", "crew rescope W-0001", False),
+        ("crew:tester", "crew gate W-0001 test", True), ("crew:tester", "cd /p/wt && crew gate W-0001 lint", True),
         ("crew:writer", "cat backend/.env", False), ("crew:tester", "grep KEY .env.local", False),
         ("crew:writer", "cat .env.example", True), ("crew:writer", "crew env keys --file backend/.env", True),
         ("crew:tester", "crew env check", True), ("crew:reviewer", "crew env", True),
