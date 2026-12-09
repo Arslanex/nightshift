@@ -548,7 +548,7 @@ def path_areas(areas: dict, f: str) -> list[str]:
     """Yolun alanları; klasör yolu (sonu / ya da *) içindeki dar alanları da kapsar."""
     probe = f.split("*")[0].rstrip("/") if "*" in f else f.rstrip("/")
     hits = areas_of(areas, probe) or areas_of(areas, probe + "/x")
-    if f.endswith("/") or "*" in f:
+    if f.endswith("/") or "*" in f:   # klasör: içindeki dar alanlar da (çağıran var olan klasöre / ekler: open, area)
         hits = list(dict.fromkeys([*hits, *areas_of(areas, probe + "/x")]))
     if "*" in f:   # desenin kendisi bir alanın deseni (ör. **/Dockerfile*): o alandadır
         hits = list(dict.fromkeys([*hits, *(n for n, row in areas.items() if f in (row.get("paths") or []))]))
@@ -576,7 +576,8 @@ def task_risk(project: Project, files: list[str], shared: list[str]) -> tuple[st
 
 def cmd_open(project: Project, a) -> int:
     shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
-    files = list(dict.fromkeys([clean_file(f) for f in (a.file or [])] + shared))
+    files = list(dict.fromkeys([clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
+                                for f in (a.file or [])] + shared))   # var olan klasör: kapsam ve sınıf klasör olarak
     if not files:
         raise Refuse("en az bir --file gerekli", 2)
     own = project.ownership()
@@ -1023,12 +1024,20 @@ def refresh_derived(project: Project, rec: dict) -> str | None:
                           capture_output=True, text=True)
     if proc.returncode != 0:
         return "türetilen dosyalar yenilenemedi: " + ((proc.stderr or proc.stdout).strip().splitlines() or ["?"])[-1][:200]
-    changed = [ln.split(maxsplit=1)[1] for ln in git(["status", "--porcelain", "--", *DERIVED], project.root)[1].splitlines() if ln.strip()]
+    raw = subprocess.run(["git", "status", "--porcelain", "-z", "-uall", "--", *DERIVED], cwd=str(project.root),
+                         capture_output=True, text=True).stdout
+    changed = [e[3:] for e in raw.split("\0") if len(e) > 3]   # ham çıktı: "XY yol" (baştaki boşluk korunur)
     if not changed:
         return None
-    git(["add", "--", *DERIVED], project.root)
-    rc, out = git(["commit", "-q", "-m", f"chore(arch): türetilen dosyaları yenile [{rec['id']}]", "--", *DERIVED], project.root)
-    return f"türetilen dosyalar yenilendi ve commit'lendi: {', '.join(changed)}" if rc == 0 else f"türetilen dosyalar yenilendi ama commit'lenemedi: {out.strip()[:200]}"
+    # yalnız değişen yollar: projede olmayan türetilen yol (frontend'de arch/packages) pathspec hatasıyla bütün add'i düşürürdü
+    add = subprocess.run(["git", "add", "-A", "--", *changed], cwd=str(project.root), capture_output=True, text=True)
+    proc = add if add.returncode != 0 else subprocess.run(
+        ["git", "commit", "-q", "-m", f"chore(arch): türetilen dosyaları yenile [{rec['id']}]", "--", *changed],
+        cwd=str(project.root), capture_output=True, text=True)
+    if proc.returncode == 0:
+        return f"türetilen dosyalar yenilendi ve commit'lendi: {', '.join(changed)}"
+    why = (proc.stderr or proc.stdout).strip().splitlines() or ["git çıktı vermedi"]
+    return f"türetilen dosyalar yenilendi ama commit'lenemedi: {why[-1][:200]}"
 
 
 def root_branch(project: Project) -> str | None:
@@ -1251,7 +1260,9 @@ def cmd_area(project: Project, a) -> int:
     unowned = []
     for raw in a.paths:
         path = clean_file(raw)
-        hit = areas_of(areas, path)
+        if (project.root / path).is_dir() and not path.endswith("/"):
+            path += "/"   # var olan klasör: içindeki dar alanlar da (open ile aynı hesap)
+        hit = path_areas(areas, path) if path.endswith("/") else areas_of(areas, path)
         for name in hit:
             matched.setdefault(name, []).append(path)
         if not hit:

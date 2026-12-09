@@ -1050,7 +1050,9 @@ def cmd_init(c, pl: Plan, who: str) -> int:
             made.append(f".gitattributes ({len(new)} union kuralı)")
     print("\n".join(made) if made else "plan zaten kurulu")
     if made:
-        print("commit et: .gitattributes ve .claude/plan (worktree'ler birleştirme kurallarını tabandan alır)")
+        attrs_made = any(m.startswith(".gitattributes") for m in made)
+        print("commit et: .gitattributes ve .claude/plan (worktree'ler birleştirme kurallarını tabandan alır)" if attrs_made
+              else "commit et: .claude/plan")
     return 0
 
 

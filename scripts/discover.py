@@ -1605,6 +1605,11 @@ def main(argv: list[str]) -> int:
             names = ", ".join(c["path"] or "." for c in roots["candidates"]) or "yok"
             print(f"discover: aday değil: {args.path} (adaylar: {names}; aday uygulama klasörüdür, kaynak kökü değil)", file=sys.stderr)
             return 2
+        cand = next(c for c in roots["candidates"] if c["path"] == args.path)
+        if cand.get("kind") != "backend":   # keşif Python kaynağını okur; frontend için standart: crew layout init frontend
+            print(f"discover: {args.path} {cand.get('kind')} kökü; keşif yalnız Python (backend) kökünü okur. "
+                  f"Frontend için: crew layout init frontend --root <kaynak kökü>", file=sys.stderr)
+            return 2
         roots["selected"] = args.path
         save(project, "roots.json", roots)
         print(f"kök: {args.path}")

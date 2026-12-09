@@ -1,5 +1,15 @@
 # Değişiklik günlüğü
 
+## 0.8.4
+
+- Güvenlik: sonu `/` olmayan klasör yolu (`--file src/app/lib/passwords`) içindeki dar alanın sınıfını alır; önceden genel kod alanına (C2) düşüyor, C3 iş insan onayı istemeden kapanabiliyordu. `crew open` var olan klasörü `<yol>/` olarak kaydeder; `crew area` da aynı hesabı yapar.
+- `crew layout draft` envanterde olmayan feature'da çökmüyor, envanteri gösteriyor; `crew layout plan <hedef>` olmayan akışta "eksik yok" demiyor; `crew layout errors <ad>` envanterde olmayan adda çekirdek kodlarını basmıyor.
+- `crew discover root` frontend kökünü reddeder (keşif yalnız Python okur; frontend için `crew layout init frontend`); önceden boş bir keşif üretiyordu.
+- Birleşmeden sonra türetilen harita dosyaları paket kartı olmayan projede (frontend) de commit'lenir: projede olmayan `arch/packages` yolu bütün `git add`'i düşürüyor, sebep boş görünüyor ve sonraki her birleşmede ağaç kirli sayılıp harita hiç yenilenmiyordu. Commit olmazsa git'in hatası yazılır.
+- `crew layout ownership` frontend taslağında test kapısı kaynak ağacını koşar ve `tests.run`'daki `{report}` rapor seçeneklerini taşımaz (yalnız `verify --run`'ındır); önceden kapı `{report}` adlı dosya yazan, var olmayan `tests` klasörünü gösteren bir komut alıyordu.
+- `crew plan init` birleştirme kuralı yazmadığında `.gitattributes`'ı commit etmeyi söylemez.
+- `crew layout init frontend` eksik `package.json`, `tsconfig.json` ve `.gitignore` için not düşer.
+
 ## 0.8.3
 
 - `crew env`: .env ile değer görmeden çalışma. `crew env` (keys) anahtar adlarını, dolu/boş bilgisini ve `.env.example`'daki açıklama satırını basar; `crew env check` eksik, fazla ve boş anahtarları verir; `crew env set KEY --value V | --stdin` ve `crew env unset KEY` tek anahtarı yazar, öbür satırlara dokunmaz, dosya iznini korur. Değer hiçbir çıktıya girmez; sır için `--stdin` değeri komut satırına ve konuşmaya sokmaz.

@@ -1361,8 +1361,13 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
     tests = cfg.manifest.get("tests") or {}
-    troot = tests.get("root") or "tests"
-    run = str(tests["run"]).replace("{ids}", troot) if tests.get("run") else None
+    troot = tests.get("root") or (src if cfg.ts else "tests")   # frontend testleri widget klasöründe (kaynak ağacında)
+    run = None
+    if tests.get("run"):   # kapı komutu: {ids} test kökü olur; {report} yalnız verify --run'ındır, rapor seçenekleri düşer
+        toks = shlex.split(str(tests["run"]).replace("{ids}", troot))
+        if any("{report}" in t for t in toks):
+            toks = [t for t in toks if "{report}" not in t and not t.startswith("--reporter")]
+        run = " ".join(toks)
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     common = [f"    rules: {RULES_FILE}", '    lint: ["crew layout check"]'] + ([f"    test: {q([run])}"] if run else [])
@@ -1574,6 +1579,14 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                         "aracını (pytest) yaz, kurulumu kullanıcı onayıyla yap, tests.run'ı o araçla düzelt; yoksa hiçbir görevin testi koşmaz")
         if not (project / ".gitignore").exists():
             made.append("not: .gitignore yok (sanal ortam, önbellek ve .env dışarıda kalmalı)")
+    else:
+        home = project / (app_folder(root) or ".")
+        missing = [f for f in ("package.json", "tsconfig.json") if not (home / f).exists()]
+        if missing:
+            made.append(f"not: {', '.join(missing)} yok: onaylanan yığını (React, test aracı vitest, tip denetimi tsc), "
+                        "lint ve test betiklerini yaz; kurulum kullanıcı onayıyla; sahiplik dosyasının lint/test komutları bunlara bağlanır")
+        if not (project / ".gitignore").exists():
+            made.append("not: .gitignore yok (node_modules, dist ve .env dışarıda kalmalı)")
     made.append("sonra: crew layout check; özellikleri tasarlamak için /crew:shape")
     return made
 
@@ -1852,10 +1865,15 @@ def code_command(project: Path, args) -> int:
             say("\n".join(am.flow_view(proj, args.target, args.part)))
             return 0
         if args.cmd in ("api", "find", "errors"):
+            feats = cfg.inventory.get("features", [])
+            if args.cmd == "errors" and args.target.removeprefix("features/") not in feats:
+                raise LayoutError(f"feature envanterde yok: {args.target} (envanter: {', '.join(feats) or 'boş'})")
             fn = {"api": am.api, "find": am.find, "errors": am.errors_of}[args.cmd]
             say("\n".join(fn(proj, args.target, args.name) if args.cmd == "api" else fn(proj, args.target)))
             return 0
         if args.cmd == "plan":
+            if args.target and not proj.select(args.target):
+                raise LayoutError(f"akış ya da feature yok: {args.target} (akışlar: crew layout anchor; ad: crew layout find <ad>)")
             rows = am.plan(proj, args.target)
             if not rows:
                 say("plan: eksik yok (akışlar kodda ve testte karşılıklı)")
@@ -2407,7 +2425,11 @@ def main(argv: list[str], project: Path) -> int:
             return 0
         if args.cmd == "draft":
             cfg = load(project)
-            print(cfg.show(archmap().draft(archmap().Project(cfg, list_files(cfg)), args.feature)), end="")
+            try:
+                text = archmap().draft(archmap().Project(cfg, list_files(cfg)), args.feature)
+            except ValueError as exc:
+                raise LayoutError(f"{exc} (envanter: {', '.join(cfg.inventory.get('features', [])) or 'boş'})") from None
+            print(cfg.show(text), end="")
             return 0
         if args.discover:
             if args.standard != "backend":

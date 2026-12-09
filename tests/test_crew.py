@@ -673,6 +673,20 @@ class E2EFixes(Base):
         self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
         self.assertTrue((self.r.wt() / "web" / "node_modules").is_symlink())
 
+    def test_folder_without_slash_gets_the_narrow_area_inside_it(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("areas:\n", "areas:\n  secret:\n    paths: [\"src/pw/**\"]\n    risk: C3\n", 1))
+        (self.r.root / "src" / "pw").mkdir(parents=True)
+        (self.r.root / "src" / "pw" / "h.py").write_text("x = 1\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "pw")
+        res = self.r.crew("open", "--title", "x", "--file", "src/pw")             # sonda / yok
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("risk: C3", res.stdout)
+        self.assertIn("- src/pw/", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        area = json.loads(self.r.crew("area", "src/pw").stdout)
+        self.assertIn("secret", area["areas"])
+
     def test_node_modules_not_ignored_by_the_project_is_not_linked(self):
         web = self.r.root / "web"
         (web / "node_modules").mkdir(parents=True)

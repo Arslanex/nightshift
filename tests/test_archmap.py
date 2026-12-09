@@ -457,6 +457,35 @@ class Contradictions(unittest.TestCase):
         self.assertIn("deploy", hit("web/Dockerfile.prod"))
         self.assertNotIn("tools", own["areas"])
 
+    def test_ownership_draft_for_frontend_gates_the_source_tree_without_report_flags(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            made = lay.init(root, "frontend", None, None)
+            self.assertTrue(any("package.json, tsconfig.json yok" in m for m in made))
+            own = lay.CREW.parse_yaml(lay.ownership_draft(root)[0])
+            test = own["areas"]["code"]["test"][0]
+            self.assertNotIn("{report}", test)
+            self.assertNotIn("--reporter", test)
+            self.assertTrue(test.endswith(" src"), test)
+
+    def test_derived_refresh_commits_in_a_project_without_package_cards(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True, text=True).stdout
+            run("init", "-q")
+            run("config", "user.email", "t@t")
+            run("config", "user.name", "t")
+            lay.init(root, "frontend", None, None)
+            run("add", "-A")
+            run("commit", "-qm", "init")
+            msg = lay.CREW.refresh_derived(lay.CREW.Project(root), {"id": "W-0001"})   # arch/packages yok (frontend)
+            self.assertIn("commit'lendi", msg or "yenilenecek dosya yok")
+            if msg:
+                self.assertEqual(run("status", "--porcelain").strip(), "")
+
     def test_close_merge_refreshes_derived_files_in_their_own_commit(self):
         p = Identity()
         lay.write_ownership(p.root)
@@ -473,7 +502,8 @@ class Contradictions(unittest.TestCase):
         run("approve", "W-0001")
         res = run("close", "W-0001", "--merge", "--remove-worktree")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("türetilen dosyalar yenilendi", res.stdout)
+        self.assertIn("türetilen dosyalar yenilendi", res.stdout, res.stdout)
+        self.assertNotIn("commit'lenemedi", res.stdout, res.stdout)
         log = p.git("log", "--format=%s", "-3").splitlines()
         self.assertEqual(log[0], "chore(arch): türetilen dosyaları yenile [W-0001]")
         self.assertTrue(log[1].startswith("chore(merge):"))
