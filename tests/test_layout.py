@@ -541,6 +541,83 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(json.loads(p.cli("check", "--json").stdout)["errors"][0][0], "A1")
 
 
+class TenantRules(unittest.TestCase):
+    """Kiracı ayarı transaction'la sınırlı (SQL), kiracı başlıktan alınmaz (her profil); iskeletin UoW'u kurala uyar."""
+
+    def setUp(self):
+        self.p = Proj(std="backend", profile="sql")
+        self.uow = "src/app/infra/database/uow.py"
+
+    def c1(self, rel):
+        return [m for r, path, m in self.p.check()[0] if r == "C1" and path.endswith(rel.split("src/app/")[1])]
+
+    def test_scaffolded_unit_of_work_passes(self):
+        self.assertEqual(self.c1(self.uow), [])
+        self.assertIn("set_config('app.tenant_id', :t, true)", (self.p.root / self.uow).read_text())
+
+    def test_session_level_setting_is_refused_local_is_allowed(self):
+        bad = ('conn.execute(text("SET app.tenant_id = :t"))\n', 'conn.execute(text("set session app.tenant_id = 1"))\n',
+               "conn.execute(text(\"select set_config('app.tenant_id', :t, false)\"))\n")
+        for line in bad:
+            with self.subTest(line):
+                self.p.write(self.uow, line)
+                self.assertTrue(any("havuzdaki bağlantıyla" in m for m in self.c1(self.uow)), line)
+        for line in ('conn.execute(text("SET LOCAL app.tenant_id = :t"))\n',
+                     "conn.execute(text(\"select set_config('app.tenant_id', :t, true)\"))\n",
+                     "self.settings.app = 1\n"):
+            with self.subTest(line):
+                self.p.write(self.uow, line)
+                self.assertEqual(self.c1(self.uow), [], line)
+
+    def test_tenant_header_is_refused_in_interface_only(self):
+        rel = "src/app/interface/http/deps.py"
+        self.p.write(rel, 'def tenant(request):\n    return request.headers.get("X-Tenant-Id")\n')
+        self.assertTrue(any("kiracı istemcinin başlığından" in m for m in self.c1(rel)))
+        self.p.write(rel, 'def tenant(request):\n    return request.headers.get("x-request-id")\n')
+        self.assertEqual(self.c1(rel), [])
+
+    def test_nosql_has_no_sql_rule_but_keeps_header_rule(self):
+        p = Proj(std="backend", profile="nosql")
+        p.write("src/app/infra/store/client.py", 'Q = "SET app.tenant_id = 1"\n')
+        self.assertFalse(any("havuzdaki" in m for r, _, m in p.check()[0] if r == "C1"))
+
+
+class ShortRules(unittest.TestCase):
+    """0.9.1 kısa kurallar: lib log yazmaz (L1), mesaj SDK'ları infra'da (B4), göçün geri alması (MG uyarı)."""
+
+    def setUp(self):
+        self.p = Proj(std="backend", profile="sql")
+
+    def test_logging_in_lib_is_refused_but_allowed_in_features(self):
+        self.p.scaffold("lib", "pricing", "pure")
+        self.p.scaffold("features", "orders", "flat")
+        self.p.write("src/app/lib/pricing/rules.py", "import logging\n\nlog = logging.getLogger(__name__)\n")
+        self.assertTrue(any(r == "L1" and "log" in m for r, _, m in self.p.check()[0]))
+        self.p.write("src/app/lib/pricing/rules.py", "X = 1\n")
+        self.p.write("src/app/features/orders/helpers.py", "import logging\n\nlog = logging.getLogger(__name__)\n")
+        self.assertFalse(any(r in ("L1", "C6") for r, _, _ in self.p.check()[0]))
+
+    def test_messaging_sdk_only_in_infra(self):
+        self.p.scaffold("features", "orders", "flat")
+        for mod in ("sendgrid", "twilio", "resend", "postmarker"):
+            with self.subTest(mod):
+                self.p.write("src/app/features/orders/helpers.py", f"import {mod}\n")
+                self.assertIn("B4", self.p.rules())
+        self.p.write("src/app/features/orders/helpers.py", "X = 1\n")
+
+    def test_migration_without_downgrade_warns(self):
+        rel = "src/app/infra/database/migrations/versions/0001_orders_add.py"
+        cases = {"def upgrade():\n    pass\n": True,
+                 'def upgrade():\n    pass\n\n\ndef downgrade():\n    """geri"""\n    pass\n': True,
+                 "def upgrade():\n    pass\n\n\ndef downgrade():\n    op.drop_column('orders', 'x')\n": False,
+                 'def upgrade():\n    pass\n\n\ndef downgrade():\n    raise NotImplementedError("veri silinir")\n': False}
+        for text, warns in cases.items():
+            with self.subTest(text):
+                self.p.write(rel, text)
+                got = [m for r, path, m in self.p.check()[1] if r == "MG"]
+                self.assertEqual(bool(got), warns, got)
+
+
 class FrontendRules(unittest.TestCase):
     def setUp(self):
         self.p = Proj(std="frontend")

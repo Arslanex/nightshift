@@ -681,6 +681,25 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
     return errors, warns
 
 
+def migration_warnings(files: dict[str, str]) -> list[Violation]:
+    """MG: göç sürümünde geri alma (downgrade) yok ya da boş. Sütun silme gibi tek yönlü göç bile gerekçesini
+    downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz)."""
+    out: list[Violation] = []
+    for rel, text in files.items():
+        if not glob_match("infra/*/migrations/versions/*.py", rel) or rel.endswith("__init__.py"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "downgrade"), None)
+        body = [b for b in (fn.body if fn else []) if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
+        if fn is None or all(isinstance(b, ast.Pass) for b in body):
+            out.append(("MG", rel, "downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini "
+                                   "raise NotImplementedError(\"...\") ile yaz (uyarı)"))
+    return out
+
+
 def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     out: list[Violation] = []
     for rule in [*(cfg.core.get("content") or []), *(cfg.profile.get("content") or []), *thin_rules(cfg)]:
@@ -987,7 +1006,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
         ce, cw = contract_violations(cfg, files)
         errors += ce
-        w2 = w2 + cw
+        w2 = w2 + cw + migration_warnings(files)
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
@@ -1223,13 +1242,19 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
                 "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine"]\n',
                 "engine.py": "def make_engine(url: str):\n    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\"\"\"\n    raise NotImplementedError\n",
-                "uow.py": ("from typing import Self\n\n\nclass UnitOfWork:\n"
+                "uow.py": ("from typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
                            "    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
-                           "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\"\"\"\n\n"
-                           "    def __init__(self, session_factory) -> None:\n        self._factory = session_factory\n\n"
+                           "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\n"
+                           "    Kiracı her transaction başında set_config(..., true) ile kurulur: transaction bitince düşer, havuzdaki\n"
+                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; crew layout check C1 yasaklar).\"\"\"\n\n"
+                           "    def __init__(self, session_factory, tenant_id: str | None = None) -> None:\n"
+                           "        self._factory = session_factory\n        self._tenant = tenant_id\n\n"
                            "    def __enter__(self) -> Self:\n        self.session = self._factory()\n"
+                           "        event.listen(self.session, \"after_begin\", self._scope)\n"
                            "        # self.users: UsersRepo = UsersRepo(self.session)\n        return self\n\n"
+                           "    def _scope(self, session, transaction, connection) -> None:\n"
+                           "        connection.execute(text(\"select set_config('app.tenant_id', :t, true)\"), {\"t\": self._tenant or \"\"})\n\n"
                            "    def __exit__(self, *exc) -> None:\n        if exc[0] is not None:\n            self.session.rollback()\n"
                            "        self.session.close()\n\n"
                            "    def commit(self) -> None:\n        self.session.commit()\n"),

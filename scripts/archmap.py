@@ -3093,6 +3093,12 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
         for f, key, kind in flow_changes(cfg, base, files):
             if kind == "intent":
                 out.append(f"akış niyeti değişti: {f} {key}")
+    for f in files:   # dış sözleşme: *Out'tan alan çıkmaz/tip değişmez, *In'e zorunlu alan eklenmez (istemci kırılır)
+        if f.startswith(src_prefix + "features/") and f.endswith("/schema.py"):
+            old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+            now = cfg.project / f
+            out += [f"API sözleşmesi kırıldı: {f} {x}" for x in schema_breaks(old.stdout if old.returncode == 0 else "",
+                                                                                 now.read_text(encoding="utf-8") if now.exists() else "")]
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
         key = lambda x: (x[0], x[1], x[2].split(" yalnız şunları taşır:")[0]) if x[0] == "A4" else tuple(x)   # layout.norm ile aynı
@@ -3129,6 +3135,53 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
         for name in old_flows:
             if name in before and before[name] != after.get(name):
                 out.append(f"akış testi {'silindi' if name not in after else 'değişti'}: {f}::{name}")
+    return out
+
+
+def _schema_fields(text: str) -> dict[str, dict[str, tuple[str, bool]]]:
+    """schema.py: *In/*Out sınıfı -> alan -> (tip, varsayılanı var mı)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    out = {}
+    for n in tree.body:
+        if isinstance(n, ast.ClassDef) and n.name.endswith(("In", "Out")):
+            out[n.name] = {s.target.id: (ast.unparse(s.annotation), _has_default(s.value)) for s in n.body
+                           if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)}
+    return out
+
+
+def _has_default(value: ast.expr | None) -> bool:
+    """Alanın varsayılanı var mı. pydantic `Field(...)` / `Field()` / `Field(min_length=1)` zorunludur;
+    `Field(default=..)`, `Field(default_factory=..)`, `Field(<değer>)` ve dataclass `field(...)` aynı kuralla."""
+    if value is None:
+        return False
+    if isinstance(value, ast.Call) and (getattr(value.func, "id", None) or getattr(value.func, "attr", None)) in ("Field", "field"):
+        if any(k.arg in ("default", "default_factory") for k in value.keywords):
+            return True
+        return bool(value.args) and not (isinstance(value.args[0], ast.Constant) and value.args[0].value is Ellipsis)
+    return True
+
+
+def schema_breaks(old_text: str, new_text: str) -> list[str]:
+    """İstemciyi kıran şema değişiklikleri. Alan eklemek (Out) ve isteğe bağlı alan eklemek (In) serbest;
+    Out'tan alan ya da sınıf çıkarmak, tipini değiştirmek, In'e varsayılansız alan eklemek kırıcıdır (yeni sürüm: /v2)."""
+    old, new = _schema_fields(old_text), _schema_fields(new_text)
+    out = []
+    for cls, fields in old.items():
+        if cls.endswith("Out"):
+            if cls not in new:
+                out.append(f"{cls} kaldırıldı")
+                continue
+            for name, (typ, _) in fields.items():
+                if name not in new[cls]:
+                    out.append(f"{cls}.{name} kaldırıldı")
+                elif new[cls][name][0] != typ:
+                    out.append(f"{cls}.{name} tipi değişti ({typ} → {new[cls][name][0]})")
+        elif cls in new:
+            out += [f"{cls}.{name} zorunlu alan eklendi" for name, (_, dflt) in new[cls].items()
+                    if name not in fields and not dflt]
     return out
 
 

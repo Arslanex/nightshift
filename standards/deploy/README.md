@@ -84,3 +84,8 @@ Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile
 Uyarı yazanlar dışındaki kodlar hatadır. Dağıtım hataları taban listesine (var olan hataları dondurup yalnız yenilerini sayan liste) girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede: `crew layout deploy` taşıma önerilerini verir; senaryo onaylanınca `deploy-init` bloğu yazar (taşınınca gelecek dosyaya iskelet açmaz); yerinde olmayan dosyalar o andan P2 hatasıdır, bu yüzden taşımalar ilk deployer görevidir. `deploy-init` yeniden koşulunca verilmeyen seçenekler (`--edge`, `--monitoring`, `--app`, `--env`) eski bloktan gelir; verilen seçenek eski değerin yerini alır (ör. `--app api` verilince apps yalnız `[api]` olur); senaryonun kendi ortamları her zaman vardır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`; qa'yı kaldırmak için blok elle düzeltilir.
 
 Sunucudaki gerçek `.env`'i kullanıcı koyar (sunucuda ya da GitHub ortam sırlarında); crew ve ajanları ona dokunmaz. `<ortam>.yml` workflow'unu kimin tetikleyebileceği ve production'a onay gerekip gerekmediği GitHub'ın ortam koruma kurallarıyla (environment protection rules) ayarlanır; bu, depo sahibinin kararıdır.
+
+## Sağlık denetimi ve kapanma
+
+- Backend iskeleti iki uç açar: `/health/live` (süreç ayakta) ve `/health/ready` (bağımlılıklar hazır; değilse 503). Konteyner sağlık denetimi `ready`'ye, yeniden başlatma kararı `live`'a bakar; compose'da `healthcheck`, ters vekil arkasında `depends_on: condition: service_healthy`.
+- Durdurma SIGTERM ile yapılır ve süreye (compose `stop_grace_period`) izin verilir: HTTP süren isteği, worker elindeki işi bitirir. Süre, en uzun işin süresinden kısa olmamalıdır; uzun işler parçalanır.

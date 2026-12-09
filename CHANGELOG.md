@@ -1,5 +1,17 @@
 # Değişiklik günlüğü
 
+## 0.9.1
+
+Dış göz incelemesinin ayıklanmış önerileri: gerçek hata düzeltmesi, ucuz denetimler, kısa tarifler. Ajanın işini zorlaştıracak öneriler (feature bağımlılık grafiği, `arch/events/` klasörü, göç adı kuralı, zorunlu LLM alt klasörleri) alınmadı.
+
+- **Kiracı sızıntısı:** SQL'de kiracı ayarı artık transaction'la sınırlı. İskeletin `UnitOfWork(session_factory, tenant_id)` her transaction başında `set_config('app.tenant_id', :t, true)` çalıştırır; Postgres'te havuzdaki aynı bağlantıyla denendi: oturum düzeyi `SET` sonraki isteğe sızıyor, yenisi sızmıyor (hata ve rollback sonrası da). SQL profilinde oturum düzeyi `SET app.…` ve `set_config(..., false)` C1 hatasıdır. Interface'te kiracı başlığı (`X-Tenant…`) okumak C1 hatasıdır.
+- **Kırıcı API değişikliği onayı:** `crew close`, feature `schema.py`'sinde `*Out`'tan alan ya da sınıf çıkmasını, alan tipinin değişmesini ve `*In`'e varsayılansız alan eklenmesini "API sözleşmesi kırıldı" gerekçesiyle insan onayına bağlar. Alan eklemek ve varsayılanlı alan eklemek serbest; pydantic `Field(...)` zorunlu sayılır.
+- Yeni denetimler: lib'de `logging` (L1), `sendgrid`, `postmarker`, `resend`, `twilio` yalnız infra'da (B4), göç sürümünde `downgrade` yok ya da boşsa MG uyarısı.
+- İskelet: `core/actor.py` (`Actor`, `Actor.system()`), `core/events.py` (olay zarfı: id, type, version, occurred_at, tenant_id, correlation_id, causation_id, payload), `interface/http/server.py` `/health/live` ve `/health/ready` (`Container.ready()`; bağımlılık yoksa 503), `interface/http/errors.py` istek doğrulama hatasını `{"error": "validation", "fields": [...]}` döner.
+- Backend standardına "SaaS kalıpları": kimlik ve yetki, çok kiracılık (sistem aktörü, kiracılar arası yetki), feature'lar arası olay (zarf, sürüm, en az bir kez teslim ve tekrar eleme, yeniden deneme ve ölü mektup, saklama), arka plan işi, dosya yükleme, önbellek (süre sınırı zorunlu), gözlem, API sözleşmesi ve sürümü, sağlık ve kapanma, LLM kullanımı, göç, hata kodu, hangi yüzey. lib port sözleşmesi: zaman aşımı ve yeniden deneme uygulamada (`adapters.py`). Dağıtım standardına sağlık denetimi ve düzgün kapanma.
+- Yeni belge `docs/backend-layers.md`: katman katman yapı, kurallar ve hangisinin denetlendiği.
+- Yanlış alarm ölçümü: yeni kurallar altı gerçek proje kopyasında (ajanların yazdığı iş dalları dahil) sıfır yeni bulgu verdi; ajanların yaptığı 6 şema değişikliğinin hepsi geriye uyumluydu ve hiçbiri onaya düşmedi.
+
 ## 0.9.0
 
 Akış sürtünmesi: onay yalnız niyet değişince.

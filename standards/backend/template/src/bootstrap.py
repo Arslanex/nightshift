@@ -8,6 +8,11 @@ from app.config.settings import Settings
 class Container:
     settings: Settings
 
+    async def ready(self) -> dict[str, bool]:
+        """Hazırlık denetimi (/health/ready): her dış bağımlılık için ad -> ulaşılabilir mi. Kısa zaman aşımıyla;
+        ör. "database": await self.db_ping(). İstemci eklendikçe buraya satır eklenir."""
+        return {}
+
 
 def build(settings: Settings | None = None) -> Container:
     settings = settings or Settings()

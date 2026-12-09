@@ -123,6 +123,8 @@ Terimler: **paket kökü** = `lib/<ad>/__init__.py`; **kök yardımcısı** = k�
 5. **Port yalnız çalışmanın ortasındaki dış iş içindir (inceleme).** Girdi önceden yüklenip argümanla verilebiliyorsa port açılmaz. Port tek gerçek uygulamalı olabilir: `testing.py`'deki test çifti ikinci uygulama sayılır. Saat bir porttur (`ports.py`'de `Clock`, kurucudan gelir, testte `FixedClock`); tek bir "şimdi" yetiyorsa argüman da olur. Rastgele değer argümanla gelir. Port çağrısı (LLM gibi) servisin transaction'ı dışında yapılır: kilit → yükle → motor → kaydet.
 6. **Motor durumsuzdur (inceleme).** Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir, onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
 
+7. **Port sözleşmesi (inceleme).** Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının (`adapters.py`, altındaki `infra` istemcisi) işidir; lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (ör. `LlmUnavailable`) fırlatır; motor bu istisnaya göre karar verir (aşamayı atla, sonuçta "eksik" işaretle). İptal: uzun port çağrısı `async` ise iptal (görev iptali) yukarı geçer, motor yakalamaz.
+
 **`testing.py` (LK):** yalnız testler kullanır; üretim kodu import etmez, adları `__all__`'da yer almaz. Testler kaynak ağacının dışındadır, L3 onlara uygulanmaz: `from app.lib.<ad>.testing import FixedClock` ile alırlar.
 
 **Ortak kurallar:**
@@ -138,7 +140,7 @@ Terimler: **paket kökü** = `lib/<ad>/__init__.py`; **kök yardımcısı** = k�
 
 ## Zorunlu denetim
 
-`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok; SQL'de feature oturum çağırmaz), C2 servis In/Out, C3 şema adları, C4 depo model alır/döner, C5 feature'da port yok, C6 modül düzeyinde istemci yok, L1 lib'de somut I/O yok, L2 lib dış paket izin listesi, L3 lib'e yalnız paket kökünden, L4 motor katmanı, LK test çifti üretimde yok, S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu, D0–D2 paket `__init__.py` (sözdizimi, amaç, `__all__`). Uyarılar: HP tek kullanıcılı yardımcı, SZ büyüyen servis ya da lib modülü (kod satırı), CY feature içinde servis döngüsü, LY lib içinde döngü, LT lib tipi kanonik yol dışında ya da interface'te, C2L lib açık imzası, T1 test klasöründe `__init__.py` eksik, AR türetilmiş dosya kodla uyuşmuyor, PK onaylı kart bayat, BL taban listesinde düzelmiş kayıt. Taban listesi (`arch/baseline.json`) bilinen eski hataları tutar; check bunları saymaz ama özet satırında sayısını söyler, `crew layout baseline --list` nerede toplandıklarını gösterir.
+`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok; SQL'de feature oturum çağırmaz; SQL'de oturum düzeyi `SET app.…` yok; interface kiracı başlığı okumaz), C2 servis In/Out, C3 şema adları, C4 depo model alır/döner, C5 feature'da port yok, C6 modül düzeyinde istemci yok, L1 lib'de somut I/O yok, L2 lib dış paket izin listesi, L3 lib'e yalnız paket kökünden, L4 motor katmanı, LK test çifti üretimde yok, S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu, D0–D2 paket `__init__.py` (sözdizimi, amaç, `__all__`). Uyarılar: HP tek kullanıcılı yardımcı, SZ büyüyen servis ya da lib modülü (kod satırı), CY feature içinde servis döngüsü, LY lib içinde döngü, LT lib tipi kanonik yol dışında ya da interface'te, C2L lib açık imzası, T1 test klasöründe `__init__.py` eksik, AR türetilmiş dosya kodla uyuşmuyor, PK onaylı kart bayat, BL taban listesinde düzelmiş kayıt, MG göçte geri alma yok. `crew close` ayrıca kırıcı API değişikliğini (`*Out`'tan alan çıkması, tip değişmesi, `*In`'e zorunlu alan) onaya bağlar. Taban listesi (`arch/baseline.json`) bilinen eski hataları tutar; check bunları saymaz ama özet satırında sayısını söyler, `crew layout baseline --list` nerede toplandıklarını gösterir.
 
 Yeni paket elle açılmaz: `crew layout scaffold <katman> <ad> [--kind ...]`.
 Kinds: `features` flat | engine (engine: lib motorunu kullanan feature; `wiring.py` motoru kurar, `adapters.py` portları uygular), `lib` engine | pure, `infra` client | store. `interface` için tür yoktur: ad yüzeyin adıdır ve şablon `surfaces/<ad>/` klasöründen kopyalanır (`crew layout scaffold interface webhooks`). `init` boş projede `http` ve `api` yüzeylerini açar.
@@ -215,3 +217,118 @@ Sıra listede yazandır, dıştan içe; çekirdek önce, yüzey sonra. HTTP dı�
 | Kod | aynı | aynı; `main.py` `SURFACES` listesinden seçer |
 | Ne değişir | — | dağıtım, ölçek, ağ kuralları (ör. webhooks yalnız sağlayıcı IP'lerine açık) |
 | Ne zaman ayır | — | trafik profili ya da güvenlik sınırı farklılaşınca; önce ölçüm |
+
+## SaaS kalıpları
+
+Gerçek bir SaaS'ın ilk haftalarında çıkan konuların her biri için tek tarif. Hepsi yukarıdaki katman ve yerleşim
+kurallarına uyar; yeni klasör türü açmaz. Tarifin dışına çıkmak mimari karardır (`arch/decisions.yaml`, insan onayıyla).
+
+### Kimlik ve yetki
+
+- **Kimliğin sahibi tek feature'dır:** hesap, kişi ya da `identity` (proje hangisini seçtiyse; ad kararı `decisions.yaml`'a yazılır). Kayıt, giriş, parola, OAuth ve oturum/jeton doğrulama orada; başka feature kullanıcı tablosuna dokunmaz (O1).
+- **Doğrulama zinciri:** `infra/<sağlayıcı>` jetonu ya da imzayı doğrular → kimlik feature'ının servisi `authenticate(token) -> ActorOut` kuralı koyar (askıda hesap, süresi dolmuş jeton) → `interface/http/deps.py` `caller` bağımlılığı yalnız bu servisi çağırır (bkz. "Yüzeyin dış sisteme ihtiyacı").
+- **Aktör tipi `core`'dadır** (`core/actor.py`, iskelette gelir): `Actor(id, tenant_id, roles)`. Feature'lar onu bağlam olarak alır (`*Actor` kuralı); kimlik feature'ının `*Out`'u değil, bu tip dolaşır. Alan eklemek (ör. `scopes`) mimari karardır.
+- **Yetki iki yerde:** yüzey kaba kapıyı tutar (`deps.py`'de `require_role("admin")`), servis metodu kesin kuralı bağlamdan doğrular (sahiplik, rol). Servis worker'dan ya da başka feature'dan çağrıldığında da kural geçerlidir; yetkisiz çağrının testi servis akışının bir dalıdır.
+
+### Çok kiracılık
+
+- **Karar ilk gün verilir** (`decisions.yaml`): tek kiracılı ya da çok kiracılı. Tek kiracılıda `Actor.tenant_id` her zaman `None`'dır ve hiçbir tabloda kiracı sütunu açılmaz. Sonradan çok kiracılığa geçmek bir göç fazıdır.
+- **Çok kiracılıda kiracı istekten değil aktörden gelir:** `caller` kimliği doğrularken kiracıyı da çözer; istemcinin gönderdiği kiracı başlığına güvenilmez.
+- **Kiracı bağlamı veri katmanında zorlanır:** SQL'de RLS; NoSQL'de `tenant.py` taban deposu. Servis kiracı süzgecini elle yazmaz.
+- **SQL'de kiracı transaction'la sınırlıdır.** `UnitOfWork(session_factory, tenant_id)` her transaction başında (`after_begin`) `set_config('app.tenant_id', :t, true)` çalıştırır: değer transaction bitince (commit, rollback, hata) düşer, UoW içindeki her yeni transaction'da yeniden kurulur. Oturum düzeyi `SET app.…` havuzdaki bağlantıyla sonraki isteğe sızar; `crew layout check` bunu C1 hatası sayar. RLS politikası boş değeri hiçbir satırla eşlemez: `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')`.
+- **Sistem aktörü:** zamanlanmış iş, olay tüketicisi ve göç insan değildir: `Actor.system(tenant_id)`. Kiracılı veriye dokunan iş kiracıyı açıkça verir (iş verisinden); kiracısız sistem aktörü kiracı verisi göremez.
+- **Kiracılar arası işlem** (destek ekibinin başka kiracıyı görmesi, toplu rapor) ayrı bir yetkidir: `XAdminService` metodunda `actor.has("cross_tenant")` denetlenir, kiracı her çağrıda açıkça verilir ve işlem denetim kaydına yazılır. Kiracı değiştirme ucu yoktur.
+- **Kuyruğa giren her iş kiracıyı taşır:** iş verisinde `tenant_id`; worker işi koşmadan önce aynı bağlamı kurar (`worker/app.py` `RUNTIME` zincirinde kiracı sarmalayıcısı).
+
+### Feature'lar arası olay
+
+Feature'lar tek yönde import eder; ters yönlü tepki ("ödeme bitti → sipariş güncellensin") olayla kurulur, import ile değil.
+
+```
+features/payments servis   aynı transaction'da OutboxRepo.add(Event("payment.paid", {...}))
+infra/database/repos/outbox.py   (NoSQL: infra/store/outbox.py) olay tablosu; yalnız ekler ve okur
+worker/schedules.py        "outbox" zamanlanmış işi: bekleyen olayları okur, KINDS'a iş olarak koyar, işaretler
+worker/kinds.py            "orders.on_payment_paid" -> features/orders runner'ı -> OrdersService.on_payment_paid
+```
+
+- **Zarf** `core/events.py` `Event`'tir (iskelette gelir): `id, type, version, occurred_at, tenant_id, correlation_id, causation_id, payload`. Olay adı `<sahip feature>.<geçmiş zaman fiil>`; payload yalnız kimlik ve düz değer taşır (model değil). Olay adları sahip feature'ın `schema.py`'sinde bir Enum'dur (`PaymentsEvent.PAID = "payments.paid"`).
+- **Sürüm:** payload'a alan eklemek serbesttir; alan çıkarmak ya da anlamını değiştirmek `version`'ı artırır. Geçiş süresince yayımlayan eski sürümü de yazar ya da tüketici iki sürümü de okur; eski sürüm bütün tüketiciler geçince kalkar (karar `decisions.yaml`).
+- **Teslim en az bir kezdir; tüketici tekrarı kendisi eler.** Dinleyen, olayın etkisini yazdığı transaction'da `processed_events(event_id, consumer)` satırını da yazar (tekil anahtar). Etki yazılıp onay (outbox işaretleme) yitse bile ikinci teslim bu satıra çarpar ve hiçbir şey yapmaz.
+- **Yeniden deneme:** outbox satırı `pending → done | failed`; `attempts`, `next_at`, `last_error` alanları. Varsayılan 5 deneme, üstel bekleme (1, 2, 4, 8, 16 dk); kalıcı iş hatası (`ErrorKind` iş hatası) hiç yeniden denenmez. `failed` satırlar ölü mektup kutusudur: `cli` komutuyla listelenir ve elle yeniden kuyruğa konur.
+- **Saklama:** `done` satırları zamanlanmış işle 7 gün sonra silinir; `failed` satırlar elle çözülene kadar kalır.
+- Dış servise olay yayımlamak (mesaj aracı) aynı outbox'tan worker işiyle yapılır; dışarıdan gelen olay `interface/events` yüzeyinden girer.
+
+### Arka plan işi ve kullanıcıya bildirim
+
+- Uzun iş kuyruğa konur (`job <tür>`), uçtan hemen `202` + iş kimliği döner.
+- İlerleme ve sonuç işin sahibi feature'ın tablosuna yazılır; istemci ya okur (`GET .../{id}`) ya da `interface/realtime` kanalına abone olur.
+- Gerçek zamanlı itme: worker sonucu yazar ve `infra/database/notify.py` (pg-notify; NoSQL'de pub/sub istemcisi) ile duyurur; `realtime` kanal işleyicisi feature servisinin abonelik metodunu çağırır. Feature `interface`'i bilmez.
+- E-posta, SMS, push: `infra/<sağlayıcı>` istemcisi; gönderim her zaman worker işidir (outbox'tan), transaction içinde dış çağrı yapılmaz. Şablon metni bildirimi gönderen feature'dadır.
+
+### Dosya yükleme
+
+- Dosya uygulama sürecinden geçmez: `infra/objects` istemcisi imzalı yükleme adresi üretir; feature servisi kaydı (`pending`) açıp adresi döner; istemci doğrudan depoya yükler; onay ucu (`POST .../{id}/complete`) servisi çağırır, servis nesneyi doğrular ve kaydı tamamlar.
+- Küçük dosya zorunlu olarak uçtan geçecekse işleyici baytları `*In` alanında servise verir; boyut sınırı çekirdek ara katmandadır.
+- Virüs taraması, küçük resim üretme gibi işler worker işidir (olay: `files.uploaded`).
+
+### Önbellek
+
+- İstemci `infra/cache`'tedir; yalnız feature servisi kullanır. lib önbellek bilmez; interface kullanmaz (HTTP önbellek başlıkları hariç).
+- Anahtar sahibi feature adıyla başlar (`orders:{id}`); başka feature'ın anahtarını okumak O1 ihlalidir.
+- Önbellek doğruluk kaynağı değildir: yazma önce veritabanına, sonra anahtar silinir.
+- Her anahtarın süre sınırı (TTL) vardır; süresiz anahtar yazılmaz. Süre, verinin ne kadar bayat kalabileceğine göre servis metodunda seçilir.
+
+### Gözlem (log, metrik, iz)
+
+- Log: modül düzeyinde `logger = logging.getLogger(__name__)` serbesttir (istemci sayılmaz). lib log yazmaz; kararını sonuç tipinde döner. Gizli değer ve kişisel veri loga yazılmaz.
+- İstek kimliği çekirdek ara katmanda (`http/middleware/request_id.py`) üretilir ve log bağlamına konur; worker işi kimliği kuyruğa koyandan taşır.
+- Metrik ve iz kurulumu `bootstrap`'tadır; `infra` istemcileri ve worker zinciri ölçer. Servise ölçüm kodu serpiştirilmez.
+
+### Sağlık ve kapanma
+
+- `interface/http/server.py` iki uç açar (iskelette gelir, akış değildir): `/health/live` süreç ayakta mı (bağımlılık denetlemez); `/health/ready` trafik alabilir mi: `Container.ready()` her dış bağımlılığı kısa zaman aşımıyla dener, biri yoksa `503`.
+- Düzgün kapanma: HTTP süreci SIGTERM'de yeni isteği keser, süren isteklerin bitmesini bekler (uvicorn varsayılanı). Worker SIGTERM'de yeni iş almayı bırakır, elindeki işi bitirir ya da süre dolunca bırakır; bırakılan iş kira süresi bitince yeniden alınır (bu yüzden her iş yeniden koşulabilir olmalı).
+- Eşzamanlılık: worker aynı anda en çok `WORKER_CONCURRENCY` iş koşar (ayar `config`'te); kuyruk büyürse süreç sayısı artırılır, tek süreçte sınırsız iş açılmaz.
+- Bağlantı havuzu boyutu ve sorgu zaman aşımı `config`'tedir; `engine.py` bunları okur. Transaction'ın üst süresi `statement_timeout` ile sınırlanır.
+
+### LLM kullanımı
+
+- İstemci `infra/llm`'dedir: sağlayıcı seçimi, model adı, zaman aşımı, yeniden deneme, hız sınırı ve token/maliyet kaydı istemcinin işidir. Model adları ve fiyatlar `config`'tedir.
+- Her çağrı kullanım kaydı bırakır: `feature, model, input_tokens, output_tokens, cost, tenant_id, correlation_id`. Kiracı başına bütçe aşılınca istemci `BudgetExceeded` fırlatır; feature bunu kendi hata koduna çevirir.
+- lib motoru LLM'i yalnız kendi portundan görür (`ports.py`); hangi modelin kullanılacağını bilmez. İstem (prompt) metni motorun kararıdır ve lib'de durur; istemci yalnız taşır.
+- LLM çağrısı transaction dışında yapılır: kilit → yükle → motor (LLM) → kaydet.
+
+### Veritabanı göçü
+
+- Göçler yalnız `infra/database/migrations/versions/`'tadır; dosya adı `<sıra>_<feature>_<ne>.py` (ör. `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
+- Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `architecture.yaml` `owns`). İki feature'ı etkileyen değişiklik iki göçtür.
+- Her göçün geri alması (`downgrade`) yazılır; yoksa ya da boşsa `crew layout check` MG uyarısı verir. Geri alınamayan göç nedenini `raise NotImplementedError("...")` ile yazar. Sütun silmek ya da yeniden adlandırmak iki adımdır: önce kod eski ve yeni ile çalışır, sonraki sürümde eski kaldırılır (kesintisiz dağıtım).
+- Veri göçü (satırları dönüştürmek) şema göçünden ayrıdır; büyük tabloda worker işiyle parça parça yapılır.
+
+### API sözleşmesi ve sürümü
+
+- Dış sözleşme feature'ın `*In`/`*Out` sınıflarıdır; OpenAPI çatı tarafından bunlardan üretilir, elle yazılmaz.
+- **Geriye uyumlu (serbest):** `*Out`'a alan eklemek, `*In`'e varsayılanlı alan eklemek, yeni uç, yeni hata kodu.
+- **Kırıcı:** `*Out`'tan alan ya da sınıf çıkarmak, alanın tipini değiştirmek, `*In`'e varsayılansız alan eklemek. `crew close` bunları "API sözleşmesi kırıldı" gerekçesiyle insan onayına bağlar.
+- Kırıcı değişiklik gerekiyorsa eski uç kalır, yeni sürüm yeni yüzey önekidir (`PREFIX = "/v2"`, ayrı `routes/`); eski sürümün kaldırılma tarihi `decisions.yaml`'a yazılır. Alanı yeniden adlandırmak: önce yeni alanı ekle, istemciler geçince eskisini kaldır (iki sürüm).
+
+### Hata kodu yüzeyler arasında
+
+| Yüzey | Hata kodu nereye çevrilir |
+|---|---|
+| api, admin, webhooks, realtime, mcp | `interface/http/errors.py` `STATUS` (HTTP durumu; ws ve mcp gövdesinde `{"error": kod}`) |
+| cli | `interface/cli/app.py`: kod → çıkış kodu |
+| events, worker | kendi `app.py`/`RUNTIME`'ı: geçici hata yeniden denenir, kalıcı hata (`ErrorKind` iş hatası) denenmez, işaretlenir |
+
+İstek doğrulama hataları da aynı gövde biçimini kullanır (`{"error": "validation", "fields": [...]}`); çatının varsayılan biçimi çekirdek hata işleyicisinde çevrilir.
+
+### Hangi yüzey? (örnekler)
+
+| Giriş | Yüzey |
+|---|---|
+| Stripe HTTP ile ödeme olayı gönderiyor | `webhooks` (`providers/stripe.py`) |
+| Başka iç servisimiz Kafka/SQS'e olay bırakıyor | `events` (`topics/<feature>.py`) |
+| Kendi feature'ımızın olayı | `worker` (outbox → `kinds.py`), yüzey değil |
+| Her gece rapor | `worker` (`schedules.py`) |
+| Operatör elle yeniden gönderim | `cli` (`commands/<feature>.py`) |
+| Yapay zekâ ajanı veri istiyor | `mcp` (`handlers/<feature>.py`) |

@@ -24,6 +24,8 @@ plan:                    # crew plan: görev kimliğinin katman kodu, katman sı
     - "worker/schedules.py"
     - "bootstrap.py"
     - "main.py"
+content:                 # dosya metninde yasak kalıp (C1); profil kendi listesini ekler
+  - {glob: "interface/**", forbid: '(?i)[''"]x-tenant', why: "kiracı istemcinin başlığından alınmaz; caller kimliği doğrularken aktörden çözer (README: Çok kiracılık)"}
 isolated: [lib, interface]   # lib paketleri birbirini, interface yüzeyleri birbirini import etmez
 kernel: {interface: http}     # yalıtılmış katmanda herkesin kullanabildiği tek paket (HTTP taşıma çekirdeği); çekirdek kimseyi kullanmaz
 ordered: [features]      # envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder
@@ -75,6 +77,10 @@ confine:                 # üçüncü taraf paket -> yalnız bu yollarda import 
   openai: [infra]
   anthropic: [infra]
   stripe: [infra]
+  sendgrid: [infra]
+  postmarker: [infra]
+  resend: [infra]
+  twilio: [infra]
 # Feature sözleşmesi (her feature aynı okunur): yüzey -> servis(In) -> depo(model) -> servis -> Out.
 #   C2 servis: service.py'nin açık yüzeyi *In (ve düz kimlik, bağlam) alır; yalnız *Out, düz değer ya da None döner. Model ve dict sızmaz.
 #   C3 şema:   schema.py sınıfları *In ya da *Out'tur (Enum ve _özel taban hariç). Ara nesne, DTO, eşleyici yok.
@@ -112,6 +118,7 @@ lib_rules:
     shutil: dosya
     tempfile: dosya
     glob: dosya
+    logging: log           # lib log yazmaz: kararını sonuç tipinde döner, feature loglar
   names:
     datetime.datetime.now: saat
     datetime.datetime.utcnow: saat

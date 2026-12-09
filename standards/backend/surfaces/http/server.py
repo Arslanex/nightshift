@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, FastAPI
+from fastapi.responses import JSONResponse
 
 from app.bootstrap import Container
 
@@ -29,6 +30,16 @@ def build(container: Container, surfaces: list[Surface]) -> FastAPI:
     root = FastAPI()
     root.state.container = container
     errors.install(root)
+
+    @root.get("/health/live", include_in_schema=False)
+    async def live() -> dict:   # süreç ayakta mı: bağımlılık denetlemez (yeniden başlatma kararı buna bakar)
+        return {"ok": True}
+
+    @root.get("/health/ready", include_in_schema=False)
+    async def ready() -> JSONResponse:   # trafik alabilir mi: Container.ready() bağlantıları dener
+        checks = await container.ready()
+        return JSONResponse({"ok": all(checks.values()), "checks": checks}, status_code=200 if all(checks.values()) else 503)
+
     _apply(root, MIDDLEWARE)
     for s in surfaces:
         sub = FastAPI(title=s.name)

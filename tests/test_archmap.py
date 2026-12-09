@@ -845,6 +845,34 @@ class CrewIntegration(unittest.TestCase):
         _, strict = lay.job_gate(p.root, ["identity.identity.login"], base, strict=True)
         self.assertTrue(any("akış sözleşmesi değişti" in r for r in strict))
 
+    def test_breaking_schema_change_needs_approval_additive_does_not(self):
+        p = Identity()
+        base = p.git("rev-parse", "HEAD").strip()
+        schema = "src/app/features/identity/schema.py"
+        p.edit(schema, "class UserOut:\n    id: str\n    email: str\n", "class UserOut:\n    id: str\n    email: str\n    name: str = \"\"\n")
+        p.edit(schema, "    password: str\n", "    password: str\n    remember: bool = False\n")
+        p.commit("ekleme")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertEqual([r for r in reasons if "API" in r], [])
+        p.edit(schema, "    token: str\n", "    token: int\n")
+        p.edit(schema, "    email: str\n    name", "    name")
+        p.edit(schema, "    remember: bool = False\n", "    remember: bool = False\n    device: str\n")
+        p.commit("kırıcı")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        got = sorted(r.split("schema.py ")[1] for r in reasons if "API sözleşmesi kırıldı" in r)
+        self.assertEqual(got, ["CredentialsIn.device zorunlu alan eklendi", "SessionOut.token tipi değişti (str → int)",
+                               "UserOut.email kaldırıldı"])
+
+    def test_schema_breaks_reads_pydantic_field_defaults(self):
+        old = "class AIn:\n    a: str\n"
+        cases = {"b: str = Field(...)": True, "b: str = Field(min_length=1)": True, "b: str = Field()": True,
+                 "b: str = Field('x')": False, "b: list = Field(default_factory=list)": False,
+                 "b: str | None = Field(default=None)": False, "b: str = 'x'": False, "b: list = field(default_factory=list)": False}
+        for line, breaks in cases.items():
+            with self.subTest(line):
+                self.assertEqual(bool(lay.archmap().schema_breaks(old, old + f"    {line}\n")), breaks)
+        self.assertEqual(lay.archmap().schema_breaks("class AOut(FeatureOut):\n    a: str\n", "x = 1\n"), ["AOut kaldırıldı"])
+
     def test_syncing_steps_needs_no_approval_but_a_new_package_does(self):
         p = Identity()
         base = p.git("rev-parse", "HEAD").strip()
