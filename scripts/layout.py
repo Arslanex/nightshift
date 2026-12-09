@@ -520,6 +520,24 @@ def exact_exists(path: Path) -> bool:
     return path.exists() and path.name in os.listdir(path.parent)
 
 
+def _root_all(cfg: Cfg, pkg: str) -> set[str]:
+    """lib paket kökünün __all__ adları: kökün bilerek açtığı alt modül (`from app.lib.x import evals`) L3 değildir."""
+    cache = cfg.__dict__.setdefault("_root_all", {})
+    if pkg not in cache:
+        names: set[str] = set()
+        try:
+            tree = ast.parse((cfg.src / "lib" / pkg / "__init__.py").read_text(encoding="utf-8"))
+            for n in tree.body:
+                if isinstance(n, (ast.Assign, ast.AnnAssign)) and any(isinstance(x, ast.Name) and x.id == "__all__"
+                                                                      for x in (n.targets if isinstance(n, ast.Assign) else [n.target])):
+                    if isinstance(n.value, (ast.List, ast.Tuple)):
+                        names |= {e.value for e in n.value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+        except (OSError, SyntaxError):
+            pass
+        cache[pkg] = names
+    return cache[pkg]
+
+
 def py_imports(cfg: Cfg, rel: str, text: str) -> list[tuple[str, str]]:
     """İç importlar mantıksal yollarla döner (eşlemeli yerleşimde gerçek modül yolu çevrilir)."""
     found = _py_imports(cfg, cfg.real(rel), text)
@@ -623,7 +641,8 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                 if target.split("/")[2:3] == ["testing"] and not own:
                     errors.append(("LK", rel, f"testing.py yalnız testlerindir; üretim kodu import etmez: {target}"))
                     continue
-                if s_layer != "lib" and target.count("/") > 1 and not cfg.mapped:
+                if s_layer != "lib" and target.count("/") > 1 and not cfg.mapped \
+                        and not (target.count("/") == 2 and target.split("/")[2] in _root_all(cfg, t_pkg)):
                     errors.append(("L3", rel, f"lib/{t_pkg} yalnız paket kökünden import edilir: {target}"))
             if t_layer != s_layer:
                 if t_layer not in ((cfg.layers[s_layer] or {}).get("imports") or []):
@@ -672,8 +691,9 @@ def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
-def _ann_names(node: ast.AST | None, plain: frozenset = frozenset()) -> set[str] | None:
-    """Tip notundaki adlar (None = not yok). Literal[...] içi ve düz değerli dict[...] atlanır; tırnaklı not çözülür."""
+def _ann_names(node: ast.AST | None, plain: frozenset = frozenset(), typed_ok: bool = False) -> set[str] | None:
+    """Tip notundaki adlar (None = not yok). Literal[...] içi ve düz değerli dict[...] atlanır; tırnaklı not çözülür.
+    typed_ok: parametreli dict/Mapping[...] kabın kendisi ham sayılmaz, yalnız içindeki tipler bakılır (C2L)."""
     if node is None:
         return None
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -688,15 +708,18 @@ def _ann_names(node: ast.AST | None, plain: frozenset = frozenset()) -> set[str]
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name):
             if n.value.id == "Literal":
                 continue
-            if n.value.id in ("dict", "Dict", "Mapping") and plain and (_ann_names(n.slice, plain) or set()) <= plain:
+            if n.value.id in ("dict", "Dict", "Mapping") and plain and (_ann_names(n.slice, plain, typed_ok) or set()) <= plain:
                 continue  # dict[str, int] gibi sayım/özet: ham veri değil
+            if typed_ok and n.value.id in ("dict", "Dict", "Mapping", "Sequence", "list", "tuple", "set", "frozenset", "Iterable"):
+                stack.append(n.slice)
+                continue  # Mapping[str, MeterRights]: kap tipli, içerik bakılır
         if isinstance(n, ast.Name):
             out.add(n.id)
         elif isinstance(n, ast.Attribute):
             out.add(n.attr)
             continue
         elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-            out |= _ann_names(n, plain) or set()
+            out |= _ann_names(n, plain, typed_ok) or set()
         stack += list(ast.iter_child_nodes(n))
     return out - {"None"}
 
@@ -882,7 +905,7 @@ def lib_violations(cfg: Cfg, idx) -> tuple[list[Violation], list[Violation]]:
             for fname, fn, args in fns:
                 bad = []
                 for label, ann in [*((a.arg, a.annotation) for a in args), ("dönüş", fn.returns)]:
-                    names = _ann_names(ann, scalars)
+                    names = _ann_names(ann, scalars, typed_ok=True)
                     if names is None:
                         bad.append(f"{label} tipsiz")
                     elif names & raw:
@@ -989,6 +1012,24 @@ def test_tree_warnings(cfg: Cfg) -> list[Violation]:
     return sorted(set(out))
 
 
+def main_baseline(cfg: Cfg) -> set[Violation]:
+    """İş worktree'sindeyken ana checkout'un taban listesi de geçerlidir: tabanı büyütmek insan kararıdır ve ana
+    dizinde verilir; iş dalındaki eski kopya onu görmezden gelmesin. Yazar ana dizine yazamaz (guard)."""
+    proc = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"],
+                          cwd=cfg.project, capture_output=True, text=True)
+    lines = proc.stdout.split("\n")
+    if proc.returncode != 0 or len(lines) < 2:
+        return set()
+    main, here = Path(lines[0]).parent, Path(lines[1])
+    if main.resolve() == here.resolve():
+        return set()
+    path = main / cfg.project.resolve().relative_to(here.resolve()) / archmap().BASELINE
+    try:
+        return {norm(tuple(x)) for x in json.loads(path.read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return set()
+
+
 def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     """Taban listesindeki (bilinen, eski) ihlaller düşülür; yenileri hata."""
     check.hidden = 0   # taban listesinin gizlediği, hâlâ duran eski hata sayısı (özet satırı için)
@@ -997,7 +1038,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
-    base = {norm(x) for x in archmap().load_baseline(cfg)}
+    base = {norm(x) for x in archmap().load_baseline(cfg)} | main_baseline(cfg)
     if base:
         now = {norm(e) for e in errors}
         check.hidden = len(base & now)
@@ -1605,6 +1646,34 @@ TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("li
                               ("infra", "client"), ("infra", "store"), ("interface", "surface")]}
 
 
+def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, str, str]]:
+    """Akışların base commit'teki eksikleri: geçici, ayrık bir worktree'de değerlendirilir, sonra silinir."""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="crew-base-"))
+    root = cfg.project
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True).stdout.strip()
+    sub = root.resolve().relative_to(Path(top).resolve()) if top else Path(".")
+    out: set[tuple[str, str, str]] = set()
+    try:
+        if subprocess.run(["git", "worktree", "add", "--detach", "-q", str(tmp / "b"), base], cwd=root, capture_output=True).returncode != 0:
+            return out
+        bcfg = load(tmp / "b" / sub)
+        bproj = archmap().Project(bcfg, list_files(bcfg))
+        for ident in idents:
+            f = bproj.flow(ident)
+            if f is None:
+                continue
+            for label, ok, detail in bproj.evaluate(f):
+                if ok is False:
+                    out.add((ident, label, re.sub(r":\d+\b", "", detail)))
+    except (LayoutError, OSError, ValueError):
+        pass
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(tmp / "b")], cwd=root, capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
 def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
     """crew close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
     cfg = load(project)
@@ -1619,6 +1688,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
             affected = am.impact(proj, am.changed_files(cfg, base), base)["flows"]
         except ValueError as exc:
             problems.append(str(exc))
+    others: list[tuple[str, str, str]] = []   # etkilenen (işin olmayan) akışların eksikleri: base'de de varsa bu iş kırmadı
     for ident in [*flows, *[a for a in affected if a not in flows]]:
         f = proj.flow(ident)
         if f is None:
@@ -1628,9 +1698,17 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
             if ok is False and defer and (label == "giriş" and f"giriş:{ident}" in defer
                                           or label.startswith("dal ") and f"dal:{ident}#{label[4:]}" in defer):
                 continue
-            if ok is False:
-                why = "" if ident in flows else " (değişiklikten etkilenen akış)"
-                problems.append(f"akış {ident}{why} [{label}] {detail}")
+            if ok is False and ident not in flows and label.startswith("dal ") and detail == "testi yazılmamış":
+                continue  # başkasının akışında beyan edilmiş test borcu: bu iş kırmadı (test silmek contract_changes'te onay ister)
+            if ok is False and ident not in flows:
+                others.append((ident, label, detail))
+            elif ok is False:
+                problems.append(f"akış {ident} [{label}] {detail}")
+    if others and base:
+        before = _flow_problems_at(cfg, base, sorted({i for i, _, _ in others}))
+        key = lambda i, lb, d: (i, lb, re.sub(r":\d+\b", "", d))
+        others = [x for x in others if key(*x) not in before]
+    problems += [f"akış {i} (değişiklikten etkilenen akış) [{lb}] {d}" for i, lb, d in others]
     try:
         reasons = am.contract_changes(cfg, proj, base) if base else []
     except ValueError as exc:
@@ -2009,6 +2087,7 @@ def main(argv: list[str], project: Path) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="yerleşim ve import kurallarını denetle")
     c.add_argument("--json", action="store_true")
+    c.add_argument("--since", metavar="REF", help="ayrıca bu commit'ten beri değişen dosyalardaki hataları ayrı say (işin payı; çıkış kodu değişmez)")
     s = sub.add_parser("scaffold", help="paketi doğru yerde aç ve envantere yaz")
     s.add_argument("layer")
     s.add_argument("name")
@@ -2102,6 +2181,22 @@ def main(argv: list[str], project: Path) -> int:
                 base = getattr(check, "hidden", 0) if not cfg.ts else 0
                 tail = f" · tabanda {base} eski hata (crew layout baseline --list)" if base else ""
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı{tail}")
+                if args.since:
+                    proc = subprocess.run(["git", "diff", "--name-only", "--no-renames", args.since], cwd=project, capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        raise LayoutError(f"--since {args.since}: {proc.stderr.strip()[:200]}")
+                    extra = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=project, capture_output=True, text=True).stdout
+                    changed = set(proc.stdout.split()) | set(extra.split())
+                    mine = [e for e in errors if repo_path(cfg, cfg.show(e[1])) in changed]
+                    print(f"işin payı (--since {args.since}): değişen {len(changed)} dosyada {len(mine)} hata; kalan {len(errors) - len(mine)} hata bu dosyaların dışında (önceden kalma)")
+                    for r, path, msg in mine:
+                        print(f"  [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
+                if base and errors and not cfg.ts:
+                    known = {r for r, _, _ in archmap().load_baseline(cfg)}
+                    fresh = sorted({r for r, _, _ in errors} - known)
+                    if fresh:   # sürüm yükseltmesi yeni kural getirdiyse kullanıcı ne yapacağını bilsin
+                        print(f"not: {', '.join(fresh)} tabanda hiç yok; crew sürümü yeni kural getirdiyse bu eski kod demektir. "
+                              "Tabana almak insan kararıdır: crew layout baseline --accept-growth (ya da önce düzelt)")
             return 1 if errors else 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)

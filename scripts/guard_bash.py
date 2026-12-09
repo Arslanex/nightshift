@@ -18,7 +18,7 @@ import shlex
 import sys
 from pathlib import Path
 
-READONLY = {"grep", "rg", "cat", "ls", "find", "head", "tail", "wc", "pwd", "cd"}
+READONLY = {"grep", "rg", "cat", "ls", "find", "head", "tail", "wc", "pwd", "cd", "echo"}   # echo: çıkış kodunu görmek için ($? ; $( ) ve yönlendirme ayrıca engellenir)
 GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "blame", "cat-file", "describe",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
@@ -638,7 +638,8 @@ def self_test() -> int:
         ("crew:writer", "gh pr create", False), ("crew:reviewer", "git -C /root push", False),
         ("crew:tester", "FOO=1 ls", False), ("crew:tester", "git branch -D x", False), ("crew:tester", "git branch -a", True),
         ("crew:tester", "git diff --output=x", False), ("crew:tester", "curl http://x", False),
-        ("crew:tester", "ls &", False), ("crew:tester", 'echo "$(id)"', False), ("crew:tester", "git stash", False),
+        ("crew:tester", "ls &", False), ("crew:tester", 'echo "$(id)"', False), ("crew:tester", "echo $?", True),
+        ("crew:tester", "echo x > a.py", False), ("crew:tester", "crew layout check; echo $?", True), ("crew:tester", "git stash", False),
         ("crew:tester", "rg --pre ./x a", False), ("crew:tester", "ls 'unclosed", False),
         ("crew:writer", "sed -i s/a/b/ f", True), ("crew:writer", "crew close W-0001", False), ("crew:writer", "crew cancel W-0001 x", False), ("crew:tester", "crew cancel W-0001 x", False),
         ("crew:writer", "crew report W-0001 --role writer", True),

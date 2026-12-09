@@ -983,6 +983,23 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertEqual(problems, [])  # statik olarak tam; kırılmayı --run'lı kapı yakalar
 
 
+    def test_affected_flow_old_gap_does_not_block_new_gap_does(self):
+        p = Downloader()
+        fl = "arch/flows/downloads/downloads.yaml"
+        p.edit(fl, '    failed:    {error: fetch_failed, writes: [downloads], test: test_run_marks_failed_on_fetch_error}\n', "")
+        p.commit("eski eksik")                                   # downloads.run: kod fetch_failed atıyor, niyette yok
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:",
+               "    async def add(self, data: MediaIn) -> MediaOut:  # yorum")
+        p.commit("iş")
+        problems, _ = lay.job_gate(p.root, ["library.library.add"], base)
+        self.assertEqual(problems, [])                           # etkilenen akışın eski eksiği bu işin değil
+        p.edit(fl, "    - {call: \"LibraryService.add\", uses: \"features/library\", out: \"media\", do: \"kitaplığa ekle\"}\n", "")
+        p.commit("yeni eksik")
+        problems, _ = lay.job_gate(p.root, ["library.library.add"], base)
+        self.assertTrue(any("downloads.downloads.run (değişiklikten etkilenen akış)" in x for x in problems), problems)
+
+
 class Init(unittest.TestCase):
     def test_init_starts_clean_and_scaffold_asks_for_purpose(self):
         with tempfile.TemporaryDirectory() as tmp:

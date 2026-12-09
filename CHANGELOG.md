@@ -1,5 +1,22 @@
 # Değişiklik günlüğü
 
+## 0.8.1
+
+Kopya projede insan gibi uçtan uca denemenin bulduğu düzeltmeler (sağlık → /crew:start → dal kararı → yazar → tester → reviewer → kapanış ve birleştirme).
+
+### Düzeltildi
+- C2L: `Mapping[str, MeterRights]` gibi içeriği tipli kap ham sayılmıyor; yalnız `Any`, çıplak `dict`/`Mapping` uyarı alır.
+- L3: kökün `__all__` ile bilerek açtığı alt modül (`from app.lib.x import evals`) kökten alınmış sayılır; daha derin yol yine hata.
+- L4 iletisi düzeltmeyi ihlal satırı gibi göstermiyor: "(doğrusu: from ..x import ...)".
+- Kapanış: etkilenen (işin olmayan) akışların eksikleri geçici bir base worktree'sinde değerlendirilir; yalnız bu işin getirdiği eksik engeller. Önceden her dar iş başkasının akış borcuyla kapanamıyordu.
+- İş worktree'sindeki denetim ana dizinde kabul edilen taban listesini de okur (tabanı büyütmek insan kararıdır ve ana dizinde verilir).
+- Guard: tester ve reviewer `echo` koşabilir (çıkış kodu için; `$( )` ve yönlendirme yine kapalı).
+
+### Eklendi
+- `crew --version`.
+- `crew layout check --since <ref>`: değişen dosyalardaki hataları ayrı sayar (işin payı); tester raporda işin ve önceden kalma hataları ayırır.
+- Check özeti, tabanda hiç olmayan kural kodları görünce (sürüm yükseltmesi) ne yapılacağını söyler: `baseline --accept-growth` insan kararıdır.
+
 ## 0.8.0 — 2026-12-09
 
 ### Eklendi

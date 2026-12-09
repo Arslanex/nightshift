@@ -197,13 +197,13 @@ def layering(idx, am, pkg: str) -> list[tuple[str, str, str]]:
                 elif t == [FACADE]:
                     why = "aşama cepheyi (engine.py) import etmez"
                 elif t[0] in st and t[0] != rest[0] and len(t) > 1:
-                    why = f"başka aşamaya yalnız kapısından girilir: from ..{t[0]} import ..."
+                    why = f"başka aşamaya yalnız kapısından girilir (doğrusu: from ..{t[0]} import ...)"
             elif role == "helper" and t and t[0] in st:
                 why = "kök yardımcısı aşama import etmez (ortak kod aşamaların altında durur)"
             elif role == "facade" and not t:
                 why = "cephe kendi paket kökünü import etmez"
             elif role in ("facade", "root") and t and t[0] in st and len(t) > 1:
-                why = f"aşamaya yalnız kapısından girilir: from .{t[0]} import ..."
+                why = f"aşamaya yalnız kapısından girilir (doğrusu: from .{t[0]} import ...)"
             if why:
                 out.append((m.rel, short, why))
     return out

@@ -174,6 +174,19 @@ class InitOnExistingProject(unittest.TestCase):
         self.assertIn("HATA   [A1] src/app/api/routes.py", res.stdout)
         self.assertLess(res.stdout.index("HATA"), res.stdout.index("layout:"))
 
+    def test_worktree_honors_main_baseline(self):
+        p = Proj(std="backend", profile="sql")
+        g = lambda *a, cwd=p.root: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+        (p.root / "src/app/api").mkdir()
+        (p.root / "src/app/api/routes.py").write_text("x = 1\n")
+        g("init", "-q"); g("add", "-A"); g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+        wt = p.root.parent / (p.root.name + "-wt")
+        g("worktree", "add", "-q", "-b", "w", str(wt))
+        self.addCleanup(__import__("shutil").rmtree, wt, True)
+        self.assertTrue(lay.check(wt)[0])
+        lay.baseline(p.root, accept_growth=False)          # insan ana dizinde tabana alır
+        self.assertEqual(lay.check(wt)[0], [])             # worktree'nin eski kopyası onu görmezden gelmez
+
 
 class BackendRules(unittest.TestCase):
     def setUp(self):
@@ -444,6 +457,24 @@ class LibRules(unittest.TestCase):
         a = ("A4", "infra/database/x.py", "infra/database yalnız şunları taşır: a.py, b.py")
         b = ("A4", "infra/database/x.py", "infra/database yalnız şunları taşır: a.py, b.py, migrations/*.py")
         self.assertEqual(lay.norm(a), lay.norm(b))
+
+    def test_c2l_typed_container_ok(self):
+        self.p.write(f"{self.lib}/meters.py", "from collections.abc import Mapping\nfrom dataclasses import dataclass\nfrom typing import Any\n\n"
+                     "@dataclass\nclass Rights:\n    n: int\n\ndef merge(m: Mapping[str, Rights]) -> dict[str, Rights]:\n    return dict(m)\n\n"
+                     "def raw(m: Mapping, x: dict[str, Any]) -> None:\n    pass\n")
+        self.p.write(f"{self.lib}/__init__.py", '"""x"""\nfrom .meters import merge, raw\n\n__all__ = ["merge", "raw"]\n')
+        msgs = self.found("C2L", errors=False)
+        self.assertFalse(any("merge" in m for m in msgs), msgs)
+        self.assertTrue(any("raw" in m and "Mapping" in m and "Any" in m for m in msgs), msgs)
+
+    def test_l3_root_exported_submodule_ok(self):
+        self.p.write(f"{self.lib}/evals/__init__.py", '"""Değerlendirme yardımcıları."""\n\n__all__: list[str] = []\n')
+        self.p.write(f"{self.lib}/__init__.py", '"""Sohbet motoru."""\nfrom . import evals\n\n__all__ = ["evals"]\n')
+        self.p.write("src/app/features/chat/service.py", "from app.lib.chat_engine import evals\n")
+        self.assertEqual(self.found("L3"), [])
+        self.p.write(f"{self.lib}/evals/metrics.py", "def ndcg() -> float:\n    return 1.0\n")
+        self.p.write("src/app/features/chat/service.py", "from app.lib.chat_engine.evals.metrics import ndcg\n")
+        self.assertTrue(self.found("L3"))
 
     def test_lib_module_size(self):
         self.p.write(f"{self.lib}/big.py", "".join(f"X{i} = {i}\n" for i in range(410)))
