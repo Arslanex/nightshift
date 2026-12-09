@@ -22,10 +22,10 @@ READONLY = {"grep", "rg", "cat", "ls", "find", "head", "tail", "wc", "pwd", "cd"
 GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "blame", "cat-file", "describe",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
-CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next", "gate"}
+CREW_READ = {"report", "beat", "block", "status", "show", "scope", "area", "next", "gate"}
 CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
-LAYOUT_READ = {"check", "audit", "anchor", "flow", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
+LAYOUT_READ = {"check", "audit", "anchor", "flow", "flow-diff", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
 ISSUE_AGENT = {"draft", "list"}   # alt ajan crew'un kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)
 DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
 LAYOUT_WRITER = LAYOUT_READ | {"scaffold"}                     # taban listesi ve init insan/ana oturum işidir
@@ -586,6 +586,10 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if sub == "worktree" and (not args or args[0] != "list"):
             raise Deny("git worktree yalnız list")
         return
+    if cmd == "sed":   # yalnız satır aralığı okuma: sed -n 'A,Bp' <dosya>...; -i, w, e ve başka betik yazar ya da koşturur
+        if len(tokens) >= 4 and tokens[1] == "-n" and re.fullmatch(r"\d+(,\d+)?p", tokens[2]) and not any(t.startswith("-") for t in tokens[3:]):
+            return
+        raise Deny("sed yalnız satır aralığı okumak için: sed -n 'A,Bp' <dosya>")
     if cmd in READONLY:
         if cmd == "find" and FIND_DENIED & set(tokens):
             raise Deny("find -delete/-exec/-fprint engelli")
@@ -662,7 +666,11 @@ def self_test() -> int:
         ("crew:reviewer", "git diff --name-only | wc -l", True), ("crew:reviewer", "cat $(ls)", False),
         ("crew:reviewer", "git commit -m x", False), ("crew:reviewer", "git -C /w status", True),
         ("crew:reviewer", "git push", False), ("crew:tester", "rm -rf x", False), ("crew:tester", "mv a b", False),
-        ("crew:tester", "sed -i s/a/b/ f", False), ("crew:tester", "ls | tee out", False),
+        ("crew:tester", "sed -i s/a/b/ f", False), ("crew:reviewer", "sed -n 55,110p tests/a.py", True),
+        ("crew:reviewer", "sed -n 5p a.py b.py", True), ("crew:reviewer", "sed -n '1,9w out' a.py", False),
+        ("crew:reviewer", "sed -n 1,9p -i a.py", False), ("crew:reviewer", "sed -n 1e a.py", False),
+        ("crew:reviewer", "sed 1,9p a.py", False), ("crew:reviewer", "crew show W-0001", True), ("crew:writer", "crew gate W-0001 test", True), ("crew:tester", "crew show W-0001", True),
+        ("crew:reviewer", "crew layout flow-diff --base abc", True), ("crew:tester", "crew layout flow-diff --base abc", True), ("crew:tester", "ls | tee out", False),
         ("crew:tester", "cat <<EOF\nx\nEOF", False), ("crew:tester", "uv run pytest tests/x.py", True),
         ("crew:tester", "ruff check .", True), ("crew:tester", "ruff format .", False),
         ("crew:tester", "cd backend && uv run pytest", True), ("crew:tester", "grep -n 'a > b' f", True),

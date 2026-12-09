@@ -1,5 +1,14 @@
 # Değişiklik günlüğü
 
+## Yayımlanmadı
+
+Saha koşusunun alt ajan dökümlerinden çıkan sürtünme (güncel sürümde 9 koruma reddi ve yazarın test ortamı araması).
+
+- Yazar testi ve lint'i iş kaydındaki komutla koşar: `crew gate W-xxxx test|lint` (sonuç kaydedilmez). Önceden `python3 -m pytest`'i tahmin ediyor, Python sürümlerini ve `uv run`'ı deniyor, ağdan paket indirip worktree'de `uv.lock` bırakıyor, veritabanı değişkeni olmadan koştuğu için testlerin yarısını atlıyordu. Yönergede heredoc ve yönlendirme engeli de yazılı.
+- `crew layout flow-diff` tester ve inceleyiciye açıldı: inceleyicinin yönergesi koşmasını söylüyor, koruma reddediyordu.
+- Tester ve inceleyici `sed -n 'A,Bp' <dosya>` ile satır aralığı okuyabilir; `-i`, `w`, `e` ve başka betikler engelli.
+- Yeni `crew show W-xxxx` (salt okuma): risk, base, worktree, dosyalar, akışlar, kapı komutları ve son raporlar. Ajanlar bu komutu sezgiyle deniyordu (3 ret).
+
 ## 0.9.2
 
 Dış göz ikinci incelemesinden; her madde testle ya da Postgres deneyiyle doğrulandı. Feature bağımlılık listesi (`depends:`) ve ağırlıklı kalite puanı alınmadı: döngü, yasak bağımlılık ve etki analizi zaten var (B3, `anchor`, `impact`); puan yerine kapanış kapıları geçer/kalır.

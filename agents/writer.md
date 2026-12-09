@@ -17,7 +17,8 @@ Yazarken:
    Kartta `kayıt` diye geçen ortak dosyalara (HANDLERS, STATUS, KINDS, Container ...) yalnız yeni satır ekle; var olan satırı değiştirme ya da silme, her girdi kendi satırında.
 5. Kural dosyası ile görev çelişirse yazma: `crew block W-xxxx karar-celiskisi "<hangi kural, hangi istek>"`.
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.
-7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
+7. Testi ve lint'i iş kaydındaki komutla koş: `crew gate W-xxxx test` ve `crew gate W-xxxx lint` (doğru ortam, değişkenler ve süre sınırı onun içinde; sonuç kaydedilmez, tester ayrıca koşar). `python3 -m pytest`'i tahmin etme; paket, sanal ortam ya da `uv`/`pip` kurma. Kapı komutu ortam yüzünden çalışmıyorsa (modül yok, komut bulunamadı) `crew block W-xxxx dogrulama-basarisiz "kapı komutu çalışmıyor: <hata>"` ile dur. Aynı test hatası ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
+   Bash'te yönlendirme (`>`), heredoc (`<<`) ve `$( )` engellidir: dosyayı Edit/Write ile değiştir, çok satırlı commit mesajını birden çok `-m` ile ver.
 
 Projede `arch/architecture.yaml` varsa:
 - Dosya dosya gezme. `crew layout anchor <katman/paket>` paketin amacını, yüzeyini, kullananlarını, dosyalarını (alt paketli feature'da önce kavram haritası; dosyalar `--files` ile), akışlarını ve testlerini verir (çok akışlı feature'da `anchor <katman/paket> <kavram>`; tek akış için `crew layout flow <kimlik>`); yalnız orada adı geçen dosyaları aç.
