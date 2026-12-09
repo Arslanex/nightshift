@@ -79,7 +79,7 @@ def crew_vocab() -> tuple[set[str], set[str]]:
         words, paths = set(), set()
         for f in PLUGIN.rglob("*"):
             rel = f.relative_to(PLUGIN).as_posix()
-            if not f.is_file() or rel.startswith((".git/", "examples/", "tests/")) or "__pycache__" in rel:
+            if not f.is_file() or rel.startswith((".git/", "examples/", "tests/", "proposals/")) or "__pycache__" in rel:
                 continue   # testler ve örnekler örnek proje adları taşır: crew'un sözlüğü değildir
             paths.add(rel)
             parts = rel.split("/")

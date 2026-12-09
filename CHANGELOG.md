@@ -1,5 +1,19 @@
 # Değişiklik günlüğü
 
+## 0.7.1 — 2026-12-09
+
+### Değişti
+- Servis boyutu (SZ) kod satırıyla ölçülür: boş satır, yalnız yorum taşıyan satır ve docstring sayılmaz (`core.yaml`: `count: code`). Sınır 400'de kaldı; ölçü dosyadır. Belgeleyen projeler artık cezalandırılmıyor. Bir projede SZ uyarıları azalabilir.
+- SZ mesajı standardın üç çaresini sırayla söyler: saf kararı `lib`'e taşı, dış çağrılı uzun metodu `loading.py` / `saving.py`'ye böl, kavrama göre alt paket aç.
+- Backend standardı: alt paketin üç nedeni (kavramsal ayrışma, ayrı yaşam döngüsü, boyut); kitle başına bir ya da daha çok kavram sınıfı aynı `service.py`'de; `loading.py` / `saving.py` yalnız okur ve yazar, akış serviste kalır; admin sınıfı güvenlik sınırı değildir, yetki servis metodunda doğrulanır.
+- `crew layout anchor features/<ad>`: alt paketli feature'da dosya listesi yerine önce kavram haritası (seviyeler, döngüler, alt paket sayıları); dosyalar `--files` ile. Büyük bir feature'da çapa yaklaşık beşte birine iner.
+- `crew layout check` özet satırı taban listesindeki eski hataların sayısını da söyler (`· tabanda N eski hata`). Önceden "0 hata" yüzlerce kabul edilmiş eski hatayı gizleyebiliyordu.
+
+### Eklendi
+- CY uyarısı: feature içindeki `service.py` dosyalarının import grafiğinde doğrudan, dolaylı ya da kardeş alt paketler arası döngü. Ortak `schema`, `helpers`, `errors` kullanımı ve yalnız `if TYPE_CHECKING:` altındaki importlar döngü sayılmaz.
+- Paket kartında `concepts` bölümü (yalnız feature, `crew layout facts` yazar): kavramlar, import yönüne göre seviyeler, döngüler, sınıf başına kod satırı, en uzun metotlar ve alt paketlerin koddan görülen nedeni (`schedule`, `infra/<ad>`, `size`, bilinmiyorsa `?`). Satır sayısı değişimi kartı bayatlatmaz. Var olan projelerde feature kartları bir kez "kodla uyuşmuyor" (AR) uyarısı verir: `crew layout facts` ile yenileyin.
+- `crew layout baseline --list [--details]`: taban listesini yazmadan, kural ve pakete göre sayılarla gösterir. Salt okunur olduğu için alt ajanlara da açık; listeyi yazan biçim kapalı kalır.
+
 ## 0.7.0 — 2026-12-09
 
 ### Eklendi

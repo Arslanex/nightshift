@@ -608,6 +608,39 @@ def _load_card(p, pkg: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _flow(v) -> str:
+    """Kısa akış biçimi (tek satır YAML): sayı ve true çıplak, ad gerekirse tırnaklı."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{_flow_key(k)}: {_flow(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ", ".join(_flow(x) for x in v) + "]"
+    return _flow_key(str(v))
+
+
+def _flow_key(k: str) -> str:
+    plain = re.fullmatch(r"[A-Za-z_][\w]*", k) and k.lower() not in ("null", "true", "false", "yes", "no", "on", "off")
+    return k if plain else q(k)
+
+
+def concepts_block(p, am, pkg: str) -> list[str]:
+    """Kavram haritası (yalnız feature): koddan; elle yazılmaz, onay (review) bunu kapsamaz."""
+    if not pkg.startswith("features/"):
+        return []
+    cmap = am.concept_map(p.idx, pkg.split("/", 1)[1], am._max_lines(p.cfg))
+    if not cmap:
+        return []   # alt paketi olmayan (düz) feature: harita yok, kart değişmez
+    out = ["concepts:   # koddan (crew layout facts). levels: her seviye yalnız alttakileri import eder; lines: kod satırı",
+           f"  levels: {_flow(cmap['levels'])}",
+           f"  cycles: {_flow(cmap['cycles'])}",
+           "  items:"]
+    out += [f"    {_flow_key(c)}: {_flow(item)}" for c, item in cmap["items"].items()]
+    return out
+
+
 def package_card(p, am, pkg: str) -> str:
     """Bir paketin kartı: amaç, tür, bağımlılıklar, portlar, dışarıdan kullanılan işlemler (girdi, çıktı, hata, etki, kullanan
     akışlar ve paketler, test) ve gözden geçirme durumu. İnsan alanları (contracts, notes, review) korunur."""
@@ -637,6 +670,7 @@ def package_card(p, am, pkg: str) -> str:
     out.append("ports:" if ports else "ports: {}")
     for name in sorted(ports):
         out.append(f"  {name}: [{', '.join(q(x) for x in ports[name])}]")
+    out += concepts_block(p, am, pkg)
     ops, types = [], []
     surface = p.surface(pkg)
     nodes = []
@@ -919,9 +953,22 @@ def write(p, am) -> list[str]:
 _CODE_LINE = re.compile(r'(code: "[^"]*?):\d+"')
 
 
+_CONCEPTS = re.compile(r"(?ms)^concepts:.*?(?=^\S|\Z)")
+
+
+def _concepts_shape(block: str) -> str:
+    """Kavram haritasının satır sayısına bağlı kısımları kıyasa girmez: sayılar, en uzun metotlar ve 'size' nedeni."""
+    block = re.sub(r'longest: \{[^{}]*\}(, )?', "", block)
+    block = re.sub(r", size(?=[\],])", "", block)
+    block = re.sub(r"\[size(, )?", "[", block).replace('["?"]', "[]")   # size gidince '?' kalır: aynı şey sayılır
+    return re.sub(r": \d+", ": #", block)
+
+
 def _no_lines(text: str) -> str:
     """Kıyas için satır numaralarını at: kod yukarıda büyüyünce yalnız satırı kayan kayıt değişmiş sayılmaz.
-    Asıl referans sembol ve dosyadır; satır atlamak içindir ve facts ile tazelenir."""
+    Asıl referans sembol ve dosyadır; satır atlamak içindir ve facts ile tazelenir. Kavram haritasında yalnız satır
+    sayısına bağlı olanlar da kıyasa girmez (her düzenlemede kart bayatlamasın); kavram, sıra, sınıf ve alt paket girer."""
+    text = _CONCEPTS.sub(lambda m: _concepts_shape(m.group(0)), text)
     return _CODE_LINE.sub(r'\1"', text)
 
 

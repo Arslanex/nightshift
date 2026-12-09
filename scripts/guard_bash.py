@@ -319,6 +319,14 @@ def check_report(tokens: list[str], role: str) -> None:
         raise Deny(f"crew report tek bir --role {role} ile (verilen: {', '.join(given) or '?'})")
 
 
+def baseline_read_only(args: list[str]) -> bool:
+    """crew layout baseline --list yazmaz (check'in özeti onu önerir); yazan biçim (bayraksız ya da --accept-growth) kapalı kalır.
+    argparse kısaltmaları da sayılır: --l / --li… listeler, --a… büyütür."""
+    flags = [a for a in args if a.startswith("--")]
+    return any("--list".startswith(a) and len(a) >= 3 for a in flags) and not any(a.startswith("--a") for a in flags) \
+        and all(a.startswith("--") for a in args)
+
+
 def check_deployer(tokens: list[str], ctx: Ctx) -> None:
     cmd = tokens[0]
     if "=" in cmd and not cmd.startswith(("-", "=")):
@@ -328,6 +336,8 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
         sub = crew[1] if len(crew) > 1 else ""
         if sub == "layout":
             lsub = crew[2] if len(crew) > 2 else ""
+            if lsub == "baseline" and baseline_read_only(crew[3:]):
+                return
             if lsub not in LAYOUT_DEPLOYER:
                 raise Deny(f"crew layout {lsub or '?'} deployer'a kapalı (izinli: {', '.join(sorted(LAYOUT_DEPLOYER))})")
             if lsub == "audit" and any(t.startswith("--w") for t in crew[3:]):
@@ -469,6 +479,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if sub == "layout":
             lsub = tokens[2] if len(tokens) > 2 else ""
             allowed = LAYOUT_WRITER if role == "writer" else LAYOUT_READ
+            if lsub == "baseline" and baseline_read_only(tokens[3:]):
+                return
             if lsub not in allowed:
                 raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
             if lsub == "audit" and any(t.startswith("--w") for t in tokens[3:]):   # kısaltma da (--wr) yazar
@@ -648,7 +660,11 @@ def self_test() -> int:
         ("crew:writer", "env crew approve W-0001 --why x", False), ("crew:writer", "command crew close W-0001", False),
         ("crew:writer", "bash -c 'crew close W-0001'", False), ("crew:writer", "sh -c 'cd x; crew cancel W-0001 y'", False),
         ("crew:writer", "echo W-0001 | xargs crew close", False), ("crew:writer", "X=1 crew close W-0001", False),
-        ("crew:writer", "/x/bin/crew layout baseline --accept-growth", False), ("crew:writer", "/x/bin/crew layout check", True),
+        ("crew:writer", "/x/bin/crew layout baseline --accept-growth", False),
+        ("crew:tester", "crew layout baseline --list", True), ("crew:reviewer", "crew layout baseline --list --details", True),
+        ("crew:writer", "crew layout baseline --li", True), ("crew:writer", "crew layout baseline", False),
+        ("crew:reviewer", "crew layout baseline --list --accept-growth", False), ("crew:tester", "crew layout baseline --list --a", False),
+        ("crew:deployer", "crew layout baseline --list", True), ("crew:deployer", "crew layout baseline", False), ("crew:writer", "/x/bin/crew layout check", True),
         ("crew:reviewer", "crew layout audit --details", True), ("crew:tester", "crew layout audit --write-tests", False), ("crew:writer", "crew layout audit --wr", False), ("crew:writer", "/x/bin/crew layout audit --write-tests", False),
         ("crew:writer", "sed -i s/a/b/ .claude/work/events.jsonl", False), ("crew:writer", "rm -rf .claude/work/locks", False),
         ("crew:writer", "cp x arch/decisions.yaml", False), ("crew:writer", "cat .claude/work/W-0001.yaml", True),

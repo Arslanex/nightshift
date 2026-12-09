@@ -20,7 +20,7 @@ Yazarken:
 7. Kural dosyasında yazılı testi ya da lint komutunu worktree'de bir kez koş. Aynı hata ikinci kez çıkarsa tekrar deneme: `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 
 Projede `arch/architecture.yaml` varsa:
-- Dosya dosya gezme. `crew layout anchor <katman/paket>` paketin amacını, yüzeyini, kullananlarını, dosyalarını, akışlarını ve testlerini verir (çok akışlı feature'da `anchor <katman/paket> <kavram>`; tek akış için `crew layout flow <kimlik>`); yalnız orada adı geçen dosyaları aç.
+- Dosya dosya gezme. `crew layout anchor <katman/paket>` paketin amacını, yüzeyini, kullananlarını, dosyalarını (alt paketli feature'da önce kavram haritası; dosyalar `--files` ile), akışlarını ve testlerini verir (çok akışlı feature'da `anchor <katman/paket> <kavram>`; tek akış için `crew layout flow <kimlik>`); yalnız orada adı geçen dosyaları aç.
 - Bağımlılığı kullanmak için dosyasını açma: `crew layout api <katman/paket> [<Ad>]` imzaları dosya:satır ile verir; paketin sözleşmesi ve işlemlerinin etkileri `arch/packages/<katman>.<paket>.yaml` kartındadır (yalnız `review.state: onaylandı` ise güven); bir adın yeri için `crew layout find <ad>`, feature'ın hata kodları, HTTP durumları ve dal testleri için `crew layout errors <feature>`. Yalnız davranışını görmen gereken gövdeyi aç (satır numarasıyla).
 - Bir dalın testini yazınca test adını o dalın `test:` alanına yaz. Bitirmeden önce `crew layout audit <feature> --details` çalıştır ve yalnız işinin akışlarının satırlarına bak:
   - "bağlanabilir" (dalı sınayan test var, kayıtta yok): akış dosyası iş kaydındaysa test adını elle yaz (`--write-tests` sana kapalı); değilse rapor notuna yaz, `crew block` gerekmez.

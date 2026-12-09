@@ -1480,7 +1480,280 @@ def entry_map(p: "Project") -> list[str]:
 FLOW_CAP = 12  # bundan çok akışı olan feature'da akışlar tek satır; ayrıntı kavram adıyla istenir
 
 
-def anchor(p: Project, target: str | None, concept: str | None = None) -> list[str]:
+# ── kavram haritası ve servis döngüleri ──────────────────────────────────────────────────────────
+def _doc_lines(tree: ast.AST) -> set[int]:
+    out: set[int] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body:
+            first = n.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                out.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+    return out
+
+
+def code_line_set(text: str, tree: ast.AST | None = None) -> set[int]:
+    """Kod satırları: boş satır, yalnız yorum taşıyan satır ve docstring hariç (belgelemek boyutu büyütmez)."""
+    if tree is None:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+    docs = _doc_lines(tree) if tree is not None else set()
+    return {i for i, line in enumerate(text.splitlines(), 1)
+            if line.strip() and not line.lstrip().startswith("#") and i not in docs}
+
+
+def code_lines(text: str, tree: ast.AST | None = None) -> int:
+    return len(code_line_set(text, tree))
+
+
+def _span(lines: set[int], node) -> int:
+    return sum(1 for i in range(node.lineno, (node.end_lineno or node.lineno) + 1) if i in lines)
+
+
+def _sccs(nodes: list[str], edges: dict[str, set[str]]) -> list[list[str]]:
+    """Güçlü bağlı bileşenler (Tarjan); her bileşen sıralı, liste deterministik."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on: set[str] = set()
+    out: list[list[str]] = []
+    counter = [0]
+
+    def visit(v: str) -> None:
+        index[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on.add(v)
+        for w in sorted(edges.get(v, ())):
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                comp.append(w)
+                if w == v:
+                    break
+            out.append(sorted(comp))
+
+    for v in sorted(nodes):
+        if v not in index:
+            visit(v)
+    return sorted(out)
+
+
+def _cycle_path(comp: list[str], edges: dict[str, set[str]]) -> list[str]:
+    """Bileşen içinde ilk düğümden kendine dönen en kısa yol (gösterim için)."""
+    start = comp[0]
+    inside = set(comp)
+    prev: dict[str, str] = {}
+    queue = [start]
+    seen = {start}
+    while queue:
+        v = queue.pop(0)
+        for w in sorted(edges.get(v, ())):
+            if w == start:
+                path = [v]
+                while path[-1] != start:
+                    path.append(prev[path[-1]])
+                return list(reversed(path)) + [start]
+            if w in inside and w not in seen:
+                seen.add(w)
+                prev[w] = v
+                queue.append(w)
+    return comp + [start]
+
+
+def _type_only(mod: Module) -> set[str]:
+    """Yalnız `if TYPE_CHECKING:` altında import edilen yerel adlar: çalışma anında bağımlılık değil (döngü kırmanın olağan yolu)."""
+    cache = mod.__dict__.get("_type_only")
+    if cache is not None:
+        return cache
+    typed, real = set(), set()
+    def visit(nodes, guarded: bool) -> None:
+        for n in nodes:
+            if isinstance(n, ast.If) and "TYPE_CHECKING" in ast.unparse(n.test):
+                visit(n.body, True)
+                visit(n.orelse, guarded)
+                continue
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                names = {(a.asname or a.name).split(".")[0] if isinstance(n, ast.Import) else (a.asname or a.name) for a in n.names}
+                (typed if guarded else real).update(names)
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                sub = getattr(n, field, None)
+                if isinstance(sub, list):
+                    visit(sub, guarded)
+    visit(mod.tree.body, False)
+    mod.__dict__["_type_only"] = typed - real
+    return mod.__dict__["_type_only"]
+
+
+def _internal_edges(idx: Index, mods: list[Module], key) -> dict[str, set[str]]:
+    """Modüller arası import kenarları, key(modül yolu) düğüme çevirir (None: düğüm değil). Hem doğrudan import edilen modül
+    (çalışma anında yüklenir) hem adın tanımlandığı modül (yeniden dışa aktarım izlenerek) kenar sayılır. Yalnız tip için
+    (`TYPE_CHECKING`) yapılan importlar sayılmaz."""
+    edges: dict[str, set[str]] = {}
+    for m in mods:
+        src = key(m.path)
+        if src is None:
+            continue
+        skip = _type_only(m)
+        for local, (tpath, tname) in m.imports.items():
+            if local in skip:
+                continue
+            for path in {tpath, idx.resolve(tpath, tname)[0]}:
+                dst = key(path)
+                if dst is not None and dst != src:
+                    edges.setdefault(src, set()).add(dst)
+    return edges
+
+
+def service_cycles(idx: Index, feature: str) -> list[list[str]]:
+    """Feature içindeki service.py dosyalarının import grafiğindeki döngüler: her biri gösterim yolu (proje-göreli rel)."""
+    root = f"features/{feature}"
+    mods = [m for m in idx.mods.values() if m.path.startswith(root + "/") or m.path == root]
+    services = {m.path: m.rel for m in mods if m.path.endswith("/service")}
+    if len(services) < 2:
+        return []
+    edges = _internal_edges(idx, [m for m in mods if m.path in services], lambda path: path if path in services else None)
+    out = []
+    for comp in _sccs(list(services), edges):
+        if len(comp) > 1:
+            out.append([services[n] for n in _cycle_path(comp, edges)])
+    return out
+
+
+def _infra_kinds(idx: Index) -> dict[str, str]:
+    if "_infra_kinds" in idx.__dict__:
+        return idx.__dict__["_infra_kinds"]
+    kinds: dict[str, str] = idx.__dict__.setdefault("_infra_kinds", {})
+    for m in idx.mods.values():
+        parts = m.path.split("/")
+        if parts[0] == "infra" and len(parts) >= 2:
+            if len(parts) >= 3 and parts[2] in DATA_DIRS:
+                kinds[parts[1]] = "data"
+            else:
+                kinds.setdefault(parts[1], "adapter")
+    return kinds
+
+
+def concept_map(idx: Index, feature: str, max_lines: int = 400) -> dict:
+    """Feature'ın kavram haritası (koddan): kavram = feature kökünün alt paketi. levels: her seviye yalnız alttakileri import
+    eder (döngüdeki kavramlar aynı seviyede, cycles'ta listelenir); seviye içi alfabetik. Elle yazılmaz."""
+    root = f"features/{feature}"
+    mods = [m for m in idx.mods.values() if m.path.startswith(root + "/")]
+
+    def concept_of(path: str) -> str | None:
+        parts = path.split("/")
+        if len(parts) < 3 or parts[0] != "features" or parts[1] != feature:
+            return None
+        if len(parts) == 3 and not (path in idx.by_path and idx.by_path[path].is_pkg):
+            return None   # kökteki modül (schema, helpers, errors…): kavram değil
+        return parts[2]
+
+    names = sorted({c for m in mods for c in [concept_of(m.path)] if c})
+    if not names:
+        return {}
+    edges = _internal_edges(idx, mods, concept_of)
+    comps = _sccs(names, edges)
+    comp_of = {n: i for i, comp in enumerate(comps) for n in comp}
+    level: dict[int, int] = {}
+
+    def lvl(i: int) -> int:
+        if i in level:
+            return level[i]
+        deps = {comp_of[d] for n in comps[i] for d in edges.get(n, ()) if comp_of[d] != i}
+        level[i] = 1 + max((lvl(d) for d in deps), default=-1)
+        return level[i]
+
+    levels: list[list[str]] = []
+    for i, comp in enumerate(comps):
+        k = lvl(i)
+        while len(levels) <= k:
+            levels.append([])
+        levels[k] += comp
+    levels = [sorted(row) for row in levels]
+    infra = _infra_kinds(idx)
+
+    def adapters(ms: list[Module]) -> set[str]:
+        out = set()
+        for m in ms:
+            for tpath, tname in m.imports.values():
+                parts = idx.resolve(tpath, tname)[0].split("/")
+                if parts[0] == "infra" and len(parts) >= 2 and infra.get(parts[1]) == "adapter":
+                    out.add(f"infra/{parts[1]}")
+        return out
+
+    scheduled = idx.__dict__.get("_scheduled")   # worker'ın (kuyruk, saat) ve runner'ların doğrudan kullandığı modüller
+    if scheduled is None:
+        scheduled = set()
+        for m in idx.mods.values():
+            if m.path.split("/")[0] == "worker" or m.path.endswith("/runner"):
+                scheduled |= {p for tp, tn in m.imports.values() for p in (tp, idx.resolve(tp, tn)[0])}
+        idx.__dict__["_scheduled"] = scheduled
+    items: dict[str, dict] = {}
+    for c in names:
+        base = f"{root}/{c}"
+        svc = idx.by_path.get(f"{base}/service")
+        item: dict = {}
+        if svc is not None:
+            lines = code_line_set(svc.text, svc.tree)
+            item["lines"] = len(lines)
+            item["classes"] = {k: _span(lines, n) for k, n in svc.classes.items() if not k.startswith("_")}
+            meths = [(f"{k}.{f.name}", _span(lines, f)) for k, n in svc.classes.items()
+                     for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            meths += [(n.name, _span(lines, n)) for n in svc.funcs.values()]
+            top = sorted(meths, key=lambda x: (-x[1], x[0]))[:3]
+            if top:
+                item["longest"] = dict(top)
+        if f"{base}/runner" in idx.by_path:
+            item["runner"] = True
+        parent = adapters([svc] if svc is not None else [])
+        subs: dict[str, list[str]] = {}
+        for s in sorted({m.path.split("/")[3] for m in mods if m.path.startswith(base + "/") and len(m.path.split("/")) >= 5}):
+            sm = [m for m in mods if m.path.startswith(f"{base}/{s}/")]
+            why = []
+            if any(m.path.endswith("/runner") or m.path in scheduled for m in sm):
+                why.append("schedule")
+            why += sorted(adapters(sm) - parent)
+            ssvc = idx.by_path.get(f"{base}/{s}/service")
+            if ssvc is not None and item.get("lines", 0) + code_lines(ssvc.text, ssvc.tree) > max_lines:
+                why.append("size")   # üst kavramın servisine katılsa sınır aşılır
+            subs[s] = why or ["?"]
+        if subs:
+            item["subs"] = subs
+        items[c] = item
+    return {"levels": levels, "cycles": [c for c in comps if len(c) > 1], "items": items}
+
+
+def _max_lines(cfg) -> int:
+    svc = ((cfg.core.get("contract") or {}).get("service") or {})
+    return int(svc.get("max_lines") or 400)
+
+
+def concept_lines(cmap: dict, folders: int) -> list[str]:
+    """Kavram haritasının kısa hali (çapa): seviye başına bir satır."""
+    if not cmap:
+        return []
+    cyc = cmap["cycles"]
+    head = f"  {len(cmap['items'])} kavram · {folders} klasör · " + (
+        "döngü: " + "; ".join(" ↔ ".join(c) for c in cyc) if cyc else "döngü yok")
+    out = [head]
+    for i, row in enumerate(cmap["levels"]):
+        bits = []
+        for c in row:
+            n = len(cmap["items"][c].get("subs") or {})
+            bits.append(f"{c} ({n} alt)" if n else c)
+        out.append(f"  {i:>2}  " + " · ".join(bits))
+    return out
+
+
+def anchor(p: Project, target: str | None, concept: str | None = None, files: bool = False) -> list[str]:
     uses, used = p.graph()
     cfg = p.cfg
     own = cfg.manifest.get("owns") or {}
@@ -1524,12 +1797,18 @@ def anchor(p: Project, target: str | None, concept: str | None = None) -> list[s
     tests = mirror_dirs(cfg, key)
     if tests:
         lines.append("  testler: " + ", ".join(tests))
-    lines.append("  dosyalar:")
-    for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
-        if mod.path == key or mod.path.startswith(key + "/"):
-            if mod.is_pkg and mod.path == key:
-                continue
-            lines.append(f"    {mod.rel:52} {mod.doc}")
+    mine = [m for m in sorted(p.idx.mods.values(), key=lambda m: m.rel)
+            if (m.path == key or m.path.startswith(key + "/")) and not (m.is_pkg and m.path == key)]
+    cmap = concept_map(p.idx, key.split("/")[1], _max_lines(cfg)) if key.startswith("features/") else {}
+    if cmap:
+        folders = len({m.rel.rsplit("/", 1)[0] for m in mine})
+        lines.append("  kavramlar (seviye: yalnız alttakileri import eder):")
+        lines += ["  " + x for x in concept_lines(cmap, folders)]
+    if files or not cmap:
+        lines.append("  dosyalar:")
+        lines += [f"    {mod.rel:52} {mod.doc}" for mod in mine]
+    elif not concept:
+        lines.append(f"  dosyalar ({len(mine)}): crew layout anchor {key} --files")
     flows = [f for f in p.flows if f["feature"] == key.split("/")[1]] if key.startswith("features/") else []
     if concept:
         want = concept.replace("/", ".")

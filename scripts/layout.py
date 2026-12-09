@@ -756,9 +756,11 @@ def contract_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation
                 if isinstance(n, ast.ClassDef) and not n.name.startswith("_") and not n.name.endswith(sfx) and n.name not in enums:
                     errors.append(("C3", rel, f"{n.name}:{n.lineno} şema sınıfı {' ya da '.join('*' + s for s in sfx)} olmalı (girdi ya da çıktı; ara nesne yok)"))
         elif kind == "service":
-            lines = text.count("\n")
+            code = svc.get("count") == "code"
+            lines = archmap().code_lines(text, tree) if code else text.count("\n")
             if svc.get("max_lines") and lines > svc["max_lines"]:
-                warns.append(("SZ", rel, f"{lines} satır: kavrama göre alt pakete böl (<feature>/<kavram>/service.py), kardeş dosya açma (uyarı)"))
+                warns.append(("SZ", rel, f"{lines} {'kod satırı' if code else 'satır'} (sınır {svc['max_lines']}): saf kararı lib'e taşı, "
+                              "dış çağrılı uzun metodu loading.py/saving.py'ye böl ya da kavrama göre alt paket aç; kardeş dosya açma (uyarı)"))
             for name, fn, args in _callables(tree):
                 at = f"{name}:{fn.lineno}"
                 ret = _ann_names(fn.returns, scalars)
@@ -865,6 +867,11 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
         w2 = w2 + am.flow_file_warnings(proj.flows) + am.flow_place_warnings(proj)
+        cy = (cfg.core.get("contract") or {}).get("cycles")
+        for feat in cfg.inventory.get("features", []) if cy else []:   # CY: feature içindeki servisler döngü kurmaz
+            for path in am.service_cycles(proj.idx, feat):
+                short = " → ".join(r[len(f"features/{feat}/"):] for r in path)
+                w2.append(("CY", path[0], f"servis döngüsü: {short}; bağımlılık tek yönde olmalı (uyarı)"))
         w2 = w2 + archfacts().drift(proj, am)   # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır)
     return cfg, errors, warns + w2
 
@@ -886,6 +893,7 @@ def test_tree_warnings(cfg: Cfg) -> list[Violation]:
 
 def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     """Taban listesindeki (bilinen, eski) ihlaller düşülür; yenileri hata."""
+    check.hidden = 0   # taban listesinin gizlediği, hâlâ duran eski hata sayısı (özet satırı için)
     cfg, errors, warns = raw_check(project)
     d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"))  # taban listesine girmez: blok bir tercihtir
     if cfg.ts:
@@ -894,6 +902,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     base = archmap().load_baseline(cfg)
     if base:
         now = {norm(e) for e in errors}
+        check.hidden = len(base & now)
         errors = [e for e in errors if norm(e) not in base]
         gone = len(base - now)
         if gone:
@@ -913,6 +922,28 @@ def baseline(project: Path, accept_growth: bool) -> str:
         raise LayoutError(f"taban listesi yalnız küçülür; {len(grown)} yeni ihlal var (önce düzelt). Büyütmek insan kararıdır: --accept-growth")
     path = am.write_baseline(cfg, sorted(now))
     return f"{path.relative_to(cfg.project)}: {len(now)} ihlal (önce {len(old)})"
+
+
+def baseline_list(project: Path, details: bool = False) -> list[str]:
+    """Taban listesini yazmadan gösterir: check'in saymadığı eski hatalar nerede toplanıyor."""
+    cfg = load(project)
+    base = sorted(archmap().load_baseline(cfg))
+    if not base:
+        return ["taban listesi boş"]
+    out = [f"{archmap().BASELINE}: {len(base)} eski hata (check bunları saymaz; düzeldikçe liste küçülür)"]
+    rules: dict[str, int] = {}
+    pkgs: dict[str, int] = {}
+    for rule, path, _ in base:
+        rules[rule] = rules.get(rule, 0) + 1
+        key = "/".join(path.split("/")[:2]) if "/" in path else path
+        pkgs[key] = pkgs.get(key, 0) + 1
+    out.append("  kural: " + ", ".join(f"{r} {n}" for r, n in sorted(rules.items(), key=lambda x: (-x[1], x[0]))))
+    out.append("  paket:")
+    out += [f"    {k:32} {n}" for k, n in sorted(pkgs.items(), key=lambda x: (-x[1], x[0]))]
+    if details:
+        out.append("  kayıtlar:")
+        out += [f"    [{r}] {repo_path(cfg, cfg.show(p))}: {cfg.show(m)}" for r, p, m in base]
+    return out
 
 
 def path_problems(project: Path, abs_path: Path) -> list[str]:
@@ -1571,7 +1602,7 @@ def code_command(project: Path, args) -> int:
         print(cfg.show(str(text)), end=end)
     try:
         if args.cmd == "anchor":
-            say("\n".join(am.anchor(proj, args.target, args.concept)))
+            say("\n".join(am.anchor(proj, args.target, args.concept, args.files)))
             return 0
         if args.cmd == "flow":
             say("\n".join(am.flow_view(proj, args.target, args.part)))
@@ -1882,6 +1913,7 @@ def main(argv: list[str], project: Path) -> int:
     a = sub.add_parser("anchor", help="çapa: proje haritası; hedef verilirse paketin ayrıntısı")
     a.add_argument("target", nargs="?", help="katman/paket (ör. features/billing)")
     a.add_argument("concept", nargs="?", help="yalnız bu kavramın akışları ayrıntılı (ör. orders); büyük feature'da")
+    a.add_argument("--files", action="store_true", help="kavram haritası olan feature'da dosya listesini de göster")
     v = sub.add_parser("verify", help="akış kontrol listesi (niyet = kod = test)")
     v.add_argument("target", nargs="*", help="akış kimlikleri ya da feature'lar (ör. identity.identity.register identity.password billing); boşsa hepsi")
     v.add_argument("--run", action="store_true", help="her dalın testini koş (tests.run)")
@@ -1905,6 +1937,8 @@ def main(argv: list[str], project: Path) -> int:
     o.add_argument("--write", action="store_true", help="dosya yoksa yaz (insan gözden geçirir)")
     b = sub.add_parser("baseline", help="mevcut ihlalleri taban listesine yaz (yalnız küçülür)")
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
+    b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
+    b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
     i = sub.add_parser("init", help="architecture.yaml kur")
     i.add_argument("standard")
     i.add_argument("--profile")
@@ -1950,7 +1984,7 @@ def main(argv: list[str], project: Path) -> int:
             errors, warns = check(project)
             if args.json:
                 src = load(project).src.relative_to(project).as_posix()   # kod yolları bu köke göredir
-                print(json.dumps({"root": src, "errors": errors, "warnings": warns}, ensure_ascii=False, indent=2))
+                print(json.dumps({"root": src, "errors": errors, "warnings": warns, "baseline": getattr(check, "hidden", 0)}, ensure_ascii=False, indent=2))
             else:
                 cfg = load(project)
                 if cfg.mapped:
@@ -1961,7 +1995,9 @@ def main(argv: list[str], project: Path) -> int:
                     print(f"HATA   [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
                 for r, path, msg in warns:
                     print(f"uyarı  [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
-                print(f"layout: {len(errors)} hata, {len(warns)} uyarı")
+                base = getattr(check, "hidden", 0) if not cfg.ts else 0
+                tail = f" · tabanda {base} eski hata (crew layout baseline --list)" if base else ""
+                print(f"layout: {len(errors)} hata, {len(warns)} uyarı{tail}")
             return 1 if errors else 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)
@@ -1987,7 +2023,9 @@ def main(argv: list[str], project: Path) -> int:
             print("\n".join(cfg.show(x) for x in aud.render(res, args.details)))
             return 0
         if args.cmd == "baseline":
-            print(baseline(project, args.accept_growth))
+            if args.details and not args.list:
+                raise LayoutError("--details yalnız --list ile")
+            print("\n".join(baseline_list(project, args.details)) if args.list else baseline(project, args.accept_growth))
             return 0
         if args.cmd == "flows-migrate":
             cfg = load(project)

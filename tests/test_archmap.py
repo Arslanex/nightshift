@@ -572,6 +572,109 @@ class Baseline(unittest.TestCase):
         self.assertTrue(any(r == "BL" for r, _, _ in warns))
 
 
+class Concepts(unittest.TestCase):
+    """Kavram haritası, servis döngüsü (CY), kod satırı sayımı ve taban listesinin görünürlüğü."""
+
+    def setUp(self):
+        self.p = Identity()
+        f = "src/app/features/identity"
+        for c in ("alpha", "beta", "gamma"):
+            self.p.write(f"{f}/{c}/__init__.py", f'"""{c}."""\n')
+        self.p.write(f"{f}/alpha/service.py", "from ..beta.service import B\n\n\nclass A:\n    def run(self) -> None:\n        B()\n")
+        self.p.write(f"{f}/beta/service.py", "from ..alpha.service import A\n\n\nclass B:\n    def run(self) -> None:\n        A()\n")
+        self.p.write(f"{f}/gamma/service.py", "from ..beta.service import B\n\n\nclass G:\n    pass\n")
+        self.p.write(f"{f}/gamma/sub/__init__.py", '"""sub."""\n')
+        self.p.write(f"{f}/gamma/sub/runner.py", "x = 1\n")
+        self.p.write(f"{f}/gamma/sub/service.py", "from ...beta.service import B\n")
+
+    def test_cycle_is_warned_and_shown_in_map(self):
+        am = lay.archmap()
+        idx = self.p.project().idx
+        self.assertEqual(am.service_cycles(idx, "identity"),
+                         [["features/identity/alpha/service.py", "features/identity/beta/service.py", "features/identity/alpha/service.py"]])
+        warns = [m for r, _, m in lay.check(self.p.root)[1] if r == "CY"]
+        self.assertEqual(warns, ["servis döngüsü: alpha/service.py → beta/service.py → alpha/service.py; bağımlılık tek yönde olmalı (uyarı)"])
+        cmap = am.concept_map(idx, "identity")
+        self.assertEqual(cmap["cycles"], [["alpha", "beta"]])
+        self.assertEqual(cmap["levels"], [["alpha", "beta"], ["gamma"]])
+        self.assertEqual(cmap["items"]["gamma"]["subs"], {"sub": ["schedule"]})
+
+    def test_map_levels_are_ordered_and_deterministic(self):
+        self.p.write("src/app/features/identity/alpha/service.py", "class A:\n    pass\n")
+        am = lay.archmap()
+        cmap = am.concept_map(self.p.project().idx, "identity")
+        self.assertEqual(cmap["cycles"], [])
+        self.assertEqual(cmap["levels"], [["alpha"], ["beta"], ["gamma"]])
+        self.assertEqual(cmap["items"]["alpha"]["classes"], {"A": 2})
+        self.assertFalse(any(r == "CY" for r, _, _ in lay.check(self.p.root)[1]))
+        out = self.p.cli("anchor", "features/identity").stdout
+        self.assertIn("3 kavram", out)
+        self.assertIn(" 2  gamma (1 alt)", out)
+        self.assertIn("crew layout anchor features/identity --files", out)
+        self.assertNotIn("alpha/service.py", out)
+        self.assertIn("alpha/service.py", self.p.cli("anchor", "features/identity", "--files").stdout)
+
+    def test_card_carries_map_and_line_counts_do_not_drift(self):
+        lay_facts = self.p.cli("facts")
+        self.assertEqual(lay_facts.returncode, 0, lay_facts.stdout + lay_facts.stderr)
+        card = (self.p.root / "arch/packages/features.identity.yaml").read_text()
+        self.assertIn("  levels: [[alpha, beta], [gamma]]", card)
+        self.assertIn("    gamma: {lines: 3, classes: {G: 2}, subs: {sub: [schedule]}}", card)
+        drifted = lambda: [m for r, path, m in lay.check(self.p.root)[1] if r == "AR" and "identity" in path]
+        self.assertEqual(drifted(), [])
+        self.p.write("src/app/features/identity/gamma/service.py", "from ..beta.service import B\n\n\nclass G:\n    x = 1\n    y = 2\n")
+        self.assertEqual(drifted(), [])   # yalnız satır sayısı değişti
+        self.p.write("src/app/features/identity/gamma/service.py", "class G:\n    pass\n")
+        self.p.write("src/app/features/identity/gamma/sub/service.py", "x = 1\n")
+        self.assertTrue(drifted())        # kavram sırası değişti (gamma artık beta'ya bağlı değil)
+
+    def test_type_only_import_is_not_a_cycle_and_reexport_edge_is_kept(self):
+        f = "src/app/features/identity"
+        self.p.write(f"{f}/beta/service.py", "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from ..alpha.service import A\n\n\nclass B:\n    pass\n")
+        am = lay.archmap()
+        self.assertEqual(am.service_cycles(self.p.project().idx, "identity"), [])
+        # beta/service yalnız alpha/schema'dan aldığı adı dışa açıyor; gamma onu beta/service'ten alır: beta/service yine yüklenir
+        self.p.write(f"{f}/alpha/schema.py", "class AIn:\n    pass\n")
+        self.p.write(f"{f}/beta/service.py", "from ..alpha.schema import AIn\nfrom ..gamma.service import G\n")
+        self.p.write(f"{f}/gamma/service.py", "from ..beta.service import AIn\n\n\nclass G:\n    pass\n")
+        self.p.write(f"{f}/alpha/service.py", "class A:\n    pass\n")
+        cycles = am.service_cycles(self.p.project().idx, "identity")
+        self.assertEqual([c[:2] for c in cycles], [["features/identity/beta/service.py", "features/identity/gamma/service.py"]])
+
+    def test_three_sibling_cycle_and_reordered_longest_do_not_drift(self):
+        f = "src/app/features/identity"
+        self.p.write(f"{f}/alpha/service.py", "from ..gamma.service import G\n\n\nclass A:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n")
+        self.p.write(f"{f}/beta/service.py", "from ..alpha.service import A\n")
+        self.p.write(f"{f}/gamma/service.py", "from ..beta.service import B\n\n\nclass G:\n    pass\n")
+        cyc = lay.archmap().service_cycles(self.p.project().idx, "identity")
+        self.assertEqual(len(cyc), 1)
+        self.assertEqual(len(cyc[0]), 4)   # alpha → gamma → beta → alpha
+        self.p.cli("facts")
+        drifted = lambda: [m for r, path, m in lay.check(self.p.root)[1] if r == "AR" and "identity" in path]
+        self.assertEqual(drifted(), [])
+        self.p.write(f"{f}/alpha/service.py", "from ..gamma.service import G\n\n\nclass A:\n    def a(self):\n        return 1\n\n    def b(self):\n        x = 1\n        y = 2\n        return x + y\n")
+        self.assertEqual(drifted(), [])   # en uzun metot sırası değişti, yalnız satır
+
+    def test_code_lines_skip_docstrings_comments_and_blanks(self):
+        am = lay.archmap()
+        text = '"""Modül.\n\nUzun açıklama.\n"""\n# yorum\n\nclass A:\n    """Sınıf."""\n\n    def f(self):\n        return 1  # satır içi\n'
+        self.assertEqual(am.code_lines(text), 3)
+
+    def test_summary_and_list_show_baseline(self):
+        p = Identity()
+        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        lay.baseline(p.root, False)
+        out = p.cli("check").stdout
+        self.assertIn("· tabanda 2 eski hata (crew layout baseline --list)", out)
+        listed = p.cli("baseline", "--list").stdout
+        self.assertIn("arch/baseline.json: 2 eski hata", listed)
+        self.assertIn("lib/passwords", listed)
+        self.assertIn("kayıtlar:", p.cli("baseline", "--list", "--details").stdout)
+        p.write("src/app/lib/passwords/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
+        self.assertNotIn("tabanda", p.cli("check").stdout)   # düzelen eski hata sayılmaz
+        self.assertNotIn("tabanda", Identity().cli("check").stdout)
+
+
 class RunTests(unittest.TestCase):
     def test_verify_run_uses_manifest_command(self):
         p = Identity()

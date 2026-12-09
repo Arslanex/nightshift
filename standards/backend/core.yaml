@@ -83,7 +83,8 @@ confine:                 # üçüncü taraf paket -> yalnız bu yollarda import 
 # Bağlam tipleri (aktör, sayfalama...) projeye özgüdür: profil (contract.context) ve arch/architecture.yaml (context: [...]) ekler.
 contract:
   schema:  {glob: "features/**/schema.py", suffixes: [In, Out]}
-  service: {glob: "features/**/service.py", context: ["*Actor", "*Context", "*Page", PageRequest], max_scalars: 3, max_lines: 400}
+  service: {glob: "features/**/service.py", context: ["*Actor", "*Context", "*Page", PageRequest], max_scalars: 3, max_lines: 400, count: code}   # count: code → boş, yalnız yorum ve docstring satırları sayılmaz; ölçü dosyadır
+  cycles:  {scope: feature}   # CY: feature içindeki service.py dosyaları doğrudan ya da dolaylı döngü kurmaz (uyarı)
   repo:    {glob: "infra/*/repos/*.py", class_suffix: Repo, writes: [add, save, insert, upsert]}
   helpers: {glob: "features/**/helpers.py", min_users: 2}
   raw: [dict, Dict, Any, object, Mapping]

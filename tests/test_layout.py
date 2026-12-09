@@ -306,11 +306,15 @@ class BackendRules(unittest.TestCase):
     def test_helper_with_one_user_and_big_service_warn(self):
         self.p.write("src/app/features/chat/helpers.py", "def shared():\n    pass\n\n\ndef lonely():\n    pass\n")
         self.p.write("src/app/features/chat/service.py", "from .helpers import lonely, shared\n" + "# x\n" * 401)
+        self.assertNotIn("SZ", {r for r, _, _ in self.p.check()[1]})   # yorum ve docstring boyut sayılmaz
+        self.p.write("src/app/features/chat/service.py", '"""' + "belge\n" * 300 + '"""\nfrom .helpers import lonely, shared\n'
+                     + "".join(f"x{i} = {i}\n" for i in range(401)))
         self.p.write("src/app/features/chat/runner.py", "from .helpers import shared\n")
         warns = {(r, m.split(":")[0]) for r, _, m in self.p.check()[1]}
         self.assertIn(("HP", "lonely"), warns)
         self.assertNotIn(("HP", "shared"), warns)
         self.assertIn("SZ", {r for r, _ in warns})
+        self.assertIn("kod satırı", next(m for r, _, m in self.p.check()[1] if r == "SZ"))
 
     def test_root_files(self):
         self.p.write("src/app/stray.py")
