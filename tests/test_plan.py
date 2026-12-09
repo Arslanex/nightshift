@@ -185,10 +185,115 @@ class Plan(unittest.TestCase):
         (r.wt("W-0005") / "src/app/infra/store/repos/media.py").write_text(
             (r.wt("W-0005") / "src/app/infra/store/repos/media.py").read_text() + "# sayfalı listeleme\n")
         self.assertEqual(r.finish("W-0005").returncode, 0)
+        self.assertIn("P1-F01   P1-I03 bitti: crew claim W-0004", r.out("next"))     # beklediği görev bitti: döngüye söylenir
+        self.assertIn("devam ettirilebilir", r.out("digest"))
         self.assertIn("P1-I03 dalı birleştirildi", r.out("claim", "W-0004"))
         self.assertIn("# sayfalı listeleme", (r.wt("W-0004") / "src/app/infra/store/repos/media.py").read_text())
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
         self.assertEqual(r.finish("W-0004", gates=("test", "flows")).returncode, 0)  # birleşen dalın dosyası kapsam dışı sayılmaz
+
+    def test_flow_written_after_the_task_is_attached_without_replanning(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library")
+        r.out("plan", "approve", "P1", "--why", "test fikstürü")
+        out = r.out("plan", "edit", "P1-F01", "--flow", "library.library.browse")
+        self.assertNotIn("onaydan çıktı", out)                         # risk aynı: onay sürer
+        r.out("plan", "phase", "P1", "--exit", "library.library.browse")
+        self.assertIn("plan check: 0 hata", r.out("plan", "check", "P1"))
+        self.assertIn("P1-F01", ready(r))
+        self.assertIn("kendini", r.crew("plan", "edit", "P1-F01", "--after", "P1-F01", ok=False).stderr)
+        r.out("take", "P1-F01")
+        self.assertIn("crew rescope W-0001", r.out("plan", "edit", "P1-F01", "--title", "y"))   # alınmış görev: iş kaydı eşitlenir
+
+    def test_taken_task_gets_an_upper_package_and_loses_a_wrong_flow_without_cancel(self):
+        r = Repo()
+        r.phase()
+        for tid in ("P1-I01", "P1-I02", "P1-L01"):
+            r.out("take", tid)
+        for w in ("W-0001", "W-0002", "W-0003"):
+            self.assertEqual(r.finish(w).returncode, 0)
+        r.out("take", "P1-F01")                                            # kütüphane, akışlı
+        self.assertIn("taşımıyor", r.crew("plan", "edit", "P1-F01", "--drop-flow", "yok.yok.yok", ok=False).stderr)
+        out = r.out("plan", "edit", "P1-F01", "--drop-flow", "library.library.browse", "--touch", "features/downloads")
+        self.assertIn("crew rescope W-0004", out)
+        res = r.out("rescope", "W-0004")
+        self.assertIn("akışları: yok", res)
+        self.assertIn("src/app/features/downloads/", res)
+        rec = next((r.root / ".claude/work").glob("W-0004-*.yaml")).read_text()
+        self.assertNotIn("library.library.browse", rec)
+        self.assertNotIn("- flows", rec)
+
+    def test_data_model_task_owns_the_migration_folder_outside_src(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP.replace(
+            "areas:\n", 'areas:\n  data:\n    paths: ["src/app/infra/store/**", "**/migrations/**"]\n    risk: C0\n    locks: [migrations]\n', 1))
+        (r.root / "migrations" / "versions").mkdir(parents=True)
+        (r.root / "migrations" / "versions" / "0001_init.py").write_text("x = 1\n")
+        r.commit("göç")
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Alan", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Plan", "--touch", "lib/media_plan")
+        self.assertIn("dosya   migrations/", r.out("plan", "show", "P1-I01"))
+        self.assertNotIn("migrations/", r.out("plan", "show", "P1-L01"))
+        self.assertIn("işaret  üst klasörlerin __init__.py", r.out("plan", "show", "P1-L01"))
+        r.out("take", "P1-L01")
+        rec = next((r.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
+        self.assertIn("src/app/lib/__init__.py", rec)                   # yeni paketin üst işareti kapsamda (ortak)
+        self.assertIn("tests/unit/lib/__init__.py", rec)
+        path = next((r.root / ".claude/work").glob("W-0001-*.yaml"))       # eski sürümle açılmış kayıt: işaretler yok
+        path.write_text(rec.replace("  - src/app/lib/__init__.py\n", ""))
+        self.assertIn("kapsamı genişledi: src/app/lib/__init__.py", r.out("rescope", "W-0001"))
+        self.assertIn("kapsam güncel", r.out("rescope", "W-0001"))
+        own = r.root / ".claude/ownership.yaml"                          # insan test komutunu değiştirdi: açık iş izler
+        own.write_text(own.read_text().replace('test: ["true"]', 'test: ["python3 -m pytest -q"]', 1))
+        self.assertIn("kapı komutları", r.out("rescope", "W-0001"))
+        self.assertIn("pytest", next((r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+
+    def test_side_app_task_runs_after_backend_with_its_own_files(self):
+        r = Repo()
+        r.phase()
+        (r.root / "web" / "src").mkdir(parents=True)
+        (r.root / "web" / "src" / "a.ts").write_text("x\n")
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  deploy:\n    paths: ["deploy/**", ".github/**", "**/Dockerfile*"]\n    risk: C3\n', 1))
+        r.commit("web")
+        self.assertIn("side/yok", r.crew("plan", "add", "P1", "--title", "y", "--touch", "side/yok", ok=False).stderr)
+        r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web", "--after", "P1-F02")
+        r.out("plan", "add", "P1", "--title", "Dağıtım", "--touch", "side/deploy")
+        r.out("plan", "add", "P1", "--kind", "test", "--title", "Uçtan uca", "--touch", "features/downloads", "--after", "P1-U02")
+        self.assertIn("P1-U01", r.out("plan", "tasks"))
+        check = r.out("plan", "check", "P1")
+        self.assertIn("plan check: 0 hata, 0 uyarı", check)
+        self.assertIn("P1-U02: risk C3 (deploy)", check)          # desenli yol (**/Dockerfile*) alanını bulur
+        self.assertIn("P1-U02", ready(r))                        # dağıtım katman sırası beklemez, kimseyi de bekletmez
+        self.assertIn("P1-U01   after: P1-F02", r.out("next"))   # ekran yalnız after'ını bekler
+        show = r.out("plan", "show", "P1-U02")
+        self.assertIn("dosya   .github/\ndosya   **/Dockerfile*", show)
+        self.assertIn("bitti   kapılar yeşil", show)
+        self.assertIn("dosya   web/", r.out("plan", "show", "P1-U01"))
+
+    def test_side_job_waiting_on_a_fix_in_the_same_app_does_not_deadlock(self):
+        r = Repo()
+        r.phase()
+        (r.root / "web" / "src").mkdir(parents=True)
+        (r.root / "web" / "src" / "a.ts").write_text("x\n")
+        r.commit("web")
+        r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web")
+        r.out("plan", "add", "P1", "--title", "Admin ekranı", "--touch", "side/web", "--after", "P1-U01")
+        r.out("take", "P1-U01")
+        self.assertIn("karşılıklı kilit", r.crew("flag", "W-0001", "P1-U02", "x", ok=False).stderr)
+        out = r.out("flag", "W-0001", "side/web", "önceden kalan katman ihlali")   # aynı uygulamada düzeltme görevi
+        self.assertNotIn("P1-U02", out)                                     # U01'i bekleyen görev aday değil
+        self.assertIn("W-0001 bekliyor", out)
+        fix = next(x for x in out.split() if x.startswith("P1-U0") and x != "P1-U01")
+        r.out("plan", "approve", fix, "--why", "evet")
+        self.assertIn(f"  {fix}   todo", r.out("next").split("sürüyor:")[0])   # düzeltme başlatılabilir
+        self.assertIn("W-0002", r.out("take", fix))                       # bekleyen iş dosyaları tutsa da açılır
+        r.out("block", "W-0002", "eksik-baglam", "inceleyiciye commit verilmedi")
+        self.assertIn("devralındı", r.out("claim", "W-0002"))              # düzeltme işi geri alınırken de
 
     def test_phase_closes_on_exit_flows_and_archive_keeps_ids(self):
         r = Repo()
@@ -221,6 +326,9 @@ class Plan(unittest.TestCase):
         self.assertIn("P1-I01: infra/ghost envanterde yok", res.stdout)
         self.assertIn("çıkış akışı library.missing hiçbir görevde yok", res.stdout)
         self.assertIn("geçersiz paket", r.crew("plan", "add", "P1", "--title", "B", "--touch", "Bad", ok=False).stderr)
+        self.assertIn("--goal", r.crew("plan", "phase", "P1", "--exit", "Kişi notunu bırakır", ok=False).stderr)   # düz cümle akış değildir
+        r.out("plan", "phase", "P1", "--clear-exit", "--exit", "library.library.browse")
+        self.assertNotIn("library.missing", (r.root / ".claude/plan/P1.yaml").read_text())
         self.assertIn("katman yok", r.crew("plan", "add", "P1", "--title", "B", "--touch", "nolayer/x", ok=False).stderr)
 
     def test_lower_tier_task_defers_entry_and_branch_to_planned_tasks(self):
@@ -399,6 +507,23 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("insan onayı yok", r.crew("close", "W-0002", ok=False).stderr)
         self.assertIn("W-0002 insan onayı bekliyor", r.out("digest"))
 
+    def test_widening_an_approved_risky_task_needs_the_human_again(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-I01")
+        out = r.out("plan", "edit", "P1-I01", "--touch", "features/downloads")   # aynı sınıf, daha geniş kapsam
+        self.assertIn("onaylı kapsam genişledi", out)
+        self.assertIn("crew approve W-0001", out)
+        r.out("rescope", "W-0001")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok", r.crew("close", "W-0001", ok=False).stderr)
+
     def test_human_rejection_wins_over_plan_approval(self):
         r = Repo()
         (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
@@ -574,7 +699,7 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
         r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
         self.assertIn("risk C3 (store)", r.out("plan", "check", "P1"))
-        self.assertIn("kapılar: lint, test", r.out("take", "P1-I01"))
+        self.assertIn("kapılar: lint (true), test (true)", r.out("take", "P1-I01"))
         r.out("round", "W-0001")
         r.out("round", "W-0001")
         self.assertEqual(r.crew("round", "W-0001", ok=False).returncode, 3)

@@ -605,6 +605,89 @@ class AuditFixes(Base):
         self.assertIn("src/b.py", res.stderr)
 
 
+class E2EFixes(Base):
+    """0.8.2 uçtan uca denemesinin bulduğu açıklar."""
+
+    def test_report_resolves_head_and_short_commit_to_full(self):
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt())
+        for ref in ("HEAD", head[:7]):
+            res = self.r.crew("report", "W-0001", "--role", "writer", "--commit", ref)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("(güncel)", res.stdout)
+        self.assertEqual(self.r.events()[-1]["data"]["commit"], head)
+        self.assertEqual(self.r.crew("report", "W-0001", "--role", "writer", "--commit", "yok").returncode, 1)
+
+    def test_gate_commands_come_from_every_area_the_files_touch(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("areas:\n", "areas:\n  maps:\n    paths: [\"arch/**\"]\n    risk: C3\n", 1))
+        res = self.r.crew("open", "--title", "x", "--area", "maps", "--file", "arch/flows/a.yaml", "--file", "src/a.py")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("lint (true)", res.stdout)
+        self.assertIn("test (python3 -m unittest)", res.stdout)
+        rec = next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
+        self.assertIn("gate_commands", rec)
+
+    def test_installed_node_modules_is_linked_into_the_worktree_and_survives_removal(self):
+        web = self.r.root / "web"
+        (web / "node_modules" / "lib").mkdir(parents=True)
+        (web / "node_modules" / "lib" / "x.js").write_text("1\n")
+        (web / "package.json").write_text("{}\n")
+        (self.r.root / ".gitignore").write_text("node_modules/\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "web")
+        res = self.r.open("src/a.py")
+        self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
+        self.assertTrue((self.r.wt() / "web" / "node_modules" / "lib" / "x.js").exists())
+        self.assertEqual(self.r.git("status", "--porcelain", cwd=self.r.wt()), "")       # bağ commit'e girmez
+        self.assertEqual(self.r.crew("cancel", "W-0001", "x", "--remove-worktree").returncode, 0)
+        self.assertTrue((web / "node_modules" / "lib" / "x.js").exists())               # hedef silinmedi
+
+    def test_digest_sees_a_hand_merged_branch_and_lists_open_jobs(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        self.full_pass(reviewer=False)
+        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
+        out = self.r.crew("digest").stdout
+        if "birleşti →" not in out:                                      # crew birleştirmediyse insan elle birleştirir
+            self.assertIn("birleştirilmedi", out)
+            self.r.git("checkout", "-q", "-b", "feature")
+            self.r.git("merge", "-q", "--no-edit", "crew/W-0001")
+            self.assertIn("birleşti (elle) → feature", self.r.crew("digest").stdout)
+        self.r.open("src/b.py")
+        self.assertIn("açık işler:\n  W-0002", self.r.crew("digest").stdout)
+
+    def test_node_modules_installed_after_open_is_linked_on_claim(self):
+        web = self.r.root / "web"
+        web.mkdir()
+        (web / "package.json").write_text("{}\n")
+        (self.r.root / ".gitignore").write_text("node_modules/\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "web")
+        self.r.open("src/a.py")
+        self.assertFalse((self.r.wt() / "web" / "node_modules").exists())
+        (web / "node_modules").mkdir()                                     # kullanıcı sonradan kurdu
+        self.assertEqual(self.r.crew("block", "W-0001", "eksik-baglam", "kurulum yok").returncode, 0)
+        res = self.r.crew("claim", "W-0001")
+        self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
+        self.assertTrue((self.r.wt() / "web" / "node_modules").is_symlink())
+
+    def test_node_modules_not_ignored_by_the_project_is_not_linked(self):
+        web = self.r.root / "web"
+        (web / "node_modules").mkdir(parents=True)
+        (web / "package.json").write_text("{}\n")
+        self.r.git("add", "web/package.json")
+        self.r.git("commit", "-q", "-m", "web")
+        self.assertNotIn("bağlandı", self.r.open("src/a.py").stdout)
+        self.assertFalse((self.r.wt() / "web" / "node_modules").exists())
+
+    def test_open_warns_on_file_outside_every_area(self):
+        res = self.r.crew("open", "--title", "x", "--file", "Untitled")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("alansız dosya", res.stderr)
+
+
 class PluginBundle(unittest.TestCase):
     """Eklentiyle gelen doküman aracı: kurulum istemez, yalnız writer kullanır."""
 

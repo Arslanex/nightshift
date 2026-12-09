@@ -434,10 +434,14 @@ class Outline:
 
 
 # ── Sıralı adımlar: servis metodunun yaptıkları, kod sırasıyla ──────────────────────────────────────
-def _doc(node) -> str:
+def _doc(node, limit: int = 160) -> str:
+    """Açıklamanın ilk paragrafı tek satırda (cümle satır sonunda kesilmez); uzunsa sözcük sınırında kısaltılır."""
     doc = ast.get_docstring(node) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else None
-    line = (doc or "").strip().split("\n")[0].strip()
-    return line[:110] + ("…" if len(line) > 110 else "")
+    para = " ".join((doc or "").strip().split("\n\n")[0].split())
+    if len(para) <= limit:
+        return para
+    cut = para[:limit].rsplit(" ", 1)[0].rstrip(",;:")
+    return cut + "…"
 
 
 def _short(text: str, n: int = 90) -> str:
@@ -1260,12 +1264,24 @@ class Project:
     def http_status(self) -> dict | None:
         """interface/http/errors.py STATUS = {"kod": durum}; dosya ya da tablo yoksa None."""
         mod = self.idx.by_path.get("interface/http/errors")
+        by_kind: dict[str, int | None] = {}
         for n in mod.tree.body if mod else ():
             targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
             if any(isinstance(t, ast.Name) and t.id == "STATUS" for t in targets) and isinstance(n.value, ast.Dict):
                 return {k.value: (v.value if isinstance(v, ast.Constant) else None) for k, v in zip(n.value.keys, n.value.values)
                         if isinstance(k, ast.Constant)}
-        return None
+            # durum türe göre: {ErrorKind.NOT_FOUND: 404, ...}; kodun türü ErrorCode("x", ErrorKind.NOT_FOUND) çağrısından
+            if targets and isinstance(n.value, ast.Dict) and n.value.keys and all(isinstance(k, ast.Attribute) for k in n.value.keys):
+                by_kind = {k.attr: (v.value if isinstance(v, ast.Constant) else None) for k, v in zip(n.value.keys, n.value.values)}
+        if not by_kind:
+            return None
+        out: dict = {}
+        for m in self.idx.mods.values():
+            if m.path == "core/errors" or (m.path.startswith("features/") and m.path.endswith("/errors")):
+                for _, value, kind in _code_entries(m):
+                    if kind in by_kind:
+                        out[value] = by_kind[kind]
+        return out
 
     def entry_kind(self, entry: str) -> str:
         kind = entry.partition(" ")[0]
@@ -2503,15 +2519,40 @@ def _test_words(p: Project, tests: dict) -> dict[str, set[str]]:
     return out
 
 
+def _code_entries(mod) -> list[tuple[str, str, str | None]]:
+    """Modüldeki hata kodları: (ad, değer, tür). İki biçim: düz sabit (NOT_FOUND = "x_not_found", modülde ya da
+    adı Code/ErrorCode ile biten sınıfta) ve nesne (TICKET_NOT_FOUND = ErrorCode("ticket_not_found", ErrorKind.NOT_FOUND, ...)).
+    Tür, HTTP durumu türe göre tutulan projede durumu bulmak içindir."""
+    out: list[tuple[str, str, str | None]] = []
+
+    def take(stmts) -> None:
+        for n in stmts:
+            t = n.targets[0] if isinstance(n, ast.Assign) and len(n.targets) == 1 else n.target if isinstance(n, ast.AnnAssign) else None
+            v = n.value if isinstance(n, (ast.Assign, ast.AnnAssign)) else None
+            if not isinstance(t, ast.Name) or v is None:
+                continue
+            if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                out.append((t.id, v.value, None))
+            elif isinstance(v, ast.Call) and v.args and isinstance(v.args[0], ast.Constant) and isinstance(v.args[0].value, str):
+                kind = v.args[1] if len(v.args) > 1 else next((k.value for k in v.keywords if k.arg == "kind"), None)
+                out.append((t.id, v.args[0].value, kind.attr if isinstance(kind, ast.Attribute) else None))
+
+    for n in mod.tree.body:
+        if isinstance(n, ast.ClassDef):
+            if n.name.endswith("Code"):
+                take(n.body)
+        else:
+            take([n])
+    return out
+
+
 def _code_values(idx: Index, feature: str) -> dict[str, str]:
     """Hata kodu adı -> değeri (ör. not_found -> download_not_found)."""
     out = {}
     for path in (f"features/{feature}/errors", "core/errors"):
         mod = idx.by_path.get(path)
-        for n in ast.walk(mod.tree) if mod else ():
-            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and \
-                    isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
-                out[n.targets[0].id] = n.value.value
+        for name, value, _ in _code_entries(mod) if mod else ():
+            out.setdefault(name, value)
     return out
 
 
@@ -2931,12 +2972,12 @@ def api(p: Project, pkg: str, name: str | None = None) -> list[str]:
         block, on = [], False
         for line in out[1:]:
             if not line.startswith("  "):
-                on = re.split(r"[ (]", line, 1)[0] == name
+                on = re.split(r"[ (]", line.removeprefix("async "), 1)[0] == name
             if on:
                 block.append(line)
         return block or [f"{pkg}: '{name}' yüzeyde yok; adlar: crew layout api {pkg}"]
     if len(out) > CAP:
-        heads = [re.split(r"[ (]", line, 1)[0] for line in out[1:] if not line.startswith("  ")]
+        heads = [re.split(r"[ (]", line.removeprefix("async "), 1)[0] for line in out[1:] if not line.startswith("  ")]
         return [out[0], f"  yüzey {len(heads)} ad, {len(out) - 1} satır; imzalar: crew layout api {pkg} <Ad>",
                 "  " + ", ".join(heads)]
     return out
@@ -3028,7 +3069,12 @@ def errors_of(p: Project, feature: str) -> list[str]:
                     if re.search(rf"\b(Code|\w*ErrorCode)\.{re.escape(name)}\b", line):
                         raised.setdefault(name, []).append(f"{mod.rel}:{i}")
     out = [f"features/{feature} hata kodları (ad = değer → HTTP; atan; akış dalı → test)"]
+    own = {n for n, _, _ in _code_entries(p.idx.by_path[f"features/{feature}/errors"])} if f"features/{feature}/errors" in p.idx.by_path else set(values)
+    used = {str(oc.get("error")) for f in p.flows if f["id"].startswith(feature + ".") and isinstance(f["spec"], dict)
+            for oc in (f["spec"].get("outcomes") or {}).values() if isinstance(oc, dict)}
     for name, value in values.items():
+        if name not in own and not raised.get(name) and name not in used and value not in used:
+            continue   # çekirdeğin ortak kodu bu feature'da geçmiyor: listeyi doldurmaz
         http = status.get(value)
         out.append(f"{name} = {value} → {http if http is not None else 'HTTP yok (STATUS dışı)'}" + (f"; atan {', '.join(raised[name][:3])}" if raised.get(name) else "; atılmıyor"))
         for f in (f for f in p.flows if f["id"].startswith(feature + ".")):

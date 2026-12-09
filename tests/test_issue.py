@@ -97,6 +97,19 @@ class IssueFlow(unittest.TestCase):
         self.assertIn("<proje dosyası (.py)>", text)
         self.assertTrue(any(r.startswith("gizli anahtar") for r in rec["removed"]))
 
+    def test_names_from_absolute_paths_are_scrubbed_everywhere(self):
+        text = "Başlık: zeytin-app kapısı kırık\n/home/kemal/work/zeytin-app/backend/x.py çöktü; zeytin-app yine"
+        names = issue.path_names(text)
+        self.assertIn("zeytin-app", names)
+        self.assertIn("kemal", names)
+        clean, removed = issue.scrub(text, self.root, names)
+        for leak in ("zeytin-app", "kemal", "/home/"):
+            self.assertNotIn(leak, clean, leak)
+        self.assertEqual(len(removed), len(set(removed)))           # aynı not tek satır, sayıyla
+        tilde = "komut: ~/work/zeytin-app/backend/.venv/bin/python -m pytest"
+        clean, _ = issue.scrub(tilde, self.root, issue.path_names(tilde))
+        self.assertEqual(clean, "komut: <proje yolu> -m pytest")
+
     def test_scrubber_is_stable_on_its_own_output(self):
         clean, _ = issue.scrub(self.body, self.root)
         again, removed = issue.scrub(clean, self.root)

@@ -955,6 +955,10 @@ def norm(v: Violation) -> Violation:
     msg = re.sub(r":\d+\b", "", v[2])
     if v[0] == "A4" and " yalnız şunları taşır:" in msg:
         msg = msg.split(" yalnız şunları taşır:")[0] + " yalnız şunları taşır:"
+    # envanter ya da standart genişleyince değişen listeler (S1 envanter, A1/A3 izinliler) anahtara girmez
+    msg = re.sub(r"\((envanter|katmanlar|izinliler): [^)]*\)", r"(\1)", msg)
+    if v[0] == "A1" and msg.startswith("kökte yalnız "):
+        msg = "kökte yalnız izinli dosyalar olabilir"
     return (v[0], v[1], msg)
 
 
@@ -1035,6 +1039,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     check.hidden = 0   # taban listesinin gizlediği, hâlâ duran eski hata sayısı (özet satırı için)
     cfg, errors, warns = raw_check(project)
     d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"))  # taban listesine girmez: blok bir tercihtir
+    check.deploy_codes = {r for r, _, _ in d_errors}
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -1113,7 +1118,11 @@ def path_problems(project: Path, abs_path: Path) -> list[str]:
         if logical == rel and layer_of(cfg, rel) is None:
             return [f"[A1] {rel}: architecture.yaml map'indeki hiçbir kalıba uymuyor; projenin kendi düzeninde bir yere koy"]
         rel = logical
-    return [f"[{r}] {m}" for r, _, m in placement_violations(cfg, [rel], whole=False)]
+    found = placement_violations(cfg, [rel], whole=False)
+    if found and abs_path.exists():   # tabandaki (kabul edilmiş) eski ihlalin dosyası düzenlenebilir; yeni yanlış yer yine kapalı
+        base = {(str(b[0]), str(b[1])) for b in archmap().load_baseline(cfg)}
+        found = [v for v in found if not any(r == v[0] and (bp == v[1] or bp.endswith("/" + v[1]) or v[1].endswith("/" + bp)) for r, bp in base)]
+    return [f"[{r}] {m}" for r, _, m in found]
 
 
 # ── Scaffold ─────────────────────────────────────────────────────────────────────────────────
@@ -1181,6 +1190,15 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                 "__init__.py": f'"""{PURPOSE}"""\nfrom .client import {C}Client\n\n__all__ = ["{C}Client"]\n',
                 "client.py": f"class {C}Client:\n    \"\"\"İş kuralı yok: yalnız dış sisteme açılan istemci.\"\"\"\n",
             },
+            ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
+                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine"]\n',
+                "engine.py": "def make_engine(url: str):\n    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\"\"\"\n    raise NotImplementedError\n",
+                "uow.py": "class UnitOfWork:\n    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\"\"\"\n",
+                "base.py": "# Tablo tabanı (declarative base) ve ortak sütunlar\n",
+                "models/__init__.py": "",
+                "repos/__init__.py": "",
+                "migrations/__init__.py": "",
+            },
             ("infra", "store"): {
                 "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
@@ -1223,6 +1241,16 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
     kinds = {k: v for (la, k), v in table.items() if la == layer}
     if not kinds:
         raise LayoutError(f"{layer} katmanında scaffold yok (olanlar: {', '.join(sorted({la for la, _ in table}))})")
+    sql = str(cfg.manifest.get("profile") or "") == "sql"
+    if cfg.std == "backend" and layer == "infra":
+        if kind == "store" and sql:
+            raise LayoutError("store belge deposu (nosql) iskeletidir; sql profilinde --kind database")
+        if kind == "database" and not sql:
+            raise LayoutError("database sql iskeletidir; bu proje sql profilinde değil (--kind store ya da client)")
+        if kind is None and name in DATA_PKGS:
+            kind = "database" if sql else "store"   # veri paketi adı: profilin veri iskeleti
+        if kind is None:
+            kind = "client"
     kind = kind or next(iter(kinds))
     if kind not in kinds:
         raise LayoutError(f"{layer} için tür geçersiz: {kind} (olanlar: {', '.join(kinds)})")
@@ -1350,10 +1378,11 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         out.append(f"    exclude: {q(paths)}")
     out += ["    risk: C2", *common,
             "  deploy:               # dağıtım dosyaları (crew:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
-            '    paths: ["deploy/**", ".github/**", "**/Dockerfile", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {RULES_FILE}",
+            '    paths: ["deploy/**", ".github/**", "**/Dockerfile*", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {RULES_FILE}",
             '    lint: ["crew layout check"]',
+            *_side_areas(project, {top, troot.split("/")[0]}, q),
             "  config:               # kök yapılandırma: bağımlılık ve araç ayarı",
-            '    paths: ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", "seed/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
+            '    paths: ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", ".gitignore", "seed/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
             "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {RULES_FILE}",
             "# Hiçbir alana girmeyen dosyalar: crew unowned listeler; alana ekle ya da buraya yaz.",
             "unowned: []",
@@ -1369,6 +1398,28 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
         "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
+
+
+def _side_areas(project: Path, taken: set[str], q) -> list[str]:
+    """Haritanın dışındaki kök klasörler (ör. aynı depodaki frontend/): kendi package.json'u olan her klasör bir alan olur.
+    Alansız dosyanın işi kapısız açılır; burada test ve lint komutu package.json betiklerinden okunur."""
+    out: list[str] = []
+    for d in sorted(p for p in project.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        pkg = d / "package.json"
+        if d.name in taken or d.name in {"deploy", "docs", "arch", "seed", "node_modules"} or not pkg.is_file():
+            continue
+        try:
+            scripts = (json.loads(pkg.read_text(encoding="utf-8")) or {}).get("scripts") or {}
+        except (OSError, ValueError):
+            scripts = {}
+        out += [f"  {d.name}:" + " " * max(1, 21 - len(d.name)) + "# haritanın dışında (crew layout check bakmaz); komutlar package.json betiklerinden",
+                f'    paths: ["{d.name}/**"]',
+                "    risk: C2", f"    rules: {RULES_FILE}"]
+        if scripts.get("lint"):
+            out.append(f"    lint: {q([f'cd {d.name} && npm run lint'])}")
+        if scripts.get("test"):
+            out.append(f"    test: {q([f'cd {d.name} && npm test'])}")
+    return out
 
 
 def write_ownership(project: Path) -> list[str]:
@@ -1387,7 +1438,7 @@ def write_ownership(project: Path) -> list[str]:
     return made + [f"hassas (inceleme + onay): {', '.join(why) or 'yok: elle işaretle'}"]
 
 
-def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> list[str]:
+def scaffold(project: Path, layer: str, name: str, kind: str, position: str, purpose: str | None = None) -> list[str]:
     cfg = load(project)
     spec = cfg.layers.get(layer)
     if spec is None:
@@ -1420,8 +1471,12 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str) -> 
     for rel, body in files.items():
         out = target / rel
         out.parent.mkdir(parents=True, exist_ok=True)
+        if purpose:
+            body = body.replace(PURPOSE, " ".join(purpose.split()).replace('"' * 3, "'" * 3))
         out.write_text(body, encoding="utf-8")
         made.append(out.relative_to(project).as_posix())
+    if not purpose and any(PURPOSE in b for b in files.values()):
+        made.append(f"not: {layer}/{name}/__init__ amaç satırı yer tutucu; doldurulana kadar check D1 der (--purpose \"<tek cümle>\")")
     flows = project / FLOWS_DIR / name / f"{name}.yaml"
     if layer == "features" and not cfg.ts and not flows.parent.exists():  # akışlar arch/flows/<feature>/<kavram>.yaml'da
         flows.parent.mkdir(parents=True, exist_ok=True)
@@ -1482,7 +1537,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                 made.append(out.relative_to(project).as_posix())
     cfg = load(project)
     if std == "backend":  # envanterin varsayılan paketleri de açılır; check boş projede temiz başlar
-        defaults = {("infra", "store"): "store", ("infra", "database"): None}
+        defaults = {("infra", "store"): "store", ("infra", "database"): "database" if str(cfg.manifest.get("profile") or "") == "sql" else None}
         for layer, names in cfg.inventory.items():
             for name in names:
                 target = cfg.src / layer / name
@@ -1512,6 +1567,13 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
             for name in names:
                 if not (cfg.src / layer / name).exists():
                     made.append(f"not: {layer}/{name} envanterde, klasörü yok (şablonu yok; ilk veri görevi açar, o zamana dek check uyarır)")
+    if std == "backend":
+        home = project / (app_folder(root) or ".")
+        if not any((home / f).exists() for f in ("pyproject.toml", "requirements.txt", "setup.cfg")):
+            made.append(f"not: bağımlılık dosyası yok ({(Path(app_folder(root) or '.') / 'pyproject.toml').as_posix()}): onaylanan yığını ve test "
+                        "aracını (pytest) yaz, kurulumu kullanıcı onayıyla yap, tests.run'ı o araçla düzelt; yoksa hiçbir görevin testi koşmaz")
+        if not (project / ".gitignore").exists():
+            made.append("not: .gitignore yok (sanal ortam, önbellek ve .env dışarıda kalmalı)")
     made.append("sonra: crew layout check; özellikleri tasarlamak için /crew:shape")
     return made
 
@@ -1643,7 +1705,7 @@ def discover(project: Path, root: str | None) -> list[str]:
 
 
 TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("lib", "engine"), ("lib", "pure"),
-                              ("infra", "client"), ("infra", "store"), ("interface", "surface")]}
+                              ("infra", "client"), ("infra", "store"), ("infra", "database"), ("interface", "surface")]}
 
 
 def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, str, str]]:
@@ -1963,8 +2025,10 @@ def deploy_report(project: Path) -> list[str]:
         lines.append("taşıma önerileri (klasör satırında içindeki dosyalar aynı alt yollarla taşınır; betik ve workflow içindeki yol atıfları ayrıca güncellenir):")
         lines += [f"  {o} -> {n}" + (f"  ({c} dosya)" if c > 1 else "") for o, n, c in mv]
         lines.append("uygulamak için (proje kökünde):")
-        lines += [f"  mkdir -p {shlex.quote(str(Path(n.rstrip('/')).parent))} && git mv {shlex.quote(o.rstrip('/'))} {shlex.quote(n.rstrip('/'))}"
-                  for o, n, _ in mv]
+        for o, n, _ in mv:
+            parent = str(Path(n.rstrip("/")).parent)
+            move = f"git mv {shlex.quote(o.rstrip('/'))} {shlex.quote(n.rstrip('/'))}"
+            lines.append(f"  {move}" if parent == "." else f"  mkdir -p {shlex.quote(parent)} && {move}")
     clash = dm.move_conflicts(project, spec)
     if clash:
         lines.append("önerilemeyen taşımalar (insan karar verir):")
@@ -2093,6 +2157,7 @@ def main(argv: list[str], project: Path) -> int:
     s.add_argument("name")
     s.add_argument("--kind")
     s.add_argument("--position", choices=["first", "last"], default="first", help="sıralı katmanda yer (first: diğerlerini kullanabilir)")
+    s.add_argument("--purpose", help="paketin amacı, tek cümle (__init__ docstring'i; verilmezse yer tutucu kalır, D1)")
     a = sub.add_parser("anchor", help="çapa: proje haritası; hedef verilirse paketin ayrıntısı")
     a.add_argument("target", nargs="?", help="katman/paket (ör. features/billing)")
     a.add_argument("concept", nargs="?", help="yalnız bu kavramın akışları ayrıntılı (ör. orders); büyük feature'da")
@@ -2193,10 +2258,14 @@ def main(argv: list[str], project: Path) -> int:
                         print(f"  [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
                 if base and errors and not cfg.ts:
                     known = {r for r, _, _ in archmap().load_baseline(cfg)}
-                    fresh = sorted({r for r, _, _ in errors} - known)
+                    dep = getattr(check, "deploy_codes", set())
+                    fresh = sorted({r for r, _, _ in errors} - known - dep)
                     if fresh:   # sürüm yükseltmesi yeni kural getirdiyse kullanıcı ne yapacağını bilsin
                         print(f"not: {', '.join(fresh)} tabanda hiç yok; crew sürümü yeni kural getirdiyse bu eski kod demektir. "
                               "Tabana almak insan kararıdır: crew layout baseline --accept-growth (ya da önce düzelt)")
+                if dep := sorted({r for r, _, _ in errors} & getattr(check, "deploy_codes", set())):
+                    print(f"not: dağıtım kuralları ({', '.join(dep)}) tabana girmez (deploy bloğu bir tercihtir). Düzeltmek: "
+                          "crew layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (crew:deployer)")
             return 1 if errors else 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)
@@ -2217,7 +2286,7 @@ def main(argv: list[str], project: Path) -> int:
                     print(cfg.show(f"yazıldı  {line}"))
                 for line in skipped:
                     print(cfg.show(f"yazılamadı  {line}  (dal satırı bulunamadı ya da test değeri eksik değil: elle yaz)"))
-                print(f"audit: {len(done)} dal testine bağlandı; git diff ile gözden geçir, sonra crew layout facts")
+                print(f"audit: {len(done)} dal testine bağlandı (kapsam: {args.target or 'bütün proje'}); git diff ile gözden geçir, sonra crew layout facts")
                 return 0
             print("\n".join(cfg.show(x) for x in aud.render(res, args.details)))
             return 0
@@ -2249,7 +2318,7 @@ def main(argv: list[str], project: Path) -> int:
             print("\n".join(write_ownership(project)) if args.write else ownership_draft(project)[0])
             return 0
         if args.cmd == "scaffold":
-            for line in scaffold(project, args.layer, args.name, args.kind, args.position):
+            for line in scaffold(project, args.layer, args.name, args.kind, args.position, args.purpose):
                 print(line)
             return 0
         if args.cmd == "facts":

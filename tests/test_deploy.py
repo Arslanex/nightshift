@@ -196,6 +196,15 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIsNone(dm.suggest("docker/app/Dockerfile"))
         self.assertIsNone(dm.suggest("edge/nginx/conf.d/site-staging.conf"))   # doğru yerde: ad önerisi yok
 
+    def test_unsuffixed_site_beside_staging_one_becomes_production(self):
+        p = Proj()
+        for name in ("shop.conf", "shop-staging.conf", "api-upstream.conf"):
+            p.write(f"deploy/nginx/conf.d/{name}")
+        got = dict(dm.moves(p.root))
+        self.assertEqual(got["deploy/nginx/conf.d/shop-staging.conf"], "deploy/edge/nginx/conf.d/staging.conf")
+        self.assertEqual(got["deploy/nginx/conf.d/shop.conf"], "deploy/edge/nginx/conf.d/production.conf")   # boş iskelet yanında kalmaz
+        self.assertEqual(got["deploy/nginx/conf.d/api-upstream.conf"], "deploy/edge/nginx/conf.d/api-upstream.conf")
+
     def test_colliding_moves_are_not_suggested(self):
         p = Proj()
         p.write("deploy/nginx/conf.d/api-staging.conf")
@@ -382,9 +391,9 @@ class DeployerGuardTests(unittest.TestCase):
         self.assertTrue(any(h["matcher"] == "Read|Grep|Glob" and "guard_read.py" in h["hooks"][0]["command"] for h in hooks))
 
     def test_scope_kind(self):
-        for rel in ("deploy/x.sh", ".github/workflows/x.yml", "backend/Dockerfile", ".dockerignore", ".env.example"):
+        for rel in ("deploy/x.sh", ".github/workflows/x.yml", "backend/Dockerfile", "frontend/Dockerfile.prod", ".dockerignore", ".env.example", "backend/.env.example"):
             self.assertTrue(dm.is_deploy_file(rel), rel)
-        for rel in ("deploy/.env", "deploy/.env.production", "src/Dockerfile.py", "src/app.py", ".env"):
+        for rel in ("deploy/.env", "deploy/.env.production", "src/Dockerfile.py", "src/app.py", ".env", "backend/.env.local", "src/Dockerfiles.py"):
             self.assertFalse(dm.is_deploy_file(rel), rel)
 
     def test_self_tests_pass(self):

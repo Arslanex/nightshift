@@ -1,5 +1,51 @@
 # Değişiklik günlüğü
 
+## 0.8.2
+
+Bütün özelliklerin gerçek kullanıcı gibi denenmesi (CLI, plan döngüsü, keşif, issue, dağıtım, şekillendirme, arka plan oturumları) ve bulunan sorunların düzeltmeleri.
+
+### Düzeltildi
+- `crew open`: kapı komutları işin dosyalarının düştüğü bütün alanlardan birleşir. Akış dosyası taşıyan plan görevi önceden yalnız `arch` alanını alıp lint ve test koşmadan kapanabiliyordu. Komutlar iş kaydına (`gate_commands`) ve çıktıya (`kapılar: lint (<komut>) ...`) yazılır; hiçbir alana düşmeyen dosya için uyarı verilir.
+- Sahiplik taslağı: `package.json` taşıyan kök klasör (ör. frontend) kendi alanını alır, lint ve test komutları betiklerinden gelir. Dağıtım deseni `**/Dockerfile*`, yapılandırma alanı `.gitignore`'ı kapsar. Var olan projeler `crew layout ownership` ile taslağı yeniden üretip farkı almalı.
+- `crew report --commit HEAD` ya da kısa sha tam sha'ya çözülür; önceden eski rapor sayılıyordu.
+- `crew close --merge` birleşmeden sonra türetilen harita dosyalarını (`arch/entries.yaml`, `auth`, `tests`, `runtime`, paket kartları) yeniler ve ayrı bir commit'e yazar; birleşme sonrası kartlar bayat kalmıyor.
+- `crew layout errors`: nesne biçimli hata kodları (`ErrorCode("x", ErrorKind.Y)`) ve türe göre HTTP tablosu (`HTTP_STATUS = {ErrorKind.Y: 409}`) okunur; sahte F8 hataları kalktı. Özelliğin kullanmadığı çekirdek kodlar listelenmez.
+- `crew layout api` async fonksiyonu adıyla bulur.
+- Taban anahtarı değişen listeleri (envanter, katmanlar, izinliler) taşımaz: yeni özellik eklemek S1/A1 ihlallerini "yeni" göstermiyor.
+- Dağıtım kuralları tabana girmediği için check notu `--accept-growth` önermez; taşımaları ayrı bir dağıtım işine yönlendirir.
+- `crew layout deploy`: `<ad>.conf` yanında `<ad>-staging.conf` varsa ek almayan site dosyası eksik ortamın (`production.conf`) adını alır; önceden eski adla kalıyor, deploy-init yanına boş bir `production.conf` iskeleti açıyordu.
+- `crew discover`: ortak (`-`) cevaplı tablo sorusu her koşuda yeniden açılmıyor; cevap son tam koşudan sonra verildiyse `status` "bayat" der ve `finalize` reddeder; S4 özeti açık soru sayısını verir.
+- `crew issue draft`: mutlak yollardaki proje ve kullanıcı adları başlıkta ve gövdenin her yerinde silinir, ev yolu bütünüyle `<proje yolu>` olur, silme notları tek satırda sayılır.
+- Deployer koruması `crew layout deploy` önerilerini koşabilir: `mkdir -p` (yalnız deploy/, .github/workflows/, seed/ altında) ve `deploy/seed` → kökteki `seed/` taşıması. Önceden öneri koruma tarafından engelleniyor, iş takılıyordu.
+- Akış taslağında adım cümlesi (`do`) kod açıklamasının ilk paragrafından gelir; birden çok satıra yayılan cümle satır sonunda kesilmiyor.
+- Keşif becerisi kullanıcıya "dağıtım ve CI hiçbir alanda değil" demiyor; taslak bu alanları yazıyor.
+- Veri modeli görevi (kilidi `migrations` olan alandaki paket) kaynak kökü dışındaki göç klasörünü de dosyalarına alır; önceden `backend/migrations/` kapsam dışında kalıyor, şema değişikliği yazılamıyordu.
+- Yerleşim koruması tabandaki (kabul edilmiş) eski ihlalin dosyasının düzenlenmesine izin verir; aynı yanlış yere yeni dosya yine kapalıdır. Önceden eski kod hiç değiştirilemiyordu.
+- Sağlık becerisi test eşlemesini sorulan kapsamla yazar (`crew layout audit <özellik> --write-tests`); önceden tek özellik için onay alıp bütün projeye yazıyordu. Komut çıktısı kapsamı söyler.
+- Issue temizleyicisi `~/...` biçimli ev yollarını da bütünüyle siler.
+- `crew layout scaffold infra database` ve `layout init backend --profile sql` ilişkisel veritabanı iskeleti açar (`engine.py`, `uow.py`, `base.py`, `models/`, `repos/`, `migrations/`); önceden genel istemci ya da belge deposu iskeleti geliyordu. sql projesine `--kind store`, nosql projesine `--kind database` reddedilir.
+- Plan görevi yeni paketin üst klasörlerindeki boş `__init__.py` dosyalarını ortak dosya olarak alır; önceden kapsam dışı sayılıyor, inceleyici işi geri çeviriyordu.
+- `crew plan check` onaysız fazın riskli görevini "onay bekliyor" diye gösterir. Faz onayından sonra tek tek onaylanan riskli görev kapanışta ayrıca insan onayı ister; `plan approve` bunu söyler.
+
+### Eklendi
+- Plan görevi kaynak kökü dışındaki uygulamaya ya da dağıtıma dokunabilir: `--touch side/<alan>` (`side/frontend`, `side/deploy`). Dosyaları ve kapıları aynı adlı sahiplik alanından gelir (dağıtım için `.github/` ve Dockerfile'lar dahil); katman sırasına girmez, sırası `--after` ile verilir.
+- `crew plan phase --exit` yalnız akış kimliği alır; düz cümle reddedilir ve `--goal`'a yönlendirilir (şekillendirme becerisi de buna göre).
+- `crew next` ve `crew digest`: beklediği görev biten iş "devam ettirilebilir: crew claim W-xxxx" satırında görünür; start döngüsü önce onları devralır.
+- `crew open`: ana kopyada kurulu `node_modules` (kökte ya da bir alt klasörde, proje dışlıyorsa) worktree'ye sembolik bağla verilir; önceden frontend lint ve test kapısı yeni worktree'de hiç koşamıyordu.
+- `crew plan edit <görev> --flow/--drop-flow/--touch/--after/--title`: bitmemiş görevin akışı, paketi ve sırası düşürüp yeniden eklemeden değişir (akış görevden sonra yazıldı, yanlış göreve bağlandı, alt katman işi üst paketten tek satır istiyor). Onay gerekçesi değişmezse faz onayı sürer, değişirse görev onaydan çıkar. Alınmış görevde `crew rescope` iş kaydını eşitler: dosyalar eklenir, akış kapısı görevin akışlarını izler, sınıf ve kapı komutları ancak sıkılaşır.
+- `crew layout init backend` bağımlılık dosyası ve `.gitignore` yoksa söyler; şekillendirme becerisi görev açmadan araç zincirini (pyproject, test aracı, kullanıcı onaylı kurulum) kurar.
+- Reviewer, görev kartında sonraki göreve ertelenmiş işaretli eksikleri (`→ <görev> yazar`) bulgu saymaz; önceden `verify` ✗ satırını düzeltilmesi zorunlu yazıyor, yazarın dokunamadığı dosya için tur boşa dönüyordu.
+- Onaylı riskli göreve `crew plan edit --touch` ile paket eklenirse risk sınıfı aynı kalsa da görev plan onayından çıkar; kapanış `crew approve` ister. Önceden plan onayı genişleyen kapsamı da kapatıyordu.
+- `crew issue` "öneri" türü yalnız mimari standart kusuru değil, komut ve çıktı iyileştirmesini de kapsar.
+- `crew flag W-xxxx P1-U04 "<neden>"`: beklenecek görev adıyla verilebilir (aynı pakette birden çok görev varken). Kendiliğinden bağlarken işi zaten bekleyen görev (after ya da bayrak) seçilmez; önceden bayrak sonraki ekran görevine bağlanıp karşılıklı kilit kuruyordu.
+- `crew flag` ile bir görevi bekleyen iş, beklediği görevin dosyalarıyla çakışmış sayılmaz (`take`, `claim`, `rescope`; aynı uygulamada `side/<ad>` düzeltmesi dahil); önceden ikisi birbirini bekliyordu.
+- İş açıldıktan sonra ana kopyaya kurulan `node_modules` da worktree'ye bağlanır: `crew claim` ve `crew rescope` bağı kurar.
+- `crew digest` elle (`git merge`) birleştirilen işi "birleşti (elle) → <dal>" diye gösterir (önceden "birleştirilmedi") ve açık işleri ayrı bölümde listeler.
+- Deployer'ın yazabileceği ve `git mv` ile taşıyabileceği dosyalar deploy alanının desenleriyle aynı: `Dockerfile.prod` gibi ekli adlar ve alt klasördeki `.env.example` de dağıtım dosyası; önceden `git mv frontend/Dockerfile.prod frontend/Dockerfile` reddediliyordu.
+- Tester kapı komutunu değiştirerek koşarsa (araya bayrak eklerse) ret mesajı izinli komutu gösterir; önceden "izin listesinde olmayan komut" deniyor, tester crew hatası sanıp issue taslağı yazıyordu.
+- `crew rescope W-xxxx`: plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişletir (yalnız ekler, çakışmayı denetler, yalnız ana oturum); kapı komutlarını sahiplik dosyasının bugünkü hâlinden yeniler (insan test komutunu değiştirdiyse); iş iptal edilmeden sürer.
+- `crew layout scaffold --purpose "<cümle>"`: paket amaç satırı yer tutucu kalmaz.
+
 ## 0.8.1
 
 Kopya projede insan gibi uçtan uca denemenin bulduğu düzeltmeler (sağlık → /crew:start → dal kararı → yazar → tester → reviewer → kapanış ve birleştirme).

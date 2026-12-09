@@ -13,6 +13,11 @@
     "risk": {"type": ["string", "null"]},
     "files": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "gates": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "gate_commands": {
+      "type": "object",
+      "description": "kapı adı -> komutlar; dosyaların düştüğü bütün alanların lint ve test komutları (tester bunları koşar)",
+      "additionalProperties": {"type": "array", "items": {"type": "string", "minLength": 1}}
+    },
     "requires": {
       "type": "object",
       "required": ["review", "approval"],

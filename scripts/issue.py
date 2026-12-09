@@ -27,7 +27,7 @@ PLUGIN = Path(__file__).resolve().parent.parent
 KINDS = {"hata": "bug", "çelişki": "bug", "eksik": "enhancement", "öneri": "enhancement"}
 KIND_TEXT = {"hata": "crew yanlış davranıyor", "çelişki": "crew'un kuralları birbiriyle çelişiyor",
              "eksik": "crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor",
-             "öneri": "crew'un mimari standardında bir kusur var; daha iyi bir yol öneriliyor"}
+             "öneri": "crew'un standardında, komutunda ya da çıktısında daha iyi bir yol var (iş kurallara uygun yoldan bitti)"}
 ID = re.compile(r"^I-\d{4}$")
 FOOTER = "_Bu kayıt bir crew ajanı tarafından yazıldı ve kullanıcının onayıyla gönderildi. Projeye ait yollar, adlar ve kod adları otomatik temizlendi._"
 
@@ -114,15 +114,39 @@ def project_names(project: Path) -> list[str]:
 
 
 # ── Temizleyici ────────────────────────────────────────────────────────────────────────────────
-def scrub(text: str, project: Path) -> tuple[str, list[str]]:
-    """Gönderilecek metinden projeye ait olanı çıkarır. Döner: (temiz metin, ne çıkarıldı)."""
+ROOT_DIRS = {"users", "home", "products", "projects", "project", "src", "code", "repos", "repo", "work", "dev", "git",
+             "documents", "desktop", "private", "tmp", "var", "opt", "mnt", "volumes", "workspace", "workspaces", "srv", "app"}
+
+
+def path_names(text: str) -> set[str]:
+    """Metindeki mutlak yolların (/home/x/code/acme-app/...) klasör adları: proje adını ele verir; yol silinse de
+    ad başlıkta ya da cümlede ayrıca geçebilir. Genel klasörler ve crew'un kendi yol parçaları sayılmaz."""
+    _, crew_paths = crew_vocab()
+    crew_parts = {seg for q in crew_paths for seg in q.split("/")}
+    out: set[str] = set()
+    for m in re.finditer(r"(?:(?<=\s)|^|(?<=[(`'\"]))(?:~/|/)[\w.@-]+(?:/[\w.@-]+)+", text):
+        segs = [s for s in m.group(0).lstrip("~/").split("/") if s]
+        for seg in segs[:-1] if "." in segs[-1] else segs:
+            if len(seg) >= 3 and "." not in seg and seg.lower() not in ROOT_DIRS and seg not in crew_parts:
+                out.add(seg)
+        if len(segs) >= 2 and segs[0].lower() in ("users", "home"):
+            out.add(segs[1])   # kullanıcı adı
+    return out
+
+
+def scrub(text: str, project: Path, extra: set[str] = frozenset()) -> tuple[str, list[str]]:
+    """Gönderilecek metinden projeye ait olanı çıkarır. Döner: (temiz metin, ne çıkarıldı).
+    extra: metnin başka parçasındaki yollardan çıkan adlar (başlık gövdedeki yolun proje adını taşıyabilir)."""
     vocab, crew_paths = crew_vocab()
+    extra = set(extra) | path_names(text)
     repo = crew_repo()
     removed: list[str] = []
 
+    tally: dict[str, int] = {}
+
     def note(kind: str, n: int) -> None:
         if n:
-            removed.append(f"{kind}: {n}")
+            tally[kind] = tally.get(kind, 0) + n
 
     for root, mark in ((str(project.resolve()), "<proje>"), (str(project), "<proje>"), (str(Path.home()), "~")):
         if root and root != "/":
@@ -146,7 +170,10 @@ def scrub(text: str, project: Path) -> tuple[str, list[str]]:
     before = text.count("<ip>")
     text = IP.sub(lambda m: m.group(0) if m.group(0).startswith(("127.", "0.0.0.0")) else "<ip>", text)
     note("ip", text.count("<ip>") - before)
-    for name in project_names(project):
+    # kullanıcının ev klasöründeki mutlak yol: bütünüyle gider (içindeki proje adı ayrıca aşağıda)
+    text, n = re.subn(r"(?<![\w<])(?:(?:/Users|/home)/[\w.@-]+(?:/[\w.@-]+)*|~(?:/[\w.@-]+)+)/?", "<proje yolu>", text)
+    note("proje ya da ev yolu", n)
+    for name in sorted(set(project_names(project)) | {n for n in extra if n not in vocab}, key=len, reverse=True):
         text, k = re.subn(rf"(?<![\w-]){re.escape(name)}(?![\w-])", "<proje>", text, flags=re.I)
         note("proje adı", k)
 
@@ -195,6 +222,7 @@ def scrub(text: str, project: Path) -> tuple[str, list[str]]:
     note("sunucu adı", count["host"])
     note("proje dosya yolu", count["path"])
     note("crew'da geçmeyen kod adı", count["ident"])
+    removed += [f"{k}: {v}" for k, v in tally.items()]
     return text, removed
 
 
@@ -270,8 +298,9 @@ def cmd_draft(project: Path, a) -> int:
     if not body.strip() or not a.title.strip():
         raise IssueError("başlık ve gövde gerekli (--title, --body ya da --body-file)")
     raw = compose(a.kind, a.title.strip(), body, a.where or "")
-    title, removed_t = scrub(a.title.strip(), project)
-    clean, removed = scrub(raw, project)
+    names = path_names(a.title + "\n" + body)
+    title, removed_t = scrub(a.title.strip(), project, names)
+    clean, removed = scrub(raw, project, names)
     rec = {"id": next_id(project), "kind": a.kind, "title": title, "body": clean, "labels": [KINDS[a.kind]],
            "removed": removed + [r for r in removed_t if r not in removed], "by": a.by or "ana oturum",
            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "shown": None, "sent": None}

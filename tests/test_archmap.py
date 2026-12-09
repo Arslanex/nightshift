@@ -130,6 +130,32 @@ class ReadTools(unittest.TestCase):
         p.edit("src/app/interface/http/errors.py", '"bad_credentials"', '"bad_credentials_x"')
         self.assertIn("bad_credentials = bad_credentials → HTTP yok", p.cli("errors", "identity").stdout)
 
+    def test_errors_reads_object_codes_and_status_by_kind(self):
+        p = Identity()
+        p.write("src/app/core/errors.py", 'from enum import Enum\n\n\nclass ErrorKind(str, Enum):\n    CONFLICT = "conflict"\n'
+                '    UNAUTHORIZED = "unauthorized"\n\n\nclass ErrorCode:\n    def __init__(self, code, kind, text=""):\n'
+                '        self.code, self.kind = code, kind\n\n\nclass AppError(Exception):\n    def __init__(self, code):\n'
+                '        super().__init__(code)\n        self.code = code\n')
+        p.write("src/app/features/identity/errors.py", 'from typing import Final\n\nfrom app.core.errors import AppError, ErrorCode, ErrorKind\n\n\n'
+                'class IdentityErrorCode:\n    EMAIL_TAKEN: Final = ErrorCode("email_taken", ErrorKind.CONFLICT, "dolu")\n'
+                '    BAD_CREDENTIALS: Final = ErrorCode(\n        "bad_credentials", ErrorKind.UNAUTHORIZED, "yanlış"\n    )\n\n\n'
+                'class IdentityError(AppError):\n    pass\n')
+        p.edit("src/app/interface/http/errors.py", 'STATUS: dict[str, int] = {\n    "email_taken": 409,\n    "bad_credentials": 401,\n    "no_session": 404,\n}',
+               'from app.core.errors import ErrorKind\n\nHTTP_STATUS = {ErrorKind.CONFLICT: 409, ErrorKind.UNAUTHORIZED: 401}')
+        out = p.cli("errors", "identity").stdout
+        self.assertIn("EMAIL_TAKEN = email_taken → 409", out)
+        self.assertIn("BAD_CREDENTIALS = bad_credentials → 401", out)
+        self.assertNotIn("CONFLICT = conflict", out)            # tür kod değildir
+
+    def test_api_lists_async_function_by_its_name(self):
+        p = Identity()
+        p.write("src/app/lib/passwords/__init__.py", '"""Parola özeti: üret ve doğrula (I/O yok)."""\nfrom .hashing import hash_password, verify_password, warm\n\n'
+                '__all__ = ["hash_password", "verify_password", "warm"]\n')
+        with open(p.root / "src/app/lib/passwords/hashing.py", "a") as fh:
+            fh.write("\n\nasync def warm() -> None:\n    return None\n")
+        out = p.cli("api", "lib/passwords", "warm").stdout
+        self.assertIn("async warm() -> None", out)
+
 class Contradictions(unittest.TestCase):
     def test_hidden_dependency_and_undeclared_branch(self):
         p = Identity()
@@ -416,6 +442,66 @@ class Contradictions(unittest.TestCase):
         self.assertIn("crew layout check", (p.root / ".claude/rules/project.md").read_text())
         with self.assertRaises(lay.LayoutError):                                        # var olanın üstüne yazmaz
             lay.write_ownership(p.root)
+
+    def test_ownership_draft_gives_side_folder_its_own_gated_area(self):
+        p = Identity()
+        (p.root / "web").mkdir()
+        (p.root / "web" / "package.json").write_text('{"scripts": {"test": "vitest run", "lint": "oxlint"}}')
+        (p.root / "web" / "Dockerfile.prod").write_text("FROM node\n")
+        (p.root / "tools").mkdir()                                                       # package.json yok: alan olmaz
+        own = lay.CREW.parse_yaml(lay.ownership_draft(p.root)[0])
+        hit = lambda path: lay.CREW.areas_of(own["areas"], path)
+        self.assertEqual(own["areas"]["web"]["test"], ["cd web && npm test"])
+        self.assertEqual(own["areas"]["web"]["lint"], ["cd web && npm run lint"])
+        self.assertEqual(hit("web/src/App.tsx"), ["web"])
+        self.assertIn("deploy", hit("web/Dockerfile.prod"))
+        self.assertNotIn("tools", own["areas"])
+
+    def test_close_merge_refreshes_derived_files_in_their_own_commit(self):
+        p = Identity()
+        lay.write_ownership(p.root)
+        p.commit("own")
+        env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
+        run = lambda *a, cwd=None: subprocess.run([*CREW, *a], cwd=cwd or p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(run("open", "--title", "satır", "--file", "src/app/lib/passwords/hashing.py").returncode, 0)
+        wt = p.root.parent / "id-wt" / "W-0001"
+        with open(wt / "src/app/lib/passwords/hashing.py", "a") as fh:
+            fh.write("\n\ndef _extra(value: str) -> str:\n    return value.strip()\n")
+        subprocess.run(["git", "commit", "-qam", "fix(lib/passwords): x [W-0001]"], cwd=wt, env=ENV, check=True)
+        run("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        run("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        run("approve", "W-0001")
+        res = run("close", "W-0001", "--merge", "--remove-worktree")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("türetilen dosyalar yenilendi", res.stdout)
+        log = p.git("log", "--format=%s", "-3").splitlines()
+        self.assertEqual(log[0], "chore(arch): türetilen dosyaları yenile [W-0001]")
+        self.assertTrue(log[1].startswith("chore(merge):"))
+        self.assertEqual(p.git("status", "--porcelain", "--", "arch").strip(), "")
+
+    def test_step_sentence_keeps_the_whole_first_paragraph(self):
+        import ast
+        am = lay.archmap()
+        fn = ast.parse('def f():\n    """Hız kuralı: aşıldıysa `limited`, kural Redis\'e ulaşamadıysa\n    `unavailable`.\n\n    Ayrıntı."""\n').body[0]
+        self.assertEqual(am._doc(fn), "Hız kuralı: aşıldıysa `limited`, kural Redis'e ulaşamadıysa `unavailable`.")
+        long = ast.parse('def g():\n    """' + "kelime " * 60 + '"""\n').body[0]
+        self.assertTrue(am._doc(long).endswith("kelime…"))
+
+    def test_file_of_an_accepted_old_violation_stays_editable(self):
+        p = Identity()
+        p.write("src/app/infra/store/odd/legacy.py", "X = 1\n")
+        old, new = p.root / "src/app/infra/store/odd/legacy.py", p.root / "src/app/infra/store/odd/fresh.py"
+        self.assertTrue(lay.path_problems(p.root, old))
+        lay.baseline(p.root, accept_growth=True)
+        self.assertEqual(lay.path_problems(p.root, old), [])          # tabanda: düzenlenebilir
+        self.assertTrue(lay.path_problems(p.root, new))               # aynı yere yeni dosya yine kapalı
+
+    def test_baseline_key_ignores_inventory_lists(self):
+        msg = "işleyici dosyası bir feature adı taşımalı (envanter: a, b)"
+        grown = "işleyici dosyası bir feature adı taşımalı (envanter: a, b, c)"
+        self.assertEqual(lay.norm(("S1", "x.py", msg)), lay.norm(("S1", "x.py", grown)))
+        self.assertEqual(lay.norm(("A1", "x.py", "kökte yalnız a.py olabilir")), lay.norm(("A1", "x.py", "kökte yalnız a.py, b.py olabilir")))
+        self.assertNotEqual(lay.norm(("S1", "x.py", msg)), lay.norm(("S1", "y.py", msg)))
 
     def test_test_command_comes_from_the_project_and_a_missing_one_is_named(self):
         p = Identity()

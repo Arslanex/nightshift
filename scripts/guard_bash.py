@@ -23,7 +23,7 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 CREW_READ = {"report", "beat", "block", "status", "scope", "area", "next"}
-CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive"}
+CREW_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope"}
 PLAN_READ = {"", "tasks", "show", "check"}   # crew plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
 ISSUE_AGENT = {"draft", "list"}   # alt ajan crew'un kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)
@@ -274,10 +274,26 @@ def check_git_deployer(tokens: list[str], ctx: Ctx) -> None:
     if any(is_secret(a) for i, a in enumerate(args) if i not in free and not a.startswith(("-m", "--message="))):
         raise Deny(".env ve kimlik dosyaları deployer'a kapalı")
     if sub == "mv":
-        for rel in [a for a in args if not a.startswith("-")]:
-            full = ctx.path(os.path.join(ctx.wt, rel) if not os.path.isabs(rel) else rel)
-            if not deploy_kind(os.path.relpath(full, ctx.wt)):
+        paths = [os.path.relpath(ctx.path(os.path.join(ctx.wt, a) if not os.path.isabs(a) else a), ctx.wt)
+                 for a in args if not a.startswith("-")]
+        seed_move = len(paths) == 2 and is_seed(paths[0], "deploy/") and is_seed(paths[1], "")   # P5: deploy/seed -> kökteki seed/
+        for rel in paths:
+            if not seed_move and not deploy_kind(rel):
                 raise Deny(f"git mv yalnız dağıtım dosyaları arasında: {rel}")
+
+
+def is_seed(rel: str, prefix: str) -> bool:
+    return rel == prefix + "seed" or rel.startswith(prefix + "seed/")
+
+
+def check_mkdir_deployer(tokens: list[str], ctx: Ctx) -> None:
+    """crew layout deploy taşımalarının hedef klasörü: yalnız 'mkdir -p', yalnız deploy/, .github/workflows/ ya da seed/ altında."""
+    if len(tokens) < 3 or tokens[1] != "-p" or any(t.startswith("-") for t in tokens[2:]):
+        raise Deny("mkdir yalnız 'mkdir -p <klasör>' biçiminde")
+    for tok in tokens[2:]:
+        rel = os.path.relpath(ctx.path(tok), ctx.wt)
+        if not (rel.startswith("deploy/") or rel.startswith(".github/workflows") or is_seed(rel, "")):
+            raise Deny(f"mkdir yalnız dağıtım klasörleri için (deploy/, .github/workflows/, seed/): {tok}")
 
 
 def deploy_kind(rel: str) -> bool:
@@ -362,6 +378,9 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
         return
     if cmd == "git":
         check_git_deployer(tokens, ctx)
+        return
+    if cmd == "mkdir":
+        check_mkdir_deployer(tokens, ctx)
         return
     if cmd == "cd":
         if len(tokens) != 2:
@@ -551,6 +570,9 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if cmd == "rg" and any(t.startswith("--pre") for t in tokens):
             raise Deny("rg --pre komut çalıştırır")
         return
+    near = sorted(e for e in extra if e.split(" ", 1)[0] == cmd)
+    if near:   # kapı komutu değiştirilerek koşuldu: crew'un hatası değil, komut olduğu gibi (sonuna ek yapılabilir) koşulur
+        raise Deny(f"kapı komutu olduğu gibi koşulur (yalnız sonuna argüman eklenebilir): {near[0]}; araya bayrak eklenmez")
     raise Deny(f"izin listesinde olmayan komut: {cmd}")
 
 
@@ -731,6 +753,14 @@ def self_test() -> int:
         ("crew:deployer", "crew report W-0001 --role writer --note '~3 dk'", True),
         ("crew:deployer", "crew report W-0001 --role writer --r reviewer --ver uygun", False),
         ("crew:deployer", "cd /p/dl-wt/W-0001/deploy && ls docker", True), ("crew:deployer", "cd /p/proj && ls", False),
+        ("crew:deployer", "mkdir -p /p/dl-wt/W-0001/deploy/edge/nginx/conf.d", True), ("crew:deployer", "mkdir /p/dl-wt/W-0001/deploy/edge", False),
+        ("crew:deployer", "mkdir -p /p/dl-wt/W-0001/src/app", False), ("crew:deployer", "mkdir -p /p/proj/deploy/x", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv deploy/seed seed", True), ("crew:deployer", "git -C /p/dl-wt/W-0001 mv src/app seed", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv deploy/seed src/seed", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv frontend/Dockerfile.prod frontend/Dockerfile", True),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv frontend/Dockerfile.prod frontend/main.ts", False),
+        ("crew:deployer", "git -C /p/dl-wt/W-0001 mv backend/.env.local backend/.env.example", False),
+        ("crew:writer", "crew rescope W-0001", False), ("crew:deployer", "crew rescope W-0001", False),
         ("crew:deployer", "cloudflared tunnel --config=deploy/edge/cloudflare/tunnel.qa.yaml ingress rule https://x.example", True),
         ("crew:deployer", "crew report W-0001 --role writer --role reviewer --verdict uygun", False),
         ("crew:deployer", "crew report W-0001 --role reviewer --role=writer", False), ("crew:reviewer", "crew report W-0001 --role reviewer --role tester", False),
@@ -754,11 +784,15 @@ def self_test() -> int:
         if got != want:
             failed += 1
             print(f"BAŞARISIZ: {agent} {cmd!r}: beklenen {'izin' if want else 'engel'}, çıktı {'izin' if got else 'engel'} ({why})")
+    why = decide({"agent_type": "crew:tester", "tool_input": {"command": "uv run -rs pytest -q"}}, extra=extra)[1]
+    if "olduğu gibi" not in why:
+        failed += 1
+        print(f"BAŞARISIZ: değiştirilmiş kapı komutu izinli komutu göstermedi: {why}")
     for bad in ({"agent_type": "crew:tester", "tool_input": {}}, {"agent_type": "crew:tester", "tool_input": {"command": 5}}):
         if decide(bad, extra=extra)[0]:
             failed += 1
             print(f"BAŞARISIZ: ayrıştırılamayan girdi izin aldı: {bad}")
-    print(f"guard_bash self-test: {len(cases) + 2 - failed}/{len(cases) + 2} geçti")
+    print(f"guard_bash self-test: {len(cases) + 3 - failed}/{len(cases) + 3} geçti")
     return 1 if failed else 0
 
 

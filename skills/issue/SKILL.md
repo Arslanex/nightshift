@@ -16,7 +16,7 @@ Kullanıcının verdiği işi yaparken şunlardan biriyle karşılaştıysan:
 | `eksik` | crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor | "plan yokken düzeltme görevi açılamıyor"; "guard bu komutu engelliyor ama iş için gerekli"; standart bu klasör düzenini tanımıyor |
 | `çelişki` | crew'un iki kuralı ya da belgesi birbirini tutmuyor | beceri "X'i çalıştır" diyor, guard X'i engelliyor; README başka, beceri başka şey söylüyor |
 | `hata` | crew'un bir komutu yanlış davranıyor | çıktı yanlış sayıyor, komut çöküyor, temiz projede uydurma yol öneriyor |
-| `öneri` | crew'un mimari standardında bir kusur var ve daha iyi bir yol önerilebiliyor (iş kurallara uygun yoldan bitti) | "standart lib aşamalarının ortak tipleri için yer tanımlamıyor; şu düzen önerilir"; bir kural her projede aynı yanlış pozitifi üretiyor |
+| `öneri` | crew'un standardında, komutunda ya da çıktısında daha iyi bir yol var (iş kurallara uygun yoldan bitti) | "standart lib aşamalarının ortak tipleri için yer tanımlamıyor; şu düzen önerilir"; bir kural her projede aynı yanlış pozitifi üretiyor |
 
 **Ayırma ölçütü:** düzeltmesi crew'un dosyalarında mı (beceri, ajan, script, standart, guard, belge) yoksa projenin dosyalarında mı? crew'unkiyse buraya, projeninkiyse değil. Projenin standarttan sapması crew'un eksiği değildir; standardın meşru bir düzeni tanımaması eksiğidir.
 

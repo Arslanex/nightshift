@@ -160,6 +160,8 @@ class Discover(unittest.TestCase):
         for other in dc.load(root, "questions.json"):
             if other["path"] not in json.loads((root / ".claude/discover/answers.json").read_text()):
                 run(root, "answer", other["id"], other["options"][0], "--why", "test")
+        self.assertEqual(run(root, "finalize"), 1)                         # S4'e kadar koşu eşlemeyi yenilemedi: bayat
+        self.assertEqual(run(root, "run"), 0)
         self.assertEqual(run(root, "finalize"), 0)
         self.assertTrue((root / ".claude/ownership.yaml").exists())               # risk alanları taslağı keşifle gelir
         self.assertTrue((root / "arch/architecture.yaml").exists())
@@ -172,6 +174,26 @@ class Discover(unittest.TestCase):
         self.assertEqual([q for q in dc.load(root, "questions.json") if q["path"] == "backend/app/routers/mixed.py"
                           and q["path"] not in dc.load_answers(root)], [])
         self.assertEqual(dc.load(root, "groups.json")["assign"]["backend/app/routers/mixed.py"]["domain"], "order")
+
+    def test_shared_table_answer_is_kept_and_late_answer_needs_a_rerun(self):
+        root = self.flat()
+        write(root, "backend/app/models/journal.py", "from app.db import Base\nclass Journal(Base):\n    __tablename__ = 'journal'\n")
+        for name, cls in (("users", "UserRepo"), ("orders", "OrderRepo")):
+            path = root / f"backend/app/repositories/{name}.py"
+            path.write_text("from app.models.journal import Journal\n" + path.read_text())
+        git_init(root)
+        self.assertEqual(run(root, "run"), 0)
+        q = next((q for q in dc.load(root, "questions.json") if q["path"] == "table:journal"), None)
+        self.assertIsNotNone(q, dc.load(root, "questions.json"))
+        for other in dc.load(root, "questions.json"):
+            run(root, "answer", other["id"], "-" if other is q or other["path"] == "table:journal" else other["options"][0], "--why", "test")
+        os.utime(root / ".claude/discover/answers.json")
+        self.assertTrue(dc.stale_after_answers(root))
+        self.assertEqual(run(root, "finalize"), 1)                          # cevaplar koşuya girmeden kalıcı dosya yazılmaz
+        self.assertEqual(run(root, "run"), 0)
+        self.assertFalse(dc.stale_after_answers(root))
+        self.assertEqual([x for x in dc.load(root, "questions.json") if x["path"] == "table:journal"], [])   # "-" cevabı soruyu kapatır
+        self.assertEqual(run(root, "finalize"), 0)
 
     def test_nonstandard_project_is_documented_as_mapped_and_tools_work(self):
         root = self.flat()

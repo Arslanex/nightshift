@@ -845,7 +845,7 @@ def stage_groups(project: Path) -> dict:
             d = manual["choice"] if manual["choice"] != "-" else None
         if d is None and len(users) == 1:
             d = users[0]
-        if d is None and users:
+        if d is None and users and not manual:   # "-" (ortak) cevabı da cevaptır: soru yeniden açılmaz
             qid = f"Q{len(questions) + 1}"
             questions.append({"id": qid, "kind": "table-owner", "path": f"table:{t}", "role": "model",
                               "options": users[:3] + ["-"], "evidence": {u: "kullanıyor" for u in users[:3]}})
@@ -889,7 +889,9 @@ def stage_groups(project: Path) -> dict:
             "owners": owners, "data_modules": data_mods, "components": {k: sorted(v) for k, v in sorted(components.items())}}
     save(project, "groups.json", data)
     save(project, "questions.json", questions)
-    return {"kaplar": containers, "alanlar": len(domains), "bileşenler": len(components), "sorular": len(questions)}
+    answered = load_answers(project)
+    return {"kaplar": containers, "alanlar": len(domains), "bileşenler": len(components), "sorular": len(questions),
+            "açık": sum(1 for q in questions if q["path"] not in answered)}
 
 
 # ── S5 mevcut mimari ─────────────────────────────────────────────────────────────────────────────
@@ -1551,7 +1553,16 @@ def status(project: Path) -> list[str]:
         ans = load_answers(project)
         open_q = [q for q in qs if q["path"] not in ans]
         out.append(f"sorular: {len(qs)}, açık {len(open_q)}")
+    if stale_after_answers(project):
+        out.append("bayat: cevaplar son koşudan yeni; crew discover run")
     return out
+
+
+def stale_after_answers(project: Path) -> bool:
+    """Cevap son tam koşudan (S6) sonra verildiyse eşleme ve taban eski cevaplarla kalmıştır."""
+    d = project / WORK
+    answers, mapping = d / "answers.json", d / "mapping.json"
+    return answers.exists() and mapping.exists() and answers.stat().st_mtime > mapping.stat().st_mtime
 
 
 def main(argv: list[str]) -> int:
@@ -1559,7 +1570,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--project", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     sub = ap.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="aşamaları koş (varsayılan hepsi)")
-    r.add_argument("stage", nargs="?", choices=STAGES)
+    r.add_argument("stage", nargs="?", choices=STAGES, help="bu aşamaya kadar koş (S0'dan başlar; sonrakiler koşmaz)")
     r.add_argument("--only", action="store_true", help="yalnız bu aşama")
     x = sub.add_parser("root", help="S0'da birden çok aday varsa kökü seç")
     x.add_argument("path")
@@ -1616,7 +1627,7 @@ def main(argv: list[str]) -> int:
         ans = load(project, "answers.json") if (project / WORK / "answers.json").exists() else {}
         ans[q["path"]] = {"choice": args.choice, "why": args.why}
         save(project, "answers.json", ans)
-        print(f"{args.qid} → {args.choice}; S4'ten yeniden koş: crew discover run S4 ve sonrası")
+        print(f"{args.qid} → {args.choice}; cevaplar bitince yeniden koş: crew discover run (önbellekli, birkaç saniye)")
         return 0
     if args.cmd == "group":
         asis = load(project, "asis.json")
@@ -1657,6 +1668,9 @@ def main(argv: list[str]) -> int:
         open_q = [q["id"] for q in qs if q["path"] not in ans]
         if open_q:
             print(f"discover: açık soru var: {', '.join(open_q[:10])}", file=sys.stderr)
+            return 1
+        if stale_after_answers(project):
+            print("discover: cevaplar son koşudan yeni; önce crew discover run (eşleme eski cevaplarla yazılmasın)", file=sys.stderr)
             return 1
         mapping = load(project, "mapping.json")
         sys.path.insert(0, str(Path(__file__).resolve().parent))

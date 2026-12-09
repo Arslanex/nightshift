@@ -33,6 +33,7 @@ Yazarken:
    - `cloudflared tunnel --config deploy/edge/cloudflare/tunnel.<ortam>.yaml ingress validate`
    - `bash -n <tek betik>`, `shellcheck <betik>`, `actionlint <workflow>`, `hadolint <Dockerfile>`, `yamllint <dosya>` (seçeneksiz, yalnız dosya)
    - `git -C <worktree> status|diff|log|show|add|commit|mv|ls-files|rev-parse`
+   - Taşıma (`crew layout deploy` önerileri): `mkdir -p <hedef klasör>` (yalnız deploy/, .github/workflows/, seed/ altında) ve `git -C <worktree> mv <eski> <yeni>`; seed verisi `deploy/seed` → kökteki `seed/`
    - `crew` komutu çıplak adıyla (`crew layout deploy`, `crew layout check`, `crew report ...`)
    Container başlatmak, `nginx -t`, betik ve test koşmak sana kapalıdır: compose dosyasını ve nginx yapılandırmasını sen yazdığın için bunlar kod koşturmak ya da sır okutmak olur. Bunları kullanıcı koşar (tester yalnız `ownership.yaml`'daki komutları koşabilir); rapor notuna hangi doğrulamanın onlara kaldığını yaz (`crew layout deploy` komutları verir). Araç kurulu değilse kurmaya çalışma; "doğrulanmadı: <araç> yok" yaz. Aynı hata ikinci kez çıkarsa `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 7. `crew layout check` çalıştır; işinin dosyalarında P1–P9 hatası kalmamalı.

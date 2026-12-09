@@ -248,6 +248,33 @@ def git(args: list[str], cwd: Path | str, check: bool = False) -> tuple[int, str
     return proc.returncode, proc.stdout.strip()
 
 
+def link_dependencies(root: Path, wt: Path) -> list[str]:
+    """Kurulu JavaScript bağımlılıkları (node_modules) git'e girmez: yeni worktree'de lint ve test kapısı koşamaz.
+    Ana kopyada kuruluysa worktree'ye sembolik bağ olarak verilir (kökte ve bir alt klasörde, package.json yanında)."""
+    out = []
+    for pkg in [wt / "package.json", *sorted(wt.glob("*/package.json"))]:
+        rel = pkg.parent.relative_to(wt)
+        src, dst = root / rel / "node_modules", wt / rel / "node_modules"
+        if not (pkg.is_file() and src.is_dir()) or dst.exists() or dst.is_symlink():
+            continue
+        name = (rel / "node_modules").as_posix()
+        if git(["check-ignore", "-q", name], wt)[0] != 0:   # bağ dosya sayılır: "node_modules/" kuralı onu dışlamaz
+            if git(["check-ignore", "-q", name + "/x"], wt)[0] != 0:
+                continue   # proje node_modules'u dışlamıyor: bağ commit'e girebilir, bağlama
+            _, common = git(["rev-parse", "--git-common-dir"], wt)
+            exclude = (wt / common / "info" / "exclude") if not os.path.isabs(common) else Path(common) / "info" / "exclude"
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            if f"/{name}" not in (exclude.read_text(encoding="utf-8").splitlines() if exclude.exists() else []):
+                with open(exclude, "a", encoding="utf-8") as fh:
+                    fh.write(f"# crew: worktree'ye bağlanan bağımlılık klasörü (yerel, paylaşılmaz)\n/{name}\n")
+        try:
+            dst.symlink_to(src, target_is_directory=True)
+            out.append(name)
+        except OSError:
+            pass
+    return out
+
+
 def job_root(path: Path) -> Path | None:
     """`<repo>-wt/W-xxxx` biçimli iş worktree'sinin ait olduğu proje kökü (`<repo>`), yoksa None."""
     for parent in [path, *path.parents]:
@@ -457,11 +484,14 @@ def latest_report(events: list[dict], role: str) -> dict | None:
 
 
 def active_overlap(project: Project, files: list[str], skip: str | None = None, locks: list[str] | None = None,
-                   shared: list[str] | tuple = ()) -> list[str]:
-    """Açık işlerle yol kesişimi. İki işin de ortak kayıt dosyası (shared) saydığı dosya kesişim değildir: ikisi de yalnız satır ekler."""
+                   shared: list[str] | tuple = (), task: str | None = None) -> list[str]:
+    """Açık işlerle yol kesişimi. İki işin de ortak kayıt dosyası (shared) saydığı dosya kesişim değildir: ikisi de yalnız satır ekler.
+    Açılan görevi bekleyen iş (crew flag: bagimlilik-bekliyor) kesişim değildir: o yazmaz, sürdüğünde bu dalı birleştirir."""
     hits = []
     for rec in project.records():
         if rec.get("id") == skip or rec.get("status") not in ACTIVE:
+            continue
+        if task and rec.get("status") == "blocked" and rec.get("waiting_on") == task:
             continue
         for name in sorted(set(locks or []) & set(rec.get("locks") or [])):
             hits.append(f"{rec['id']}: kaynak kilidi {name}")
@@ -520,6 +550,8 @@ def path_areas(areas: dict, f: str) -> list[str]:
     hits = areas_of(areas, probe) or areas_of(areas, probe + "/x")
     if f.endswith("/") or "*" in f:
         hits = list(dict.fromkeys([*hits, *areas_of(areas, probe + "/x")]))
+    if "*" in f:   # desenin kendisi bir alanın deseni (ör. **/Dockerfile*): o alandadır
+        hits = list(dict.fromkeys([*hits, *(n for n, row in areas.items() if f in (row.get("paths") or []))]))
     return hits
 
 
@@ -554,7 +586,14 @@ def cmd_open(project: Project, a) -> int:
     req = requires_for(project, risk)
     req["review"] = req["review"] or a.review
     req["approval"] = req["approval"] or a.approval
-    gates = a.gate or [g for g in ("lint", "test") if (area_row or {}).get(g)]
+    # kapı komutları: dosyaların düştüğü bütün alanlardan (görev akış dosyası taşıyınca alan "arch" olur, kodun
+    # lint ve test komutu yine koşmalı); verilen --area da katılır
+    all_areas = own.get("areas") or {}
+    hit = list(dict.fromkeys([*([area] if area in all_areas else []), *(n for f in files for n in path_areas(all_areas, f))])) if all_areas else []
+    commands: dict[str, list[str]] = {}
+    for g in ("lint", "test"):
+        commands[g] = list(dict.fromkeys(c for n in hit for c in (all_areas[n].get(g) or [])))
+    gates = a.gate or [g for g in ("lint", "test") if commands[g]]
     flows = list(dict.fromkeys(a.flow or []))
     for f in flows:
         if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+", f) or (not f.startswith("widgets.") and f.count(".") < 2):
@@ -564,7 +603,7 @@ def cmd_open(project: Project, a) -> int:
         gates = [*gates, "flows"]
     locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
     with project.mutex():
-        hits = active_overlap(project, files, locks=locks, shared=shared)
+        hits = active_overlap(project, files, locks=locks, shared=shared, task=getattr(a, "task", None))
         if hits:
             raise Refuse("yol kesişimi, iş açılmadı:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
         ident = a.id or project.next_id()
@@ -583,6 +622,7 @@ def cmd_open(project: Project, a) -> int:
         except Refuse:
             project.lock_path(ident).unlink(missing_ok=True)
             raise
+        linked = link_dependencies(project.root, wt)
         rec = {
             "id": ident, "title": a.title, "status": "in_progress", "owner": a.owner or who_default(),
             "area": area, "risk": risk, "files": files, "locks": locks, "gates": gates, "requires": req,
@@ -591,13 +631,21 @@ def cmd_open(project: Project, a) -> int:
             "deadline": (datetime.now() + timedelta(minutes=project.setting("budget_minutes"))).strftime("%Y-%m-%dT%H:%M:%S"),
             "next": "writer", "updated": stamp(),
             **({"flows": flows} if flows else {}),
+            **({"gate_commands": {g: commands[g] for g in gates if commands.get(g)}} if any(commands.get(g) for g in gates) else {}),
             **({"shared": shared} if shared else {}),
             **({"task": a.task} if getattr(a, "task", None) else {}),
             "_file": f"{ident}-{slugify(a.title)}.yaml",
         }
         project.save(rec)
         project.event(a.who, ident, "created", why=a.title, data={"files": files, "area": area, "risk": risk, "requires": req, "gates": gates})
-    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(gates) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else ""))
+    if linked:
+        print(f"  bağımlılık: {', '.join(linked)} ana kopyadan bağlandı (git'e girmez; kurulum gerekirse ana kopyada yapılır)")
+    loose = [f for f in files if (own.get("areas") or {}) and not path_areas(own["areas"], f)]
+    if loose:
+        print("uyarı: alansız dosya, kapı yok ve sınıf bilinmiyor (.claude/ownership.yaml'a alan ekle; "
+              "crew layout ownership taslak verir): " + ", ".join(loose), file=sys.stderr)
+    shown = [f"{g} ({' && '.join(commands[g])})" if commands.get(g) else g for g in gates]
+    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(shown) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else ""))
     return 0
 
 
@@ -606,7 +654,8 @@ def cmd_claim(project: Project, a) -> int:
         rec = project.record(a.id)
         if rec.get("status") not in ("stalled", "blocked"):
             raise Refuse(f"{a.id} devralınamaz, durum: {rec.get('status')}")
-        hits = active_overlap(project, rec.get("files") or [], skip=a.id, locks=rec.get("locks") or [], shared=rec.get("shared") or [])
+        hits = active_overlap(project, rec.get("files") or [], skip=a.id, locks=rec.get("locks") or [], shared=rec.get("shared") or [],
+                              task=rec.get("task"))
         if hits:
             raise Refuse("yol kesişimi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
         if (rec.get("block") or {}).get("state") == "bagimlilik-bekliyor":
@@ -627,6 +676,83 @@ def cmd_claim(project: Project, a) -> int:
         project.event(a.who, a.id, "status", **{"from": previous, "to": "in_progress", "why": a.why or "devralındı"})
         plan_sync(project)
     print(f"{a.id} devralındı")
+    relink(project, rec)
+    return 0
+
+
+def relink(project: Project, rec: dict) -> None:
+    """İş açıldıktan sonra ana kopyaya kurulan bağımlılıklar (node_modules) worktree'ye de bağlanır."""
+    wt = rec.get("worktree")
+    if wt and Path(wt).is_dir():
+        for rel in link_dependencies(project.root, Path(wt)):
+            print(f"  bağımlılık: {rel} ana kopyadan bağlandı")
+
+
+def cmd_rescope(project: Project, a) -> int:
+    """Plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişletir (yalnız ekler): görev sonradan
+    akış aldıysa ya da crew görev dosyalarını genişlettiyse iş iptal edilmeden sürer. Çakışma denetlenir."""
+    pl = the_plan(project)
+    pl.require()
+    with project.mutex():
+        rec = open_record(project, a.id)
+        relink(project, rec)
+        tid = rec.get("task")
+        if not tid:
+            raise Refuse(f"{a.id} bir plan görevine bağlı değil; kapsam değişikliği için işi iptal edip yeniden aç")
+        _, _, t = pl.find(tid)
+        files, shared = pl.task_files(t, tid)
+        have = set(rec.get("files") or [])
+        added = [f for f in dict.fromkeys(files + shared) if f not in have]
+        flows = sorted({f.split("#")[0] for f in t.get("flows") or []})
+        flow_change = flows != sorted(rec.get("flows") or [])
+        if flow_change:   # akış kapısı görevin akışlarını izler (akış yanlış göreve bağlandıysa çıkar, sonradan geldiyse girer)
+            rec["flows"] = flows
+            if not flows:
+                rec.pop("flows", None)
+            gates = [g for g in rec.get("gates") or [] if g != "flows"]
+            rec["gates"] = gates + (["flows"] if flows else [])
+            print(f"{a.id} akışları: {', '.join(flows) or 'yok'}")
+        areas = project.ownership().get("areas") or {}
+        commands = {}   # kapı komutları sahiplik dosyasının bugünkü hâlinden (insan test komutunu değiştirdiyse açık iş izler)
+        for g in ("lint", "test"):
+            cmds = [c for n in dict.fromkeys(n for f in [*(rec.get("files") or []), *added] for n in path_areas(areas, f))
+                    for c in (areas[n].get(g) or [])]
+            if cmds:
+                commands[g] = list(dict.fromkeys(cmds))
+        cmd_change = bool(commands) and commands != (rec.get("gate_commands") or {})
+        if cmd_change:
+            rec["gate_commands"] = commands
+            rec["gates"] = list(dict.fromkeys([*(rec.get("gates") or []), *commands]))
+            print(f"{a.id} kapı komutları: " + "; ".join(f"{g}: {', '.join(c)}" for g, c in commands.items()))
+        if not added:
+            if flow_change or cmd_change:
+                project.save(rec)
+                project.event(a.who, a.id, "note", why=f"iş kaydı görevle ve sahiplik dosyasıyla eşitlendi ({tid})", data={"kind": "rescope"})
+            else:
+                print(f"{a.id}: kapsam güncel")
+            return 0
+        new_shared = [f for f in shared if f in added]
+        hits = active_overlap(project, added, skip=a.id, shared=new_shared, task=tid)
+        if hits:
+            raise Refuse("yol kesişimi, kapsam genişlemedi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+        rec["files"] = [*(rec.get("files") or []), *added]
+        if new_shared:
+            rec["shared"] = list(dict.fromkeys([*(rec.get("shared") or []), *new_shared]))
+        risk = file_risk(project, rec["files"], rec.get("area"), None)   # yeni dosyalar sınıfı ancak yükseltir
+        top = strictest(project, [risk, rec.get("risk")])
+        if top != rec.get("risk"):
+            req = requires_for(project, top)
+            rec["risk"] = top
+            rec["requires"] = {k: bool((rec.get("requires") or {}).get(k)) or bool(req.get(k)) for k in ("review", "approval")}
+            print(f"  sınıf yükseldi: {top} (inceleme: {rec['requires']['review']}, onay: {rec['requires']['approval']})")
+        project.save(rec)
+        lock = project.lock_path(a.id)
+        if lock.exists():
+            data = json.loads(lock.read_text(encoding="utf-8") or "{}")
+            data["files"] = rec["files"]
+            lock.write_text(json.dumps(data), encoding="utf-8")
+        project.event(a.who, a.id, "note", why=f"kapsam genişledi ({tid}): {', '.join(added)}", data={"kind": "rescope", "files": added})
+    print(f"{a.id} kapsamı genişledi: " + ", ".join(added))
     return 0
 
 
@@ -686,8 +812,10 @@ def cmd_report(project: Project, a) -> int:
         raise Refuse("reviewer raporu --verdict ister", 2)
     head, dirty = head_and_dirty(project, rec)
     commit = a.commit or head
-    if git(["cat-file", "-e", f"{commit}^{{commit}}"], project.worktree_of(rec))[0] != 0:
+    rc, full = git(["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"], project.worktree_of(rec))
+    if rc != 0 or not full.strip():
         raise Refuse(f"commit bulunamadı: {commit}")
+    commit = full.strip()   # HEAD ya da kısa kimlik tam kimliğe: kapanış tam kimlikle karşılaştırır
     gates = {}
     for spec in a.gate or []:
         name, _, rest = spec.partition("=")
@@ -862,6 +990,7 @@ def cmd_close(project: Project, a) -> int:
         project.event(a.who, a.id, "status", **{"from": previous, "to": final, "why": a.why or "kapandı"}, data=closed)
         plan_sync(project)
         merge_note = merge_into_root(project, rec, a.who) if a.merge and final == "done" else None
+        facts_note = refresh_derived(project, rec) if a.merge and final == "done" and not merge_note else None
         wt = rec.get("worktree")
         if a.remove_worktree and wt:
             git(["worktree", "remove", "--force", wt], project.root)
@@ -873,7 +1002,33 @@ def cmd_close(project: Project, a) -> int:
             print(f"  birleşmedi: {merge_note} (iş kapandı; dal {rec.get('branch')} duruyor, sabah raporunda: crew digest)")
         else:
             print(f"  yerelde birleşti: {rec.get('branch')} → {root_branch(project) or '?'} (push yok)")
+            if facts_note:
+                print(f"  {facts_note}")
     return 0
+
+
+DERIVED = ["arch/entries.yaml", "arch/auth.yaml", "arch/tests.yaml", "arch/runtime.yaml", "arch/packages"]
+
+
+def refresh_derived(project: Project, rec: dict) -> str | None:
+    """Birleşmeden sonra türetilen harita dosyalarını (crew layout facts) yeniler ve değişeni ayrı commit'ler.
+    Yazar bunlara dokunmaz; kapanışta yenilenmezse bir sonraki işin haritası bayat kalır. Kullanıcının o dosyalarda
+    commit'lenmemiş değişikliği varsa dokunmaz, söyler."""
+    if not (project.root / "arch" / "architecture.yaml").exists():
+        return None
+    dirty = git(["status", "--porcelain", "--", *DERIVED], project.root)[1].strip()
+    if dirty:
+        return "türetilen dosyalar yenilenmedi: ana dizinde commit'lenmemiş değişiklik var (crew layout facts elle)"
+    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "layout", "facts"], cwd=str(project.root),
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return "türetilen dosyalar yenilenemedi: " + ((proc.stderr or proc.stdout).strip().splitlines() or ["?"])[-1][:200]
+    changed = [ln.split(maxsplit=1)[1] for ln in git(["status", "--porcelain", "--", *DERIVED], project.root)[1].splitlines() if ln.strip()]
+    if not changed:
+        return None
+    git(["add", "--", *DERIVED], project.root)
+    rc, out = git(["commit", "-q", "-m", f"chore(arch): türetilen dosyaları yenile [{rec['id']}]", "--", *DERIVED], project.root)
+    return f"türetilen dosyalar yenilendi ve commit'lendi: {', '.join(changed)}" if rc == 0 else f"türetilen dosyalar yenilendi ama commit'lenemedi: {out.strip()[:200]}"
 
 
 def root_branch(project: Project) -> str | None:
@@ -1267,15 +1422,16 @@ def cmd_next(project: Project, a) -> int:
         print(json.dumps({k: [{"id": tid, "touches": t.get("touches"), "title": t.get("title"), "why": why} for tid, t, why in v]
                           for k, v in res.items()}, ensure_ascii=False, indent=2))
         return 0
-    titles = {"ready": "başlatılabilir (aynı anda):", "waiting": "bekliyor:", "proposed": "onay bekleyen öneri:", "running": "sürüyor:"}
-    for key in ("ready", "running", "waiting", "proposed"):
+    titles = {"ready": "başlatılabilir (aynı anda):", "resume": "devam ettirilebilir (beklediği görev bitti):", "waiting": "bekliyor:",
+              "proposed": "onay bekleyen öneri:", "running": "sürüyor:"}
+    for key in ("ready", "resume", "running", "waiting", "proposed"):
         if res[key]:
             print(titles[key])
             for tid, t, why in res[key]:
                 print(f"  {pl.task_line(tid, t)}" if key == "ready" else f"  {tid:8} {'; '.join(why)}")
     if not any(res.values()):
         print("dağıtılacak görev yok")
-    if not res["ready"] and not res["running"]:
+    if not res["ready"] and not res["running"] and not res["resume"]:
         index = pl.index()
         active = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "active"]
         ended = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "done"]
@@ -1377,6 +1533,18 @@ def _event_item(line: str) -> str | None:
         return None
 
 
+def merged_elsewhere(project: Project, rec: dict) -> list[str]:
+    """crew'un kaydetmediği birleşme: işin dal ucunu içeren crew dışı yerel dallar (git merge ile elle birleştirilmiş)."""
+    branch = rec.get("branch")
+    if not branch:
+        return []
+    code, tip = git(["rev-parse", "--verify", "-q", f"refs/heads/{branch}"], project.root)
+    if code != 0 or not tip or tip == rec.get("base"):
+        return []
+    _, out = git(["for-each-ref", "--contains", tip, "--format=%(refname:short)", "refs/heads/"], project.root)
+    return [b for b in out.split() if not b.startswith("crew/")]
+
+
 def cmd_digest(project: Project, a) -> int:
     """Sabah raporu: gece biten işler (birleşme durumu, onay türü), kenara alınanlar ve soruları, bekleyen görevler,
     onay bekleyen öneriler, sıradaki faz. Sonunda kullanıcıdan beklenen kararlar tek listede. Yalnız okur."""
@@ -1411,8 +1579,14 @@ def cmd_digest(project: Project, a) -> int:
             asks.append(f"{r['id']} dalı {r.get('branch')} birleşmedi ({merge.get('why')}): sen birleştir ya da benden çözmemi iste; "
                         "çözülene kadar yeni görev alınmaz")
         else:
-            state = "birleştirilmedi"
+            into = merged_elsewhere(project, r)
+            state = f"birleşti (elle) → {', '.join(into)}" if into else "birleştirilmedi"
         print(f"  {r['id']} {r.get('task') or '':8} {state}" + (f"; onay: {how}" if how else "") + f"  {r.get('title') or ''}")
+    running = [r for r in recs if r.get("status") == "in_progress"]
+    if running:
+        print("açık işler:")
+    for r in running:
+        print(f"  {r['id']} {r.get('task') or '':8} sıradaki: {r.get('next') or '?'}  {r.get('title') or ''}")
     blocked = [r for r in recs if r.get("status") == "blocked"]
     if blocked:
         print("kenara alınan işler:")
@@ -1427,6 +1601,10 @@ def cmd_digest(project: Project, a) -> int:
         asks.append(f"{r['id']} insan onayı bekliyor: {r.get('title')} (risk {r.get('risk') or '?'}); onay için crew approve {r['id']}")
     if pl.ready():
         res = pl.schedule()
+        if res["resume"]:
+            print("devam ettirilebilir (beklediği görev bitti):")
+            for tid, _, why in res["resume"]:
+                print(f"  {tid:8} {'; '.join(why)}")
         if res["waiting"]:
             print("bekleyen görevler:")
             for tid, _, why in res["waiting"]:
@@ -1545,6 +1723,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--id")
     s = add("claim", cmd_claim)
     s.add_argument("--why")
+    add("rescope", cmd_rescope, help="plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişlet (ana oturum)")
     add("beat", cmd_beat)
     add("round", cmd_round)
     s = add("block", cmd_block)
@@ -1592,7 +1771,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("take", cmd_take, ident=False, help="görevi işe çevir (iş kaydı, worktree, bağımlılık dalları)")
     s.add_argument("task")
     s = add("flag", cmd_flag, help="paket dışı değişiklik ihtiyacı: öneri görevi aç, işi beklet")
-    s.add_argument("target", help="katman/paket ya da akış")
+    s.add_argument("target", help="katman/paket, akış ya da beklenecek görev (P1-U04)")
     s.add_argument("why")
     s.add_argument("--backlog", action="store_true", help="işi bekletme, birikime yaz (reviewer)")
     s = add("digest", cmd_digest, ident=False, help="sabah raporu: biten, kenara alınan, bekleyen ve senden beklenen kararlar")

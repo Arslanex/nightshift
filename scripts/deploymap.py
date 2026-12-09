@@ -154,11 +154,15 @@ def purpose(rel: str) -> str:
 
 def is_deploy_file(rel: str) -> bool:
     """Deployer ajanının yazabileceği dosya türleri (proje köküne göre yol)."""
-    name = rel.rsplit("/", 1)[-1]
-    if SECRET.match(name.lower()) and rel != ".env.example":
+    name = rel.rsplit("/", 1)[-1]   # deploy alanının desenleriyle aynı: **/Dockerfile*, **/.dockerignore, **/.env.example
+    if SECRET.match(name.lower()) and name != ".env.example":
         return False
-    return (rel.startswith(ROOT + "/") or rel.startswith(".github/workflows/") or name in (".dockerignore", "Dockerfile")
-            or rel == ".env.example")
+    return (rel.startswith(ROOT + "/") or rel.startswith(".github/workflows/") or name == ".dockerignore"
+            or name == "Dockerfile" or (name.startswith("Dockerfile.") and name.rpartition(".")[2] not in CODE_EXTS)
+            or name == ".env.example")
+
+
+CODE_EXTS = {"py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "rb", "php", "cs", "json", "md"}
 
 
 def classify(rel: str, spec: Spec | None) -> list[tuple[str, str]]:
@@ -502,6 +506,27 @@ def _hints(project: Path, spec: Spec | None) -> list[tuple[str, str]]:
         hint = suggest(rel[len(ROOT) + 1:], spec)
         if hint:
             out.append((rel, hint[3:] if hint.startswith("../") else f"{ROOT}/{hint}"))
+    return _name_lone_site(project, spec, out)
+
+
+def _name_lone_site(project: Path, spec: Spec | None, out: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """<ad>.conf yanında <ad>-staging.conf varsa ek almayan dosya ortamı yazılmamış site dosyasıdır: eksik tek ortamın
+    (blok yoksa production) adını alır. Yoksa deploy-init boş bir <ortam>.conf iskeleti açar, asıl yapılandırma eski adla kalır."""
+    site = f"{ROOT}/edge/nginx/conf.d/"
+    pairs: dict[str, set[str]] = {}
+    for old, _ in out:
+        m = re.fullmatch(r".*/conf\.d/([a-z0-9-]+)-(staging|production|qa)\.conf", old)
+        if m:
+            pairs.setdefault(m.group(1), set()).add(m.group(2))
+    envs = list(spec.deployed) if spec is not None else ["staging", "production"]
+    taken = {n[len(site):-5] for _, n in out if n.startswith(site)} | {r[len(site):-5] for r in files(project) if r.startswith(site)}
+    for i, (old, new) in enumerate(out):
+        stem = Path(old).stem
+        if new.startswith(site) and "/conf.d/" in old and stem in pairs:
+            missing = [e for e in envs if e not in taken and e not in pairs[stem]]
+            if len(missing) == 1:
+                out[i] = (old, f"{site}{missing[0]}.conf")
+                taken.add(missing[0])
     return out
 
 

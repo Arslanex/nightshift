@@ -21,6 +21,7 @@ TASK = re.compile(r"^(P\d+)-([A-Z])(\d+)$")
 KINDS = ("build", "test", "fix", "arch")
 FINISHED = {"done", "dropped"}
 HELD = {"taken", "blocked", "waiting"}          # paketi tutan görev durumları
+SIDE = "side"   # side/<alan>: kaynak kökü dışındaki uygulama ya da dağıtım (ör. frontend, deploy); katman sırasına girmez, sırası --after ile
 TASK_KEYS = ("kind", "title", "touches", "flows", "after", "from", "status", "on", "work", "note")
 WAIT_STATE = "bagimlilik-bekliyor"
 MAX_TASKS = 40
@@ -170,6 +171,8 @@ class Plan:
         _, cfg, pc = self.std()
         if cfg is None:
             return 0
+        if self.layer_of(pkg) == SIDE:
+            return max([int(v) for v in (pc.get("tiers") or {}).values()] or [0]) + 1
         return int((pc.get("tiers") or {}).get(self.layer_of(pkg), UNKNOWN_TIER))
 
     def deferred(self, tid: str) -> dict[str, str]:
@@ -200,6 +203,8 @@ class Plan:
         layers = {self.layer_of(p) for p in touches}
         if len(layers) != 1:
             return "X"
+        if layers == {SIDE}:
+            return "U"
         return str((pc.get("codes") or {}).get(layers.pop(), "X"))
 
     def tier_names(self) -> dict[int, list[str]]:
@@ -213,6 +218,12 @@ class Plan:
         _, cfg, _ = self.std()
         if not re.fullmatch(r"[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)?", pkg):
             raise self.c.Refuse(f"geçersiz paket: {pkg} (katman/ad, ör. infra/store)", 2)
+        if self.layer_of(pkg) == SIDE:
+            name = pkg.partition("/")[2]
+            areas = self.project.ownership().get("areas") or {}
+            if not name or not (name in areas or (self.project.root / name).is_dir()):
+                raise self.c.Refuse(f"{pkg}: ne sahiplik alanı ne kök klasör (side/<alan>, ör. side/frontend, side/deploy)", 2)
+            return
         if cfg is not None and self.layer_of(pkg) not in cfg.layers:
             raise self.c.Refuse(f"katman yok: {self.layer_of(pkg)} (katmanlar: {', '.join(cfg.layers)})", 2)
 
@@ -232,11 +243,16 @@ class Plan:
         entry_later = bool(tid) and any(k.startswith("giriş:") for k in self.deferred(tid))
         for pkg in t.get("touches") or []:
             layer, _, name = pkg.partition("/")
+            if layer == SIDE:   # kaynak kökü dışındaki uygulama: aynı adlı sahiplik alanının yolları, yoksa klasörün tamamı
+                files += self.side_files(name)
+                continue
             if kind != "test":
                 if name:
                     files.append(f"{root}/{pkg}/")
                 else:   # dosya-katman (bootstrap.py, main.py) klasör değildir
                     files.append(f"{root}/{layer}.py" if f"{layer}.py" in (cfg.core.get("root_files") or []) else f"{root}/{layer}/")
+            if kind != "test" and name:
+                files += self.migration_dirs(f"{root}/{pkg}/")
             if layer == "features" and name:
                 files.append(f"{lay.FLOWS_DIR}/{name}/")   # akış sözleşmesi (değişikliği insan onayı ister)
                 if kind != "test" and not entry_later:
@@ -246,7 +262,17 @@ class Plan:
             files += [f"{troot}/{g}/{pkg}/" for g in groups]
         if kind == "arch":
             files += [lay.MANIFEST, "arch/decisions.yaml"]
-        if kind != "test":
+        if ".py" in cfg.exts:   # yeni paketin üst klasörlerindeki boş paket işaretleri (__init__.py): ortak, yalnız ekleme
+            for f in files:
+                if not f.endswith("/") or not (f.startswith(root + "/") or f.startswith(troot + "/")):
+                    continue
+                top = root if f.startswith(root + "/") else troot
+                parts = f[len(top) + 1:].rstrip("/").split("/")
+                for i in range(len(parts)):
+                    marker = "/".join([top, *parts[:i], "__init__.py"])
+                    if marker not in shared and marker not in files:
+                        shared.append(marker)
+        if kind != "test" and any(self.layer_of(p) != SIDE for p in t.get("touches") or []):
             for pattern in pc.get("registries") or []:
                 if entry_later and pattern.startswith("interface/"):
                     continue  # giriş ve HTTP durumu üst katmandaki görevin
@@ -255,6 +281,34 @@ class Plan:
                     if f.is_file() and rel not in shared:
                         shared.append(rel)
         return list(dict.fromkeys(files)), shared
+
+    def migration_dirs(self, pkg_dir: str) -> list[str]:
+        """Paket, kilidi 'migrations' olan alandaysa (veri modeli) kaynak kökü dışındaki göç klasörleri de işindir:
+        şema değişikliği modelle aynı işte yazılır."""
+        areas = self.project.ownership().get("areas") or {}
+        if not any("migrations" in (areas.get(n, {}).get("locks") or []) for n in self.c.areas_of(areas, pkg_dir + "x.py")):
+            return []
+        if not hasattr(self, "_migrations"):
+            _, listing = self.c.git(["ls-files"], self.project.root)
+            found: list[str] = []
+            for rel in listing.splitlines():
+                parts = rel.split("/")
+                hit = next((i for i, x in enumerate(parts[:-1]) if x in ("migrations", "alembic")), None)
+                if hit is not None and "node_modules" not in parts:
+                    d = "/".join(parts[: hit + 1]) + "/"
+                    if d not in found:
+                        found.append(d)
+            self._migrations = found
+        return [d for d in self._migrations if not d.startswith(pkg_dir)]
+
+    def side_files(self, name: str) -> list[str]:
+        area = ((self.project.ownership().get("areas") or {}).get(name) or {})
+        paths = [str(x) for x in area.get("paths") or []]
+        return [x[:-2] if x.endswith("/**") else x for x in paths] or [f"{name}/"]
+
+    def side_only(self, t: dict) -> bool:
+        touches = t.get("touches") or []
+        return bool(touches) and all(self.layer_of(p) == SIDE for p in touches)
 
     def union_attributes(self) -> list[str]:
         _, cfg, pc = self.std()
@@ -289,6 +343,48 @@ class Plan:
                             "from": frm, "status": status or ("proposed" if kind == "arch" else "todo")}
         self.save(pid, ph)
         return tid
+
+    def edit(self, tid: str, title: str | None, flows: list[str], after: list[str],
+             touches: list[str] | None = None, drop_flows: list[str] | None = None) -> list[str]:
+        """Bitmemiş görevin akışını, paketini, after'ını ya da başlığını değiştirir (akış dosyası görevden sonra yazıldı,
+        akış yanlış göreve bağlandı, alt katman işi üst paketten tek satır istiyor). Onaylı fazda görevin onay
+        gerekçesi (riski) değişirse görev onaydan çıkar: kullanıcı yeniden onaylar ya da kapanışta işi onaylar.
+        Görev alınmışsa iş kaydı crew rescope ile görevin yeni hâline getirilir."""
+        pid, ph, t = self.find(tid)
+        if t.get("status") in FINISHED:
+            raise self.c.Refuse(f"{tid} bitti ya da düşürüldü (durum {t.get('status')}): düzenlenemez")
+        touches, drop_flows = touches or [], drop_flows or []
+        for x in touches:
+            self.validate_touch(x)
+        unknown = [f for f in drop_flows if f not in (t.get("flows") or [])]
+        if unknown:
+            raise self.c.Refuse(f"{tid} bu akışı taşımıyor: {unknown[0]} (akışları: {', '.join(t.get('flows') or []) or 'yok'})", 2)
+        for a in after:
+            if self.status_of(a) is None:
+                raise self.c.Refuse(f"after: görev yok: {a}", 2)
+            if a == tid:
+                raise self.c.Refuse("görev kendini bekleyemez", 2)
+        before = self.risky(tid, t)
+        widened = [x for x in touches if x not in (t.get("touches") or [])]
+        self.set_task(tid, title=title or t.get("title"),
+                      flows=[f for f in dict.fromkeys([*(t.get("flows") or []), *flows]) if f not in drop_flows],
+                      after=list(dict.fromkeys([*(t.get("after") or []), *after])),
+                      touches=list(dict.fromkeys([*(t.get("touches") or []), *touches])))
+        pid, ph, t = self.find(tid)
+        notes = []
+        if t.get("work") and t.get("status") in HELD:
+            notes.append(f"görevde açık iş var: crew rescope {t['work']} iş kaydını görevin yeni hâline getirir")
+        ap = approval(ph)
+        now = self.risky(tid, t)
+        if ap and tid in (ap.get("tasks") or []) and (now != before or (widened and now)):
+            ap["tasks"] = [x for x in ap["tasks"] if x != tid]
+            ap["risky"] = [x for x in ap.get("risky") or [] if x != tid]
+            self.save(pid, ph)
+            why = (f"onay gerekçesi değişti ({before or 'yok'} → {now or 'yok'})" if now != before
+                   else f"onaylı kapsam genişledi (+{', '.join(widened)}; {now})")
+            notes.append(f"{why}: {tid} onaydan çıktı; kullanıcı onaylarsa crew plan approve {pid} --why \"<sözü>\""
+                         + (f" ya da kapanışta crew approve {t['work']}" if t.get("work") else ""))
+        return notes
 
     def set_task(self, tid: str, **fields) -> None:
         pid, ph, t = self.find(tid)
@@ -435,23 +531,33 @@ class Plan:
         if ap and tid not in (ap.get("tasks") or []):
             reasons.append(f"plan onayından sonra eklendi; kullanıcı onaylayınca başlar (crew plan approve {tid} ya da faz)")
         lo, hi = self.tiers(t)
-        lower = sorted(uid for uid, u in ph["tasks"].items()
-                       if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi
-                       and u.get("on") != tid)  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
+        # yan uygulama (side/...) katman sırasına girmez: sırası yalnız --after ile (ör. ekran API görevinden sonra)
+        lower = [] if self.side_only(t) else sorted(
+            uid for uid, u in ph["tasks"].items()
+            if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi
+            and u.get("on") != tid and not self.side_only(u))  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
         if lower:
             reasons.append("katman sırası: alt katman bitmedi (" + ", ".join(lower) + ")")
         waits = [a for a in t.get("after") or [] if self.status_of(a) != "done"]
         if waits:
             reasons.append("after: " + ", ".join(waits))
         for p in t.get("touches") or []:
-            if p in busy and not busy[p].startswith(tid + " ") and busy[p] != tid:
+            if p in busy and not busy[p].startswith(tid + " ") and busy[p] != tid and not self.waits_for(busy[p].split()[0], tid):
                 reasons.append(f"paket meşgul: {p} ({busy[p]})")
         return reasons
+
+    def waits_for(self, holder: str, tid: str) -> bool:
+        """holder görevi tid'i bekliyor (crew flag): yazmıyor, sürdüğünde tid'in dalını birleştirir; çakışma sayılmaz."""
+        try:
+            _, _, h = self.find(holder)
+        except self.c.Refuse:
+            return False
+        return h.get("status") == "waiting" and h.get("on") == tid
 
     def schedule(self, only: str | None = None) -> dict:
         phases = self.live()
         busy = self.busy(phases)
-        out = {"ready": [], "waiting": [], "proposed": [], "running": []}
+        out = {"ready": [], "resume": [], "waiting": [], "proposed": [], "running": []}
         claimed: dict[str, str] = {}
         held: list[tuple[str, list[str], list[str]]] = []  # (görev, dosyalar, ortak dosyalar): aynı turda çakışmasın
         for ph in phases.values():
@@ -461,7 +567,9 @@ class Plan:
                 continue
             for tid, t in ph["tasks"].items():
                 st = t.get("status")
-                if st in HELD:
+                if st == "waiting" and t.get("on") and t.get("work") and self.status_of(t["on"]) == "done":
+                    out["resume"].append((tid, t, [f"{t['on']} bitti: crew claim {t['work']} (bağımlılık dalı birleşir), sonra writer"]))
+                elif st in HELD:
                     out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
                 elif st == "proposed":
                     out["proposed"].append((tid, t, [f"onay bekliyor (from {t['from']})" if t.get("from") else "onay bekliyor"]))
@@ -476,7 +584,7 @@ class Plan:
                 for other, ofiles, oshared in held:
                     hit = next((f"{a} ↔ {b}" for a in files for b in ofiles
                                 if self.c.paths_overlap(a, b) and not (a == b and a in shared and b in oshared)), None)
-                    if hit and other != tid and not any(other in r for r in reasons):
+                    if hit and other != tid and not self.waits_for(other, tid) and not any(other in r for r in reasons):
                         reasons.append(f"dosya çakışması: {other} ({hit})")
                 if reasons:
                     out["waiting"].append((tid, t, reasons))
@@ -570,7 +678,8 @@ class Plan:
                     owners.setdefault(p, []).append(f"{uid} {u.get('status')}")
         uses = ap.graph()[0] if ap else {}
         for pkg in t.get("touches") or []:
-            purpose = (ap.purpose(pkg) if ap else "") or "yeni paket"
+            purpose = f"kaynak kökü dışında ({', '.join(self.side_files(pkg.partition('/')[2]))}); harita bakmaz, kapılar alanından" \
+                if self.layer_of(pkg) == SIDE else (ap.purpose(pkg) if ap else "") or "yeni paket"
             surface = ap.surface(pkg) if ap else []
             lines.append(f"paket   {pkg} — {purpose}" + (f"  yüzey: {', '.join(surface)}" if surface else ""))
             deps = sorted(uses.get(pkg, ()))
@@ -600,7 +709,10 @@ class Plan:
         lines.append("araç    " + "; ".join(tools))
         files, shared = self.task_files(t, tid)
         lines += [f"dosya   {f}" for f in files]
-        lines += [f"kayıt   {f}  (yalnız satır ekle)" for f in shared]
+        markers = [f for f in shared if f.endswith("/__init__.py")]
+        lines += [f"kayıt   {f}  (yalnız satır ekle)" for f in shared if f not in markers]
+        if markers:
+            lines.append(f"işaret  üst klasörlerin __init__.py dosyaları ({len(markers)}): yoksa boş aç, varsa dokunma")
         rule = {"test": "yalnız test yaz; kodda değişiklik gerekirse crew flag",
                 "arch": "mimari değişiklik: kapanışta insan onayı",
                 "fix": "hatayı önce kırmızı bir testle göster, sonra düzelt"}.get(str(t.get("kind")), "")
@@ -614,6 +726,8 @@ class Plan:
                          + (" (ertelenen: " + ", ".join(f"{o} {'/'.join(sorted(v))}" for o, v in sorted(rest.items()))
                             + "; crew close bunları beklemez)" if rest else "")
                          + ", crew layout check temiz")
+        elif all(self.layer_of(p) == SIDE for p in t.get("touches") or []):
+            lines.append("bitti   kapılar yeşil (alanın lint ve test komutları)")
         else:
             lines.append("bitti   crew layout check temiz, kapılar yeşil")
         if len(lines) > CARD_LINES:
@@ -652,6 +766,8 @@ class Plan:
             for tid, t in live.items():
                 for p in t.get("touches") or []:
                     layer, _, name = p.partition("/")
+                    if layer == SIDE:
+                        continue
                     if cfg is not None and layer not in cfg.layers:
                         errors.append(f"{tid}: katman yok: {layer}")
                         continue
@@ -665,7 +781,7 @@ class Plan:
                         errors.append(f"{tid}: after {a} yok")
                     elif all_ids[a][1].get("status") == "dropped" and t.get("status") not in FINISHED:
                         errors.append(f"{tid}: after {a} düşürülmüş; görev sonsuza kadar bekler (after'ı kaldır ya da görevi düşür)")
-                    elif self.tiers(all_ids[a][1])[0] > self.tiers(t)[1]:
+                    elif self.tiers(all_ids[a][1])[0] > self.tiers(t)[1] and not self.side_only(all_ids[a][1]) and not self.side_only(t):
                         warnings.append(f"{tid}: after {a} üst katmanda (katman sırası ters)")
                 for f in t.get("flows") or []:
                     fid = flow_id(f)
@@ -714,14 +830,22 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("id")
     s.add_argument("--title")
     s.add_argument("--goal")
-    s.add_argument("--exit", action="append", help="fazın bitiş akışı (yinelenebilir)")
+    s.add_argument("--clear-exit", action="store_true", help="çıkış akışlarını boşalt (yanlış girilen kimlik ya da düz cümle)")
+    s.add_argument("--exit", action="append", help="fazın bitiş akışının kimliği, ör. teams.teams.create (yinelenebilir; düz cümle --goal'a)")
     s.add_argument("--activate", action="store_true")
     s = sub.add_parser("add", help="göreve ekle (ana oturum); kimliği yazar")
     s.add_argument("phase")
     s.add_argument("--kind", choices=KINDS, default="build")
     s.add_argument("--title", required=True)
-    s.add_argument("--touch", action="append", default=[], help="katman/paket (yinelenebilir)")
+    s.add_argument("--touch", action="append", default=[], help="katman/paket (yinelenebilir); kaynak kökü dışındaki uygulama ya da dağıtım için side/<alan>, ör. side/frontend, side/deploy")
     s.add_argument("--flow", action="append", default=[], help="akış ya da akış#dal (yinelenebilir)")
+    s.add_argument("--after", action="append", default=[])
+    s = sub.add_parser("edit", help="bitmemiş görevin akışını, paketini, after'ını ya da başlığını değiştir (ana oturum)")
+    s.add_argument("task")
+    s.add_argument("--title")
+    s.add_argument("--flow", action="append", default=[], help="eklenecek akış ya da akış#dal (yinelenebilir)")
+    s.add_argument("--drop-flow", action="append", default=[], help="görevden çıkarılacak akış (yanlış göreve bağlandıysa)")
+    s.add_argument("--touch", action="append", default=[], help="eklenecek paket (alt katman işi üst paketten tek satır istiyorsa)")
     s.add_argument("--after", action="append", default=[])
     s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
     s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
@@ -761,7 +885,11 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             for tid, t in ph["tasks"].items():
                 reason = pl.risky(tid, t) if t.get("status") not in FINISHED else None
                 if reason:
-                    print(f"onay   {tid}: {reason} — plan onayıyla sormadan kapanır (reviewer yine inceler)")
+                    ap = approval(ph)
+                    if tid in (ap.get("tasks") or []) and tid in (ap.get("risky") or []):
+                        print(f"onay   {tid}: {reason} — plan onayıyla sormadan kapanır (reviewer yine inceler)")
+                    else:
+                        print(f"onay   {tid}: {reason} — onay bekliyor: crew plan approve {pid} (onaysız kapanışta kullanıcıya sorulur)")
             gaps = pl.approval_gaps(pid, ph) if approval(ph) else []
             if gaps:
                 print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} (crew plan approve {pid} ile yeniden onaylat)")
@@ -780,7 +908,13 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 raise c.Refuse("yeni faz --title ister", 2)
             ph["title"] = a.title or ph.get("title")
             ph["goal"] = a.goal if a.goal is not None else ph.get("goal")
+            if a.clear_exit:
+                ph["exit"] = []
             if a.exit:
+                bad = [x for x in a.exit if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+(#[a-z][a-z0-9_-]*)?", x)]
+                if bad:
+                    raise c.Refuse(f"--exit akış kimliği alır (<feature>.<kavram>.<akış>, ör. teams.teams.create): {bad[0]!r}. "
+                                   "Düz cümleyle çıkış ölçütü --goal'a yazılır; akış dosyası yazılınca kimliği --exit ile ekle", 2)
                 ph["exit"] = list(dict.fromkeys([*(ph.get("exit") or []), *a.exit]))
             if a.activate:
                 open_ = [p for p, r in index.items() if p != a.id and not r.get("archive") and r.get("status") != "planned"]
@@ -798,6 +932,15 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             tid = pl.add(a.phase, a.kind, a.title, a.touch, a.flow, a.after)
             project.event(who, tid, "plan", why=f"görev eklendi: {a.title}")
             print(pl.task_line(tid, pl.find(tid)[2]))
+            return 0
+        if a.cmd == "edit":
+            notes = pl.edit(a.task, a.title, a.flow, a.after, a.touch, a.drop_flow)
+            what = [*(f"+akış {f}" for f in a.flow), *(f"-akış {f}" for f in a.drop_flow), *(f"+paket {x}" for x in a.touch),
+                    *(f"+after {x}" for x in a.after)]
+            project.event(who, a.task, "plan", why="görev düzenlendi" + (f": {', '.join(what)}" if what else ""))
+            print(pl.task_line(a.task, pl.find(a.task)[2]))
+            for n in notes:
+                print(f"  not: {n}")
             return 0
         if a.cmd == "approve" and PHASE.match(a.task):
             ph, risky = pl.approve_phase(a.task, a.why, who)
@@ -823,6 +966,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 pl.save(pid, ph)
             project.event(who, a.task, "plan", why=f"onaylandı: {a.why}")
             print(f"{a.task} todo")
+            reason = pl.risky(a.task, pl.find(a.task)[2])
+            if reason:   # faz onayından sonra eklenen riskli görev: plan onayı kapanıştaki insan onayının yerine geçmez
+                print(f"  not: {reason}; bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (crew approve <W-xxxx>)")
             return 0
         if a.cmd == "drop":
             _, _, t = pl.find(a.task)
@@ -921,6 +1067,13 @@ def backlog_add(c, pl: Plan, row: dict) -> None:
 def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str) -> tuple[str, bool]:
     """Bayrağın hedefini fazda bir göreve bağlar ya da önerilmiş görev açar. (görev, yeni mi)"""
     _, cfg, _ = pl.std()
+    if re.fullmatch(r"P\d+-[A-Z]\d+", target):   # bekleyeceği görev adıyla (aynı paketteki birden çok görevden biri)
+        _, _, u = pl.find(target)
+        if target == src or u.get("status") in FINISHED:
+            raise c.Refuse(f"{target} beklenemez (durum {u.get('status')})")
+        if src in (u.get("after") or []) or u.get("on") == src:
+            raise c.Refuse(f"{target} zaten {src} görevini bekliyor: karşılıklı kilit olur")
+        return target, False
     if "/" in target:
         pl.validate_touch(target)
         touches, flows = [target], []
@@ -934,7 +1087,8 @@ def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str
         touches, flows, kind = [f"features/{flow_id(target).split('.')[0]}"], [target], "arch"
     else:
         raise c.Refuse(f"hedef katman/paket ya da akış olmalı: {target}", 2)
-    for uid, u in ph["tasks"].items():
-        if uid != src and u.get("status") not in FINISHED and set(touches) & set(u.get("touches") or []) and u.get("kind") == kind:
+    for uid, u in ph["tasks"].items():   # src'yi bekleyen görev aday değildir (after ya da bayrakla): karşılıklı kilit olur
+        if uid != src and u.get("status") not in FINISHED and set(touches) & set(u.get("touches") or []) and u.get("kind") == kind \
+                and src not in (u.get("after") or []) and u.get("on") != src:
             return uid, False
     return pl.add(pid, kind, why, touches, flows, [], frm=src, status="proposed"), True

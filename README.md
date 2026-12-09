@@ -13,7 +13,7 @@ Adım adım kullanım: [docs/guide.md](docs/guide.md) · İç yapı: [docs/archi
 
 - Claude Code
 - Python 3.10 ya da üstü (yalnız standart kütüphane; kurulacak paket yok)
-- git (her iş ayrı bir worktree'de yürür)
+- git (her iş ayrı bir worktree'de yürür; ana kopyada kurulu `node_modules` worktree'ye bağlanır, yeniden kurulmaz; sonradan kurulursa `crew claim` ya da `crew rescope` bağlar)
 
 ## Kurulum
 
@@ -92,7 +92,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | Komut | Ne yapar |
 |---|---|
 | `crew layout init backend --profile <sql\|nosql>` / `crew layout init frontend` | Boş projede mimari iskeletini ve `arch/architecture.yaml` dosyasını kurar (kodu olan proje: `/crew:discover`) |
-| `crew layout scaffold <katman> <ad>` | Paketi doğru yerde açar ve envantere yazar |
+| `crew layout scaffold <katman> <ad> [--purpose "…"]` | Paketi doğru yerde açar ve envantere yazar |
 | `crew layout check` | Yerleşim, ad, import yönü ve feature sözleşmesini denetler |
 | `crew layout anchor [katman/paket]` | Tek ekran proje haritası ya da paketin ayrıntısı |
 | `crew layout audit [özellik] [--details]` | Harita ne kadar doğru: kapsam, kodla uyum, teste bağlı dallar, gerçekten testsiz dallar (script; `--write-tests` var olan testleri eşler) |
@@ -103,7 +103,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew layout deploy` | Dağıtım senaryosu, zorunlu dosyaların durumu, doğrulama komutları ve standarda taşıma önerileri |
 | `crew layout deploy-init <senaryo>` | Dağıtım senaryosunu (`single`, `local-prod`, `staged`) yazar ve eksik dosyaların iskeletini açar |
 | `crew discover run` / `finalize` | Var olan projeyi okur ve `arch/` üretir |
-| `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi |
+| `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi. Frontend ya da dağıtım görevi `--touch side/frontend`, `--touch side/deploy` alır (sırası `--after` ile) |
 | `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
 | `crew status` | Açık işler, kilitler, engeller |
 | `crew issue draft` / `show` / `send` / `list` / `drop` | crew'un kendi engeli (kural, yapı, araç hatası) için issue taslağı; metin temizlenir, sana gösterilir, yalnız onayınla crew deposunda açılır |

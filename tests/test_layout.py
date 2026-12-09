@@ -148,6 +148,21 @@ class InitOnExistingProject(unittest.TestCase):
                 self.assertEqual(lay.load(Path(d)).inventory["infra"], [need])
                 self.assertIn("sonra: crew layout check", made[-1])
 
+    def test_data_package_skeleton_follows_the_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            made = lay.init(root, "backend", "sql", "src/app")
+            for rel in ("engine.py", "uow.py", "base.py", "models/__init__.py", "repos/__init__.py", "migrations/__init__.py"):
+                self.assertTrue((root / "src/app/infra/database" / rel).exists(), rel)
+            self.assertFalse((root / "src/app/infra/database/client.py").exists())
+            self.assertTrue(any("bağımlılık dosyası yok" in m for m in made))
+            with self.assertRaises(lay.LayoutError):
+                lay.scaffold(root, "infra", "cache", "store", "last")     # belge deposu sql projesine açılmaz
+        with tempfile.TemporaryDirectory() as d:
+            lay.init(Path(d), "backend", "nosql", "src/app")
+            with self.assertRaises(lay.LayoutError):
+                lay.scaffold(Path(d), "infra", "db2", "database", "last")
+
     def test_init_refuses_code_elsewhere_in_the_project(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
