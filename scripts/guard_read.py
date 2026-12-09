@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse(Read|Grep|Glob) koruması: crew:deployer yalnız iş worktree'sinin içini okur. Worktree depoya kayıtlı
 dosyaları taşır; .env ve ev klasöründeki kimlik dosyaları orada yoktur. Ad listesiyle sır yakalamaya çalışılmaz (her
-yazımı tutan liste olmaz). Diğer rollere ve ana oturuma karışmaz. Engel: çıkış kodu 2 + stderr. Test: --self-test
+yazımı tutan liste olmaz). Yazar, tester ve inceleyici .env okumaz (crew env değer göstermeden adları verir); ana oturuma karışmaz. Engel: çıkış kodu 2 + stderr. Test: --self-test
 """
 from __future__ import annotations
 
@@ -24,7 +24,14 @@ def _guard():
 def decide(payload: dict) -> tuple[bool, str]:
     """Deployer yalnız iş worktree'sinin içini okur (Read, Grep): worktree depoya kayıtlı dosyaları taşır, .env gibi git dışı
     sırlar orada yoktur. Glob yalnız ad listeler; yine de yolu worktree içinde olmalı."""
-    if str(payload.get("agent_type") or "") != "crew:deployer":
+    agent = str(payload.get("agent_type") or "")
+    if agent in ("crew:writer", "crew:tester", "crew:reviewer"):   # .env değeri okunmaz: crew env adları ve dolu/boş verir
+        inp = payload.get("tool_input") or {}
+        raw = inp.get("file_path") if payload.get("tool_name") == "Read" else inp.get("path") if isinstance(inp, dict) else None
+        if isinstance(raw, str) and _guard().env_token(raw):
+            return False, f"{agent}: .env değeri okunmaz; anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check"
+        return True, ""
+    if agent != "crew:deployer":
         return True, ""
     tool = str(payload.get("tool_name") or "")
     inp = payload.get("tool_input") or {}
@@ -66,7 +73,10 @@ def self_test() -> int:
         if got != want:
             failed += 1
             print(f"BAŞARISIZ: {payload}: beklenen {'izin' if want else 'engel'} ({why})")
-    if not decide({"agent_type": "crew:writer", "tool_name": "Read", "tool_input": {"file_path": "/w/.env"}})[0]:
+    if decide({"agent_type": "crew:writer", "tool_name": "Read", "tool_input": {"file_path": "/w/.env"}})[0] \
+            or not decide({"agent_type": "crew:writer", "tool_name": "Read", "tool_input": {"file_path": "/w/.env.example"}})[0] \
+            or not decide({"agent_type": "crew:writer", "tool_name": "Read", "tool_input": {"file_path": "/w/src/a.py"}})[0] \
+            or not decide({"tool_name": "Read", "tool_input": {"file_path": "/w/.env"}})[0]:
         failed += 1
         print("BAŞARISIZ: başka role karıştı")
     print(f"guard_read self-test: {len(cases) + 1 - failed}/{len(cases) + 1} geçti")

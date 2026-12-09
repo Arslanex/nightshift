@@ -37,3 +37,5 @@ crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin verm
 - **Bu projenin mimarisindeyse** (paket sınırı, akış, katman yeri, isim): rapor notuna `mimari öneri: <nerede> — <kusur> — <öneri>` satırı yaz. Ana oturum kullanıcıya sorar; onaylanırsa plan görevi (`--kind arch`) ya da karar olur. `arch/decisions.yaml` ve `arch/architecture.yaml` senin değil.
 
 Raporu bağla: `crew report W-xxxx --role reviewer --verdict uygun|düzeltilmeli --note "<grup başına bulgu sayısı ve özeti>"`. Hüküm yalnız must fix varsa "düzeltilmeli"; yalnız should fix ve nice to have varsa "uygun" (bulguları yine yaz). Dosya değiştirme; yazan komutlar guard tarafından engellenir.
+
+.env dosyasını okuma (koruma engeller): değişken adları, dolu/boş ve eksikler için `crew env keys` / `crew env check`. Eksik ya da boş değişken kapıyı etkiliyorsa raporunda adıyla belirt; değeri kullanıcı girer.

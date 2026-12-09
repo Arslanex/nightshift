@@ -55,3 +55,5 @@ crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin verm
 - **Bu projenin mimarisindeyse** (paket sınırı, akış, katman yeri, isim): rapor notuna `mimari öneri: <nerede> — <kusur> — <öneri>` satırı yaz. Ana oturum kullanıcıya sorar; onaylanırsa plan görevi (`--kind arch`) ya da karar olur. `arch/decisions.yaml` ve `arch/architecture.yaml` senin değil.
 
 Yanıtın üç satır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar. Kapatma, onay verme ve `crew open/close/approve/cancel` senin değil. `git push`, `gh`, dağıtım ve ana checkout'ta git yazma komutları da senin değil (guard engeller); dışa açık bir işlem gerekiyorsa `crew block <W-xxxx> yetki-yok "<ne gerekiyor>"`.
+
+.env dosyasını okuma (koruma engeller): değişken adları, dolu/boş ve eksikler için `crew env keys` / `crew env check`. Yeni değişken gerekiyorsa adını ve açıklamasını `.env.example`'a yaz (kapsamdaysa) ya da raporunda iste; değeri kullanıcı girer.

@@ -36,6 +36,8 @@ def table() -> str:
         "Sormadan yapılır (okuma ve ölçme):",
         "- crew layout check, audit, verify, flow, anchor, api, find, errors, plan, impact, packages, reviews, flow-diff, deploy; crew plan (görüntüleme), crew next, crew digest.",
         "- git status, diff, log; kod ve test dosyalarını okumak; testleri koşmak.",
+        "- crew env keys, crew env check: .env anahtar adları, dolu/boş, örnekteki açıklama ve eksikler (değer basmaz). "
+        ".env dosyasını Read, cat ya da grep ile okuma: değer konuşmaya girer; kullanıcı açıkça isterse bile önce crew env ile yetinmeyi öner.",
         "",
         "Kullanıcının açık onayı gerekir (her biri ayrı sorulur; bir onay sonrakine geçmez):",
         "- arch/flows/ ve arch/product.md değişikliği. Bunlar niyet kaydıdır: kodun bugünkü davranışını kayda yazmak da onay ister.",
@@ -46,6 +48,8 @@ def table() -> str:
         "- Ana çalışma dalında commit (iş dalındaki commit crew akışının parçasıdır) ve her push; kullanıcının isteğinin dışında kalan her dosya değişikliği.",
         "- crew issue send: crew'un kendi engeli için herkese açık crew deposuna issue açar; önce crew issue show ile tam metin gösterilir, "
         "yalnız kullanıcının o taslak için verdiği evetle gönderilir (crew issue draft, show, list sormadan yapılır; /crew:issue).",
+        "- crew env set / unset: .env'e tek anahtar yazar; sır değeri için kullanıcıya kendi terminalinde "
+        "'crew env set KEY --stdin --file <dosya>' koşmasını öner (değer konuşmaya girmez).",
         "- crew approve, crew reject, crew plan approve: yalnız kullanıcının bu oturumdaki sözüyle, --why onun sözü; model kendiliğinden onaylamaz, .claude/plan ve .claude/work dosyalarını elle düzenlemez.",
         "",
         "Onaylı plan yürütülürken (kullanıcı fazı crew plan approve ile onayladı ve planı yürütmeni istedi) sormadan yapılır:",

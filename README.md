@@ -106,6 +106,7 @@ Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
 | `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi. Frontend ya da dağıtım görevi `--touch side/frontend`, `--touch side/deploy` alır (sırası `--after` ile) |
 | `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
 | `crew status` | Açık işler, kilitler, engeller |
+| `crew env` / `check` / `set` / `unset` | .env ile değer görmeden çalışma: anahtar adları, dolu/boş, `.env.example`'daki açıklama, eksik ve fazla anahtarlar; tek anahtar yazma (sır için `--stdin`). Alt ajanlar yalnız okur, `.env`'i doğrudan okuyamaz |
 | `crew issue draft` / `show` / `send` / `list` / `drop` | crew'un kendi engeli (kural, yapı, araç hatası) için issue taslağı; metin temizlenir, sana gösterilir, yalnız onayınla crew deposunda açılır |
 
 ## Projede neler oluşur

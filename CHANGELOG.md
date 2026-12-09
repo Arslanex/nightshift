@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 0.8.3
+
+- `crew env`: .env ile değer görmeden çalışma. `crew env` (keys) anahtar adlarını, dolu/boş bilgisini ve `.env.example`'daki açıklama satırını basar; `crew env check` eksik, fazla ve boş anahtarları verir; `crew env set KEY --value V | --stdin` ve `crew env unset KEY` tek anahtarı yazar, öbür satırlara dokunmaz, dosya iznini korur. Değer hiçbir çıktıya girmez; sır için `--stdin` değeri komut satırına ve konuşmaya sokmaz.
+- Yazar, tester ve inceleyici `.env` dosyasını okuyamaz (Read, Grep, cat, grep…; örnek dosyalar serbest); `crew env keys/check` kullanılır, `set/unset` ana oturumundur. Önceden yalnız deployer engelliydi.
+- Ana oturumun izin tablosu `.env` için `crew env`'i gösterir ve değeri okumamayı söyler.
+
 ## 0.8.2
 
 Bütün özelliklerin gerçek kullanıcı gibi denenmesi (CLI, plan döngüsü, keşif, issue, dağıtım, şekillendirme, arka plan oturumları) ve bulunan sorunların düzeltmeleri.

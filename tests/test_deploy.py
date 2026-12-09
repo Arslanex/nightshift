@@ -380,13 +380,14 @@ class DeployerGuardTests(unittest.TestCase):
                     "python3 -c \"x\"/crew status", "git -c alias.x='!sh' x", "cat /p/proj/.env", "cat .{env,}", "crew report W-0001 --role writer --role reviewer"):
             self.assertFalse(self.allowed(cmd), cmd)
 
-    def test_read_guard_blocks_secrets_for_deployer_only(self):
+    def test_read_guard_blocks_secrets_for_deployer_and_env_for_every_agent(self):
         rg = load("guard_read_deploy", "scripts/guard_read.py")
         dec = lambda agent, tool, inp: rg.decide({"agent_type": agent, "cwd": "/p/dl-wt/W-0001", "tool_name": tool, "tool_input": inp})[0]
         self.assertFalse(dec("crew:deployer", "Read", {"file_path": "/p/proj/.env"}))
         self.assertFalse(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/tmp"}))
         self.assertTrue(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/p/dl-wt/W-0001/deploy"}))
-        self.assertTrue(dec("crew:writer", "Read", {"file_path": "/w/.env"}))
+        self.assertFalse(dec("crew:writer", "Read", {"file_path": "/w/.env"}))          # 0.8.3: crew env
+        self.assertTrue(dec("crew:writer", "Read", {"file_path": "/w/src/a.py"}))
         hooks = json.loads((PKG / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
         self.assertTrue(any(h["matcher"] == "Read|Grep|Glob" and "guard_read.py" in h["hooks"][0]["command"] for h in hooks))
 

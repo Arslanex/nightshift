@@ -174,6 +174,20 @@ def is_secret(token: str) -> bool:
     return False
 
 
+def env_token(token: str) -> bool:
+    """Argüman bir .env dosyasını gösteriyor (örnekler hariç): değeri okunmaz, crew env adları ve dolu/boş bilgisini verir."""
+    for v in {token, token.split("=", 1)[-1], token.split(":", 1)[-1], token[2:] if token[:1] == "-" and token[1:2] != "-" else token}:
+        name = v.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1]
+        if SECRET_FILE.match(name) and not name.lower().endswith(SECRET_OK + (".dist",)):
+            return True
+    return False
+
+
+def is_crew_env(tokens: list[str]) -> bool:
+    t = [x for x in tokens if not x.startswith("python")]
+    return len(t) > 1 and (t[0] == "crew" or os.path.basename(t[0]) == "crew") and t[1] == "env"
+
+
 def check_git_write(tokens: list[str]) -> None:
     """Yazar ve deployer: git yalnız iş worktree'sinde; push ve uzak işlemler kapalı."""
     rest = tokens[1:]
@@ -527,6 +541,10 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             if role == "reviewer" and "--backlog" not in tokens:
                 raise Deny("reviewer yalnız crew flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
             return
+        if sub == "env":   # okuma herkesin (değer basmaz); yazma ana oturumun (kullanıcı onayıyla)
+            if subcommand(tokens, 2) not in ("", "keys", "check"):
+                raise Deny("crew env set/unset yalnız ana oturumun (kullanıcı onayıyla); okuma: crew env keys | crew env check")
+            return
         if sub == "issue":
             isub = subcommand(tokens, 2)
             if isub not in ISSUE_AGENT:
@@ -622,6 +640,9 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
                         raise Deny(f"ortam ataması ve sarmalayıcı ({cmd}) deployer'a kapalı: komutu doğrudan yaz")
                     check_deployer(tokens, ctx)
                 continue
+            tokens = shlex.split(seg)
+            if any(env_token(t) for t in tokens) and not is_crew_env(tokens):
+                raise Deny(".env değeri okunmaz ve elle yazılmaz: anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check")
             check_segment(seg, extra, role)
     except Deny as exc:
         return False, f"{payload['agent_type']}: {exc}"
@@ -761,6 +782,10 @@ def self_test() -> int:
         ("crew:deployer", "git -C /p/dl-wt/W-0001 mv frontend/Dockerfile.prod frontend/main.ts", False),
         ("crew:deployer", "git -C /p/dl-wt/W-0001 mv backend/.env.local backend/.env.example", False),
         ("crew:writer", "crew rescope W-0001", False), ("crew:deployer", "crew rescope W-0001", False),
+        ("crew:writer", "cat backend/.env", False), ("crew:tester", "grep KEY .env.local", False),
+        ("crew:writer", "cat .env.example", True), ("crew:writer", "crew env keys --file backend/.env", True),
+        ("crew:tester", "crew env check", True), ("crew:reviewer", "crew env", True),
+        ("crew:writer", "crew env set X --value 1 --file .env", False), ("crew:writer", "echo X=1 >> .env", False),
         ("crew:deployer", "cloudflared tunnel --config=deploy/edge/cloudflare/tunnel.qa.yaml ingress rule https://x.example", True),
         ("crew:deployer", "crew report W-0001 --role writer --role reviewer --verdict uygun", False),
         ("crew:deployer", "crew report W-0001 --role reviewer --role=writer", False), ("crew:reviewer", "crew report W-0001 --role reviewer --role tester", False),

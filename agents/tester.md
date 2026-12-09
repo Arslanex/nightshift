@@ -17,3 +17,5 @@ Adımlar:
 crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata|öneri> --by tester --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
 
 Yanıtın: commit kimliği, ağaç durumu, kapı sonuçları, atlananlar. Yorum, öneri ve hüküm yazma. Dosya değiştirme; yazan komutlar guard tarafından engellenir.
+
+.env dosyasını okuma (koruma engeller): değişken adları, dolu/boş ve eksikler için `crew env keys` / `crew env check`. Eksik ya da boş değişken kapıyı etkiliyorsa raporunda adıyla belirt; değeri kullanıcı girer.

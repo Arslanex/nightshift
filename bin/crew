@@ -1294,6 +1294,15 @@ def cmd_discover(project: Project, a) -> int:
     return mod.main(["--project", str(project.root), *a.rest])
 
 
+def cmd_env(project: Project, a) -> int:
+    """.env ile değer görmeden çalışma (scripts/envfile.py): anahtarlar, eksik/fazla denetimi, tek anahtar yazma."""
+    loader = importlib.machinery.SourceFileLoader("crew_envfile", str(Path(__file__).resolve().parent.parent / "scripts" / "envfile.py"))
+    spec = importlib.util.spec_from_loader("crew_envfile", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.main(a.rest, project.root)
+
+
 def cmd_issue(project: Project, a) -> int:
     """crew'un kendisinden kaynaklanan engeli crew deposuna taşır (scripts/issue.py); göndermek kullanıcı onayıyla."""
     loader = importlib.machinery.SourceFileLoader("crew_issue", str(Path(__file__).resolve().parent.parent / "scripts" / "issue.py"))
@@ -1760,6 +1769,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | root <yol> | questions | answer | group | files | report | finalize")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("env", cmd_env, ident=False, help=".env değer görmeden: keys | check | set | unset (değer hiçbir çıktıya girmez)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("issue", cmd_issue, ident=False, help="crew'un kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
