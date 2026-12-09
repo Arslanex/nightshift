@@ -1,0 +1,24 @@
+"""Kiracı izolasyonunun ön koşulları (Postgres RLS). Testte ve açılışta çağrılır: boş liste dönmeli.
+Superuser ve BYPASSRLS rolü RLS'yi her zaman aşar; tablo sahibi FORCE ROW LEVEL SECURITY yoksa aşar."""
+from sqlalchemy import Connection, text
+
+_CHECKS = {
+    "bağlanan rol superuser ya da BYPASSRLS: RLS hiç uygulanmaz (uygulama ayrı, yetkisi kısıtlı rolle bağlanır)":
+        "select current_user from pg_roles where rolname = current_user and (rolsuper or rolbypassrls)",
+    "bağlanan rol bu RLS tablolarının sahibi ve FORCE yok: sahip RLS'yi aşar":
+        "select c.relname from pg_class c where c.relrowsecurity and not c.relforcerowsecurity"
+        " and pg_has_role(current_user, c.relowner, 'MEMBER')",
+    "kiracı sütunu var ama RLS kapalı":
+        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
+        " join pg_attribute a on a.attrelid = c.oid and a.attname = :col and not a.attisdropped"
+        " where c.relkind in ('r', 'p') and not c.relrowsecurity and n.nspname not in ('pg_catalog', 'information_schema')",
+}
+
+
+def rls_problems(conn: Connection, tenant_column: str = "tenant_id") -> list[str]:
+    out = []
+    for why, sql in _CHECKS.items():
+        names = sorted(r[0] for r in conn.execute(text(sql), {"col": tenant_column}))
+        if names:
+            out.append(f"{why}: {', '.join(names)}")
+    return out

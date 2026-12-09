@@ -1,5 +1,6 @@
 """Bileşim kökü: süreç ömürlü istemcileri ve servisleri bir kez kurar; arayüz ve worker yalnız bunu kullanır."""
 from dataclasses import dataclass
+from typing import ClassVar
 
 from app.config.settings import Settings
 
@@ -7,6 +8,9 @@ from app.config.settings import Settings
 @dataclass
 class Container:
     settings: Settings
+    # Yokluğu trafiği durdurmayan bağımlılıklar (ör. "email"): /health/ready raporlar ama 503 vermez; kullanan iş
+    # bağımlılık yokken kendi hatasını döner ya da işi kuyrukta bekletir. Veritabanı her zaman kritiktir.
+    OPTIONAL: ClassVar[frozenset[str]] = frozenset()
 
     async def ready(self) -> dict[str, bool]:
         """Hazırlık denetimi (/health/ready): her dış bağımlılık için ad -> ulaşılabilir mi. Kısa zaman aşımıyla;

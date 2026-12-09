@@ -10,7 +10,7 @@ confine:
   redis: [infra]
 shapes:
   infra/database:
-    files: ["__init__.py", "engine.py", "uow.py", "base.py", "notify.py", "models/*.py", "repos/*.py", "migrations/*.py", "migrations/versions/*.py"]   # göçler yalnız burada (alembic env.py ve sürümler)
+    files: ["__init__.py", "engine.py", "uow.py", "rls.py", "base.py", "notify.py", "models/*.py", "repos/*.py", "migrations/*.py", "migrations/versions/*.py"]   # göçler yalnız burada (alembic env.py ve sürümler)
     required: ["engine.py", "uow.py"]
 contract:
   context: [UnitOfWork]     # servis çağıranın işlem birimini parametre olarak alabilir

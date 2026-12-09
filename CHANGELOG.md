@@ -1,5 +1,15 @@
 # Değişiklik günlüğü
 
+## 0.9.2
+
+Dış göz ikinci incelemesinden; her madde testle ya da Postgres deneyiyle doğrulandı. Feature bağımlılık listesi (`depends:`) ve ağırlıklı kalite puanı alınmadı: döngü, yasak bağımlılık ve etki analizi zaten var (B3, `anchor`, `impact`); puan yerine kapanış kapıları geçer/kalır.
+
+- **RLS ön koşulları:** Postgres'te denendi: superuser ve `BYPASSRLS` rolü RLS'yi `FORCE` ile bile aşar, tablo sahibi `FORCE` olmadan aşar; `WITH CHECK` yazılmazsa `USING` yazmaya da uygulanır; kiracı ayarı yoksa hiçbir satır görünmez. Standart iki rol ister (göç rolü sahip, uygulama rolü değil). İskelette `infra/database/rls.py` `rls_problems(conn)`: bağlanan rol superuser/BYPASSRLS mi, FORCE'suz RLS tablosunun sahibi mi, kiracı sütunu olup RLS'si kapalı tablo var mı (üç rolle denendi). Göçte RLS açılıp FORCE yazılmazsa MG uyarısı (gerçek projenin 34 göçünde sıfır uyarı). Dağıtım standardına veritabanı rolleri.
+- **LLM:** ölçmek (token, maliyet, hız sınırı) `infra/llm`'in, kullanım hakkı (plan, bütçe, rezervasyon) sahibi feature'ın işi; önceki tarif bütçeyi infra'ya koyuyordu.
+- **Olaylar:** `processed_events` en uzun yeniden oynatma süresinden uzun tutulur (varsayılan 30 gün, daha eski olay yeniden kuyruğa alınamaz); ölü mektup müdahalesi `event_actions` kaydı ve neden ister; dış sisteme giden etki olay kimliğini tekrar anahtarı verir.
+- **Hazırlık:** `Container.OPTIONAL` bağımlılıklar `/health/ready`'de raporlanır ama 503 vermez; veritabanı her zaman kritik.
+- **Model sınırı:** ORM modeli yalnız kalıcılık modelidir; `XOut` modelden genel çeviriyle türetilmez, iş kararı ORM davranışına dayanmaz; başka kalıcılık teknolojisi mimari karardır.
+
 ## 0.9.1
 
 Dış göz incelemesinin ayıklanmış önerileri: gerçek hata düzeltmesi, ucuz denetimler, kısa tarifler. Ajanın işini zorlaştıracak öneriler (feature bağımlılık grafiği, `arch/events/` klasörü, göç adı kuralı, zorunlu LLM alt klasörleri) alınmadı.

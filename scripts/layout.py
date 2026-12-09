@@ -694,6 +694,11 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
             continue
         fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "downgrade"), None)
         body = [b for b in (fn.body if fn else []) if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
+        enabled = len(re.findall(r"(?i)\bENABLE\s+ROW\s+LEVEL\s+SECURITY", text))
+        forced = len(re.findall(r"(?i)\bFORCE\s+ROW\s+LEVEL\s+SECURITY", text))
+        if enabled > forced:
+            out.append(("MG", rel, f"{enabled} tabloda RLS açılıyor, {forced} tanesinde FORCE ROW LEVEL SECURITY var: "
+                                   "FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)"))
         if fn is None or all(isinstance(b, ast.Pass) for b in body):
             out.append(("MG", rel, "downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini "
                                    "raise NotImplementedError(\"...\") ile yaz (uyarı)"))
@@ -1224,6 +1229,9 @@ FLOWS_TEMPLATE = """\
 """
 
 
+RLS_TEMPLATE = (STANDARDS / "backend" / "profiles" / "sql" / "rls.py").read_text(encoding="utf-8")   # iskelet infra/database/rls.py
+
+
 def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
     N, C = name, camel(name)
     if cfg.std == "backend" and layer == "interface":  # yüzey adları kapalı; şablon standards/backend/surfaces/<ad>/
@@ -1267,7 +1275,8 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                 "client.py": f"class {C}Client:\n    \"\"\"İş kuralı yok: yalnız dış sisteme açılan istemci.\"\"\"\n",
             },
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
-                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine"]\n',
+                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine", "rls_problems"]\n',
+                "rls.py": RLS_TEMPLATE,
                 "engine.py": "def make_engine(url: str):\n    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\"\"\"\n    raise NotImplementedError\n",
                 "uow.py": ("from typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
                            "    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"

@@ -44,7 +44,7 @@ def build(container: Container, surfaces: list[Surface]) -> FastAPI:
             checks = await asyncio.wait_for(container.ready(), timeout=READY_TIMEOUT)
         except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil
             checks = {"ready": False}
-        ok = all(checks.values())
+        ok = all(up for name, up in checks.items() if name not in container.OPTIONAL)   # isteğe bağlı olan raporlanır, durdurmaz
         return JSONResponse({"ok": ok, "checks": checks}, status_code=200 if ok else 503)
 
     _apply(root, MIDDLEWARE)

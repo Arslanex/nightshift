@@ -89,3 +89,9 @@ Sunucudaki gerçek `.env`'i kullanıcı koyar (sunucuda ya da GitHub ortam sırl
 
 - Backend iskeleti iki uç açar: `/health/live` (süreç ayakta) ve `/health/ready` (bağımlılıklar hazır; değilse 503). Konteyner sağlık denetimi `ready`'ye, yeniden başlatma kararı `live`'a bakar; compose'da `healthcheck`, ters vekil arkasında `depends_on: condition: service_healthy`.
 - Durdurma SIGTERM ile yapılır ve süreye (compose `stop_grace_period`) izin verilir: HTTP süren isteği, worker elindeki işi bitirir. Süre, en uzun işin süresinden kısa olmamalıdır; uzun işler parçalanır.
+
+## Veritabanı rolleri
+
+- Konteynerin kurulum kullanıcısı (`POSTGRES_USER`) superuser'dır ve RLS'yi her zaman aşar: uygulama onunla bağlanmaz.
+- İki rol: göç rolü (tabloların sahibi; yalnız göç adımı `MIGRATION_DATABASE_URL` ile kullanır) ve uygulama rolü (`DATABASE_URL`; sahip, superuser ya da `BYPASSRLS` değil, yalnız gereken tablo yetkileri). Rolleri ilk kurulum betiği (`docker-entrypoint-initdb.d`) ya da ilk göç kurar; parolalar `.env`'dedir.
+- Backend'in `rls_problems()` denetimi bütünleşik testte uygulama rolüyle boş dönmelidir.

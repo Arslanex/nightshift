@@ -590,6 +590,17 @@ class TenantRules(unittest.TestCase):
                 self.p.write(rel, line)
                 self.assertTrue(self.c1(rel), line)
 
+    def test_scaffold_has_rls_guard_and_migration_without_force_warns(self):
+        self.assertIn("def rls_problems", (self.p.root / "src/app/infra/database/rls.py").read_text())
+        self.assertEqual([e for e in self.p.check()[0]], [])
+        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        body = "\n\ndef downgrade():\n    op.execute('drop policy t on notes')\n"
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + body)
+        self.assertTrue(any(r == "MG" and "FORCE" in m for r, _, m in self.p.check()[1]))
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY; '
+                          'ALTER TABLE notes FORCE ROW LEVEL SECURITY")' + body)
+        self.assertFalse(any(r == "MG" for r, _, m in self.p.check()[1]))
+
     def test_tenant_header_is_refused_in_interface_only(self):
         rel = "src/app/interface/http/deps.py"
         self.p.write(rel, 'def tenant(request):\n    return request.headers.get("X-Tenant-Id")\n')

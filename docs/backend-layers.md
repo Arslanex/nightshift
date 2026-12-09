@@ -84,8 +84,9 @@ infra/<ad>/                    --kind client
 └── client.py                  XClient: yalnız dış sisteme açılan istemci
 
 infra/database/                SQL profili (zorunlu paket)
-├── __init__.py                __all__ = ["UnitOfWork", "make_engine"]
+├── __init__.py                __all__ = ["UnitOfWork", "make_engine", "rls_problems"]
 ├── engine.py                  bağlantı (URL ortamdan)
+├── rls.py                     rls_problems(): RLS ön koşulları (rol, FORCE, kiracı sütunu)
 ├── uow.py                     UnitOfWork: tek işlem sınırı, depolar tipli alanlar, commit burada
 ├── base.py                    tablo tabanı
 ├── notify.py                  (isteğe bağlı) pg-notify: canlı bildirim, worker uyandırma
@@ -122,7 +123,7 @@ Kurallar:
 - Bir göç yalnız tek feature'ın tablosuna dokunur (sahiplik `arch/architecture.yaml` `owns`) **[tarif]**.
 - `downgrade` yazılır; yoksa ya da boşsa **[MG uyarı]**; sütun silme/yeniden adlandırma iki sürümde yapılır **[tarif]**.
 
-**LLM** **[tarif]**: istemci `infra/llm`; model seçimi, zaman aşımı, yeniden deneme, token/maliyet kaydı (feature, model, token, maliyet, kiracı) ve kiracı bütçesi orada. Motor LLM'i yalnız kendi portundan görür; çağrı transaction dışında.
+**LLM** **[tarif]**: istemci `infra/llm`; model seçimi, zaman aşımı, yeniden deneme, hız sınırı, token/maliyet kaydı (feature, model, token, maliyet, kiracı) orada. Kiracının kullanım hakkı (plan) iş kuralıdır: sahibi feature çağrıdan önce hakkı ayırır, sonra gerçek maliyeti düşer; `infra/llm` plan bilmez. Motor LLM'i yalnız kendi portundan görür; çağrı transaction dışında.
 
 **Önbellek** **[tarif]**: istemci `infra/cache`; yalnız feature servisi kullanır; anahtar sahibin adıyla başlar; her anahtarın süre sınırı (TTL) var.
 
@@ -201,6 +202,7 @@ Kurallar:
 - `schema.py`: yalnız `*In`/`*Out` (Enum ve `_özel` taban hariç); DTO, ara nesne, eşleyici yok **[C3]**.
 - Servis açık metodu `*In` + düz kimlik + bağlam (`*Actor`, `*Context`, `*Page`, `PageRequest`, SQL'de `UnitOfWork`, projenin `context:` tipleri) alır; en çok 3 düz değer; yalnız `*Out`, düz değer ya da `None` döner. Model ve dict sızmaz **[C2]**.
 - SQL'de feature `session.add/execute/commit…` çağırmaz; veritabanına yalnız depo ile **[C1]**.
+- Model yalnız kalıcılık modelidir (ayrı domain modeli yok): servisten dışarı çıkmaz **[C2]**, lib'e girmez **[L1]**; `XOut` elle yazılır, modelden genel çeviriyle (`model_validate(model)`) türetilmez; iş kararı tembel yükleme ya da ORM olayına dayanmaz **[inceleme]**.
 - Feature içinde `Protocol` tanımlanmaz; port lib motorunundur **[C5]**.
 - Modül düzeyinde istemci, `global`, singleton yok **[C6]**.
 - Başka feature'ın verisine (tablosuna, deposuna) doğrudan erişilmez; o feature'ın servisi çağrılır **[O1]**.
@@ -217,12 +219,13 @@ Kurallar:
 - Worker'ın `outbox` zamanlanmış işi bekleyen olayları `KINDS`'a iş olarak koyar; iş, dinleyen feature'ın runner'ını çağırır.
 - Zarf `core/events.py` `Event` (id, type, version, occurred_at, tenant_id, correlation_id, causation_id, payload); payload'dan alan çıkınca `version` artar.
 - Teslim en az bir kezdir: dinleyen, etkisiyle aynı transaction'da `processed_events(event_id, consumer)` yazar; tekrar gelen olay hiçbir şey yapmaz.
-- Yeniden deneme: 5 deneme, üstel bekleme; sonra `failed` (ölü mektup, `cli` ile yeniden kuyruğa); `done` satırlar 7 gün sonra silinir.
+- Yeniden deneme: 5 deneme, üstel bekleme; sonra `failed` (ölü mektup, `cli` ile yeniden kuyruğa; `event_actions` kaydı, neden zorunlu); `done` satırlar 7 gün sonra silinir, `processed_events` en uzun yeniden oynatma süresinden (varsayılan 30 gün) uzun tutulur. Dış sisteme giden etki olay kimliğini tekrar anahtarı olarak verir.
 
 **Kimlik ve kiracı** **[tarif]**:
 - Kimliğin sahibi tek feature (`identity`, `accounts`…); `authenticate(token) -> ActorOut` orada.
 - Kiracı istekten değil aktörden gelir; veri katmanında zorlanır (RLS ya da taban depo); servis kiracı süzgecini elle yazmaz.
-- SQL'de kiracı `UnitOfWork` her transaction başında `set_config('app.tenant_id', :t, true)` ile kurar; oturum düzeyi `SET app.…` yasak **[C1]**. Kiracı başlığı (`X-Tenant…`) interface'te okunmaz **[C1]**.
+- SQL'de kiracı `UnitOfWork` her transaction başında `set_config('app.tenant_id', :t, true)` ile kurar; oturum düzeyi `SET app.…` ve `set_config(..., false)` yasak **[C1]**. RLS politikası: `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`. Kiracı başlığı interface'te okunmaz: `"x-tenant…"` dizgesi ya da `x_tenant…: … Header()` parametresi **[C1]**. İçerik kuralları yorum ve docstring'e bakmaz.
+- RLS ön koşulu: uygulama rolü superuser, `BYPASSRLS` ya da tablo sahibi değildir; her RLS tablosu `FORCE` alır (göçte yoksa **[MG uyarı]**). `infra/database/rls.py` `rls_problems(conn)` bütünleşik testte boş dönmelidir **[tarif]**.
 - İnsan olmayan başlatıcı `Actor.system(tenant_id)`; kiracılar arası işlem `cross_tenant` yetkisi ister **[tarif]**.
 
 ---
@@ -338,7 +341,7 @@ Kurallar:
 - `build(settings)`: istemcileri kurar, servislere kurucudan verir; engine türü feature için o feature'ın `wiring.py`'sini çağırır (lib'i doğrudan import etmez).
 - Import: `core, config, infra, features` **[B1]**. Ortak kayıt dosyası (yalnız satır eklenir).
 - Metrik ve iz kurulumu burada **[tarif]**.
-- `Container.ready()`: her dış bağımlılık için ulaşılabilir mi; `/health/ready` bunu döner (biri yoksa 503) **[tarif]**.
+- `Container.ready()`: her dış bağımlılık için ulaşılabilir mi; `/health/ready` bunu döner. Kritik biri yoksa, hata ya da süre aşımında 503; `Container.OPTIONAL`'dakiler (ör. e-posta) raporlanır, durdurmaz **[tarif]**.
 
 **main.py** — süreç girişi:
 - `SURFACES = {"api": api.surface, ...}`; `python -m app.main http [yüzey…]`, `worker`, `cli`.
