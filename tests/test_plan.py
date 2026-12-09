@@ -441,7 +441,7 @@ class AutonomousPlan(unittest.TestCase):
         tip = change(r, "W-0001", "src/app/infra/store/client.py")
         self.assertIn("yerelde birleşti: crew/W-0001 → main", r.out("close", "W-0001", "--merge"))
         self.assertEqual(r.git("merge-base", "--is-ancestor", tip, "main"), "")
-        self.assertIn("crew: W-0001", r.git("log", "-1", "--format=%s", "main"))
+        self.assertIn("[W-0001]", r.git("log", "-1", "--format=%s", "main"))
         self.assertIn("faz geçişi: crew plan advance", r.out("next"))
         res = r.crew("plan", "advance", ok=False)                              # P2 onaylı değil: plan kullanıcının kararı
         self.assertEqual(res.returncode, 3)

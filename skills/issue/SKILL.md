@@ -16,10 +16,11 @@ Kullanıcının verdiği işi yaparken şunlardan biriyle karşılaştıysan:
 | `eksik` | crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor | "plan yokken düzeltme görevi açılamıyor"; "guard bu komutu engelliyor ama iş için gerekli"; standart bu klasör düzenini tanımıyor |
 | `çelişki` | crew'un iki kuralı ya da belgesi birbirini tutmuyor | beceri "X'i çalıştır" diyor, guard X'i engelliyor; README başka, beceri başka şey söylüyor |
 | `hata` | crew'un bir komutu yanlış davranıyor | çıktı yanlış sayıyor, komut çöküyor, temiz projede uydurma yol öneriyor |
+| `öneri` | crew'un mimari standardında bir kusur var ve daha iyi bir yol önerilebiliyor (iş kurallara uygun yoldan bitti) | "standart lib aşamalarının ortak tipleri için yer tanımlamıyor; şu düzen önerilir"; bir kural her projede aynı yanlış pozitifi üretiyor |
 
 **Ayırma ölçütü:** düzeltmesi crew'un dosyalarında mı (beceri, ajan, script, standart, guard, belge) yoksa projenin dosyalarında mı? crew'unkiyse buraya, projeninkiyse değil. Projenin standarttan sapması crew'un eksiği değildir; standardın meşru bir düzeni tanımaması eksiğidir.
 
-**Buraya gelmeyenler:** projenin kendi hatası (bir servisteki iş kuralı, eksik test, yanlış akış) projenin planına görevdir (`crew plan add` ya da `/crew:shape`). Kullanıcının kendi kararı ya da tercihi de değildir. Emin değilsen gönderme; kullanıcıya iki ihtimali söyle.
+**Buraya gelmeyenler:** projenin kendi mimari kusuru (paket sınırı, akış, katman yeri) kullanıcıya önerilir, onaylanırsa plan görevi ya da karar olur; projenin kendi hatası (bir servisteki iş kuralı, eksik test, yanlış akış) projenin planına görevdir (`crew plan add` ya da `/crew:shape`). Kullanıcının kendi kararı ya da tercihi de değildir. Emin değilsen gönderme; kullanıcıya iki ihtimali söyle.
 
 ## Adımlar
 
@@ -38,7 +39,7 @@ Kullanıcının verdiği işi yaparken şunlardan biriyle karşılaştıysan:
    <varsa: hangi kural ya da dosya nasıl değişmeli>
    ```
    ```bash
-   crew issue draft --kind <eksik|çelişki|hata> --title "<kısa başlık>" --where "<crew'da nerede: ör. skills/health/SKILL.md adım 5>" --body "<gövde>"
+   crew issue draft --kind <eksik|çelişki|hata|öneri> --title "<kısa başlık>" --where "<crew'da nerede: ör. skills/health/SKILL.md adım 5>" --body "<gövde>"
    ```
    Türkçe yaz. Uzun gövde için dosyaya yaz ve `--body-file` ver. Taslak `.claude/crew/issues/I-xxxx.json` olarak kalır; kimlik çıktıda yazar. Alt ajansan (writer, tester, reviewer, deployer) `--by <rolün>` ekle ve burada dur; 3–6. adımlar yalnız ana oturumundur: taslağı raporunda tek satırla belirt ("crew issue taslağı: I-0003"); göstermek ve göndermek ana oturumun işidir.
 3. **Göster.** `crew issue show <kimlik>`. Çıktı gönderilecek metnin tamamıdır: temizleyicinin neyi çıkardığını ve benzer açık issue'ları da listeler. Metni kullanıcıya olduğu gibi göster; özetleme.

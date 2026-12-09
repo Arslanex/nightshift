@@ -939,7 +939,7 @@ def merge_into_root(project: Project, rec: dict, who: str | None) -> str | None:
         return fail(f"ana dizin {target} dalında, plan {expected} dalı için onaylandı", target)
     if git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], project.root)[0] == 0:
         return fail("ana dizinde yarım kalmış bir birleştirme var (kullanıcının); dokunulmadı", target)
-    proc = subprocess.run(["git", "merge", "--no-ff", "--no-edit", "-m", f"crew: {rec['id']} {rec.get('title') or ''}".strip(), tip],
+    proc = subprocess.run(["git", "merge", "--no-ff", "--no-edit", "-m", f"chore(merge): {rec.get('title') or ''} [{rec['id']}]".replace(":  [", ": ["), tip],
                           cwd=str(project.root), capture_output=True, text=True)
     if proc.returncode != 0:
         if git(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], project.root)[0] == 0:
@@ -1579,7 +1579,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("issue", cmd_issue, ident=False, help="crew'un kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
-    s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop")
+    s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop | advance")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("next", cmd_next, ident=False, help="şimdi aynı anda başlatılabilecek görevler ve bekleyenler")
     s.add_argument("phase", nargs="?")

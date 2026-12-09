@@ -64,7 +64,7 @@ Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile
 | `crew layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya ve taşınınca gelecek dosyaya dokunmaz | ana oturum, kullanıcı onayıyla |
 | `crew layout check` | aşağıdaki P kurallarını projenin öbür yerleşim kurallarıyla (backend, frontend) birlikte denetler; hata varsa 1 ile çıkar | herkes |
 
-İçeriği crew'ün dağıtım yazarı (`crew:deployer` ajanı) yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` tester'ın ya da kullanıcının işidir.
+İçeriği crew'ün dağıtım yazarı (`crew:deployer` ajanı) yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` kullanıcının işidir (projenin `ownership.yaml`'ında bir alanın test komutu olarak yazılırsa tester da koşar).
 
 ## Zorunlu denetim (P kodları)
 

@@ -249,6 +249,18 @@ def archmap():
 
 _ARCHFACTS = None
 _ARCHAUDIT = None
+_LIBMAP = None
+
+
+def libmap():
+    """lib katmanı analizi (saflık, motor katmanı, döngü, tip yolu)."""
+    global _LIBMAP
+    if _LIBMAP is None:
+        loader = importlib.machinery.SourceFileLoader("crew_libmap", str(PKG / "scripts" / "libmap.py"))
+        spec = importlib.util.spec_from_loader("crew_libmap", loader)
+        _LIBMAP = importlib.util.module_from_spec(spec)
+        loader.exec_module(_LIBMAP)
+    return _LIBMAP
 
 
 def archaudit():
@@ -351,6 +363,12 @@ def load(project: Path) -> Cfg:
         raise LayoutError(f"{MANIFEST}: tests yalnız root, groups, mirror, run alanlarını taşır")
     if tests.get("run") and "{ids}" not in str(tests["run"]):
         raise LayoutError(f"{MANIFEST}: tests.run komutu {{ids}} yer tutucusunu içermeli")
+    lib = manifest.get("lib") or {}
+    if not isinstance(lib, dict) or set(lib) - {"external"}:
+        raise LayoutError(f"{MANIFEST}: lib yalnız external alanını taşır")
+    for e in lib.get("external") or []:
+        if not isinstance(e, dict) or not e.get("module") or not e.get("why"):
+            raise LayoutError(f"{MANIFEST}: lib.external her satırı module ve why ister: {e!r}")
     for exc in cfg.exceptions:
         if not isinstance(exc, dict) or not exc.get("from") or not exc.get("to") or not exc.get("why"):
             raise LayoutError(f"{MANIFEST}: her istisna from, to ve why ister: {exc!r}")
@@ -600,6 +618,13 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                 users.setdefault((t_layer, t_pkg), set()).add(s_layer)
             if excepted(cfg, rel, target):
                 continue
+            if t_layer == "lib" and core.get("lib_rules") and t_pkg:
+                own = rel.startswith(f"lib/{t_pkg}/testing.py") or rel.startswith(f"lib/{t_pkg}/testing/")
+                if target.split("/")[2:3] == ["testing"] and not own:
+                    errors.append(("LK", rel, f"testing.py yalnız testlerindir; üretim kodu import etmez: {target}"))
+                    continue
+                if s_layer != "lib" and target.count("/") > 1 and not cfg.mapped:
+                    errors.append(("L3", rel, f"lib/{t_pkg} yalnız paket kökünden import edilir: {target}"))
             if t_layer != s_layer:
                 if t_layer not in ((cfg.layers[s_layer] or {}).get("imports") or []):
                     errors.append(("B1", rel, f"{s_layer} -> {t_layer} import edemez: {target}"))
@@ -663,7 +688,7 @@ def _ann_names(node: ast.AST | None, plain: frozenset = frozenset()) -> set[str]
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name):
             if n.value.id == "Literal":
                 continue
-            if n.value.id in ("dict", "Dict") and plain and (_ann_names(n.slice, plain) or set()) <= plain:
+            if n.value.id in ("dict", "Dict", "Mapping") and plain and (_ann_names(n.slice, plain) or set()) <= plain:
                 continue  # dict[str, int] gibi sayım/özet: ham veri değil
         if isinstance(n, ast.Name):
             out.add(n.id)
@@ -745,7 +770,7 @@ def contract_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation
             for n in ast.walk(tree):
                 if isinstance(n, ast.ClassDef) and "Protocol" in _bases(n):
                     errors.append(("C5", rel, f"{n.name}:{n.lineno} feature içinde port (Protocol) tanımlanmaz: port motorundur (lib/<ad>/ports.py), "
-                                   "feature onu adapters.py'de uygular; tek uygulamalı soyutlama açılmaz"))
+                                   "feature onu adapters.py'de uygular; feature içinde soyutlama açılmaz"))
         kinds = [k for k, r in (("schema", sch), ("service", svc), ("repo", repo), ("helpers", hlp)) if r and glob_match(r["glob"], rel)]
         if not kinds:
             continue
@@ -810,6 +835,72 @@ def contract_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation
     return errors, warns
 
 
+def lib_violations(cfg: Cfg, idx) -> tuple[list[Violation], list[Violation]]:
+    """lib katmanı: L1 somut I/O, L2 dış paket, L4 motor katmanı (hata); LY iç döngü, LT tip yolu, SZ boyut, C2L açık imza (uyarı).
+    L3 ve LK import_violations içindedir."""
+    r = cfg.core.get("lib_rules")
+    if not r:
+        return [], []
+    lm, am = libmap(), archmap()
+    errors: list[Violation] = []
+    warns: list[Violation] = []
+    c = cfg.core.get("contract") or {}
+    raw = set(c.get("raw") or [])
+    scalars = frozenset(c.get("scalars") or [])
+    limit = int(r.get("max_lines") or 400)
+    for pkg in lm.packages(idx):
+        for m in lm._mods(idx, pkg):
+            for qual, kind, line in lm.impurities(cfg, m):
+                errors.append(("L1", m.rel, f"{qual}:{line} ({kind}): lib somut I/O yapmaz; değeri argümanla ya da motorun portuyla al "
+                               "(gerekçeli istisna: architecture.yaml exceptions)"))
+            for top, line in lm.foreign(cfg, m):
+                errors.append(("L2", m.rel, f"{top}:{line}: lib'in izin listesinde değil; saf bir paketse architecture.yaml "
+                               "lib.external'a gerekçesiyle ekle, değilse kullanımı feature ya da infra'ya taşı"))
+            n = am.code_lines(m.text, m.tree)
+            if n > limit:
+                warns.append(("SZ", m.rel, f"{n} kod satırı (sınır {limit}): konu modülüne ya da aşamaya böl (uyarı)"))
+        for rel, target, why in lm.layering(idx, am, pkg):
+            errors.append(("L4", rel, f"{target}: {why}"))
+        for container, path in lm.cycles(idx, am, pkg):
+            first = idx.by_path.get(f"{container}/{path[0]}")
+            warns.append(("LY", first.rel if first else container, f"döngü ({container}): {' → '.join(path)}; ortak kısım alta (köke) "
+                          "iner, bağımlılık tek yönde olmalı (uyarı)"))
+        root = idx.by_path.get(pkg)
+        for name in (root.all or []) if root else []:
+            path, sym = idx.resolve(pkg, name)
+            mod = idx.by_path.get(path)
+            node = (mod.classes.get(sym) or mod.funcs.get(sym)) if mod and sym else None
+            if node is None:
+                continue
+            fns = [(name, node, [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs])] \
+                if not isinstance(node, ast.ClassDef) else [
+                    (f"{name}.{f.name}", f, [a for a in [*f.args.posonlyargs, *f.args.args, *f.args.kwonlyargs] if a.arg not in ("self", "cls")])
+                    for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")
+                    and not any("validator" in ast.unparse(d) or "computed_field" in ast.unparse(d) for d in f.decorator_list)]
+            if isinstance(node, ast.ClassDef) and any(x.endswith(("Exception", "Error", "Enum")) for x in _bases(node)):
+                continue
+            for fname, fn, args in fns:
+                bad = []
+                for label, ann in [*((a.arg, a.annotation) for a in args), ("dönüş", fn.returns)]:
+                    names = _ann_names(ann, scalars)
+                    if names is None:
+                        bad.append(f"{label} tipsiz")
+                    elif names & raw:
+                        bad.append(f"{label}: {', '.join(sorted(names & raw))}")
+                if bad:
+                    warns.append(("C2L", mod.rel, f"{fname}:{fn.lineno} açık imza tipli olmalı ({'; '.join(bad)}): lib tipi kullan (uyarı)"))
+    for x in lm.crossings(idx, am):
+        names = ", ".join(x["names"][:6]) + (" …" if len(x["names"]) > 6 else "")
+        if x["kind"] == "interface":
+            msg = f"{x['lib']} tipi interface'e ulaşıyor ({names}, {x['via']} üzerinden): dış sözleşme feature'ın *Out'udur (uyarı)"
+        elif x["kind"] == "reexport":
+            msg = f"{x['lib']} tiplerini yeniden dışa açıyor ({names}): kanonik yol lib'in paket köküdür; kullananlar oradan alır (uyarı)"
+        else:
+            msg = f"{x['lib']} tipleri {x['via']} üzerinden alınıyor ({names}): kanonik yol from app.{x['lib'].replace('/', '.')} import ... (uyarı)"
+        warns.append(("LT", x["rel"], msg))
+    return errors, warns
+
+
 def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     """Paket __init__.py: ilk satır amaç, __all__ dışa açık yüzey (çapa bunları okur)."""
     rule = cfg.core.get("package_init") or {}
@@ -836,8 +927,12 @@ def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
 
 # ── Denetim ──────────────────────────────────────────────────────────────────────────────────
 def norm(v: Violation) -> Violation:
-    """Taban listesi anahtarı: satır numaraları kaymasın diye atılır."""
-    return (v[0], v[1], re.sub(r":\d+\b", "", v[2]))
+    """Taban listesi anahtarı: satır numaraları kaymasın diye atılır; izinli dosya listesi (A4) standart genişleyince
+    değişir, anahtara girmez."""
+    msg = re.sub(r":\d+\b", "", v[2])
+    if v[0] == "A4" and " yalnız şunları taşır:" in msg:
+        msg = msg.split(" yalnız şunları taşır:")[0] + " yalnız şunları taşır:"
+    return (v[0], v[1], msg)
 
 
 def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
@@ -866,6 +961,9 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
+        le, lw = lib_violations(cfg, proj.idx)
+        errors += le
+        w2 = w2 + lw
         w2 = w2 + am.flow_file_warnings(proj.flows) + am.flow_place_warnings(proj)
         cy = (cfg.core.get("contract") or {}).get("cycles")
         for feat in cfg.inventory.get("features", []) if cy else []:   # CY: feature içindeki servisler döngü kurmaz
@@ -899,7 +997,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
-    base = archmap().load_baseline(cfg)
+    base = {norm(x) for x in archmap().load_baseline(cfg)}
     if base:
         now = {norm(e) for e in errors}
         check.hidden = len(base & now)
@@ -915,7 +1013,7 @@ def baseline(project: Path, accept_growth: bool) -> str:
     if cfg.ts:
         raise LayoutError("taban listesi yalnız backend için")
     am = archmap()
-    old = am.load_baseline(cfg)
+    old = {norm(x) for x in am.load_baseline(cfg)}
     now = {norm(e) for e in errors}
     grown = now - old
     if old and grown and not accept_growth:
@@ -1026,15 +1124,16 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                 f"{N}/schema.py": "from pydantic import BaseModel\n",
             },
             ("lib", "engine"): {
-                "__init__.py": f'"""{PURPOSE}"""\nfrom .engine import {C}Engine\n\n__all__ = ["{C}Engine"]\n',
-                "engine.py": f"class {C}Engine:\n    \"\"\"Cephe: feature'ın kurduğu tek sınıf.\"\"\"\n",
-                "ports.py": "from typing import Protocol\n\n# Yalnız çalışmanın ortasında gereken veri ya da yan etki için\n",
+                "__init__.py": f'"""{PURPOSE}"""\nfrom .config import {C}Config\nfrom .engine import {C}Engine\n\n__all__ = ["{C}Config", "{C}Engine"]\n',
+                "engine.py": f"class {C}Engine:\n    \"\"\"Cephe: tek orkestratör; aşamaları (alt paketler) kapılarından sırayla çağırır. Durumsuz: çağrının verisi alanda "
+                             f"saklanmaz.\n    Süreç ömürlü bağımlılıklar (LLM, saat, config) kurucudan, işe özgü port (ilerleme) metot argümanından gelir.\"\"\"\n",
+                "ports.py": "from typing import Protocol\n\n# Yalnız çalışmanın ortasındaki dış iş için (LLM, arama, ilerleme, saat). Önceden yüklenebilen veri argümanla gelir.\n",
                 "config.py": f"from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass {C}Config:\n    pass\n",
                 "types.py": "from pydantic import BaseModel\n",
-                "testing.py": "# Port test çiftleri\n",
+                "testing.py": "# Port test çiftleri (FixedClock gibi). Yalnız testler kullanır: üretim kodu import etmez, __all__'da yer almaz (LK).\n",
             },
             ("lib", "pure"): {
-                "__init__.py": f'"""{PURPOSE} (saf kurallar, I/O yok)"""\n__all__: list[str] = []\n',
+                "__init__.py": f'"""{PURPOSE} (saf kurallar, I/O yok)"""\n# Konu başına bir modül (refunds.py, windows.py…); ortak tipler types.py. Port, alt paket, saat, rastgelelik yok.\n__all__: list[str] = []\n',
                 "types.py": "from pydantic import BaseModel\n",
             },
             ("infra", "client"): {
@@ -1209,8 +1308,13 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     if paths:
         out.append(f"    exclude: {q(paths)}")
     out += ["    risk: C2", *common,
+            "  deploy:               # dağıtım dosyaları (crew:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
+            '    paths: ["deploy/**", ".github/**", "**/Dockerfile", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {RULES_FILE}",
+            '    lint: ["crew layout check"]',
+            "  config:               # kök yapılandırma: bağımlılık ve araç ayarı",
+            '    paths: ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", "seed/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
             "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {RULES_FILE}",
-            "# Hiçbir alana girmeyen dosyalar (kök yapılandırma, CI, dağıtım): crew unowned listeler; alana ekle ya da buraya yaz.",
+            "# Hiçbir alana girmeyen dosyalar: crew unowned listeler; alana ekle ya da buraya yaz.",
             "unowned: []",
             "risk:",
             '  C0: {review: false, approval: false, note: "belge, yorum"}',

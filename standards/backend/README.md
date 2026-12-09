@@ -28,7 +28,7 @@ bootstrap ─▶ infra, features                süreç ömürlü nesneleri bir 
 | Soru | Cevap |
 |---|---|
 | Dış sisteme (DB, ağ, LLM, depo) açılıyor mu? | `infra/<ad>` |
-| Girdi alıp karar veriyor, I/O yok mu? | `lib/<ad>` |
+| Girdi alıp karar veriyor, I/O yok mu? | `lib/<ad>` (aşağıda: "Bir lib paketi nasıl yazılır") |
 | Transaction, kilit, hak, kaydetme akışı mı? | `features/<ad>` servisi |
 | Dışarıdan biri mi başlatıyor (istemci, sağlayıcı, ajan, operatör, başka servis)? | `interface/<yüzey>` (aşağıdaki tablo) |
 | Biz mi başlatıyoruz (kuyruktaki iş, zamanlı iş)? | `worker` (`kinds.py`, `schedules.py`) |
@@ -59,10 +59,10 @@ Akış tek servis metodunda yukarıdan aşağı okunur: yükle → karar (`lib` 
 
 Diğer kurallar:
 
-- **Port yalnız motorundur (C5).** Feature içinde `Protocol` tanımlanmaz. Soyutlama iki gerçek uygulama olunca açılır; port `lib/<ad>/ports.py`'de, uygulaması feature'ın `adapters.py`'sinde durur. Motor veritabanını görmez: okur port ile, yazılacak her şeyi sonuç tipinde döner.
+- **Port yalnız motorundur (C5).** Feature içinde `Protocol` tanımlanmaz. Port `lib/<ad>/ports.py`'de, uygulaması feature'ın `adapters.py`'sinde durur; lib'in `testing.py`'sindeki test çifti ikinci uygulama sayılır (ayrıntı: "Bir lib paketi nasıl yazılır"). Motor veritabanını görmez: okur port ile, yazılacak her şeyi sonuç tipinde döner.
 - **Nesne ömrü (C6).** `infra` ve `features` içinde modül düzeyinde istemci, `global` durum, singleton olmaz. Süreç ömürlü nesneyi `bootstrap.py` bir kez kurar; sınıf constructor'dan alır. Saf fonksiyonda `@cache` serbesttir.
 - **Yavaş dış çağrı sırasında transaction açık tutulmaz** (öneri, denetlenmez): kilit → yükle → dış çağrı → kaydet. Uzun yükleme ve kaydetme kısımları alt pakette `loading.py` ve `saving.py`'ye alınabilir. Bu iki dosya yalnız depodan okur ve depoya yazar, karar vermez; onları yalnız aynı alt paketin `service.py`'si çağırır (paketin `__init__.py`'si dışa açmaz). Adımların sırası, hata yönetimi, transaction, kilit ve yeniden deneme servis metodunda görünür kalır; "akış başka dosyaya saklanmaz" kuralı bu yüzden bozulmaz.
-- **Boyut kod satırıyla ölçülür, ölçü dosyadır.** Her `service.py` (feature kökünde ya da alt pakette) 400 kod satırını geçince SZ uyarısı verir (uyarıdır, işi durdurmaz); boş satır, yalnız yorum taşıyan satır ve docstring sayılmaz (belgelemek boyutu büyütmez). 400 bir inceleme eşiğidir, kalite garantisi değil. Dosya büyüdüğü için bölünecekse çareler sırayla denenir: (1) saf kararı `lib/<ad>`'a taşı; (2) dış çağrılı uzun metodu `loading.py` / `saving.py`'ye böl; (3) kavrama göre alt paket aç: `support/inbox/service.py`. Kardeş `ticket_service.py` açılamaz (A2).
+- **Boyut kod satırıyla ölçülür, ölçü dosyadır.** Her `service.py` (feature kökünde ya da alt pakette) 400 kod satırını geçince SZ uyarısı verir (uyarıdır, işi durdurmaz); boş satır, yalnız yorum taşıyan satır ve docstring sayılmaz (belgelemek boyutu büyütmez). 400 bir inceleme eşiğidir, kalite garantisi değil. Dosya büyüdüğü için bölünecekse çareler sırayla denenir: (1) saf kararı `lib/<ad>`'a taşı; (2) dış çağrılı uzun metodu alt pakette `loading.py` / `saving.py`'ye böl (bu iki dosya feature kökünde açılmaz); (3) kavrama göre alt paket aç: `support/inbox/service.py`. Kardeş `ticket_service.py` açılamaz (A2).
 - **Alt paket üç nedenle açılır:** kavramsal ayrışma (dosya birbirinden bağımsız iş kavramlarını taşıyor; boyuttan bağımsızdır, 400'ün altında da açılır ve yukarıdaki sırayı beklemez), ayrı yaşam döngüsü (kendi zamanlaması, dış servisi ya da kendinden başlayıp biten iş akışı) ya da boyut (ilk iki çareden sonra dosya hâlâ sınırı aşıyor). "Admin tarafı" ya da "küçük parça" tek başına neden değildir: admin sınıfı kullanıcı sınıfıyla aynı `service.py`'de, küçük parça üst kavramın servisinde durur.
 - **Servisler döngü kurmaz (CY uyarısı).** Alt paket üst paketin `schema.py`, `helpers.py`, `errors.py`'sini kullanabilir; üst `__init__.py` alt paketleri dışa açabilir. Bir `service.py` başka bir alt paketin `service.py`'sini (üstünü, altını ya da aynı üstün altındaki kardeş alt paketi) import edebilir, ama feature içindeki servisler arasında doğrudan (A ↔ B) ya da dolaylı (A → B → C → A) döngü olmaz; `crew layout check` döngüyü yolu ile gösterir. Bağımlılık yönünü seçerken genel olan (çok kavramın kullandığı) aşağıda, özel olan yukarıda durur.
 - **Admin işlemi verinin sahibi feature'dadır** (`XAdminService`); ayrı bir "admin" feature'ı başkasının verisine yazmaz. **Admin sınıfı bir düzen tercihidir, güvenlik sınırı değildir:** yetki, yüzeydeki denetime ek olarak servis metodunda bağlamdan (`*Actor`) doğrulanır; worker ya da başka feature çağırdığında da geçerlidir, yetkisiz çağrı testle kapsanır.
@@ -71,18 +71,67 @@ Diğer kurallar:
 
 SQL profilinde ek olarak: feature `session.add/execute/…` çağırmaz, veritabanına yalnız depo ile gider (C1).
 
+## Bir lib paketi nasıl yazılır
+
+**lib, projenin iş kararlarını veren koddur ve hiçbir somut I/O yapmaz.** Saf kural paketi yalnız hesaplar. Motor, çalışmanın ortasında dış işe ihtiyaç duyarsa bunu yalnız kendi portlarından ister; portların uygulamaları lib'in dışındadır. Kısaca: lib kararın sahibidir, feature o kararın işleticisidir (yükler, lib'e verir, sonucu kaydeder).
+
+| Soru | Cevap |
+|---|---|
+| Girdi alıp karar veriyor, I/O yok mu? | Saf kural paketi: `crew layout scaffold lib <ad> --kind pure` |
+| Karar verirken çalışmanın ortasında dış iş gerekiyor mu (LLM çağrısı, arama, ilerleme bildirimi), ya da karar birden çok aşamadan geçiyor mu? | Motor: `--kind engine`; dış iş port ile, uygulaması feature'da. Portsuz motor olabilir (yalnız aşamalı saf hesap) |
+| Kriptografik sır, tuz, kimlik üretmek mi? | Üretim feature ya da infra'da; lib üretilmiş değeri argümanla alır (hesaplama ve doğrulama lib'de kalır) |
+| `async` mı? | Tür ölçütü değildir. Saf kural paketi varsayılan olarak senkrondur; tür I/O ihtiyacına göre seçilir |
+
+**Saf kural paketi (`pure`):** konu başına bir modül (`refunds.py`, `upgrades.py`), ortak tipler `types.py`'de. Modüller birbirini kullanabilir, döngü kurmaz. Port ve alt paket yoktur: port ya da aşama gerekiyorsa paket motordur; konular birbirinden bağımsız kaldıkça paket saf kalır, büyüyorsa ikiye ayrılır.
+
+**Motor (`engine`):**
+
+```
+lib/<ad>/
+├── __init__.py     amaç + __all__: cephe, config, portlar, sonuç tipleri
+├── engine.py       cephe: tek orkestratör
+├── config.py       ayarlar (frozen)
+├── ports.py        Protocol'ler: yalnız çalışmanın ortasındaki dış iş
+├── types.py        dış sözleşme: girdi ve sonuç tipleri
+├── testing.py      port test çiftleri (yalnız testler kullanır)
+├── text.py         aşamaların ortak saf kodu (isteğe bağlı)
+└── <aşama>/        alt paket = aşama; __init__.py aşamanın kapısıdır
+```
+
+Terimler: **paket kökü** = `lib/<ad>/__init__.py`; **kök yardımcısı** = kökteki diğer modüller (`types.py`, `config.py`, `ports.py`, `text.py`…; `engine.py` ve `testing.py` hariç); **aşama** = alt paket. Kurallardan L ile başlayanlar denetlenir; "(inceleme)" yazanları reviewer okur.
+
+1. **Cephe tek orkestratördür (inceleme).** Aşamaları sırayla çağıran yalnız `engine.py`'dir. Başka katmanlar lib'i yalnız paket kökünden import eder (L3): `from app.lib.<ad> import XEngine`.
+2. **Aşamalar kapıdan kullanılır (L4).** `from .scoring import score`; `from .scoring.score import ...` değil.
+3. **Aşamalar yukarıyı bilmez (L4).** Aşama `engine.py`'yi ve paket kökünü import etmez; kök yardımcılarını ve gerekirse başka bir aşamanın kapısını kullanır. Kök yardımcısı aşama import etmez.
+4. **Döngü yok (LY uyarısı).** Aşamalar arası ve bir klasördeki modüller arası bağımlılık tek yönlüdür. İki aşama birbirine ihtiyaç duyuyorsa ortak kısım köke iner. Yalnız bir aşamanın kullandığı kök yardımcısı o aşamanın içine taşınır.
+5. **Port yalnız çalışmanın ortasındaki dış iş içindir (inceleme).** Girdi önceden yüklenip argümanla verilebiliyorsa port açılmaz. Port tek gerçek uygulamalı olabilir: `testing.py`'deki test çifti ikinci uygulama sayılır. Saat bir porttur (`ports.py`'de `Clock`, kurucudan gelir, testte `FixedClock`); tek bir "şimdi" yetiyorsa argüman da olur. Rastgele değer argümanla gelir. Port çağrısı (LLM gibi) servisin transaction'ı dışında yapılır: kilit → yükle → motor → kaydet.
+6. **Motor durumsuzdur (inceleme).** Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir, onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
+
+**`testing.py` (LK):** yalnız testler kullanır; üretim kodu import etmez, adları `__all__`'da yer almaz. Testler kaynak ağacının dışındadır, L3 onlara uygulanmaz: `from app.lib.<ad>.testing import FixedClock` ile alırlar.
+
+**Ortak kurallar:**
+
+- **Somut I/O yok (L1).** Saat (`datetime.now`, `time.time`…), rastgelelik (`random`, `secrets`, `uuid4`), ortam (`os.environ`), dosya (`open`, `Path.read_text`…), süreç ve ağ modülleri sözdizim ağacıyla, takma adlar çözülerek aranır. Gerekçeli istisna insan onayıyla `arch/architecture.yaml` içindeki `exceptions` listesine yazılır: `{from: lib/<ad>/<dosya>.py, to: secrets, why: "..."}`. Statik analiz izin verilen bir paketin içine gizlenmiş I/O'yu göremez; bu yüzden L2 L1'in tamamlayıcısıdır.
+- **Dış paket izin listesi (L2).** lib yalnız standart kütüphaneyi ve saf paketleri kullanır: çekirdeğin listesi (`pydantic`, `regex`…) artı projenin insan onayı ve gerekçeyle eklediği modüller: `lib: {external: [{module: argon2, why: "parola özeti: deterministik hesaplama"}]}`. `module` alt modül de olabilir (`argon2.low_level`). Veritabanı, HTTP ve kuyruk istemcileri listede olmadığı için burada yakalanır.
+- **Tek kanonik yol (LT uyarısı).** lib'in iş tipi lib'in paket kökünden alınır; feature onu kendi yüzeyinden yeniden dışa açmaz, başka feature onu feature üzerinden almaz. lib tipi interface'e (HTTP gövdesi, CLI çıktısı) ulaşmaz: dış sözleşme feature'ın `*Out`'udur. Genel teknik tip (kimlik, sayfa, aktör) `core`'dadır; iş kavramı sırf iki yerde kullanılıyor diye `core`'a taşınmaz. İki ayrı alanın lib paketi aynı kavrama ihtiyaç duyarsa (lib → lib yasak) her paket kavramı kendi dilinde tanımlar, feature çevirir; kavram gerçekten tek alanınsa iki paket birleşir. Hangisi olduğu kullanıcının verdiği mimari karardır (`arch/decisions.yaml`).
+- **Boyut (SZ uyarısı)** her lib modülünde 400 kod satırıdır (servisle aynı sayım). **Açık imza (C2L uyarısı):** `__all__`'daki fonksiyon ve metotların parametre ve dönüşü tiplidir; `dict`, `Any` yalnız `_özel` fonksiyonlarda.
+- **lib'e model, oturum ya da istemci girmez; lib'den yalnız lib tipi çıkar.** Çeviri servis metodunda ya da aynı `service.py`'deki `_özel` fonksiyondadır; ayrı eşleyici dosyası açılmaz.
+- **Hata.** lib kararı sonuç tipinde döner; geçersiz girdi ya da port hatası için kendi istisna sınıflarını fırlatır (`types.py` ya da `errors.py`). Hata koduna ve HTTP durumuna çeviri feature'dadır.
+
+**Paket kartı ve çapa.** `crew layout facts` lib kartına `lib` bölümünü yazar: yüzey (cephe, config, port, tip, fonksiyon; dışarıda adıyla kullanılmayanlar bilgi olarak), port uygulayıcıları (aynı metotları taşıyan sınıflar; bulunamazsa `bilinmiyor`, uydurulmaz) ve test çiftleri, saflık durumu, aşamalar ya da konu modülleri (seviye, döngü, kod satırı, kapı), kök yardımcılarını kullanan aşamalar, tiplerin dolaştığı yerler. `crew layout anchor lib/<ad>` önce bu özeti basar; `crew layout anchor lib/<ad> <aşama>` aşamanın modüllerini gösterir.
+
 ## Zorunlu denetim
 
-`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok; SQL'de feature oturum çağırmaz), C2 servis In/Out, C3 şema adları, C4 depo model alır/döner, C5 feature'da port yok, C6 modül düzeyinde istemci yok, S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu. Uyarılar: HP tek kullanıcılı yardımcı, SZ büyüyen servis (kod satırı), CY feature içinde servis döngüsü. Taban listesi (`arch/baseline.json`) bilinen eski hataları tutar; check bunları saymaz ama özet satırında sayısını söyler, `crew layout baseline --list` nerede toplandıklarını gösterir.
+`crew layout check`. Kurallar: A1 kapalı yerleşim, A2 yasak adlar, A3 feature dosyaları, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri birbirini, yüzeyler birbirini import etmez; çekirdek yüzey bilmez), B3 feature sırası, B4 SDK hapsi, B5 infra kullanımı, C1 içerik (işleyici klasöründe `try` yok; SQL'de feature oturum çağırmaz), C2 servis In/Out, C3 şema adları, C4 depo model alır/döner, C5 feature'da port yok, C6 modül düzeyinde istemci yok, L1 lib'de somut I/O yok, L2 lib dış paket izin listesi, L3 lib'e yalnız paket kökünden, L4 motor katmanı, LK test çifti üretimde yok, S1 işleyici dosya adı, S2 zincir kaydı, S3 işleyici kaydı, F8 HTTP durum tablosu, D0–D2 paket `__init__.py` (sözdizimi, amaç, `__all__`). Uyarılar: HP tek kullanıcılı yardımcı, SZ büyüyen servis ya da lib modülü (kod satırı), CY feature içinde servis döngüsü, LY lib içinde döngü, LT lib tipi kanonik yol dışında ya da interface'te, C2L lib açık imzası, T1 test klasöründe `__init__.py` eksik, AR türetilmiş dosya kodla uyuşmuyor, PK onaylı kart bayat, BL taban listesinde düzelmiş kayıt. Taban listesi (`arch/baseline.json`) bilinen eski hataları tutar; check bunları saymaz ama özet satırında sayısını söyler, `crew layout baseline --list` nerede toplandıklarını gösterir.
 
 Yeni paket elle açılmaz: `crew layout scaffold <katman> <ad> [--kind ...]`.
-Kinds: `features` flat | engine, `lib` engine | pure, `infra` client | store. `interface` için tür yoktur: ad yüzeyin adıdır ve şablon `surfaces/<ad>/` klasöründen kopyalanır (`crew layout scaffold interface webhooks`). `init` boş projede `http` ve `api` yüzeylerini açar.
+Kinds: `features` flat | engine (engine: lib motorunu kullanan feature; `wiring.py` motoru kurar, `adapters.py` portları uygular), `lib` engine | pure, `infra` client | store. `interface` için tür yoktur: ad yüzeyin adıdır ve şablon `surfaces/<ad>/` klasöründen kopyalanır (`crew layout scaffold interface webhooks`). `init` boş projede `http` ve `api` yüzeylerini açar.
 
 ## NoSQL profili
 
 | SQL'de | NoSQL'de |
 |---|---|
-| `models/` + göç | `collections/` + tek `indexes.py` kaydı |
+| `models/` + göç (`infra/database/migrations/`, alembic `env.py` ve `versions/`; proje kökündeki `alembic.ini` oraya işaret eder) | `collections/` + tek `indexes.py` kaydı |
 | UnitOfWork | Çoklu belge transaction'ı yok: idempotency anahtarı + `outbox.py` |
 | RLS | Taban repo (`tenant.py`) her sorguya kiracı anahtarını ekler |
 | `SKIP LOCKED` kuyruk | İş = belge, `leases.py` ile koşullu güncellemeyle kira |

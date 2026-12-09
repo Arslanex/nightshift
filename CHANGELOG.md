@@ -1,5 +1,33 @@
 # Değişiklik günlüğü
 
+## 0.8.0 — 2026-12-09
+
+### Eklendi
+- Backend standardına "Bir lib paketi nasıl yazılır" bölümü: lib iş kararını verir ve somut I/O yapmaz; saf kural paketi (`pure`) konu başına modülle, motor (`engine`) tek cephe (`engine.py`), kök yardımcıları ve aşamalarla (alt paket, kapısı `__init__.py`) yazılır. Motor durumsuzdur; süreç ömürlü bağımlılık kurucudan, işe özgü port metot argümanından gelir. `testing.py` yalnız testlerindir. Her lib tipinin tek kanonik yolu lib'in paket köküdür.
+- Yeni hata kuralları: L1 lib'de somut I/O yok (saat, rastgelelik, ortam, dosya, süreç ve ağ modülleri; sözdizim ağacıyla, takma adlar çözülerek), L2 lib dış paket izin listesi (`core.yaml` artı `architecture.yaml` `lib.external: [{module, why}]`), L3 başka katman lib'i yalnız paket kökünden import eder, L4 motor katmanı (aşama yukarıyı bilmez, aşamaya kapısından girilir, kök yardımcısı aşama import etmez), LK üretim kodu `testing.py`'yi import etmez. Gerekçeli istisna var olan `exceptions` listesiyle yazılır.
+- Yeni uyarılar: LY lib paketinin her klasöründe döngü, LT lib tipi kanonik yol dışından (bir feature üzerinden) alınıyor, feature onu yeniden dışa açıyor ya da tip interface'e ulaşıyor, C2L lib'in açık imzasında `dict`/`Any`/tipsiz parametre. SZ boyut uyarısı lib modüllerine genişledi.
+- Paket kartında `lib` bölümü (`crew layout facts`): yüzey (cephe, config, port, tip, fonksiyon; dışarıda kullanılmayanlar), saflık, aşamalar ya da konu modülleri (seviye, döngü, kod satırı, kapı), kök yardımcılarını kullanan aşamalar, cephenin kapı atlamaları, tip dolaşımı. lib kartında port satırı uygulayıcıları ve `testing.py` test çiftlerini gösterir; uygulayıcı bulunamazsa `bilinmiyor` yazar. Var olan projelerde lib kartları bir kez "kodla uyuşmuyor" (AR) uyarısı verir: `crew layout facts` ile yenileyin.
+- `crew layout anchor lib/<ad>`: dosya listesi yerine tek ekranlık özet (tür, saflık, cephe imzası, portlar, aşama seviyeleri, kullananlar); `crew layout anchor lib/<ad> <aşama>` aşamanın modüllerini kod satırıyla gösterir. Proje haritasında lib satırları türü ve saflığı gösterir.
+- `crew issue draft --kind öneri`: ajan crew'un mimari standardında bir kusur görür ve daha iyi bir yol önerirse taslak yazar (iş yine kurallara uygun yoldan biter). Projenin kendi mimari kusuru rapor notuna `mimari öneri:` satırıyla yazılır; ana oturum kullanıcıya sorar.
+
+### Değişti
+- Commit'ler etiketlidir: başlık `<tür>(<katman/paket>): <kısa özet> [W-xxxx]` (`feat`, `fix`, `refactor`, `test`, `docs`, `perf`, `chore`), gövde değişiklik günlüğü gibi dosya başına `- <dosya>: <ne değişti> — <neden>`. Writer, deployer ve ana oturum bu biçimi kullanır; türetilen dosyalar `chore(arch): ...` ile commit'lenir.
+- Dal kararı kullanıcıyla verilir: `/crew:start` ilk işten önce biten işlerin hangi dala birleşeceğini sorar (şu anki dal ya da yeni `<tür>/<konu>` dalı). Ajanlar PR açmaz; push, PR ve sürüm etiketi kullanıcının kararıdır.
+- Port kuralı netleşti: port tek gerçek uygulamalı olabilir, `testing.py`'deki test çifti ikinci uygulama sayılır.
+- C2 ve C2L'de düz değerli `Mapping[str, int]` ham veri sayılmaz (`dict[...]` gibi).
+- lib iskeletleri motor düzenini ve `testing.py` kuralını açıklayan yorumlarla gelir.
+- lib motor iskeletinin `__init__.py`'si config'i de dışa açar.
+
+### Düzeltildi (bütün yapının uyum denetimi)
+- SQL göçlerinin yeri tanımlı: `infra/database/migrations/` (alembic `env.py` ve `versions/`). Önceden göç dosyaları A4 hatası veriyordu. Taban listesi anahtarı A4'ün izinli dosya listesine bağlı değil; standart genişleyince eski kayıtlar yeniden hata olarak görünmez.
+- Dal kararı plan onayından önce alınır (onay o dala bağlıdır); onaydan sonra dal değişirse plan yeniden onaylanır. Plansız işte birleştirme yine kullanıcının sözüyle olur.
+- Yazar paket açmayı (scaffold `arch/architecture.yaml`'ı değiştirir) yalnız mimari görevde yapar; planlı paketi açan görev `--kind arch` olur. Reviewer mimari görevde `arch/decisions.yaml` değişikliğini düzeltme zorunluluğu saymaz.
+- Yazarın git guard'ı: `git tag`, `switch`, `checkout -b`, dal açan/silen `branch`, `fetch`, `pull`, `clone`, `submodule`, `worktree` kapalı.
+- Yol A'da (`init`) `crew layout ownership --write` adımı; sahiplik taslağına `deploy` (deploy/, .github/, Dockerfile, .env.example) ve `config` (pyproject, kilit dosyaları, alembic.ini, seed/) alanları eklendi. Önceden bu dosyalar sahipsiz kalıp her işte durduruyordu.
+- Container başlatmak ve `nginx -t` kullanıcının işidir (alanın test komutu olarak yazılırsa tester koşar); belgeler ve guard açıklaması bununla uyumlu.
+- C5 metni yeni port kuralıyla uyumlu; `loading.py` / `saving.py` yalnız alt pakette; yazara "dış kütüphane yalnız infra" yerine "I/O ve SDK kütüphaneleri yalnız infra, lib izin listesi".
+- `--touch bootstrap` görev dosyası olarak `bootstrap.py`'yi verir (klasör değil). Birleştirme commit'i etiketli: `chore(merge): <başlık> [W-xxxx]`. `crew plan` yardımında `advance`; katman sırası core/config'ten worker/bootstrap'e kadar yazılı. README kod listesine D0–D2, T1, AR, PK, BL eklendi.
+
 ## 0.7.1 — 2026-12-09
 
 ### Değişti

@@ -34,16 +34,16 @@ Yazarken:
    - `bash -n <tek betik>`, `shellcheck <betik>`, `actionlint <workflow>`, `hadolint <Dockerfile>`, `yamllint <dosya>` (seçeneksiz, yalnız dosya)
    - `git -C <worktree> status|diff|log|show|add|commit|mv|ls-files|rev-parse`
    - `crew` komutu çıplak adıyla (`crew layout deploy`, `crew layout check`, `crew report ...`)
-   Container başlatmak, `nginx -t`, betik ve test koşmak sana kapalıdır: compose dosyasını ve nginx yapılandırmasını sen yazdığın için bunlar kod koşturmak ya da sır okutmak olur. Bunları tester ya da kullanıcı koşar; rapor notuna hangi doğrulamanın onlara kaldığını yaz (`crew layout deploy` komutları verir). Araç kurulu değilse kurmaya çalışma; "doğrulanmadı: <araç> yok" yaz. Aynı hata ikinci kez çıkarsa `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
+   Container başlatmak, `nginx -t`, betik ve test koşmak sana kapalıdır: compose dosyasını ve nginx yapılandırmasını sen yazdığın için bunlar kod koşturmak ya da sır okutmak olur. Bunları kullanıcı koşar (tester yalnız `ownership.yaml`'daki komutları koşabilir); rapor notuna hangi doğrulamanın onlara kaldığını yaz (`crew layout deploy` komutları verir). Araç kurulu değilse kurmaya çalışma; "doğrulanmadı: <araç> yok" yaz. Aynı hata ikinci kez çıkarsa `crew block W-xxxx dogrulama-basarisiz "<hata özeti>"`.
 7. `crew layout check` çalıştır; işinin dosyalarında P1–P9 hatası kalmamalı.
 
 Asla: sunucuya bağlanmak (ssh, scp, rsync), uzak docker, container başlatmak, `docker run/exec/push/login`, workflow tetiklemek (`gh`), betik koşmak, tünel açmak, `git push`, `.env` ya da kimlik dosyalarını okumak (Read, Grep ve Bash'te kapalı; `grep -r` yerine `rg` ya da glob'lu Grep kullan). Bunlar kullanıcının işidir; gerekiyorsa `crew block W-xxxx yetki-yok "<ne gerekiyor>"`. Guard bunları zaten engeller.
 
 Teslimden önce:
 8. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır; fazlasını geri al.
-9. `git -C <worktree> add` ile yalnız iş kaydındaki dosyaları ekle, `git -C <worktree> commit -m "<W-xxxx>: <ne yaptın>"`.
+9. `git -C <worktree> add` ile yalnız iş kaydındaki dosyaları ekle ve etiketli commit yaz: `git -C <worktree> commit -m "<tür>(deploy): <kısa özet> [W-xxxx]" -m "<gövde>"`. Tür çoğunlukla `chore` (yapılandırma) ya da `fix`; gövde dosya başına `- <dosya>: <ne değişti> — <neden>`. Gizli değer yazma. Dal, `git tag`, push ve PR senin değil.
 10. `crew report W-xxxx --role writer --note "<değişen dosyalar, koştuğun doğrulamalar ve sonucu, doğrulayamadığın, dokümanla doğrulayamadığın seçenekler>"`.
 
-crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata> --by deployer --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
+crew'un kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil crew'un sorunuysa: `crew issue draft --kind <eksik|çelişki|hata|öneri> --by deployer --title "<kısa>" --where "<crew'da nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "crew issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `crew block` ile dur.
 
 Yanıtın üç satır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar. Kapatma, onay ve `crew open/close/approve/cancel` senin değil.

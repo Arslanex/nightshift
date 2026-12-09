@@ -3,8 +3,8 @@
 
 Girdi stdin'de hook JSON'u. Engel: çıkış kodu 2 + stderr gerekçe. Ayrıştıramazsa engeller.
 crew:writer için yalnız iş yaşam döngüsü komutları (open/close/approve/...) engellenir.
-crew:deployer okur, dağıtım dosyalarını doğrular (docker compose config --quiet, nginx -t, shellcheck, cloudflared
-ingress validate) ve yalnız yerel geliştirme compose'unu başlatır; sunucuya, ağa, sırlara ve uzak docker'a erişemez.
+crew:deployer okur ve dağıtım dosyalarını yalnız statik doğrular (docker compose config --quiet, shellcheck, cloudflared
+ingress validate); container başlatamaz, sunucuya, ağa, sırlara ve uzak docker'a erişemez.
 Alt ajan olmayan çağrılara (ana oturum) karışmaz. Test: python3 guard_bash.py --self-test
 """
 from __future__ import annotations
@@ -468,6 +468,12 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 rest = rest[1:] if "=" in opt or opt not in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else rest[2:]
             if rest and rest[0] in ("push", "remote", "send-email", "request-pull"):
                 raise Deny(f"git {rest[0]} yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının")
+            if rest and rest[0] in ("tag", "switch", "fetch", "pull", "clone", "submodule", "worktree"):
+                raise Deny(f"git {rest[0]} yazara kapalı: dal, etiket ve uzak depo kararı kullanıcının; commit iş dalında kalır")
+            if rest and rest[0] == "checkout" and any(x in ("-b", "-B", "--orphan") for x in rest[1:]):
+                raise Deny("git checkout -b yazara kapalı: dal kararı kullanıcının")
+            if rest and rest[0] == "branch" and any(not x.startswith("-") or x in ("-m", "-M", "-d", "-D", "-c", "-C", "-f") for x in rest[1:]):
+                raise Deny("git branch ile dal açmak, silmek ya da adlandırmak yazara kapalı: dal kararı kullanıcının")
         if cmd == "gh":
             raise Deny("gh yazara kapalı (PR, sürüm, API dışa açık işlemdir)")
         if cmd not in READONLY and cmd not in ("git", "crew") and any(m in t for t in tokens[1:] for m in STATE):
@@ -669,6 +675,10 @@ def self_test() -> int:
         ("crew:writer", "sed -i s/a/b/ .claude/work/events.jsonl", False), ("crew:writer", "rm -rf .claude/work/locks", False),
         ("crew:writer", "cp x arch/decisions.yaml", False), ("crew:writer", "cat .claude/work/W-0001.yaml", True),
         ("crew:writer", "git push origin x", False), ("crew:writer", "git commit -m 'x'", True),
+        ("crew:writer", "git -C /p/dl-wt/W-0001 tag v1", False), ("crew:writer", "git switch -c x", False),
+        ("crew:writer", "git checkout -b x", False), ("crew:writer", "git -C /p/dl-wt/W-0001 checkout -- a.py", True),
+        ("crew:writer", "git branch --show-current", True), ("crew:writer", "git branch yeni", False), ("crew:writer", "git pull", False),
+        ("crew:writer", "git -C /p/dl-wt/W-0001 commit -m \"feat(lib/pricing): iade kuralı [W-0001]\" -m \"- lib/pricing/refunds.py: iade penceresi — plan kararı\"", True),
         ("crew:writer", "bash -c 'uv run pytest -q'", True), ("crew:writer", "python3 -m pytest -q", True),
         ("crew:tester", "ls victim #'\nrm -f victim\n#'", False), ("crew:tester", "ls $'\\'' ; rm -f v #'", False),
         ("crew:reviewer", "ls #'\ncrew approve W-0001 --why x\n#'", False), ("crew:tester", "grep -n 'a # b' f", True),

@@ -417,6 +417,20 @@ HUMAN = ("contracts", "notes")                 # insanın yazdığı: yeniden ü
 OPS_CAP = 60
 
 
+_LM = None
+
+
+def libmap():
+    """lib analizi (scripts/libmap.py): kart ve çapa check ile aynı sonucu kullanır."""
+    global _LM
+    if _LM is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("crew_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
+        _LM = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_LM)
+    return _LM
+
+
 def card_path(pkg: str) -> str:
     return f"{PKG_DIR}/{pkg.replace('/', '.')}.yaml"
 
@@ -571,6 +585,8 @@ def _kind(p, pkg: str, ports: dict, externals: list[str]) -> str:
     layer = pkg.split("/")[0]
     if layer == "features":
         return "feature"
+    if layer == "lib":
+        return libmap().kind(p.idx, pkg)
     if ports:
         return "engine"
     if layer == "infra":
@@ -641,6 +657,30 @@ def concepts_block(p, am, pkg: str) -> list[str]:
     return out
 
 
+def lib_block(p, am, pkg: str) -> list[str]:
+    """lib bölümü (yalnız lib): yüzey, saflık, aşama/modül haritası, tip dolaşımı. Koddan; onay kapsamaz."""
+    if not pkg.startswith("lib/"):
+        return []
+    lm = libmap()
+    surf = {k: v for k, v in lm.surface(p.idx, pkg).items() if v}
+    cross = [x for x in lm.crossings(p.idx, am) if x["lib"] == pkg or pkg in x["lib"].split(", ")]
+    consumers = sorted({am.pkg_key(m.path) for m in p.idx.mods.values() if not m.path.startswith("lib/") and am.pkg_key(m.path)
+                        and any(idx_hit.startswith(pkg + "/") or idx_hit == pkg
+                                for idx_hit in (p.idx.resolve(t, n)[0] for t, n in m.imports.values()))})
+    out = ["lib:   # koddan (crew layout facts). lines: kod satırı; levels: her seviye yalnız alttakileri import eder",
+           f"  surface: {_flow(surf)}",
+           f"  purity: {_flow(lm.purity(p.idx, pkg))}"]
+    for key, val in lm.stage_map(p.idx, am, pkg).items():
+        out.append(f"  {key}:")
+        out += [f"    {k}: {_flow(v)}" for k, v in val.items()]
+    out.append("  types_crossing: " + _flow({
+        "consumers": consumers,
+        "off_path": sorted({x["via"] for x in cross if x["kind"] == "via"}),
+        "reexported_by": sorted({x["via"] for x in cross if x["kind"] == "reexport"}),
+        "interface": sorted({x["rel"] for x in cross if x["kind"] == "interface"})}))
+    return out
+
+
 def package_card(p, am, pkg: str) -> str:
     """Bir paketin kartı: amaç, tür, bağımlılıklar, portlar, dışarıdan kullanılan işlemler (girdi, çıktı, hata, etki, kullanan
     akışlar ve paketler, test) ve gözden geçirme durumu. İnsan alanları (contracts, notes, review) korunur."""
@@ -667,10 +707,16 @@ def package_card(p, am, pkg: str) -> str:
     out.append("depends: {" + ", ".join(f"{layer}: [{', '.join(d.split('/')[1] for d in deps if d.startswith(layer + '/'))}]"
                                         for layer in ("lib", "infra", "features")) + f", external: [{', '.join(with_version(p, e) for e in externals)}]}}")
     out.append(f"used_by: [{', '.join(sorted(used.get(pkg, ())))}]")
-    out.append("ports:" if ports else "ports: {}")
-    for name in sorted(ports):
-        out.append(f"  {name}: [{', '.join(q(x) for x in ports[name])}]")
-    out += concepts_block(p, am, pkg)
+    if pkg.startswith("lib/"):
+        lports = libmap().ports(p.idx, pkg)
+        out.append("ports:" if lports else "ports: {}")
+        for name in sorted(lports):
+            out.append(f"  {name}: {_flow(lports[name])}")
+    else:
+        out.append("ports:" if ports else "ports: {}")
+        for name in sorted(ports):
+            out.append(f"  {name}: [{', '.join(q(x) for x in ports[name])}]")
+    out += concepts_block(p, am, pkg) + lib_block(p, am, pkg)
     ops, types = [], []
     surface = p.surface(pkg)
     nodes = []
@@ -953,7 +999,7 @@ def write(p, am) -> list[str]:
 _CODE_LINE = re.compile(r'(code: "[^"]*?):\d+"')
 
 
-_CONCEPTS = re.compile(r"(?ms)^concepts:.*?(?=^\S|\Z)")
+_CONCEPTS = re.compile(r"(?ms)^(?:concepts|lib):.*?(?=^\S|\Z)")
 
 
 def _concepts_shape(block: str) -> str:

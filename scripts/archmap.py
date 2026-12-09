@@ -139,6 +139,20 @@ class Index:
         return mod, mod.classes.get(name) or mod.funcs.get(name)
 
 
+_LM = None
+
+
+def libmap():
+    """lib analizi (scripts/libmap.py): kart ve çapa check ile aynı sonucu kullanır."""
+    global _LM
+    if _LM is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("crew_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
+        _LM = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_LM)
+    return _LM
+
+
 def dep_key(path: str) -> str | None:
     parts = path.split("/")
     if len(parts) < 2 or parts[0] not in ("infra", "lib", "features"):
@@ -1773,6 +1787,8 @@ def anchor(p: Project, target: str | None, concept: str | None = None, files: bo
                     if n:
                         bits.append(f"{n} akış")
                 else:
+                    if layer == "lib" and key in p.idx.by_path:
+                        bits.append(f"{libmap().kind(p.idx, key)} · {libmap().purity(p.idx, key)['state']}")
                     by = sorted(k for k in used.get(key, ()) if not k.startswith("interface/"))
                     if by:
                         bits.append("← " + ", ".join(k.split("/")[1] if k.startswith("features/") else k for k in by))
@@ -1786,6 +1802,8 @@ def anchor(p: Project, target: str | None, concept: str | None = None, files: bo
     key = target.strip("/")
     if key.count("/") != 1 or key.split("/")[0] not in ("infra", "lib", "features", "interface"):
         raise ValueError("hedef 'katman/paket' olmalı (ör. features/billing)")
+    if key.startswith("lib/") and key in p.idx.by_path:
+        return lib_anchor(p, key, concept, files)
     lines = [f"{key}  {p.purpose(key)}"]
     surf = p.surface(key)
     if surf:
@@ -1843,6 +1861,69 @@ def anchor(p: Project, target: str | None, concept: str | None = None, files: bo
             what = oc.get("error") or oc.get("returns") or ""
             lines.append(f"    {name:12} {what:28} {oc.get('test')}  {where}")
     return lines
+
+
+def lib_anchor(p: Project, key: str, stage: str | None = None, files: bool = False) -> list[str]:
+    """lib paketinin tek ekranlık özeti: tür, saflık, cephe, portlar, aşamalar (ya da konu modülleri), kullananlar.
+    stage verilirse yalnız o aşamanın modülleri."""
+    lm, idx = libmap(), p.idx
+    mine = [m for m in sorted(idx.mods.values(), key=lambda m: m.rel) if m.path.startswith(key + "/")]
+    if stage:
+        base = f"{key}/{stage.strip('/')}"
+        rows = [m for m in mine if m.path == base or m.path.startswith(base + "/")]
+        if not rows:
+            raise ValueError(f"{key}: '{stage}' aşaması ya da modülü yok (olanlar: {', '.join(lm.stages(idx, key) or lm.helpers(idx, key))})")
+        out = [f"{key}  {stage}: {len(rows)} modül"]
+        out += [f"    {m.rel:52} {code_lines(m.text, m.tree):>4}  {m.doc}" for m in rows]
+        return out
+    pur = lm.purity(idx, key)
+    out = [f"{key}  {p.purpose(key)} · {lm.kind(idx, key)} · {pur['state']}"]
+    surf = lm.surface(idx, key)
+    for name in surf["facade"]:
+        path, sym = idx.resolve(key, name)
+        mod = idx.by_path.get(path)
+        cls = mod.classes.get(sym) if mod and sym else None
+        init = next((f for f in cls.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == "__init__"), None) if cls else None
+        args = ", ".join(a.arg for a in init.args.args[1:] + init.args.kwonlyargs) if init else ""
+        out.append(f"  cephe: {name}({args})")
+    if surf["functions"]:
+        out.append(f"  kararlar ({len(surf['functions'])}): " + ", ".join(surf["functions"][:12]) + (" ..." if len(surf["functions"]) > 12 else ""))
+    ports = lm.ports(idx, key)
+    for i, (name, v) in enumerate(sorted(ports.items())):
+        impl = ", ".join(x.rsplit(":", 1)[-1] + (f" ({pkg_key(x.split(':')[0][:-3]) or ''})" if x != "bilinmiyor" else "") for x in v["implemented_by"])
+        out.append(f"  {'portlar: ' if i == 0 else '         '}{name} ← {impl}" + (f" · test: {', '.join(v['test_double'])}" if v["test_double"] else ""))
+    for e in pur["exceptions"]:
+        out.append(f"  istisna: {e}")
+    if pur.get("violations"):
+        out.append("  saflık ihlali (L1): " + ", ".join(pur["violations"]))
+    smap = lm.stage_map(idx, am_self(), key)
+    if "stages" in smap:
+        s = smap["stages"]
+        cyc = "; ".join(" ↔ ".join(c) for c in s["cycles"]) or "döngü yok"
+        out.append(f"  aşamalar (seviye: yalnız alttakileri kullanır): {len(s['items'])} aşama · {cyc}")
+        out += [f"    {i:>2}  " + " · ".join(row) for i, row in enumerate(s["levels"])]
+        if s.get("facade"):
+            out.append(f"  cephe: {s['facade']['lines']} kod satırı" + (f" · kapıyı atlıyor: {', '.join(s['facade']['reaches_inside'])}" if s["facade"]["reaches_inside"] else ""))
+    else:
+        s = smap["modules"]
+        out.append(f"  konu modülleri: " + " · ".join(f"{n} ({v['lines']})" for n, v in s["items"].items())
+                   + (" · döngü: " + "; ".join(" ↔ ".join(c) for c in s["cycles"]) if s["cycles"] else ""))
+    _, used = p.graph()
+    if used.get(key):
+        out.append("  kullanan: " + ", ".join(sorted(used[key])))
+    if files:
+        out.append("  dosyalar:")
+        out += [f"    {m.rel:52} {m.doc}" for m in mine]
+    else:
+        out.append(f"  ayrıntı: crew layout anchor {key} <aşama> · dosyalar ({len(mine)}): --files")
+    return out
+
+
+def am_self():
+    """libmap'in kullandığı archmap fonksiyonları (modül sys.modules'a kaydedilmeden yüklenir)."""
+    from types import SimpleNamespace
+    return SimpleNamespace(_type_only=_type_only, _internal_edges=_internal_edges, _sccs=_sccs, _cycle_path=_cycle_path,
+                           code_lines=code_lines, pkg_key=pkg_key)
 
 
 FLOW_PARTS = ("intent", "entry", "steps", "outcomes")
@@ -2762,8 +2843,9 @@ def contract_changes(cfg, p: Project, base: str) -> list[str]:
             out.append(f"akış sözleşmesi değişti: {f}")
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
-        before = {tuple(x) for x in json.loads(old.stdout)} if old.returncode == 0 and old.stdout.strip() else set()
-        grown = load_baseline(cfg) - before
+        key = lambda x: (x[0], x[1], x[2].split(" yalnız şunları taşır:")[0]) if x[0] == "A4" else tuple(x)   # layout.norm ile aynı
+        before = {key(x) for x in json.loads(old.stdout)} if old.returncode == 0 and old.stdout.strip() else set()
+        grown = {key(x) for x in load_baseline(cfg)} - before
         if grown:
             out.append(f"taban listesi {len(grown)} ihlal büyüdü")
     # Tabandaki akışların sonuç testleri değişti ya da silindi mi

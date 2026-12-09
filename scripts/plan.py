@@ -233,7 +233,10 @@ class Plan:
         for pkg in t.get("touches") or []:
             layer, _, name = pkg.partition("/")
             if kind != "test":
-                files.append(f"{root}/{pkg}/" if name else f"{root}/{layer}/")
+                if name:
+                    files.append(f"{root}/{pkg}/")
+                else:   # dosya-katman (bootstrap.py, main.py) klasör değildir
+                    files.append(f"{root}/{layer}.py" if f"{layer}.py" in (cfg.core.get("root_files") or []) else f"{root}/{layer}/")
             if layer == "features" and name:
                 files.append(f"{lay.FLOWS_DIR}/{name}/")   # akış sözleşmesi (değişikliği insan onayı ister)
                 if kind != "test" and not entry_later:

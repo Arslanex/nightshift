@@ -202,7 +202,8 @@ class IssueFlow(unittest.TestCase):
         self.assertIsNone(json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())["sent"])
 
     def test_draft_needs_known_kind_and_text(self):
-        self.assertEqual(self.crew("draft", "--kind", "öneri", "--title", "x", "--body", "y").returncode, 1)
+        self.assertEqual(self.crew("draft", "--kind", "istek", "--title", "x", "--body", "y").returncode, 1)
+        self.assertEqual(self.crew("draft", "--kind", "öneri", "--title", "x", "--body", "y").returncode, 0)
         self.assertEqual(self.crew("draft", "--kind", "hata", "--title", "x", "--body", " ").returncode, 1)
 
     # ── guard ve oturum ────────────────────────────────────────────────────────────────────────

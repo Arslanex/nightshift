@@ -343,6 +343,113 @@ class BackendRules(unittest.TestCase):
         self.assertEqual(lay.path_problems(root, root / "docs/readme.md"), [])
 
 
+class LibRules(unittest.TestCase):
+    """0.8.0 lib kuralları: L1 saflık, L2 dış paket, L3 paket kökü, LK test çifti, L4 motor katmanı, LY döngü, LT tip yolu, SZ, C2L."""
+    def setUp(self):
+        self.p = Proj("chatbot")
+        build_backend(self.p)
+        self.lib = "src/app/lib/chat_engine"
+
+    def found(self, code: str, errors: bool = True) -> list[str]:
+        e, w = self.p.check()
+        return [f"{r} {m}" for r, _, m in (e if errors else w) if r == code]
+
+    def manifest(self, extra: str) -> None:
+        path = self.p.root / "arch/architecture.yaml"
+        path.write_text(path.read_text().replace("exceptions: []\n", "") + extra)
+
+    def test_clean_scaffold_has_no_lib_findings(self):
+        e, w = self.p.check()
+        self.assertEqual([x for x in e + w if x[0] in ("L1", "L2", "L3", "L4", "LK", "LY", "LT", "C2L")], [])
+
+    def test_purity_resolves_aliases(self):
+        cases = {
+            "from datetime import datetime as dt\n\ndef f() -> str:\n    return str(dt.now())\n": "datetime.datetime.now",
+            "import datetime\n\ndef f() -> str:\n    return str(datetime.date.today())\n": "datetime.date.today",
+            "import secrets\n": "secrets",
+            "from pathlib import Path\n\ndef f(p: str) -> str:\n    return Path(p).read_text()\n": "pathlib.read_text",
+            "import os\nX = os.environ.get('A')\n": "os.environ",
+            "def f(p: str) -> str:\n    return open(p).read()\n": "open",
+            "from uuid import uuid4 as u\nX = u()\n": "uuid.uuid4",
+        }
+        for code, want in cases.items():
+            with self.subTest(want):
+                self.p.write(f"{self.lib}/calc.py", code)
+                self.assertTrue(any(want in x for x in self.found("L1")), self.found("L1"))
+        self.p.write(f"{self.lib}/calc.py", "from datetime import datetime, timedelta\n\ndef later(now: datetime) -> datetime:\n    return now + timedelta(days=1)\n")
+        self.assertEqual(self.found("L1"), [])
+
+    def test_purity_exception_needs_reason_and_applies(self):
+        self.p.write(f"{self.lib}/codes.py", "import secrets\n")
+        self.manifest("exceptions:\n  - {from: lib/chat_engine/codes.py, to: secrets, why: kurtarma kodu}\n")
+        self.assertEqual(self.found("L1"), [])
+
+    def test_external_allowlist(self):
+        self.p.write(f"{self.lib}/calc.py", "import argon2\nimport pydantic\nimport regex\n")
+        self.assertEqual([x.split(":")[0] for x in self.found("L2")], ["L2 argon2"])
+        self.manifest("lib:\n  external:\n    - {module: argon2, why: parola özeti}\n")
+        self.assertEqual(self.found("L2"), [])
+        self.manifest("lib:\n  external:\n    - {module: jwt}\n")
+        with self.assertRaises(lay.LayoutError):
+            lay.load(self.p.root)
+
+    def test_root_only_and_testing(self):
+        self.p.write(f"{self.lib}/calc.py", "def f(x: int) -> int:\n    return x\n")
+        self.p.write("src/app/features/chat/service.py", "from app.lib.chat_engine.calc import f\n")
+        self.assertTrue(self.found("L3"))
+        self.p.write("src/app/features/chat/service.py", "from app.lib.chat_engine.testing import FixedClock\n")
+        self.assertTrue(self.found("LK"))
+        self.assertFalse(self.found("L3"))
+        self.p.write("src/app/features/chat/service.py", "x = 1\n")
+        self.p.write(f"{self.lib}/engine.py", "from .testing import FixedClock\n")
+        self.assertTrue(self.found("LK"))
+
+    def test_engine_layering_and_cycles(self):
+        for st in ("scoring", "rules"):
+            self.p.write(f"{self.lib}/{st}/__init__.py", f"from .core import {st}_fn\n\n__all__ = ['{st}_fn']\n")
+        self.p.write(f"{self.lib}/scoring/core.py", "def scoring_fn(x: int) -> int:\n    return x\n")
+        self.p.write(f"{self.lib}/rules/core.py", "from ..scoring import scoring_fn\n\ndef rules_fn(x: int) -> int:\n    return scoring_fn(x)\n")
+        self.p.write(f"{self.lib}/engine.py", "from .rules import rules_fn\n")
+        self.assertEqual(self.found("L4"), [])
+        self.p.write(f"{self.lib}/engine.py", "from .rules.core import rules_fn\n")
+        self.assertTrue(any("kapısından" in x for x in self.found("L4")))
+        self.p.write(f"{self.lib}/engine.py", "from .rules import rules_fn\n")
+        self.p.write(f"{self.lib}/scoring/core.py", "from .. import ChatEngineEngine\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
+        self.assertTrue(any("paket kökünü" in x for x in self.found("L4")))
+        self.p.write(f"{self.lib}/scoring/core.py", "from ..rules import rules_fn\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
+        self.assertTrue(any("rules → scoring → rules" in x or "scoring → rules → scoring" in x for x in self.found("LY", errors=False)))
+        self.p.write(f"{self.lib}/scoring/core.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from ..rules import rules_fn\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
+        self.assertEqual(self.found("LY", errors=False), [])
+        self.p.write(f"{self.lib}/text.py", "from .rules import rules_fn\n")
+        self.assertTrue(any("kök yardımcısı" in x for x in self.found("L4")))
+
+    def test_type_path_and_signature(self):
+        self.p.write(f"{self.lib}/types.py", "from pydantic import BaseModel\n\nclass Verdict(BaseModel):\n    ok: bool\n")
+        self.p.write(f"{self.lib}/__init__.py", '"""Sohbet motoru."""\nfrom typing import Any\nfrom .engine import ChatEngineEngine\nfrom .types import Verdict\n\n'
+                     "def parse(data: dict[str, Any]) -> Verdict:\n    return Verdict(ok=True)\n\n__all__ = ['ChatEngineEngine', 'Verdict', 'parse']\n")
+        self.p.write("src/app/features/conversations/__init__.py", '"""Konuşmalar."""\nfrom app.lib.chat_engine import Verdict\n\n__all__ = ["Verdict"]\n')
+        self.p.write("src/app/features/chat/service.py", "from app.features.conversations import Verdict\n")
+        kinds = sorted(x.split("(")[0] for x in self.found("LT", errors=False))
+        self.assertEqual(len(kinds), 2, kinds)
+        self.assertTrue(any("parse" in x and "Any" in x for x in self.found("C2L", errors=False)))
+
+    def test_review_regressions(self):
+        self.p.write(f"{self.lib}/codes.py", "from http import HTTPStatus\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import socket\n\n"
+                     "class Lease:\n    def touch(self) -> None:\n        pass\n\ndef f(open: bool, lease: Lease) -> bool:\n    lease.touch()\n    return open\n")
+        self.assertEqual(self.found("L1"), [])
+        self.p.write("src/app/features/chat/testing.py", "from app.lib.chat_engine.testing import FixedClock\n")
+        self.assertTrue(self.found("LK"))
+
+    def test_baseline_key_ignores_allowed_file_list(self):
+        a = ("A4", "infra/database/x.py", "infra/database yalnız şunları taşır: a.py, b.py")
+        b = ("A4", "infra/database/x.py", "infra/database yalnız şunları taşır: a.py, b.py, migrations/*.py")
+        self.assertEqual(lay.norm(a), lay.norm(b))
+
+    def test_lib_module_size(self):
+        self.p.write(f"{self.lib}/big.py", "".join(f"X{i} = {i}\n" for i in range(410)))
+        self.assertTrue(any("lib/chat_engine/big.py" in r for r, *_ in [(v[1],) for v in self.p.check()[1] if v[0] == "SZ"]))
+
+
 class Scaffold(unittest.TestCase):
     def test_scaffold_registers_in_inventory_and_position(self):
         p = Proj(std="backend", profile="nosql")

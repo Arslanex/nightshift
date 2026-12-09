@@ -44,7 +44,7 @@ Kullanıcıyla konuşan tek sen varsın (bağlama hakim göz). İkinci göz `cre
 5. **Taze göz, bir kez.** `crew:outsider`'a yalnız `arch/product.md` yolunu ver. Bulguları sen ayıkla: belgede düzeltilecek olanı düzelt; geri alınır olanı varsayım yap; yalnız `[geri alınmaz]` olanları (en çok 4) kullanıcıya soru olarak götür. İkinci tur yok.
 6. **Onay.** Kullanıcıya şunu göster: ürün paragrafı, fazlar (amaç / sonunda yapabileceğin / dışarıda kalan), senin yerine verdiğim varsayımlar listesi. "Onaylıyor musun?" Onaydan önce hiçbir komut dosya yazmaz (belge ve karar kaydı dışında).
 7. **Onaydan sonra:** `crew layout init backend --profile <sql|nosql>` (profil, onaylanan veri kararından gelir; verilmezse komut durur) ya da `crew layout init frontend`; kodu olan projede init çalışmaz, o proje `/crew:discover` ile bağlanır; `arch/architecture.yaml`'da `inventory` yalnız Faz 0–1'in paketlerini taşır, sonraki fazların paketleri `planned:` bloğuna yazılır (`planned: {infra: [mail], features: [calendar]}`); veri sahipliği (`owns`) planlı özellikler için de baştan yazılır. Planlı paketin kodu ve klasörü açılmaz: görevi gelince `crew layout scaffold` onu envantere taşır. Planlı paket söz değil tahmindir; sonraki özellik tasarlanırken yanlış çıkarsa satırı değiştir ve kullanıcıya tek karar olarak götür.
-   Sonra `crew plan init`; `crew plan phase P0 --title … --goal … --exit … --activate`; sonraki fazları yalnız `--title --goal` ile aç. Yalnız etkin fazın görevlerini çıkar (tek oturumluk, alttan üste, her biri tek pakete dokunur) ve kullanıcıya görev başına tek satırla göster. Akış dosyası her özelliğin görevinden hemen önce yazılır, hepsi baştan değil.
+   Sonra `crew layout ownership --write` (alanlar, kural dosyası, lint ve test kapıları; çıktıyı kullanıcıya göster), sonra `crew plan init`; `crew plan phase P0 --title … --goal … --exit … --activate`; sonraki fazları yalnız `--title --goal` ile aç. Yalnız etkin fazın görevlerini çıkar (tek oturumluk, alttan üste, her biri tek pakete dokunur) ve kullanıcıya görev başına tek satırla göster. Akış dosyası her özelliğin görevinden hemen önce yazılır, hepsi baştan değil.
 
 ## Dağıtım senaryosu
 
@@ -77,7 +77,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 4. **Akışı yaz:** `arch/flows/<özellik>/<kavram>.yaml` (kavram = servisin yazılacağı alt paket; tek servisli özellikte `<özellik>/<özellik>.yaml`; iç içe alt pakette klasör açılmaz, ad noktayla birleşir: `<özellik>/<kavram>.<alt>.yaml`; dosyada noktasız kısa ad, en çok 12 akış; kimlik `<özellik>.<kavram>.<ad>`, görev `--flow` satırları bu kimliği kullanır) (her akışta `intent`, giriş, adımlar, dallar, her dalın testi).
 5. **Yapıyı sen çıkar:** hangi planlı paket şimdi açılacak, taslak hâlâ doğru mu, yeni paket gerekiyor mu. Kullanıcıya yalnız geri alınmaz olanı sor (veriyi kim görür, silinince ne olur). Taslaktan sapma varsa `planned` ve `owns` satırlarını güncelle.
 6. **Risk yüksekse** (müşteri verisi, ödeme, yetki, şema): özellik tanımını `crew:outsider`'a ver, geri dönüş planını yaz, kod öncesi açık onay al.
-7. **Görevler:** alttan üste; planlı paketi açan görev önce gelir.
+7. **Görevler:** alttan üste; planlı paketi açan görev önce gelir ve `--kind arch` olur (scaffold `arch/architecture.yaml`'ı değiştirir).
 
 ## Yol B: var olan ürüne değişiklik
 
@@ -96,7 +96,7 @@ Bir faz etkinleşince, o fazın her özelliği yazılmadan önce bu adımdan ge�
 ## Faz kuralları
 
 - **Sıra kapısı.** Bir faz bitip arşivlenmeden sonraki faz etkinleşmez (`crew plan` reddeder). Sonraki fazlar önceden planlanabilir ve onaylanabilir; kullanıcı bütün planı bir kerede onaylarsa yürütme fazdan faza sormadan geçer (`crew plan advance`).
-- **Plan onayı.** Planı gösterirken `crew plan check` çıktısındaki `onay` satırlarını (mimari görevler, ödeme, kimlik, yetki, şema gibi onay isteyen sınıflar) açıkça göster; kullanıcı onaylarsa `crew plan approve P<n> --why "<kullanıcının sözü>"`. Bu onay o görevlerin kapanıştaki insan onayının yerine geçer; reviewer yine inceler. Onaydan sonra eklenen görev ve plan dışı mimari değişiklik yeniden sorulur.
+- **Plan onayı.** Önce dal kararını al (`/crew:start` 3. adım; onay o dala bağlanır). Planı gösterirken `crew plan check` çıktısındaki `onay` satırlarını (mimari görevler, ödeme, kimlik, yetki, şema gibi onay isteyen sınıflar) açıkça göster; kullanıcı onaylarsa `crew plan approve P<n> --why "<kullanıcının sözü>"`. Bu onay o görevlerin kapanıştaki insan onayının yerine geçer; reviewer yine inceler. Onaydan sonra eklenen görev ve plan dışı mimari değişiklik yeniden sorulur.
 - **Faz bitişi.** Onaylı planda `/crew:start` döngüsü fazı birleştirir, arşivler ve sıradaki onaylı faza geçer; sonunda `crew digest` ile özet verir. Elle yürütülen fazda çıkış ölçütünü çalışan sistemde doğrula, kullanıcıya özet ver (ne bitti, ne öğrenildi, hangi varsayım yanlış çıktı), dalların birleştirilmesini ve `crew archive`'ı öner.
 - **Yön değişirse dur.** Faz ortasında `arch/product.md`'yi yalanlayan bir şey çıkarsa görev açmayı bırak, kullanıcıya tek karar olarak götür, belgeyi ve kararı güncelle. Vazgeçilen fazın görevleri `crew plan drop` ile düşürülür, faz arşivlenir.
 - **Bitti demek.** Görev, tester ve reviewer kabulü doğrulayınca biter; faz, çıkış ölçütü doğrulanınca; özellik, başarı ölçüsüne bakılınca.

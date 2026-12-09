@@ -78,7 +78,7 @@ confine:                 # üçüncü taraf paket -> yalnız bu yollarda import 
 #   C2 servis: service.py'nin açık yüzeyi *In (ve düz kimlik, bağlam) alır; yalnız *Out, düz değer ya da None döner. Model ve dict sızmaz.
 #   C3 şema:   schema.py sınıfları *In ya da *Out'tur (Enum ve _özel taban hariç). Ara nesne, DTO, eşleyici yok.
 #   C4 depo:   depo model döner; dict, Any ve **kwargs yok. add/save/insert/upsert tek bir model alır (kısmi güncelleme adıyla yazılır: set_status gibi).
-#   C5 port:   feature içinde Protocol tanımlanmaz (port motorundur; tek uygulamalı soyutlama açılmaz).
+#   C5 port:   feature içinde Protocol tanımlanmaz (port lib motorunundur, lib/<ad>/ports.py; uygulaması feature'ın adapters.py'sinde, test çifti lib'in testing.py'sinde).
 #   C6 ömür:   infra ve feature'da modül düzeyinde istemci, global durum, singleton yok; nesneyi bootstrap bir kez kurar.
 # Bağlam tipleri (aktör, sayfalama...) projeye özgüdür: profil (contract.context) ve arch/architecture.yaml (context: [...]) ekler.
 contract:
@@ -90,3 +90,57 @@ contract:
   raw: [dict, Dict, Any, object, Mapping]
   scalars: [str, int, float, bool, bytes, UUID, datetime, date, timedelta, Decimal, Path]
   containers: [list, tuple, set, frozenset, List, Tuple, Sequence, Iterable, Iterator, AsyncIterator, Generator, AsyncGenerator, Awaitable, Optional, Union, Literal, Page]
+# lib katmanı (bkz. README "Bir lib paketi nasıl yazılır"). Proje genişletemez; yalnız exceptions (L1) ve lib.external (L2) yazar.
+#   L1 saflık: aşağıdaki modüller import edilmez, adlar kullanılmaz (takma adlar çözülür), metotlar çağrılmaz (hata).
+#   L2 dış paket: standart kütüphane ve external dışındaki paket (hata). L3 başka katman lib'e yalnız paket kökünden (hata).
+#   L4 motor katmanı (hata), LK testing.py üretimde yok (hata), LY lib içi döngü, LT tip yolu, SZ boyut, C2L açık imza (uyarı).
+lib_rules:
+  modules:
+    random: rastgelelik
+    secrets: rastgelelik
+    subprocess: süreç
+    multiprocessing: süreç
+    socket: ağ
+    ssl: ağ
+    http.client: ağ
+    http.server: ağ
+    urllib.request: ağ
+    smtplib: ağ
+    ftplib: ağ
+    sqlite3: veritabanı
+    shutil: dosya
+    tempfile: dosya
+    glob: dosya
+  names:
+    datetime.datetime.now: saat
+    datetime.datetime.utcnow: saat
+    datetime.datetime.today: saat
+    datetime.date.today: saat
+    time.time: saat
+    time.time_ns: saat
+    time.monotonic: saat
+    time.perf_counter: saat
+    time.sleep: saat
+    uuid.uuid1: rastgelelik
+    uuid.uuid4: rastgelelik
+    os.urandom: rastgelelik
+    os.environ: ortam
+    os.getenv: ortam
+    os.putenv: ortam
+    open: dosya
+    io.open: dosya
+    os.listdir: dosya
+    os.remove: dosya
+    os.makedirs: dosya
+    os.system: süreç
+    os.popen: süreç
+    os.getcwd: dosya
+    os.walk: dosya
+    os.scandir: dosya
+    os.rename: dosya
+    os.stat: dosya
+    pathlib.Path.cwd: dosya
+    pathlib.Path.home: dosya
+  methods: [read_text, write_text, read_bytes, write_bytes, open, exists, is_file, is_dir, glob, rglob, stat, mkdir, unlink, iterdir, rmdir, touch]   # dosya; yalnız pathlib import eden modülde
+  external: [pydantic, pydantic_core, annotated_types, typing_extensions, regex]
+  max_lines: 400

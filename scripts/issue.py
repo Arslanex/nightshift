@@ -24,9 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
-KINDS = {"hata": "bug", "çelişki": "bug", "eksik": "enhancement"}
+KINDS = {"hata": "bug", "çelişki": "bug", "eksik": "enhancement", "öneri": "enhancement"}
 KIND_TEXT = {"hata": "crew yanlış davranıyor", "çelişki": "crew'un kuralları birbiriyle çelişiyor",
-             "eksik": "crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor"}
+             "eksik": "crew'un kuralı ya da yapısı istenen işi yapmaya izin vermiyor",
+             "öneri": "crew'un mimari standardında bir kusur var; daha iyi bir yol öneriliyor"}
 ID = re.compile(r"^I-\d{4}$")
 FOOTER = "_Bu kayıt bir crew ajanı tarafından yazıldı ve kullanıcının onayıyla gönderildi. Projeye ait yollar, adlar ve kod adları otomatik temizlendi._"
 
@@ -372,7 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="crew issue", description="crew'un kendisinden kaynaklanan engeli crew deposuna taşı (kullanıcı onayıyla)")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("draft", help="taslak yaz (temizlenir, gönderilmez)")
-    s.add_argument("--kind", required=True, help="hata | çelişki | eksik")
+    s.add_argument("--kind", required=True, help="hata | çelişki | eksik | öneri")
     s.add_argument("--title", required=True)
     s.add_argument("--body")
     s.add_argument("--body-file")
