@@ -67,7 +67,7 @@ Onayı yalnız kullanıcı verir: `crew approve`, `crew reject` ve `crew plan ap
 
 Döngüde de kullanıcıya kalır (gece sorma: kenara al ya da dur, sabah raporuna yaz): planı değiştirmek (`crew plan add/phase/drop/approve`), onaysız fazı planlamak ya da etkinleştirmek, `arch/decisions.yaml`, push, PR, deploy, production'a ya da dışa açık bir sisteme dokunmak, veri silmek, `git reset --hard`, dal ya da worktree silmek (`crew close --remove-worktree` dışında), bağımlılık eklemek ya da ağdan kurmak, iş kaydı dışına yazmak. `crew cancel` yalnız insanındır, döngü onu çağırmaz. Döngü yalnız yerel çalışır: commit'ler iş dallarında ve yerel birleştirmede kalır.
 
-Döngünün gece kesintisiz yürümesi Claude Code izin ayarına bağlıdır: `crew`, `git` ve test komutları izin listesinde değilse her biri onay penceresi açar ve döngü bekler. Kullanıcı bunu kendi ayarlarında açar (geniş `git` izniyle birlikte `git push`, `gh` ve dağıtım komutları için ret kuralı da yazmasını öner; `docs/guide.md`); sen izin modunu değiştirmezsin.
+Döngünün gece kesintisiz yürümesi Claude Code izin ayarına bağlıdır: `crew`, `git` ve test komutları izin listesinde değilse her biri onay penceresi açar ve döngü bekler. Kullanıcı bunu kendi ayarlarında açar (geniş `git` izniyle birlikte `git push`, `gh` ve dağıtım komutları için ret kuralı da yazmasını öner; `docs/workflows/overnight.md`); sen izin modunu değiştirmezsin.
 
 `crew cancel` yalnız insan içindir. Hiçbir ajan ve bu skill onu çağırmaz; işi bırakmak gerekirse kullanıcıya "iptal için `crew cancel <W-xxxx> <not>` yaz" de ve dur.
 

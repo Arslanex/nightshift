@@ -1,0 +1,332 @@
+# `crew plan` komut başvurusu
+
+Bu belge fazlı planı yöneten `crew plan` alt komutlarını anlatır: plan kurma, faz ve görev ekleme, onay, faz geçişi. Plan, birden çok işi sırayla ve paralel yürütmek isteyen, gece ya da gözetimsiz çalıştırmayı düşünen kişiler içindir. Görevleri işe çeviren `crew next`, `crew take`, `crew flag` ve `crew digest` [crew.md](crew.md)'de anlatılır. Akışın bütününü [../workflows/overnight.md](../workflows/overnight.md) gösterir.
+
+## Genel bilgiler
+
+**Plan** bir ya da birkaç **faz**dan oluşur. Her faz bir hedefi ve görevleri olan bir paket işidir. **Görev**, tek bir işe (`W-xxxx`) dönüşecek en küçük birimdir. Plan dosyaları `.claude/plan/` altındadır; `crew plan` komutlarının yanında `crew take`, `crew flag` ve `crew archive` de oraya yazar. Elle düzenleme. Plan yokken `crew plan`, `crew next` ve `crew plan tasks` `crew: plan yok: önce crew plan init` der ve 1 ile çıkar.
+
+| Yol | İçerik |
+|---|---|
+| `.claude/plan/index.yaml` | Faz listesi ve durumları |
+| `.claude/plan/P1.yaml` | Bir fazın hedefi, çıkış akışları, onayı ve görevleri |
+| `.claude/plan/backlog.yaml` | Fazsız öneriler (`crew flag --backlog`) |
+| `.claude/plan/archive/` | Biten fazlar |
+
+Görev kimliği `P1-F01` biçimindedir: faz, katman kodu, sıra. Kod harfleri standardın `core.yaml` dosyasındaki `plan.codes` tablosundan gelir: `L` lib, `I` infra, `F` features, `E` interface, `W` worker, `B` bootstrap, `C` core ve config; `U` yan uygulama (`side/<alan>`); `X` karışık katmanlar. Bu tablo backend içindir; önyüz projesinde `core.yaml` `shared: S, widgets: U, templates: T, pages: G, app: A` verir.
+
+Görev türleri: `build` (yeni kod), `test` (yalnız test), `fix` (hata düzeltme), `arch` (mimari: akış, paket ya da karar yazar; her zaman `proposed` başlar ve insan onayı ister).
+
+Görev durumları: `todo`, `taken` (işe çevrildi), `waiting` (`crew flag` ile başka görevi bekliyor), `blocked`, `done`, `failed`, `dropped`, `proposed` (onay bekliyor).
+
+Faz durumları: `planned`, `active`, `done`. Aynı anda tek faz aktif olur. Faz, bütün görevleri bitince ve her `exit` akışı biten bir görevin akışlarında geçince `done` olur.
+
+Katman sırası: bir fazda alt katman bitmeden üst katman görevi başlamaz (`core`/`config` < `lib`/`infra` < `features` < `interface`/`worker`/`bootstrap`). Yan uygulama görevleri (`side/...`) bu sıraya girmez; sırası yalnız `--after` ile verilir.
+
+Plan, guard'a göre writer, tester, reviewer ve deployer için yalnız okunur: `(boş)`, `tasks`, `show`, `check`. Yazan alt komutları ana oturum ya da insan çalıştırır.
+
+### Hata biçimi
+
+Hatalar `crew: <mesaj>` biçiminde stderr'e yazılır. Çıkış kodları: 0 tamam, 1 ret (faz yok, görev kapalı, plan hatalı), 2 kullanım hatası, 3 `advance` onay bekliyor, 5 `advance` birleştirme çakışması.
+
+## Komutlar
+
+### crew plan
+
+**Ne yapar.** Argümansız çağrılınca plan tahtasını gösterir: her faz için durum, başlık, hedef, katman başına biten/toplam görev, çıkış akışı sayısı ve durum sayıları. Arşivlenmiş faz tek satırdır. Faz yoksa nasıl açılacağını söyler.
+
+**Kim çalıştırır.** Herkes (okuma).
+
+**Söz dizimi.**
+
+```bash
+crew plan
+```
+
+**Örnek.**
+
+```text
+$ crew plan
+P1   active   Kimlik — Kişi kayıt olur, girer ve çıkar
+     lib, infra: 1/2 · features: 0/2 · çıkış akışı 0/2
+     done 1, proposed 1, todo 1, waiting 1
+P2   planned  Parola sıfırlama — Kişi unuttuğu parolayı yeniler
+     görev yok
+```
+
+**Çıkış kodları.** 0. **İlgili.** [crew plan tasks](#crew-plan-tasks), [../workflows/overnight.md](../workflows/overnight.md).
+
+### crew plan tasks
+
+**Ne yapar.** Görevleri tek satırda listeler (kimlik, durum, tür, dokunduğu paketler, başlık, bağlı iş ve beklediği görev). Süzgeçsiz çağrılırsa aktif fazı listeler.
+
+**Kim çalıştırır.** Herkes (okuma).
+
+**Söz dizimi.**
+
+```bash
+crew plan tasks [<faz>] [--layer <katman|kod>] [--kind <tür>] [--status <durum[,durum]>] [--flow <akış>]
+```
+
+**Örnek.**
+
+```text
+$ crew plan tasks P1 --status done,dropped
+P1-L01   done     build lib/passwords              Parola özeti kütüphanesi [W-0001]
+P1-F01   dropped  build features/identity          Kimlik akışları [W-0002]
+P1-I01   done     build infra/store                kullanıcı tablosuna son_giris alanı gerekiyor [W-0003]
+```
+
+**Çıkış kodları.** 0 · 1 faz yok. **İlgili.** [crew plan show](#crew-plan-show).
+
+### crew plan show
+
+**Ne yapar.** Görev kartını yazar: yazarın işe başlamak için okuyacağı tek çıktı. Kart; durum, paketin amacı ve yüzeyi, paketin kullandıkları, `--after` bağı, akışın girişi ve eksik adımları, dosyalar, yalnız-satır-ekle kayıt dosyaları, kural ve "bitti" ölçütü satırlarını içerir. Uzun kart kısaltılır.
+
+**Kim çalıştırır.** Herkes. Writer görevi aldıktan sonra kartı okur (`crew take` çıktısı `kart:` satırıyla yönlendirir).
+
+**Söz dizimi.**
+
+```bash
+crew plan show <P1-F01>
+```
+
+**Örnek.**
+
+```text
+$ crew plan show P2-F01
+P2-F01 arch  Parola sıfırlama paketi   (faz P2: Kişi unuttuğu parolayı yeniler)
+durum   proposed
+paket   features/passwordreset — yeni paket
+akış    passwordreset.passwordreset.request: arch/flows'ta yok (önce arch görevi ya da niyeti yaz)
+araç    hata kodları crew layout errors passwordreset; yer crew layout find <ad>
+dosya   src/app/features/passwordreset/
+dosya   arch/flows/passwordreset/
+kayıt   src/app/bootstrap.py  (yalnız satır ekle)
+işaret  üst klasörlerin __init__.py dosyaları (5): yoksa boş aç, varsa dokunma
+kural   başka pakete dokunma; gerekirse: crew flag <W-xxxx> <paket|akış> "<neden>"; mimari değişiklik: kapanışta insan onayı
+bitti   crew layout verify passwordreset.passwordreset.request tam, crew layout check temiz
+```
+
+(Çıktı kısaltıldı.) **Çıkış kodları.** 0 · 1 görev yok. **İlgili.** [crew take](crew.md#crew-take).
+
+### crew plan check
+
+**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı).
+
+**Kim çalıştırır.** Herkes (okuma).
+
+**Söz dizimi.**
+
+```bash
+crew plan check [<faz>]
+```
+
+**Örnek.**
+
+```text
+$ crew plan check P2
+HATA   P2: çıkış akışı passwordreset.passwordreset.confirm hiçbir görevde yok
+uyarı  P2-L01: after P2-F01 üst katmanda (katman sırası ters)
+onay   P2-F01: mimari görev (akış/paket/karar yazar) — onay bekliyor: crew plan approve P2 (onaysız kapanışta kullanıcıya sorulur)
+plan check: 1 hata, 1 uyarı
+```
+
+**Çıkış kodları.** 0 hata yok · 1 en az bir `HATA`. **İlgili.** [crew plan approve](#crew-plan-approve).
+
+### crew plan init
+
+**Ne yapar.** Planı kurar: `.claude/plan/index.yaml`, `backlog.yaml` ve `.gitattributes` içine ortak kayıt dosyaları için `merge=union` kuralları (git, iki işin eklediği satırları birleştirsin). Sonra oluşanları commit etmeni söyler. Plan zaten varsa dokunmaz.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan init
+```
+
+**Örnek.**
+
+```text
+$ crew plan init
+.claude/plan/index.yaml
+.claude/plan/backlog.yaml
+.gitattributes (7 union kuralı)
+commit et: ...
+```
+
+**Çıkış kodları.** 0. **İlgili.** [crew plan phase](#crew-plan-phase).
+
+### crew plan phase
+
+**Ne yapar.** Faz açar ya da var olanı günceller: başlık, hedef, çıkış akışları. `--activate` fazı aktif yapar; bunun için önceki fazın arşivlenmiş olması gerekir. Faz yalnız aktifken görev dağıtır.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan phase <P1> [--title "<başlık>"] [--goal "<hedef>"] [--exit <akış> ...] [--clear-exit] [--activate]
+```
+
+| Bayrak | Anlamı |
+|---|---|
+| `--title`, `--goal` | Başlık ve düz cümleyle hedef |
+| `--exit` | Çıkış akışı kimliği (`<feature>.<kavram>.<ad>`). Düz cümle kabul etmez; cümle `--goal`'a yazılır |
+| `--clear-exit` | Çıkış akışlarını temizler |
+| `--activate` | Fazı etkin yapar |
+
+**Örnek.**
+
+```text
+$ crew plan phase P1 --title "Kimlik" --goal "Kişi kayıt olur, girer ve çıkar" --exit identity.identity.register --exit identity.identity.login
+P1 planned: Kimlik
+
+$ crew plan phase P2 --exit "parola yenilenir"
+crew: --exit akış kimliği alır (<feature>.<kavram>.<akış>, ör. teams.teams.create): 'parola yenilenir'. Düz cümleyle çıkış ölçütü --goal'a yazılır; akış dosyası yazılınca kimliği --exit ile ekle
+
+$ crew plan phase P7
+crew: yeni faz --title ister
+
+$ crew plan phase X
+crew: geçersiz faz kimliği: X (P1, P2 ...)
+```
+
+**Çıkış kodları.** 0 · 1 etkinleştirme engelli · 2 `--exit` akış kimliği değil, yeni fazda `--title` yok, faz kimliği geçersiz. **İlgili.** [crew plan advance](#crew-plan-advance).
+
+### crew plan add
+
+**Ne yapar.** Faza görev ekler. Kimlik katman koduna göre otomatik verilir. `--touch` görevin dokunacağı paketleri (`katman/paket` ya da `side/<alan>`) söyler. Onaylı fazda eklenen görev onaya dahil olmaz; kullanıcı onaylayana kadar başlamaz. `arch` türü `proposed` başlar.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan add <P1> --title "<başlık>" --touch <katman/paket> [--touch ...] [--kind build|test|fix|arch] [--flow <akış[#dal]> ...] [--after <görev> ...]
+```
+
+**Örnek.**
+
+```text
+$ crew plan add P1 --kind build --title "Parola özeti kütüphanesi" --touch lib/passwords
+P1-L01   todo     build lib/passwords              Parola özeti kütüphanesi
+
+$ crew plan add P2 --title x
+crew: en az bir --touch (katman/paket) gerekli
+
+$ crew plan add P2 --title x --touch nope/x
+crew: katman yok: nope (katmanlar: core, config, infra, lib, features, interface, worker, bootstrap)
+
+$ crew plan add P2 --title x --touch lib/passwords --after T99
+crew: after: görev yok: T99
+
+$ crew plan add P9 --title x --touch lib/passwords
+crew: faz yok: P9
+```
+
+**Çıkış kodları.** 0 · 1 yalnız faz yok (`crew: faz yok: P9`) · 2 `--touch` yok, olmayan katman, olmayan `--after` (`after: görev yok: T99`), geçersiz `--kind`. **İlgili.** [crew plan edit](#crew-plan-edit), [crew plan check](#crew-plan-check).
+
+### crew plan edit
+
+**Ne yapar.** Görevin başlığını, akışlarını, dokunduğu paketleri ya da `after` bağını değiştirir (`--drop-flow` akış çıkarır). Görevin açık işi varsa söyler: `crew rescope <iş>` ile iş kaydı yeni hâline getirilir. Onaydan çıkma yalnız riskli görevde olur (görevin riski değişmişse ya da kapsamı genişlemiş ve hâlâ riskliyse); riskli olmayan görevin kapsamı genişleyince onay etkilenmez.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan edit <P1-F01> [--title "<başlık>"] [--flow <akış> ...] [--drop-flow <akış> ...] [--touch <paket> ...] [--after <görev> ...]
+```
+
+**Örnek.**
+
+```text
+$ crew plan edit P1-F01 --touch infra/store
+P1-F01   taken    build features/identity, infra/store Kimlik kaydı ve girişi [W-0002]
+  not: görevde açık iş var: crew rescope W-0002 iş kaydını görevin yeni hâline getirir
+  not: onaylı kapsam genişledi (+infra/store; risk C3 (sensitive)): P1-F01 onaydan çıktı; kullanıcı onaylarsa crew plan approve P1 --why "<sözü>" ya da kapanışta crew approve W-0002
+
+$ crew plan edit P2-L01 --after P2-L01
+crew: görev kendini bekleyemez
+```
+
+**Çıkış kodları.** 0 · 1 görev yok ya da kapalı · 2 geçersiz değer (olmayan katman, olmayan `--after`, görevin kendini beklemesi). **İlgili.** [crew rescope](crew.md#crew-rescope).
+
+### crew plan approve
+
+**Ne yapar.** İki biçimi var:
+
+- **Faz onayı** (`P1`): planı denetler (hata varsa reddeder), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `crew approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
+- **Görev onayı** (`P1-I01`): `proposed` görevi `todo` yapar; bu onay yalnız görevi başlatır. Görev riskliyse (`arch` türü ya da onay isteyen risk sınıfı) kapanışta insan onayı yine istenir; riskli değilse sınıfı onay istemez (akış niyeti, API sözleşmesi gibi değişiklikler yine insana gider).
+
+Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan bu söz gelmeden onaylamaz.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan approve <P1|P1-I01> --why "<kullanıcının sözü>"
+```
+
+**Örnek.**
+
+```text
+$ crew plan approve P1 --why "planı onaylıyorum, ana dalda kal"
+P1 planı onaylandı: 3 görev
+  onaylı riskli görev P1-L01: risk C3 (sensitive)
+
+$ crew plan approve P1-I01 --why "tabloya alan eklensin"
+P1-I01 todo
+  not: mimari görev (akış/paket/karar yazar); bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (crew approve <W-xxxx>)
+```
+
+**Çıkış kodları.** 0 · 1 plan hataları, görev yok, faz bitti. **İlgili.** [crew close](crew.md#crew-close) (plan onayının yerine geçtiği durumlar).
+
+### crew plan advance
+
+**Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
+
+**Kim çalıştırır.** Ana oturum ya da insan. `crew next` faz bitince `faz geçişi: crew plan advance` önerir.
+
+**Söz dizimi.**
+
+```bash
+crew plan advance
+```
+
+**Örnek.**
+
+```text
+$ crew plan advance
+arşivlenen faz: P1
+P2 active: Parola yenileme
+
+$ crew plan advance
+crew: P1 sürüyor; faz bitmeden geçilmez (crew next)
+```
+
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [crew next](crew.md#crew-next), [crew archive](crew.md#crew-archive).
+
+### crew plan drop
+
+**Ne yapar.** Görevi `dropped` yapar (silmez; kayıt kalır). Bir iş görevi tutuyorsa ya da başka görev `after` ile onu bekliyorsa reddeder. Düşürülen görevin çıkış akışı artık hiçbir görevde yoksa `crew plan check` hata verir.
+
+**Kim çalıştırır.** Ana oturum ya da insan.
+
+**Söz dizimi.**
+
+```bash
+crew plan drop <P1-F02> --why "<neden>"
+```
+
+**Örnek.**
+
+```text
+$ crew plan drop P2-L01 --why "gerek kalmadı"
+P2-L01 dropped
+```
+
+**Çıkış kodları.** 0 · 1 görevi iş tutuyor ya da başkası bekliyor. **İlgili.** [crew plan edit](#crew-plan-edit).

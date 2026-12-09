@@ -74,7 +74,7 @@ def split_segments(command: str) -> list[str]:
             if ch == '"':
                 quote = ""
             elif ch == "`" or (ch == "$" and nxt == "("):
-                raise Deny("komut değiştirme ($(...) ya da ``) engelli")
+                raise Deny("komut değiştirme ($(...) ya da ``) engelli" + HINT)
         elif ch == "$" and nxt in "'\"":
             raise Deny("$'...' ve $\"...\" tırnakları engelli")
         elif ch in "\"'":
@@ -82,9 +82,9 @@ def split_segments(command: str) -> list[str]:
         elif ch == "#" and (not cur or cur[-1].isspace()):
             raise Deny("yorum (#) engelli: kabuk ve koruma satırı farklı okur")
         elif ch == "`" or (ch == "$" and nxt in "(" ) or (ch == "$" and nxt == "{"):
-            raise Deny("komut değiştirme ya da değişken genişletme engelli")
+            raise Deny("komut değiştirme ya da değişken genişletme engelli" + HINT)
         elif ch == ">" or (ch == "<" and nxt in "<("):
-            raise Deny("yönlendirme, heredoc ve süreç değiştirme engelli")
+            raise Deny("yönlendirme, heredoc ve süreç değiştirme engelli" + HINT)
         elif ch == "<":
             raise Deny("girdi yönlendirmesi engelli")
         elif ch in ";\n|" or (ch == "&" and nxt == "&"):
@@ -177,10 +177,41 @@ def is_secret(token: str) -> bool:
 def env_token(token: str) -> bool:
     """Argüman bir .env dosyasını gösteriyor (örnekler hariç): değeri okunmaz, crew env adları ve dolu/boş bilgisini verir."""
     for v in {token, token.split("=", 1)[-1], token.split(":", 1)[-1], token[2:] if token[:1] == "-" and token[1:2] != "-" else token}:
-        name = v.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1]
-        if SECRET_FILE.match(name) and not name.lower().endswith(SECRET_OK + (".dist",)):
-            return True
+        if re.search(r"\{[^{}]*\.\.[^{}]*\}", v):
+            return True   # aralık açılımı ({n..n}, {a..z}) her harfi üretebilir; ajanın buna ihtiyacı yok
+        size = 1
+        for g in re.findall(r"\{([^{}]*,[^{}]*)\}", v):
+            size *= g.count(",") + 1
+        if size > 256 or v.count("{") > 16:
+            return True   # açılımı çok büyük: üretmeden reddet (bellek ve süre)
+        for x in braces(v):   # açılım bütün argümana: {./.env,x} yol parçası taşır
+            if re.search(r"\{[^{}]*,[^{}]*\}", x):
+                return True   # açılım sınırı aşıldı ({,}{,}{,}{,}{,}.{env,x}): içeriği bilinmiyor, güvenli yön
+            if env_name(x.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1]):
+                return True
     return False
+
+
+def braces(name: str, depth: int = 0) -> list[str]:
+    """Kabuğun süslü parantez açılımı (.{env,x} -> .env, .x); iç içe ve çok gruplu da açılır, sınırlı."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", name)
+    if not m or depth > 4:
+        return [name]
+    return [y for x in m.group(1).split(",") for y in braces(name[:m.start()] + x + name[m.end():], depth + 1)]
+
+
+def env_name(name: str) -> bool:
+    """Ad .env dosyası ya da ona açılabilecek bir glob mu. Kabukta *, ? ve [..] baştaki noktayla eşleşmez:
+    yalnız literal noktayla başlayan glob'a bakılır; ilk meta karaktere kadarki önek .env ile uyuşuyorsa reddedilir
+    (.env*, .en?, .[e]nv, .*, .e*.staging). `ls src/*`, `cat *` serbesttir."""
+    if SECRET_FILE.match(name) and not name.lower().endswith(SECRET_OK + (".dist",)):
+        return True
+    if not name.startswith(".") or not any(c in name for c in "*?["):
+        return False
+    prefix = re.split(r"[*?\[]", name, maxsplit=1)[0]
+    if not (".env".startswith(prefix) or prefix.startswith(".env")):
+        return False
+    return not any(name.lower().endswith(ok) for ok in SECRET_OK + (".dist",))
 
 
 def is_crew_env(tokens: list[str]) -> bool:
@@ -653,10 +684,24 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
                 raise Deny(".env değeri okunmaz ve elle yazılmaz: anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check")
             check_segment(seg, extra, role)
     except Deny as exc:
-        return False, f"{payload['agent_type']}: {exc}"
+        msg = str(exc)
+        if msg.endswith(HINT):
+            msg = msg[:-len(HINT)] + hint_for(payload["agent_type"])
+        return False, f"{payload['agent_type']}: {msg}"
     except ValueError as exc:
         return False, f"komut ayrıştırılamadı: {exc}"
     return True, ""
+
+
+HINT = "\x00ipucu"   # ret mesajının sonuna role göre yol gösterici eklenir (decide)
+
+
+def hint_for(agent: str) -> str:
+    if agent in ("crew:writer", "crew:deployer"):
+        return " — dosya değiştirmek için Edit/Write aracını kullan; çok satırlı commit mesajı için birden çok -m ver; testi crew gate W-xxxx test -- <yol> ile koş"
+    if agent.startswith("crew:"):
+        return " — okumak için Read/Grep aracını ya da sed -n 'A,Bp' <dosya> kullan; testi crew gate W-xxxx test -- <yol> ile koş"
+    return ""
 
 
 def self_test() -> int:
@@ -666,7 +711,19 @@ def self_test() -> int:
         ("crew:reviewer", "git diff --name-only | wc -l", True), ("crew:reviewer", "cat $(ls)", False),
         ("crew:reviewer", "git commit -m x", False), ("crew:reviewer", "git -C /w status", True),
         ("crew:reviewer", "git push", False), ("crew:tester", "rm -rf x", False), ("crew:tester", "mv a b", False),
-        ("crew:tester", "sed -i s/a/b/ f", False), ("crew:reviewer", "sed -n 55,110p tests/a.py", True),
+        ("crew:tester", "sed -i s/a/b/ f", False), ("crew:tester", "cat .env*", False), ("crew:writer", "cat .en?", False),
+        ("crew:reviewer", "head .[e]nv", False), ("crew:reviewer", "cat cfg/.*", False), ("crew:tester", "ls *.py", True),
+        ("crew:reviewer", "cat .env.example", True), ("crew:reviewer", "sed -n 55,110p tests/a.py", True),
+        ("crew:tester", "ls src/*", True), ("crew:reviewer", "grep -n foo *", True), ("crew:writer", "cat *", True),
+        ("crew:reviewer", "wc -l tests/*", True), ("crew:writer", "ls *.local", True), ("crew:tester", "cat cfg/*env", True),
+        ("crew:reviewer", "ls .git*", True), ("crew:reviewer", "cat .e*.staging", False), ("crew:writer", "cat .{env,x}", False),
+        ("crew:tester", "cat .e{nv,x}", False), ("crew:reviewer", "cat {a,.env}", False), ("crew:reviewer", "cat .env.st*", False),
+        ("crew:reviewer", "cat .env.ex*", False), ("crew:writer", "cat {a,b}.py", True),
+        ("crew:reviewer", "cat {./.env,x}", False), ("crew:tester", "cat {src/.env,x}", False), ("crew:writer", "cat .en{u..w}", False),
+        ("crew:reviewer", "cat .e{n..n}v", False), ("crew:writer", "cat {,}{,}{,}{,}{,}.{env,x}", False),
+        ("crew:tester", "cat {.,.}/{.,.}/{.,.}/{.,.}/{.,.}/{.env,x}", False), ("crew:reviewer", "git log @{u}..HEAD", True),
+        ("crew:writer", "cat {a,{b,{c,{d,{e,{f,.env}}}}}}", False),
+        ("crew:tester", "cat " + "{" + "," * 60 + "}" * 1 + ("{" + "," * 60 + "}") * 4 + ".{env,x}", False), ("crew:writer", "head .en{v..v}", False), ("crew:tester", "ls {src,tests}/a.py", True),
         ("crew:reviewer", "sed -n 5p a.py b.py", True), ("crew:reviewer", "sed -n '1,9w out' a.py", False),
         ("crew:reviewer", "sed -n 1,9p -i a.py", False), ("crew:reviewer", "sed -n 1e a.py", False),
         ("crew:reviewer", "sed 1,9p a.py", False), ("crew:reviewer", "crew show W-0001", True), ("crew:writer", "crew gate W-0001 test", True), ("crew:tester", "crew show W-0001", True),

@@ -184,6 +184,9 @@ class CloseTests(Base):
         self.assertEqual(self.r.git("rev-parse", "HEAD").strip(), head)
         res = self.r.crew("close", "W-0001", "--abandon", "--why", "zaten doğruydu")
         self.assertEqual(res.returncode, 0, res.stderr)
+        res = self.r.crew("close", "W-0001", "--abandon", "--why", "ikinci kez")   # kapalı iş yeniden kapanmaz
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("zaten kapalı (abandoned)", res.stderr)
 
     def test_close_refuses_stale_commit(self):
         self.r.low()
@@ -851,9 +854,9 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("MIT License", (root / "LICENSE").read_text())
         self.assertIn(manifest["version"], (root / "CHANGELOG.md").read_text())
         readme = (root / "README.md").read_text()
-        for must in ("/plugin install crew", "LICENSE", "PRIVACY.md", "docs/guide.md", "/crew:health"):
+        for must in ("/plugin install crew", "LICENSE", "PRIVACY.md", "docs/getting-started.md", "/crew:health"):
             self.assertIn(must, readme, must)
-        for name in ("PRIVACY.md", "docs/guide.md", "THIRD_PARTY_NOTICES.md"):
+        for name in ("PRIVACY.md", "docs/getting-started.md", "THIRD_PARTY_NOTICES.md"):
             self.assertTrue((root / name).exists(), name)
 
 

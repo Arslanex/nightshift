@@ -210,7 +210,10 @@ class IssueFlow(unittest.TestCase):
         self.assertIn("taslak: kullanıcıya sorulmadı", self.crew("list", "--pending").stdout)
         self.assertEqual(self.crew("drop", "I-0001", "--why", "kullanıcı istemedi").returncode, 0)
         self.assertIn("taslak yok", self.crew("list", "--pending").stdout)
-        self.assertEqual(self.crew("send", "I-0001").returncode, 1)
+        self.crew("show", "I-0001", "--offline")                 # gösterilmiş olsa da düşürülen taslak gitmez
+        res = self.crew("send", "I-0001", env={**self.env, "PATH": "/usr/bin:/bin"})   # gh yok: ağa çıkamaz
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("bırakıldı", res.stderr)
 
     def test_missing_gh_is_reported_without_sending(self):
         self.draft()
@@ -225,6 +228,30 @@ class IssueFlow(unittest.TestCase):
         self.assertEqual(self.crew("draft", "--kind", "istek", "--title", "x", "--body", "y").returncode, 1)
         self.assertEqual(self.crew("draft", "--kind", "öneri", "--title", "x", "--body", "y").returncode, 0)
         self.assertEqual(self.crew("draft", "--kind", "hata", "--title", "x", "--body", " ").returncode, 1)
+
+    def test_repeated_draft_joins_the_open_one_and_carries_the_version(self):
+        def draft(title, where="", kind="hata"):
+            return self.crew("draft", "--kind", kind, "--title", title, "--where", where, "--body", f"gövde {title}").stdout
+        draft("guard_bash kapı komutunu izin listesinde görmüyor", "scripts/guard_bash.py")
+        self.assertIn("I-0001 benzer açık taslağa eklendi (2. kez", draft("guard_bash venv kapı komutunu görmüyor", "scripts/guard_bash.py"))
+        self.assertIn("I-0001 benzer açık taslağa eklendi (3. kez", draft("guard_bash kapı komutunu izin listesinde bulamadı"))
+        self.assertIn("I-0002 taslak yazıldı", draft("layout check uyarı satırları çok uzun", kind="öneri"))
+        # aynı dosyada ayrı bir sorun birleşmez; yazan ve başlık da temizlenir (temizlenmemiş metin gönderimi kilitlerdi)
+        self.assertIn("I-0003 taslak yazıldı", draft("crew close kapanışta tamamen başka sorun", "scripts/guard_bash.py"))
+        self.crew("draft", "--kind", "hata", "--by", f"{self.root} writer", "--title", "guard_bash kapı komutunu izin listesinde görmüyor",
+                  "--body", "x")
+        rec = json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())
+        self.assertNotIn(str(self.root), rec["body"])
+        self.assertIn("guard_bash venv kapı komutunu görmüyor", rec["body"])   # ikinci başlık kaybolmaz
+        again, _ = issue.scrub(rec["title"] + "\n" + rec["body"], self.root)     # gönderim yeniden temizler: değişmemeli
+        self.assertEqual(again, rec["title"] + "\n" + rec["body"])
+        self.assertEqual(rec["repeats"], 4)
+        rec = {**rec, "repeats": 3, "body": rec["body"]}
+        self.assertEqual(rec["body"].count("**Tekrar ("), 3)
+        self.assertEqual(rec["body"].count("---\n"), 1)          # altbilgi bir kez, sonda
+        self.assertIn("crew ", self.crew("list").stdout.split("I-0001")[1].split("\n")[0])
+        self.crew("drop", "I-0001", "--why", "x")
+        self.assertIn("I-0004 taslak yazıldı", draft("guard_bash kapı komutunu izin listesinde görmüyor", "scripts/guard_bash.py"))
 
     # ── guard ve oturum ────────────────────────────────────────────────────────────────────────
     def test_agents_only_draft_and_main_session_cannot_bypass_send(self):

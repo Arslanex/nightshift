@@ -1,0 +1,153 @@
+# Güvenlik: hook'lar, guard'lar ve insanın sözü
+
+Bu belge crew'un kuralları metinde bırakmayıp nasıl zorladığını anlatır: hangi hook neyi neden engeller, ret mesajları nasıl görünür, `.env` nasıl korunur, push, PR ve dağıtım neden her zaman insan işidir, issue temizleyicisi ne yapar ve gizlilik politikasının özeti. Ajanlara gece iş bırakmadan önce neye güvenebileceğini bilmek isteyen herkes ve guard kodunu değiştirecek katkıcı için.
+
+## Temel fikir
+
+Kural metinde yazılı kalırsa ajan unutur ya da yanlış yorumlar. crew kuralı script ya da CI ile zorlar. Koruma katmanları şunlardır: iş kaydındaki dosya kapsamı, rol başına komut izin listesi, kapanış kapıları ve ana oturumun izin tablosu. Hepsi şüphede engeller.
+
+## Hook'lar
+
+`hooks/hooks.json` dört hook tanımlar. Eklentiler ajan dosyasının içinde hook tanımlayamaz; bu yüzden korumalar eklentinin ortak hook dosyasındadır. Hook girdisi alt ajan çağrısında `agent_type` taşır (`crew:tester` gibi) ve script buna göre süzer. Bash ve okuma korumaları alt ajan olmayan çağrıya (ana oturuma) karışmaz; tek Bash istisnası crew deposuna elle issue açmaktır. **`guard_scope` istisnadır:** ana oturum da bir iş worktree'sinin (`<proje>-wt/W-xxxx`) içine yazıyorsa o işin kaydına ve yerleşim kurallarına bağlanır; worktree dışına yazarken karışmaz.
+
+| Hook | Tetiklenir | Script | Hata olursa |
+|---|---|---|---|
+| PreToolUse `Bash` | her Bash çağrısından önce | `scripts/guard_bash.py` | engeller (`onFailure: block`, 10 sn) |
+| PreToolUse `Edit\|Write\|NotebookEdit` | her dosya yazımından önce | `scripts/guard_scope.py` | engeller (10 sn) |
+| PreToolUse `Read\|Grep\|Glob` | her okumadan önce | `scripts/guard_read.py` | engeller (10 sn) |
+| SessionStart | oturum başında, devamda, sıkıştırmadan sonra | `scripts/session_context.py` | oturumu durdurmaz (5 sn) |
+
+Koruma hook'ları şüphede engeller: girdiyi ayrıştıramazsa çıkış kodu 2 ile reddeder. SessionStart hook'u hata verirse sessiz kalır.
+
+### guard_bash.py: komut izin listesi
+
+**Ne denetler.** Rol başına Bash komutunu.
+
+- **tester ve reviewer:** yalnız okuyan komutlar (`cat`, `ls`, `grep`, `rg`, `find`, `head`, `tail`, `wc`, `git` okuma, `sed -n 'A,Bp'`), `crew` okuma komutları ve projenin `ownership.yaml`'daki test ve lint komutları.
+- **writer:** serbest komut, ama `crew` yaşam döngüsü komutları (`open`, `claim`, `round`, `approve`, `reject`, `close`, `cancel`, `take`, `archive`, `rescope`) sarmalayıcıyla da kapalıdır (`/yol/crew`, `python3 .../crew`, `env`, `command`, `xargs`, `bash -c`). `git push`, `remote`, `tag`, `switch`, `fetch`, `pull`, dal açma, `gh` ve iş kayıtlarına, plana, `arch/decisions.yaml` ile `arch/baseline.json`'a Bash ile yazmak kapalıdır. `git -C` yalnız iş worktree'sine gider.
+- **deployer:** yalnız izin listesi ve yalnız iş worktree'sinin içi: `docker compose ... config --quiet`, `cloudflared tunnel ... ingress validate`, `bash -n`, seçeneksiz `shellcheck`/`actionlint`/`hadolint`/`yamllint`, `git -C <worktree>` ile okuma, `add`, `commit`, `mv`.
+- **Bütün alt ajan rollerinde (writer dahil):** kabuğun koruma satırından farklı okuyabileceği her yazım tümden engellenir: `#` yorumu, `$'...'`, komut değiştirme (`` ` ``, `$(`), `${}`, yönlendirme (`>`, `<`, heredoc), arka plan (`&`). Güvenli yönlendirmeler (`2>&1`, `> /dev/null`) serbesttir.
+- **ana oturum:** tek kural: crew deposuna issue elle açılmaz (aşağıda).
+
+**Neden.** Rol ayrımı, bir ajanın kendi işini onaylamasını önler. Tester dosya değiştirirse "kanıt" anlamsızlaşır.
+
+Ret örnekleri (gerçek çıktılar):
+
+```text
+guard_bash: crew:tester: izin listesinde olmayan komut: rm
+guard_bash: crew:tester: yönlendirme, heredoc ve süreç değiştirme engelli — okumak için Read/Grep aracını ya da sed -n 'A,Bp' <dosya> kullan; testi crew gate W-xxxx test -- <yol> ile koş
+guard_bash: crew:writer: yönlendirme, heredoc ve süreç değiştirme engelli — dosya değiştirmek için Edit/Write aracını kullan; çok satırlı commit mesajı için birden çok -m ver; testi crew gate W-xxxx test -- <yol> ile koş
+guard_bash: crew:reviewer: komut değiştirme ya da değişken genişletme engelli — okumak için Read/Grep aracını ya da sed -n 'A,Bp' <dosya> kullan; testi crew gate W-xxxx test -- <yol> ile koş
+guard_bash: crew:writer: git push yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının
+guard_bash: crew:writer: crew close yazara kapalı; işi ana oturum yürütür
+guard_bash: crew:deployer: docker compose yalnız 'config --quiet' (doğrulama); container başlatmak, kurmak ve çekmek kullanıcının ya da tester'ın
+```
+
+Mesajın sonundaki ipucu role göredir: yazan roller (writer, deployer) için Edit/Write, okuyan roller (tester, reviewer) için Read/Grep ya da `sed -n`.
+
+**Nasıl düzeltilir.** Komut gerçekten gerekiyorsa ajan `crew block W-xxxx yetki-yok "<ne gerekiyor>"` yazar ve bu sana sorulur; ya da komutu sen çalıştırırsın. Kapı komutu `ownership.yaml`'da yazılı hâliyle koşulur: araya bayrak eklenirse "kapı komutu olduğu gibi koşulur" der.
+
+**Öz-test:** `python3 scripts/guard_bash.py --self-test`.
+
+### guard_scope.py: yazma kapsamı
+
+**Ne denetler.** Yazılan yolun iş worktree'sinde (`<proje>-wt/W-xxxx`) ve iş kaydındaki dosyalardan biri olması. Writer yalnız bir iş worktree'sine yazar; deployer ayrıca yalnız dağıtım dosyalarına (`deploy/`, `.github/workflows/`, `Dockerfile`, `.dockerignore`, `.env.example`) yazar; tester ve reviewer hiç yazamaz. Worktree'de `arch/architecture.yaml` varsa yeni ya da değişen dosyanın yerleşimi ve adı kapalı yerleşime uymalıdır (yasak adlar: `utils`, `helpers`, `common` …). Kapalı işe yazım reddedilir. **Ana oturum da** bir iş worktree'sinin içine yazarsa aynı iş kaydı ve yerleşim denetimine tabidir (kapsamdaki dosya dışına, kapalı işe ya da yasak ada yazamaz); worktree dışında karışılmaz.
+
+**Neden.** İşin kapsamı kilidin dayanağıdır; kapsam dışı yazım başka işin kilidini çiğner.
+
+```text
+guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/passwords/, tests/unit/lib/passwords/); crew block yetki-yok ile dur
+guard_scope: crew:writer yalnız iş worktree'sine yazar (.../<repo>-wt/W-xxxx), bu yol dışında: <proje>/src/app/lib/passwords/hashing.py
+guard_scope: crew:tester dosya değiştiremez
+guard_scope: src/app/lib/passwords/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri crew layout scaffold ile aç, olmuyorsa crew block yetki-yok ile dur
+```
+
+**Nasıl düzeltilir.** Dosya gerçekten gerekiyorsa `crew block W-xxxx yetki-yok` (ya da plan görevinde `crew flag`) ile bildir; kapsam görevin bugünkü dosyalarına uymuyorsa sen `crew rescope W-xxxx` çalıştırırsın. Yeni paketi elle değil `crew layout scaffold` ile aç. **İstisna:** Bash ile yazılan dosyayı hook görmez; `crew close` ve CI (`crew scope`) yakalar.
+
+**Öz-test:** `python3 scripts/guard_scope.py --self-test`.
+
+### guard_read.py: okuma sınırı
+
+**Ne denetler.** `Read`, `Grep` ve `Glob` çağrılarını. Deployer yalnız iş worktree'sinin içini okur. Writer, tester ve reviewer `.env` dosyalarını (`.env`, `.env.production`; `.env.example` hariç) okuyamaz. Sınır: Read için `file_path`, Grep ve Glob için yalnız `path` alanına bakılır; klasör yoluyla yapılan arama ya da yalnız desende geçen `.env` engellenmez.
+
+**Neden.** Worktree yalnız depoya kayıtlı dosyaları taşır; `.env` ve ev klasöründeki kimlik dosyaları orada yoktur. Deployer'ın okuması sır içerebilecek yerlere değmez.
+
+```text
+guard_read: crew:writer: .env değeri okunmaz; anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check
+guard_read: /etc/hosts: iş worktree'sinin (<worktree>) dışında; deployer yalnız iş worktree'sinin içini okur
+```
+
+**Öz-test:** `python3 scripts/guard_read.py --self-test`.
+
+### session_context.py: ana oturumun izin tablosu
+
+SessionStart hook'u, `arch/architecture.yaml` olan bir projede ana oturuma izin tablosunu verir (aşağıda). Proje dışında ve hata durumunda sessizdir; bekleyen issue taslağı varsa onu da hatırlatır.
+
+## `.env` koruması
+
+Üç katman vardır:
+
+1. **Writer, tester ve reviewer `.env` okuyamaz.** Bash'te `.env` adını ya da noktayla başlayıp `.env`'e açılabilecek bir glob'u (`.env*`, `.en?`, `.[e]nv`, `.*`, `.{env,x}` gibi) içeren komut reddedilir; kabukta `*` baştaki noktayla eşleşmediği için `ls src/*`, `cat *` serbesttir; Read/Grep/Glob'ta `.env` yolu reddedilir. Deployer ise yalnız iş worktree'sinin içini okuyabilir ve worktree `.env` taşımaz; `crew env` komutu deployer'a tümden kapalıdır.
+2. **`crew env` değer basmaz.** `crew env keys` anahtar adını, dolu/boş bilgisini ve `.env.example`'daki açıklamayı verir; `crew env check` eksik ve fazla anahtarları verir. Writer, tester ve reviewer yalnız bu iki alt komutu çalıştırabilir; `set` ve `unset` ana oturumundur.
+3. **Sır değeri sohbete girmez.** Bir sırrı yazmak için kendi terminalinde `crew env set ANAHTAR --stdin --file <dosya>` koşarsın.
+
+`.env` depoya girmemelidir. Girerse `crew layout check` `P4` hatası verir (sır dosyası depoda); dosyayı silmek yetmez, sır git geçmişinde kalır ve değiştirilmesi gerekir. **Sınırlar:** `grep -r KEY .` gibi klasör taraması `.env` içeriğini okuyabilir; guard bunu yakalamaz. Ana oturum guard dışıdır; izin tablosu ona `.env` okumamayı söyler ama teknik kilit yoktur. Yazma, değer göstermeyen `crew env` ile yapılır.
+
+## Push, PR ve dağıtım insan işidir
+
+Hiçbir ajan şunları yapamaz: `git push`, PR açmak (`gh pr`), sürüm yayımlamak (`gh release`), workflow tetiklemek, sunucuya bağlanmak, container başlatmak, production'a dokunmak. Writer ve deployer için guard bunları engeller. Ana oturum için üç şey birlikte çalışır: izin tablosu (push her zaman sana sorulur), senin `.claude/settings.json` `deny` kuralların ([getting-started.md](getting-started.md#claude-code-izin-ayarı)) ve crew'un hiçbir komutunun push yapmaması. `crew close --merge` yalnız yerelde birleştirir. Sebep: bunlar geri alınamaz ve dış dünyayı etkiler. Gece yürütmede de değişmez ([workflows/overnight.md](workflows/overnight.md)). `crew cancel` yalnız insan içindir; guard writer, tester ve reviewer için engeller.
+
+## Ana oturumun izin tablosu
+
+Ana oturum da aynı çizgide durur. crew projesinde her oturumun başında eklenti bir izin tablosu verir. Tablo eklentiyle geldiği için eklenti güncellenince her projede kendiliğinden güncellenir. Dört bölümden oluşur:
+
+**Sormadan yapılır (okuma ve ölçme):** `crew layout check`, `audit`, `verify`, `flow`, `anchor`, `api`, `find`, `errors`, `plan`, `impact`, `packages`, `reviews`, `flow-diff`, `deploy`; `crew plan` (görüntüleme), `crew next`, `crew digest`; `git status`, `diff`, `log`; kod ve test dosyalarını okumak; testleri koşmak; `crew env keys` ve `crew env check`.
+
+**Senin açık onayını ister (her biri ayrı sorulur, bir onay sonrakine geçmez):**
+
+- `arch/flows/` ve `arch/product.md` değişikliği (kodun bugünkü davranışını kayda yazmak da);
+- `arch/decisions.yaml`'a karar yazmak;
+- `crew layout deploy-init` (önce `--dry-run`);
+- `crew layout audit --write-tests`, `crew layout review`, `crew layout baseline --accept-growth`;
+- planı değiştiren `crew plan` komutları (`phase`, `add`, `approve` …);
+- ana çalışma dalında commit (iş dalındaki commit crew akışının parçasıdır) ve her push; isteğinin dışında kalan her dosya değişikliği;
+- `crew issue send`;
+- `crew env set` ve `unset`;
+- `crew approve`, `crew reject`, `crew plan approve`: yalnız senin bu oturumdaki sözünle, `--why` senin sözündür; model kendiliğinden onaylamaz.
+
+**Yalnız sen başlatırsın:** `/crew:describe`, `/crew:discover`, `/crew:health`, `/crew:shape`, `/crew:start` ve `/crew:work`. Model bunları çağıramaz; gerektiğinde sana yazacağın komutu söyler. `/crew:issue` bu listede değildir: model çağırabilir, ama issue'yu yalnız `crew issue send` ve senin o taslak için verdiğin evet gönderir.
+
+**Sessizlik onay değildir.** Onay sorusu bir kez sorulur ve cevap beklenir. Kayıt (`arch/`) ile kod çelişirse kayıt kendiliğinden koda uydurulmaz; hangisinin doğru olduğu sana ürün kararı olarak sorulur.
+
+### Onaylı plan istisnası
+
+Onaylı plan tek istisnadır: planı (onay isteyen görevleri ayrıca listelenmiş hâliyle) `crew plan approve` ile onayladıysan `/crew:start planı yürüt` sana sormadan yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve sıradaki onaylı faza geçer. Takılan işi kenara alıp bağımsız işlere devam eder; sabah `crew digest` raporu kararlarını tek listede toplar. **Push, PR, deploy, plan değişikliği, mimari karar ve dışa açık işlemler yine sana sorulur** (tam liste: [workflows/overnight.md](workflows/overnight.md#ajanın-kendi-yaptıkları-ve-sabaha-bıraktıkları)). Plan onayı reviewer incelemesinin yerine geçmez.
+
+## Kapanış kapıları
+
+`crew close` ajanların atlayamayacağı son kapıdır. Şu durumlarda kapanmaz: kanıt commit'i HEAD ile aynı değil, tester raporu kirli ağaçta alındı, gereken inceleme ya da onay yok, iş branch'inin taban commit'ine göre değişen dosyalardan biri iş kaydının dışında, kayıtta taban yok, `arch/architecture.yaml` silindi, kapı geçmedi, mimari ihlal var. Hassas değişiklikte onay şarttır: `arch/architecture.yaml` ya da `arch/decisions.yaml` değişti, akış niyeti değişti, kırıcı API değişikliği (`*Out`'tan alan çıkması, `*In`'e zorunlu alan eklenmesi gibi).
+
+## Issue temizleyicisi
+
+crew'un kendi kuralı ya da aracı işi engellerse ajan taslak yazar (`crew issue draft`); alt ajanlar yalnız taslak yazabilir, gönderemez. Ana oturum sana tam metni gösterir (`crew issue show`) ve **yalnız o taslak için verdiğin "evet" ile** `crew issue send` çalışır. Gönderilen metin gösterilenle aynı olmalıdır; gösterildikten sonra değişirse gönderim reddedilir. Hedef crew'un herkese açık deposudur, hesap olarak makinendeki `gh` girişi kullanılır.
+
+Gönderilmeden önce temizleyici metinden şunları çıkarır: proje yolu ve adı, ev dizini, git uzak adresi, e-postalar, gizli anahtar biçimleri (token, `SECRET=...` atamaları, bearer), IP adresleri, alan adları, crew'da geçmeyen kod adları ve proje dosya yolları. Temizleyici bir güvenlik ağıdır; metni gönderilmeden önce yine de oku. Projenin kendi hataları, kod parçaları ve veriler gitmez. Ana oturumda crew deposuna `gh issue create` ile doğrudan issue açmayı guard engeller:
+
+```text
+guard_bash: crew deposuna issue yalnız crew issue send ile açılır (metin temizlenir ve önce kullanıcıya gösterilir): crew issue draft → crew issue show → kullanıcı onayı → crew issue send
+```
+
+Başvuru: [commands/issue.md](commands/issue.md).
+
+## Gizlilik
+
+Özet (tam metin: [`PRIVACY.md`](../PRIVACY.md)):
+
+- crew bir Claude Code eklentisidir ve senin makinende çalışır. Kendi sunucusu yoktur; kullanım verisi ya da telemetri toplamaz ve kendiliğinden hata raporu göndermez.
+- Bütün durum projenin klasöründe, düz dosyalarda durur (`arch/`, `.claude/ownership.yaml`, `.claude/rules/`, `.claude/work/`, `.claude/plan/`, `.claude/discover/`, `.claude/crew/issues/`). Bunları depoya ekleyip eklememek senin kararındır.
+- Dışarı giden iki yol var. **Context7:** Kullanan ajanlar writer ve deployer'dır: writer yalnız kurulu paketten doğrulayamadığı bir kütüphane API'si için, deployer araç sözdizimini (compose, nginx, Actions) yazmadan önce sorgular; giden veri kütüphane adı ve ajanın yazdığı soru metnidir, anahtar ya da hesap bilgisi gitmez. Kapatmak için `claude` içinde `/mcp` ya da eklentinin `.mcp.json` dosyasındaki `context7` girdisini sil; kapalıyken writer kurulu paketten doğrulamaya devam eder. **crew issue:** yalnız senin onayınla, temizlenmiş metinle.
+- Model çağrıları Claude Code üzerinden yapılır; orada Anthropic'in koşulları geçerlidir.
+
+## İlgili
+
+[agents.md](agents.md), [troubleshooting.md](troubleshooting.md), [internals.md](internals.md).

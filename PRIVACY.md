@@ -18,14 +18,14 @@ Bu dosyaları depoya ekleyip eklememek senin kararındır.
 ## Dışarı giden bağlantılar
 
 ### Context7
-Eklenti, kütüphane dokümanı sorgulamak için Context7 MCP sunucusunu (`https://mcp.context7.com/mcp`, Upstash tarafından işletilir) hazır getirir. Yalnız `writer` ajanı kullanır ve yalnız kurulu paketten doğrulayamadığı bir kütüphane API'si için.
+Eklenti, kütüphane dokümanı sorgulamak için Context7 MCP sunucusunu (`https://mcp.context7.com/mcp`, Upstash tarafından işletilir) hazır getirir. Yalnız `writer` ve `deployer` ajanları kullanır; yalnız kurulu paketten ya da resmi dokümandan doğrulayamadıkları bir kütüphane ya da araç API'si için.
 
 - **Giden veri:** kütüphane adı ve ajanın yazdığı soru metni. Soru metnini ajan yazar; içine proje kodundan parça koymaması istenir ama bunu engelleyen teknik bir kilit yoktur.
 - **Kimlik:** API anahtarı ya da hesap bilgisi gönderilmez.
 - **Koşullar:** Context7'nin kendi gizlilik politikası geçerlidir: https://context7.com
 
 #### Kapatmak
-Proje ya da kullanıcı ayarlarında sunucuyu devre dışı bırak (`claude` içinde `/mcp`), ya da eklentinin `.mcp.json` dosyasındaki `context7` girdisini sil. Kapalıyken writer kurulu paketin kendisinden doğrulamaya devam eder.
+Proje ya da kullanıcı ayarlarında sunucuyu devre dışı bırak (`claude` içinde `/mcp`), ya da eklentinin `.mcp.json` dosyasındaki `context7` girdisini sil. Kapalıyken writer ve deployer kurulu paketin kendisinden doğrulamaya devam eder.
 
 ### crew issue (yalnız senin onayınla)
 crew'un kendi kuralı, yapısı ya da aracı bir işi yapmaya izin vermediğinde ya da yanlış davrandığında ajan bir taslak yazar ve sana "bunu crew deposunda issue olarak açayım mı?" diye sorar (`/crew:issue`).

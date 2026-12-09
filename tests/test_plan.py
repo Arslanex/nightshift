@@ -646,6 +646,93 @@ class AutonomousPlan(unittest.TestCase):
         r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
         self.assertIn("insan onayı yok — gerekçe: akış niyeti değişti", r.crew("close", "W-0001", ok=False).stderr)
 
+    def test_plan_approval_covers_a_test_task_rewriting_its_flow_test(self):
+        """Onaylı test görevi akış testini değiştirmek için vardır: değişiklik plan onayıyla kapanır; testi silmek yine sorulur."""
+        RISKY_LIB = OWNERSHIP.replace("""risk:
+  C0: {review: false, approval: false}""", """  library:
+    paths: ["src/app/features/library/**", "tests/unit/features/library/**"]
+    rules: .claude/rules/backend.md
+    risk: C3
+    test: ["true"]
+risk:
+  C0: {review: false, approval: false}
+  C3: {review: true, approval: true}""")
+        for case in ("own", "delete", "other"):
+            delete = case != "own"
+            r = Repo()
+            (r.root / ".claude" / "ownership.yaml").write_text(RISKY_LIB)
+            r.out("plan", "init")
+            r.commit("plan")
+            r.out("plan", "phase", "P1", "--title", "K", "--activate")
+            r.out("plan", "add", "P1", "--title", "Test", "--kind", "test", "--touch", "features/library", "--flow", "library.library.browse")
+            r.out("plan", "approve", "P1", "--why", "evet")
+            r.out("take", "P1-F01")
+            t = r.wt("W-0001") / "tests/unit/features/library/test_service.py"
+            body = t.read_text()
+            if case == "other":   # aynı dosyada başka akışın (link) testi: plan onayı kapsamaz
+                t.write_text(body.replace("def test_link_unknown_media():", "def test_link_unknown_media():\n    assert True", 1))
+            else:
+                t.write_text(body.replace("def test_browse_lists_newest_first():", "def test_browse_gone():" if delete else
+                                          "def test_browse_lists_newest_first():\n    assert True", 1))
+            r.commit("test", cwd=r.wt("W-0001"))
+            r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+            r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+            res = r.crew("close", "W-0001", ok=delete is False)
+            if delete:
+                self.assertIn("insan onayı yok", res.stderr)
+                self.assertIn("akış testi silindi" if case == "delete" else "akış testi değişti: tests/unit/features/library/test_service.py::test_link_unknown_media (library.library.link)", res.stderr)
+            else:
+                self.assertIn("(onay: plan P1)", res.stdout)
+
+    def test_plan_approval_covers_a_test_task_rebinding_its_own_flow(self):
+        """Yüksek riskli alanda akış dosyası her değişiklikte onay ister; yalnız kendi akışının test bağı çevrildiyse
+        gerekçe bunu söyler ve onaylı test görevi plan onayıyla kapanır. Başka akışın bağı insana gider."""
+        RISKY_LIB = OWNERSHIP.replace("""risk:
+  C0: {review: false, approval: false}""", """  library:
+    paths: ["src/app/features/library/**", "tests/unit/features/library/**", "arch/flows/library/**"]
+    rules: .claude/rules/backend.md
+    risk: C3
+    test: ["true"]
+risk:
+  C0: {review: false, approval: false}
+  C3: {review: true, approval: true}""")
+        for own, fill, more in ((True, False, False), (False, False, False), (True, True, False), (True, False, True)):
+            r = Repo()
+            (r.root / ".claude" / "ownership.yaml").write_text(RISKY_LIB)
+            r.out("plan", "init")
+            r.commit("plan")
+            r.out("plan", "phase", "P1", "--title", "K", "--activate")
+            r.out("plan", "add", "P1", "--title", "Test", "--kind", "test", "--touch", "features/library", "--flow", "library.library.browse")
+            r.out("plan", "approve", "P1", "--why", "evet")
+            old_test = "test_browse_lists_newest_first" if own else "test_link_unknown_media"
+            if fill:   # bağsız dal (eksik) tabanda; görev onu teste bağlar
+                main_flow = r.root / "arch/flows/library/library.yaml"
+                main_flow.write_text(main_flow.read_text().replace(f"test: {old_test}", "test: eksik", 1))
+                r.commit("eksik bağ")
+            r.out("take", "P1-F01")
+            f = r.wt("W-0001") / "arch/flows/library/library.yaml"
+            txt = f.read_text()
+            if fill:
+                f.write_text(txt.replace("test: eksik", f"test: {old_test}", 1))
+            else:
+                self.assertIn(f"test: {old_test}", txt)
+                new_test = "test_link_unknown_media" if own else "test_browse_lists_newest_first"   # var olan başka teste
+                txt = txt.replace(f"test: {old_test}", f"test: {new_test}", 1)
+                if more:   # aynı akışta adım metni de değişti: yalnız bağ değil, katı sınıfta insana gider
+                    txt = txt.replace('do: "videoları listele"', 'do: "en yeni videoları listele"', 1)
+                f.write_text(txt)
+            r.commit("rebind", cwd=r.wt("W-0001"))
+            r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+            r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+            res = r.crew("close", "W-0001", ok=own and not more)
+            if own and not more:
+                self.assertIn("(onay: plan P1)", res.stdout)
+            elif more:
+                self.assertIn("akış sözleşmesi değişti: arch/flows/library/library.yaml", res.stderr)
+            else:
+                self.assertIn("insan onayı yok", res.stderr)
+                self.assertIn("akış testi bağı değişti: arch/flows/library/library.yaml::link (library.library.link)", res.stderr)
+
     def test_done_phase_takes_no_new_tasks(self):
         r = Repo()
         r.out("plan", "init")

@@ -294,6 +294,26 @@ def similar(title: str) -> list[dict]:
     return json.loads(out or "[]")
 
 
+def _words(text: str) -> set[str]:
+    text = re.sub(r"<[^>]*>", " ", text)   # temizleyicinin yer tutucuları (<proje>, <dosya>) benzerlik sayılmaz
+    return {w.replace("İ", "i").lower() for w in re.findall(r"\w{4,}", text)}
+
+
+def same_draft(project: Path, kind: str, title: str, where: str) -> dict | None:
+    """Gönderilmemiş, bırakılmamış ve aynı türde bir taslak: başlık sözcüklerinin çoğu ortak, ya da aynı yer (--where)
+    ve başlıkta belirgin bir ortaklık (geniş bir dosyada ayrı sorunlar birleşmesin)."""
+    mine = _words(title)
+    for f in sorted(store(project).glob("I-*.json")):
+        rec = json.loads(f.read_text(encoding="utf-8"))
+        if rec.get("sent") or rec.get("dropped") or rec.get("kind") != kind:
+            continue
+        theirs = _words(rec.get("title", ""))
+        overlap = len(mine & theirs) / len(mine | theirs) if mine and theirs else 0.0
+        if overlap >= 0.6 or (where and rec.get("where") == where and overlap >= 0.3):
+            return rec
+    return None
+
+
 # ── Komutlar ───────────────────────────────────────────────────────────────────────────────────
 def cmd_draft(project: Path, a) -> int:
     if a.kind not in KINDS:
@@ -305,9 +325,23 @@ def cmd_draft(project: Path, a) -> int:
     names = path_names(a.title + "\n" + body)
     title, removed_t = scrub(a.title.strip(), project, names)
     clean, removed = scrub(raw, project, names)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    twin = same_draft(project, a.kind, title, a.where or "")
+    if twin:   # aynı sorun yeniden yazıldı: yeni taslak açma, var olana tekrar olarak ekle (gösterildiyse yeniden gösterilmeli)
+        where = f" · nerede: {a.where}" if a.where and a.where != twin.get("where") else ""
+        block = f"**Tekrar ({a.by or 'ana oturum'}, crew {crew_version()}{where}): {a.title.strip()}**\n{body.strip()}"
+        extra, removed_x = scrub(block, project, names)   # başlık, yazan ve yer de herkese açık gövdeye girer: hepsi temizlenir
+        head, sep, _ = twin["body"].rpartition("\n\n---\n" + FOOTER)
+        twin["body"] = (head if sep else twin["body"]).rstrip() + f"\n\n{extra}\n\n---\n" + FOOTER + "\n"
+        twin["removed"] = twin["removed"] + [r for r in removed_x if r not in twin["removed"]]
+        twin["repeats"] = twin.get("repeats", 1) + 1
+        twin["shown"] = None
+        save(project, twin)
+        print(f"{twin['id']} benzer açık taslağa eklendi ({twin['repeats']}. kez; gönderilmedi). Göstermek için: crew issue show {twin['id']}")
+        return 0
     rec = {"id": next_id(project), "kind": a.kind, "title": title, "body": clean, "labels": [KINDS[a.kind]],
            "removed": removed + [r for r in removed_t if r not in removed], "by": a.by or "ana oturum",
-           "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "shown": None, "sent": None}
+           "where": a.where or "", "version": crew_version(), "created": now, "shown": None, "sent": None}
     save(project, rec)
     print(f"{rec['id']} taslak yazıldı (gönderilmedi). Kullanıcıya göstermek için: crew issue show {rec['id']}")
     return 0
@@ -348,6 +382,8 @@ def cmd_send(project: Path, a) -> int:
     rec = load(project, a.id)
     if rec.get("sent"):
         raise IssueError(f"{rec['id']} zaten gönderildi: {rec['sent']}")
+    if rec.get("dropped"):   # kullanıcı açmak istemedi: düşürülen taslak gönderilmez
+        raise IssueError(f"{rec['id']} bırakıldı ({rec['dropped']}); gönderilmez. Yeniden açmak için taslağı yeniden yaz")
     if rec.get("shown") != digest(rec):
         raise IssueError(f"{rec['id']} kullanıcıya gösterilen metin değil (ya hiç gösterilmedi ya sonradan değişti): "
                          f"önce crew issue show {rec['id']}, sonra kullanıcının onayı")
@@ -388,7 +424,8 @@ def cmd_list(project: Path, a) -> int:
         return 0
     for r in recs:
         state = r.get("sent") or ("bırakıldı" if r.get("dropped") else "taslak: kullanıcıya sorulmadı" if not r.get("shown") else "taslak: gösterildi")
-        print(f"{r['id']}  [{r['kind']}]  {r['title']}  · {r.get('by', '')} · {state}")
+        tail = (f" · crew {r['version']}" if r.get("version") else "") + (f" · {r['repeats']} kez" if r.get("repeats") else "")
+        print(f"{r['id']}  [{r['kind']}]  {r['title']}  · {r.get('by', '')}{tail} · {state}")
     return 0
 
 

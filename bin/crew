@@ -822,6 +822,7 @@ def cmd_round(project: Project, a) -> int:
             project.event(a.who, a.id, "note", why=f"tur sınırı aşıldı ({limit})", data={"kind": "round_limit"})
             raise Refuse(f"tur sınırı aşıldı: {limit} tur yapıldı; dur ve kullanıcıya sor", EXIT_LIMIT)
         rec["rounds"], rec["status"] = count, "in_progress"
+        rec.pop("block", None)   # düzeltme turu engeli kaldırır: eski soru durum ve digest'te kalmasın
         project.save(rec)
         project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}"}, data={"kind": "round", "n": count})
     print(f"tur {count}/{limit}")
@@ -892,10 +893,11 @@ def cmd_reject(project: Project, a) -> int:
     return 0
 
 
-def plan_approval(project: Project, rec: dict, arch_reasons: bool) -> str | None:
+def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None:
     """İşin görevi onaylı bir planın kapsamındaysa o fazın kimliği: plan onayı insan onayının yerine geçer.
     Mimari bildirimi, karar ya da akış sözleşmesi değiştiren iş ancak görevi mimari (arch) türdeyse kapsanır:
-    plan dışı mimari değişiklik yine kullanıcıya sorulur."""
+    plan dışı mimari değişiklik yine kullanıcıya sorulur. Test görevi yalnız kendi akışlarının testini değiştirdiyse
+    (silmeden) bu görevin işidir ve plan onayıyla kapsanır; başka akışın testi yine sorulur."""
     task = rec.get("task")
     if not task or not (project.root / ".claude" / "plan" / "index.yaml").exists():
         return None
@@ -907,7 +909,13 @@ def plan_approval(project: Project, rec: dict, arch_reasons: bool) -> str | None
     # yalnız onayda açıkça gösterilen riskli görevler: sonradan riskli çıkan görev kullanıcıya sorulur
     if task not in (ap.get("tasks") or []) or task not in (ap.get("risky") or []):
         return None
-    if arch_reasons and t.get("kind") != "arch":
+    own = set(rec.get("flows") or [])
+
+    def own_test(reason: str) -> bool:   # "akış testi (bağı) değişti: <dosya>::<ad> (<akış>, ...)": yalnız işin kendi akışlarının testi
+        m = re.fullmatch(r"akış testi (?:değişti|bağı değişti|bağlandı): \S+ \(([^)]*)\)", reason)
+        return bool(m) and set(x.strip() for x in m.group(1).split(",")) <= own
+    test_only = t.get("kind") == "test" and all(own_test(r) for r in reasons)
+    if reasons and t.get("kind") != "arch" and not test_only:
         return None
     return pid
 
@@ -1000,7 +1008,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None) -> li
         verdicts = [e for e in events if e.get("event") in ("approved", "rejected")]
         last = verdicts[-1] if verdicts else None
         fresh = bool(last) and last["event"] == "approved" and (last.get("data") or {}).get("commit") == head
-        planned = None if fresh or (last and last["event"] == "rejected") else plan_approval(project, rec, bool(approval_why))
+        planned = None if fresh or (last and last["event"] == "rejected") else plan_approval(project, rec, approval_why)
         if planned:
             if not req.get("review"):   # plan onayı insanın yerine geçer ama incelemenin yerine geçmez
                 problems += review_problems()
@@ -1017,6 +1025,8 @@ def cmd_close(project: Project, a) -> int:
     with project.mutex():
         rec = project.record(a.id)
         notes: dict = {}
+        if rec.get("status") in CLOSED:
+            raise Refuse(f"{a.id} zaten kapalı ({rec['status']})")
         if a.abandon:
             problems = []
         else:
@@ -1755,7 +1765,7 @@ def cmd_digest(project: Project, a) -> int:
         if b.get("state") != "bagimlilik-bekliyor":
             asks.append(f"{r['id']}{' (' + r['task'] + ')' if r.get('task') else ''}: {b.get('question', '')}")
     awaiting = [r for r in recs if r.get("status") == "in_progress" and r["id"] not in cut and (r.get("requires") or {}).get("approval")
-                and latest_report(project.all_events(r["id"]), "tester") and not plan_approval(project, r, False)]
+                and latest_report(project.all_events(r["id"]), "tester") and not plan_approval(project, r, [])]
     for r in awaiting:
         asks.append(f"{r['id']} insan onayı bekliyor: {r.get('title')} (risk {r.get('risk') or '?'}); onay için crew approve {r['id']}")
     if pl.ready():
@@ -1943,7 +1953,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("issue", cmd_issue, ident=False, help="crew'un kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
-    s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | approve | drop | advance")
+    s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | init | phase | add | edit | approve | drop | advance")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("next", cmd_next, ident=False, help="şimdi aynı anda başlatılabilecek görevler ve bekleyenler")
     s.add_argument("phase", nargs="?")

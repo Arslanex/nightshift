@@ -727,5 +727,13 @@ class GuardAndClose(unittest.TestCase):
         self.assertFalse(ok)
 
 
+
+class BaselineLineNumbers(unittest.TestCase):
+    def test_line_numbers_in_messages_do_not_change_the_baseline_key(self):
+        n = lay.norm
+        self.assertEqual(n(("C6", "a.py", "satır 47: global durum; x")), n(("C6", "a.py", "satır 52: global durum; x")))
+        self.assertEqual(n(("B0", "a.py", "ayrıştırılamadı: y (satır 1)")), n(("B0", "a.py", "ayrıştırılamadı: y (satır 9)")))
+        self.assertNotEqual(n(("C6", "a.py", "satır 4: global durum")), n(("C6", "b.py", "satır 4: global durum")))
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,34 @@
 # Değişiklik günlüğü
 
-## Yayımlanmadı
+## 1.0.0
 
-Saha koşusunun alt ajan dökümlerinden çıkan sürtünme (güncel sürümde 9 koruma reddi ve yazarın test ortamı araması).
+İlk kararlı sürüm. Komut adları, bayrakları ve çıkış kodları, `arch/` ve `.claude/` kayıt biçimleri ve kural kodları artık anlamsal sürümlemeyle korunur: geriye uyumsuz değişiklik yalnız ana sürümde ve geçiş notuyla gelir.
+
+**Belgeler.** Kök README yeniden yazıldı; `docs/` baştan kuruldu:
+- `getting-started.md`, `concepts.md`, `workflows/` (sıfırdan proje, var olan proje, yeni özellik, gece yürütme, sağlık, dağıtım);
+- `commands/` (her `crew`, `layout`, `plan`, `discover`, `issue`, `env` alt komutu ve `/crew:` becerileri, gerçek çıktılarla);
+- `backend/` (katmanlar, her kural kodu ✗/✓ örnekle, kiracı ayrımı ve RLS, sözleşmeler, olaylar, sağlık, SaaS kalıpları, uçtan uca örnek);
+- `arch-files.md`, `agents.md`, `safety.md`, `troubleshooting.md`, `internals.md`.
+
+Her belge iki bağımsız denetçiyle koda karşı doğrulandı. Eski `guide.md`, `architecture.md` ve `backend-layers.md` bunlara dağıtıldı. Yeni `tests/test_docs.py` her alt komutun ve kural kodunun anlatıldığını ve göreli bağlantıların çözüldüğünü denetler.
+
+**P1 saha ölçümü (onaylı planla gece yürütme) ve denetimlerden çıkan düzeltmeler:**
+- Onaylı plandaki test görevi kendi akışının testini değiştirince (ya da bağını çevirince) kapanış artık plan onayıyla yetinir. Önceden plan bu görevi riskli diye onaylatsa da gece döngüsü insan onayı bekleyip duruyordu. Başka akışın testi, test silmek ve niyet değişikliği yine insana gider. Akış testi gerekçeleri akış kimliğini taşır.
+- Dalın dolu `test:` bağını başka teste çevirmek ya da boşaltmak artık açıklama sayılmaz: `flow-diff` ✗ ve çıkış 1, `crew close` onay ister ("akış testi bağı değişti"). Boş bağı doldurmak (`eksik` ve `TODO` dahil) açıklama kalır. Yüksek riskli sınıfta değişiklik yalnız test bağlarındaysa gerekçe bunu söyler ("akış testi bağlandı" / "bağı değişti"); onaylı test görevi kendi akışı için plan onayıyla kapanır.
+- `.env` koruması kabuk glob'larını da yakalar: noktayla başlayıp `.env`'e açılabilen glob'lar (`.env*`, `.en?`, `.[e]nv`, `.*`, `.e*.staging`) ve süslü parantez (`.{env,x}`). Kabukta `*` baştaki noktayla eşleşmediği için `ls src/*`, `cat *` serbesttir.
+- Taban listesi anahtarı "satır N" biçimindeki satır numaralarını da atar: C6 ve B0 kaydı satır kayınca yeni hata sayılmaz. Kapanıştaki "taban listesi büyüdü" denetimi aynı anahtarı kullanır (eski biçimli liste yeniden yazılınca sahte büyüme görünmez).
+- `exceptions` yalnız import yönü kurallarını (B1/B2/B3, L1) gevşetir; LK (test çifti üretimde) ve L3 (lib paket kökü) susmaz. **Yükseltme notu:** `exceptions` satırıyla bu importları da örten projelerde `crew layout check` yeni LK/L3 hatası verebilir; import'u paket kökünden yap ya da (eski kod için) `crew layout baseline --accept-growth` ile tabana al.
+- `verify --run` "No module named …" çıktısını "koşulamadı" sayar (kaldı değil).
+- Ret mesajları role göre yol gösterir: yazara Edit/Write ve çok `-m`, okuyuculara Read/Grep ve `sed -n`, hepsine `crew gate W-xxxx test -- <yol>`. İnceleyici yönergesi testi `crew gate` ile koşmayı söyler.
+- crew issue taslakları: aynı sorun yeniden yazılınca açık taslağa "tekrar" olarak eklenir (başlık, yazan ve yer temizlenerek); taslak crew sürümünü taşır.
+- Küçükler:
+  - `crew round` eski engel sorusunu siler;
+  - şablon kopyası `__pycache__`'i atlar;
+  - `ownership.schema.json` `gate_timeout_minutes` tanır;
+  - CI `guard_read` öz-testini de koşar;
+  - PRIVACY: Context7'yi deployer da kullanır.
+
+Önceki sürümden kalan, saha koşusunun alt ajan dökümlerinden çıkan sürtünme (9 koruma reddi ve yazarın test ortamı araması):
 
 - Yazar testi ve lint'i iş kaydındaki komutla koşar: `crew gate W-xxxx test|lint` (sonuç kaydedilmez). Önceden `python3 -m pytest`'i tahmin ediyor, Python sürümlerini ve `uv run`'ı deniyor, ağdan paket indirip worktree'de `uv.lock` bırakıyor, veritabanı değişkeni olmadan koştuğu için testlerin yarısını atlıyordu. Yönergede heredoc ve yönlendirme engeli de yazılı.
 - `crew layout flow-diff` tester ve inceleyiciye açıldı: inceleyicinin yönergesi koşmasını söylüyor, koruma reddediyordu.

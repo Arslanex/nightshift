@@ -844,6 +844,63 @@ def change_kind(old, new) -> str:
     return "sync" if pkgs(old) == pkgs(new) and codes(old) == codes(new) else "intent"
 
 
+UNBOUND = ("", "eksik", "TODO", "None")
+
+
+def _bound(oc) -> str:
+    """Dalın test bağı; boş, 'eksik' ve 'TODO' bağsız sayılır."""
+    t = str(oc.get("test") or "").strip() if isinstance(oc, dict) else ""
+    return "" if t in UNBOUND else t
+
+
+def rebound_tests(old, new) -> list[str]:
+    """Dolu test bağı değişen ya da boşaltılan dallar. Boş bağı doldurmak (dalı teste bağlamak) açıklamadır; var olan bağı
+    başka teste çevirmek dalın kanıtını değiştirir ve onay ister."""
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return []
+    was, now = old.get("outcomes") or {}, new.get("outcomes") or {}
+    out = []
+    for name, oc in (was.items() if isinstance(was, dict) else []):
+        after = now.get(name) if isinstance(now, dict) else None
+        if _bound(oc) and isinstance(after, dict) and _bound(after) != _bound(oc):
+            out.append(f"{name}: {_bound(oc)} → {_bound(after) or 'boş'}")
+    return out
+
+
+def tests_only(old, new) -> bool:
+    """Tek fark dalların test bağları mı: eski tanımda her dalın test değeri yenisiyle değiştirilince iki tanım aynı."""
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return False
+    was, now = old.get("outcomes") or {}, new.get("outcomes") or {}
+    if not (isinstance(was, dict) and isinstance(now, dict)) or set(was) != set(now):
+        return False
+    patched = json.loads(json.dumps(old, default=str))
+    for k, oc in now.items():
+        if isinstance(oc, dict) and isinstance(patched["outcomes"].get(k), dict):
+            if "test" in oc:
+                patched["outcomes"][k]["test"] = oc["test"]
+            else:
+                patched["outcomes"][k].pop("test", None)
+    return json.dumps(patched, sort_keys=True, default=str) == json.dumps(json.loads(json.dumps(new, default=str)), sort_keys=True)
+
+
+def bound_only(old, new) -> bool:
+    """Tek fark bağsız dalların teste bağlanması mı (test görevinin olağan işi): eski tanımda bağsız dalların test
+    değeri yenisiyle değiştirilince iki tanım aynı oluyor ve en az bir dal bağlandı."""
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return False
+    was, now = old.get("outcomes") or {}, new.get("outcomes") or {}
+    if not (isinstance(was, dict) and isinstance(now, dict)) or set(was) != set(now):
+        return False
+    filled = {k for k, oc in was.items() if isinstance(oc, dict) and not _bound(oc) and _bound(now.get(k))}
+    if not filled:
+        return False
+    patched = json.loads(json.dumps(old, default=str))
+    for k in filled:
+        patched["outcomes"][k]["test"] = now[k]["test"]
+    return json.dumps(patched, sort_keys=True, default=str) == json.dumps(json.loads(json.dumps(new, default=str)), sort_keys=True)
+
+
 def described_only(old, new) -> bool:
     """İki akış tanımı yalnız açıklama alanlarında mı ayrılıyor (davranış aynı)."""
     return json.dumps(_behaviour(old), sort_keys=True, default=str) == json.dumps(_behaviour(new), sort_keys=True, default=str)

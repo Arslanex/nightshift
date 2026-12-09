@@ -1,23 +1,38 @@
-# crew mimarisi
+# İç yapı
+
+Bu belge crew'a katkı verecekler içindir: paketin iki parçası, durum dosyaları, zorlama noktaları, takılma önlemleri, ilkeler, mimari standardının motoru (`archmap`, `plan.py`, `discover`), klasör düzeni, testlerin koşulması ve sürüm düzeni. Kullanıcı olarak crew'u kullanıyorsan [getting-started.md](getting-started.md) ve [concepts.md](concepts.md) yeterlidir. Komutların başvurusu [commands/](commands/crew.md) ve `arch/` dosyalarının ayrıntısı [arch-files.md](arch-files.md) belgesindedir.
+
+## Klasör düzeni
+
+| Klasör | İçerik |
+|---|---|
+| `bin/` | `crew` komutu: iş kaydı, atomik kilit, worktree, kapanış kapıları (tek dosya, yalnız standart kütüphane) |
+| `scripts/` | Motorlar ve korumalar. `layout.py` (mimari denetimi), `archmap.py` (proje haritası ve akış doğrulaması), `archfacts.py` (koddan türetilen dosyalar), `archaudit.py` (harita denetimi), `libmap.py` (lib katmanı), `uimap.py` (frontend sözleşmesi), `deploymap.py` (dağıtım standardı), `plan.py` (fazlar ve görevler), `discover.py` (var olan projeyi okuma), `issue.py` (crew issue), `envfile.py` (`crew env`), `guard_bash.py`, `guard_scope.py`, `guard_read.py` (koruma hook'ları), `session_context.py` (SessionStart) |
+| `hooks/` | `hooks.json`: hook tanımları ([safety.md](safety.md)) |
+| `skills/` | `/crew:` becerileri: `discover`, `shape`, `start`, `work`, `health`, `describe`, `issue` (her biri `SKILL.md`) |
+| `agents/` | Rol dosyaları: `writer`, `tester`, `reviewer`, `deployer`, `outsider` ([agents.md](agents.md)) |
+| `standards/` | Standartlar: `backend/` (`core.yaml`, `profiles/`, `surfaces/`, `template/`, `README.md`), `frontend/` (`core.yaml`, `template/`, `README.md`), `deploy/README.md` |
+| `schemas/` | JSON şemaları: `work-item`, `event`, `ownership` |
+| `tests/` | Birim testleri ve örnek veri (`tests/fixtures/`) |
+| `benchmarks/` | Ölçüm düzeneği: `tasks.md`, `tasks.json`, `arms.json`, `run.py`, `fixture/`, `acceptance/`, `solutions/` |
+| `examples/` | Örnek sahiplik dosyası, kural dosyaları, CI adımı, örnek mimari dosyaları ve üç örnek proje (`projects/`: kimlik servisi, indirici, React arayüzü) |
+| `.claude-plugin/` | `plugin.json` (sürüm, depo adresi) ve `marketplace.json` |
+| `.mcp.json` | Context7 doküman sunucusu |
+| `docs/` | Bu belgeler |
 
 ## İki parça
+
 - **Paket (bu repo, genel):** roller, skill'ler, hook'lar, `bin/crew`, şemalar.
 - **Proje (`.claude/` altında, özel):** `ownership.yaml`, kural ve kontrol dosyaları, iş kayıtları.
 - Paket hiçbir projeye bağlı değildir: bağımsızlık testi izlenen dosyalarda projeye özgü ad ya da yol bırakmaz. Bağlama adımları ve örnekler: README ve `examples/`.
 - Projeden projeye değişen bilgi projede, değişmeyen pakette durur.
 
 ## Roller
-| Rol | Model | Yetki |
-|---|---|---|
-| writer | sonnet | yazar; yalnız iş kaydındaki dosyalar |
-| deployer | sonnet | dağıtım yazarı; yalnız dağıtım dosyaları (deploy/, workflow, Dockerfile), resmi dokümanla yazar, yerelde doğrular; işin yazar yuvasını doldurur, raporu `--role writer` |
-| tester | haiku | kapıları koşar; dosya değiştirmez |
-| reviewer | opus | hüküm verir; dosya değiştirmez; bulguları must fix / should fix / nice to have diye gruplar (en fazla 10, dışarıda kalanın sayısı yazılır) |
-| outsider | sonnet | taze göz; yalnız verilen tek belgeyi okur (araç: Read), çözüm önermez; yalnız `/crew:shape` çağırır |
 
-Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. İşin sınıfı dosyalarından çıkar (en sıkı olan); `--area` ve `--risk` ancak yükseltir, düşüremez. Alansız dosya sınıfsızdır (inceleme + onay); `unowned` listesindeki dosyada iş açılmaz.
+Roller ve izinleri: [agents.md](agents.md). Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. İşin sınıfı dosyalarından çıkar (en sıkı olan); `--area` ve `--risk` ancak yükseltir, düşüremez. Alansız dosya sınıfsızdır (inceleme + onay); `unowned` listesindeki dosyada iş açılmaz. Reviewer bulguları must fix / should fix / nice to have diye gruplar (en fazla 10, dışarıda kalanın sayısı yazılır).
 
 ## Akış
+
 Büyük ya da geri alınması pahalı istek önce `/crew:shape` ile şekillendirilir (aşağıda). `/crew:start` → `crew open` (iş kaydı, atomik kilit, iş başına git worktree) → writer → tester → risk gerektiriyorsa reviewer (en fazla 2 düzeltme turu) → gerekiyorsa insan onayı → `crew close`. Reviewer hükmü yalnız must fix (hata, güvenlik, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt) varsa "düzeltilmeli" olur.
 
 `crew cancel <iş> <not>` işi iptal eder, kilidi bırakır, olay yazar. Yalnız insan çağırır: writer, tester ve reviewer için guard engeller. Kapalı iş (done, abandoned, cancelled) yeniden açılmaz: tur, engel, rapor, onay ve ret kapalı işte reddedilir; devamı yeni iştir.
@@ -25,36 +40,39 @@ Büyük ya da geri alınması pahalı istek önce `/crew:shape` ile şekillendir
 Akışı ana oturum yürütür; orkestratör ajanı yoktur.
 
 ## Durum
+
 - İş kayıtları projede: `.claude/work/W-*.yaml` ve `events.jsonl` (git'te), `locks/` (git dışı).
 - Eklenti klasörüne durum yazılmaz.
 
 ## Zorlama
+
 - `guard_bash.py`: tester ve reviewer yalnız izin listesindeki okuyan komutları koşar; korumanın kabuktan farklı okuyabileceği yazım (`#` yorumu, `$'...'`, komut değiştirme, yönlendirme) tümden engellenir. Her rol yalnız kendi raporunu yazar (`crew report --role` rolle eşleşmeli). Writer için iş yaşam döngüsü komutları sarmalayıcıyla da kapalıdır (`/yol/crew`, `python3 .../crew`, `env`, `command`, `xargs`, `bash -c`); `git push` ve iş kayıtlarına, plana, `arch/decisions.yaml` ile `arch/baseline.json`'a Bash'le yazmak da.
 - Deployer için Bash yalnız izin listesidir ve **yalnız kendi iş worktree'sinin içini okur**: her yol argümanı (`cd` dahil) gerçek yola çözülür, worktree dışına çıkan, `~`, `{}`, `$` taşıyan ya da bağla dışarı çıkan yol reddedilir. Worktree yalnız depoya kayıtlı dosyaları taşır; `.env` ve ev klasöründeki kimlik dosyaları orada yoktur, bu yüzden sırlar ad listesiyle değil yerle korunur. İzinli olanlar: cat, ls, head, tail, wc, find, grep, rg (dış program ve bağ izleme seçenekleri kapalı); `git -C <worktree>` ile okuma, add, commit, mv (mv yalnız dağıtım dosyaları arasında; genel seçenek, takma ad, `--no-index`, `-F`, ağ kapalı); `docker compose -f <f> --env-file .env.example config --quiet`; `cloudflared tunnel --config <f> ingress validate|rule`; `bash -n <tek betik>`; seçeneksiz shellcheck, actionlint, hadolint, yamllint; çıplak `crew` (ya da eklentinin kendi `bin/crew`'u). Container başlatmak, `nginx -t`, betik ve test koşmak kapalıdır: compose dosyasını ve nginx yapılandırmasını deployer yazdığından bunlar kod koşturmak ya da sır okutmak olurdu. `crew report` her rolde tek `--role` alır; komut seçenek kısaltmasını kabul etmez.
-- `guard_read.py` (Read|Grep|Glob): deployer bu araçlarla da yalnız iş worktree'sinin içini okur. Diğer rollere karışmaz.
+- `guard_read.py` (Read|Grep|Glob): deployer bu araçlarla da yalnız iş worktree'sinin içini okur; writer, tester ve reviewer `.env` dosyalarını okuyamaz. Ana oturuma karışmaz. Sınır: Grep ve Glob'ta yalnız `path` alanına bakılır; klasör yoluyla arama `.env` içeriğini döndürebilir.
 - `guard_scope.py`: writer'ın iş kaydı dışına yazmasını engeller; deployer yalnız dağıtım dosyalarına (deploy/, `.github/workflows/`, Dockerfile, `.dockerignore`, `.env.example`) ve yerleşimi `deploy:` senaryosuna uyan yola yazar. Kapsamda desen (`src/*.py`) yalnız eşleştiğini açar; düz yol kendisini ve altını.
 - `crew close`: kanıt commit'i HEAD ile aynı değilse, tester raporu kirli ağaçta alındıysa, gereken inceleme/onay olayı yoksa, iş branch'inin taban commit'ine göre değişen dosyalardan biri iş kaydının dışındaysa (dosyaları listeler), kayıtta taban yoksa ya da tabanda var olan `arch/architecture.yaml` silindiyse kapatmaz.
 - `session_context.py` (SessionStart kancası): `arch/architecture.yaml` olan projede ana oturuma her başlangıçta, devamda ve sıkıştırmadan sonra izin tablosunu verir: sormadan yapılanlar (okuma ve ölçme), kullanıcı onayı isteyenler (`arch/flows`, `arch/product.md`, `arch/decisions.yaml`, `audit --write-tests`, `review`, `baseline --accept-growth`, planı değiştiren `crew plan` komutları, commit, push), yalnız kullanıcının başlattığı beceriler (listesi becerilerin `disable-model-invocation` ayarından çıkar) ve "sessizlik onay değildir" kuralı. Kural dosyası projeye bir kez yazıldığından tablo eklentiyle gelir; eklenti güncellenince her projede kendiliğinden güncellenir. Proje dışında ve hata durumunda sessizdir, oturumu engellemez.
 - CI: `crew scope` aynı kapsam denetimini PR'da yapar (yeniden adlandırma silme + ekleme sayılır).
 
-Sınır: writer'ın Bash'i dosya düzeyinde denetlenmez (`sed -i` gibi bir komut worktree içinde iş kaydı dışına yazabilir); bunu `crew close` ve CI kapsam adımı yakalar. Worktree dışına Bash'le yazılanı hiçbir kapı görmez: guard yalnız bilinen durum dosyalarını korur. Ana oturum guard dışıdır (insan adına çalışır). `tests.run` komutu worktree'deki manifestten okunur; manifest değişikliği kapanışta insan onayı ister, ama tester onu onaydan önce koşar (tester zaten yazarın test kodunu koşar). Sır dosyalarını okumayı guard yalnız deployer için engeller.
+Sınır: writer'ın Bash'i dosya düzeyinde denetlenmez (`sed -i` gibi bir komut worktree içinde iş kaydı dışına yazabilir); bunu `crew close` ve CI kapsam adımı yakalar. Worktree dışına Bash'le yazılanı hiçbir kapı görmez: guard yalnız bilinen durum dosyalarını korur. Ana oturum Bash ve okuma guard'larının dışındadır (insan adına çalışır); `guard_scope` ise ana oturum bir iş worktree'sinin içine yazarken onu da iş kaydına ve yerleşime bağlar. `tests.run` komutu worktree'deki manifestten okunur; manifest değişikliği kapanışta insan onayı ister, ama tester onu onaydan önce koşar (tester zaten yazarın test kodunu koşar). `.env` okumayı guard deployer için (worktree dışı) ve writer, tester, reviewer için (`.env` dosyaları; Bash'te `.env` adı ya da onunla eşleşebilecek glob) engeller; `grep -r KEY .` gibi klasör taraması bunun dışında kalır.
 
-Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi alt ajan çağrısında `agent_type` taşır (`crew:tester` gibi); eklenti ajanları frontmatter'da hook tanımlayamaz. Bu yüzden korumalar `hooks/hooks.json`'dadır ve script `agent_type`'a göre süzer; ana oturuma karışmaz.
+Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi alt ajan çağrısında `agent_type` taşır (`crew:tester` gibi); eklenti ajanları frontmatter'da hook tanımlayamaz. Bu yüzden korumalar `hooks/hooks.json`'dadır ve script `agent_type`'a göre süzer. Ana oturuma Bash ve okuma guard'ları karışmaz; `guard_scope` yalnız ana oturum bir iş worktree'sine yazarken devreye girer.
 
 ## Takılma önlemleri
+
 - 2 tur sınırı; aynı hata ikinci kez çıkarsa dur.
 - İş başına süre ve tur bütçesi.
 - Beş engel durumu: eksik bağlam, yetki yok, karar çelişkisi, doğrulama başarısız, bağımlılık bekliyor (yalnız `crew flag` yazar).
 - Yaşam sinyali kesilen kilit düşer.
 
 ## İlkeler
+
 - Kuralı script ya da CI zorlar.
 - Her bilginin tek kaynağı vardır.
 - Rol dosyaları kısadır ve eylem tarif eder.
 - Yeni parça ancak ölçümle girer.
-- Dış kütüphane bilgisi kurulu sürümden okunur: sürüm paket kartında, imza kurulu pakette; doküman aracı (Context7; eklentiyle birlikte gelir, `.mcp.json`, kurulum ve anahtar gerekmez) yalnız writer'da ve bunlar yetmediğinde. Depo ve PR araçları alt ajanlara verilmez (birleştirme, push ve PR insanın kararıdır).
+- Dış kütüphane bilgisi kurulu sürümden okunur: sürüm paket kartında, imza kurulu pakette; doküman aracı (Context7; eklentiyle birlikte gelir, `.mcp.json`, kurulum ve anahtar gerekmez) writer ve deployer'da, yalnız bunlar yetmediğinde. Depo ve PR araçları alt ajanlara verilmez (birleştirme, push ve PR insanın kararıdır).
 - Koruma hook'ları şüphede engeller; diğer hook'lar hata verince oturumu durdurmaz ve süre sınırı taşır.
-
 
 ## Mimari standardı (`crew layout`)
 
@@ -66,7 +84,7 @@ Kapalı yerleşim, projeden bağımsız bir motorla zorlanır (`scripts/layout.p
 - **Sınır:** Bash ile yazılan dosyayı hook görmez; `crew close` ve CI yakalar. "Mantık doğru katmanda mı" sorusunu makine yalnız kısmen yakalar (B5 gibi); kalanı reviewer'ın işidir.
 - **Standartlar:** `backend` (core + `nosql`/`sql` profili) ve `frontend` (sayfa = veri, tembel widget, slotlu şablon). Yeni standart eklemek `standards/<ad>/core.yaml` yazmaktır; motor değişmez.
 
-### Proje haritası (`scripts/archmap.py`)
+#### Proje haritası (`scripts/archmap.py`)
 
 Ajanın projeyi dosya dosya gezmeden bilmesi için. Kalıcı mimari bilgisi tek yerde, projenin `arch/` klasöründedir; yapı, proje sıfırdan kurulsa da (`crew layout init`) var olan projeden okunsa da (`crew discover`) aynıdır:
 
@@ -168,12 +186,60 @@ Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `
 - **Bayrak:** writer kendi paketinin dışındaki değişikliği yazmaz; `crew flag W-xxxx <paket|akış> "<neden>"` önerilmiş bir görev açar (ya da fazdaki açık göreve bağlar) ve işi bekletir. Öneri ancak insan onayıyla (`crew plan approve`) dağıtıma girer. Bayrak yalnız aynı ya da alt katmana açılır: üst katman beklenmez (bekleyen iş girişin kilidini tutar, karşılıklı kilit olur); üst katman için `--backlog`. Reviewer `--backlog` ile birikime yazar.
 - **Düşürme:** `crew plan drop` üzerinde iş olan görevi ve açık bir görevin `after` ile beklediği görevi düşürmez; düşürülen görev iş kaydından geri dirilmez. `crew next` aynı turda dosyaları kesişen görevleri birlikte önermez (paket adı farklı olsa da).
 - **Okuma araçları (kısa çıktı):** `crew plan`, `crew plan tasks [P] [--layer] [--kind] [--status] [--flow]`, `crew plan show <görev>` (görev kartı: paketin amacı ve yüzeyi, bağımlılık durumu, akış ve eksikleri, dosyalar, kayıt dosyaları, bitme ölçütü; en fazla 40 satır), `crew plan check`, `crew next`.
-- **Yetki:** okuma herkese; `plan init|phase|add|approve|drop|advance`, `take`, `close`, `archive` ana oturumun; `flag` writer'ın (reviewer yalnız `--backlog`); guard zorlar.
+- **Yetki:** okuma herkese; `plan init|phase|add|approve|drop|advance`, `take`, `close`, `archive` ana oturumun; `flag` writer'ın ve deployer'ın (reviewer yalnız `--backlog`); guard zorlar.
 - **Plan onayı (`crew plan approve P<n> --why`):** faz dosyasına `approved` (kullanıcının sözü, kapsanan görevler, riskli olanlar) yazar; `plan check` hatası varken reddeder; fazdaki önerilmiş görevleri `todo` yapar. Riskli görev = arch türü ya da sınıfı `requires.approval` isteyen görev; `plan check` bunları `onay` satırıyla önceden gösterir. Kapanışta (`close_problems`) onay gereken işin görevi onaylı planın kapsamındaysa plan onayı insan onayının yerine geçer; reviewer raporu (uygun, güncel commit) yine şarttır, kapanış olayına `approval: plan P<n>` yazılır. Kapsamaz: onayda riskli olarak listelenmemiş görev, onaydan sonra eklenen görev (onaylı fazda kullanıcı onaylayana kadar dağıtılmaz), insanın son sözü ret ise, arch olmayan görevde mimari bildirimi, karar ya da akış sözleşmesi değişikliği.
 - **Yerel birleştirme (`crew close --merge`):** kapanan işin dalı ana çalışma dizininin o anki dalına `--no-ff` birleşir (push yok). Çakışmada yalnız kendi başlattığı birleştirme geri alınır (kullanıcının yarım birleştirmesine dokunmaz), iş kapalı kalır, olay `merge_failed` yazılır; birleşemeyen iş ana dala girene kadar `crew next` yeni görev vermez. Plan onayı onay anındaki dalı kaydeder; ana dizin başka daldaysa birleştirmez. Klasör olarak verilen görev dosyalarında (ör. `src/app/infra/store/`) sınıf, klasörün içindeki daha dar ve sıkı alanı da sayar.
-- **Faz geçişi (`crew plan advance`):** etkin faz bitmişse (çıkış 3 değilse) biten fazın görev dallarını yerelde birleştirir (çakışmada çıkış 5, arşivlemez), fazı arşivler, sıradaki planlı fazı yalnız onaylıysa, onaydan sonra eklenen görevi yoksa ve `plan check` temizse etkinleştirir; değilse çıkış 3. `crew next` faz bittiğinde bu komutu söyler.
-- **Sabah raporu (`crew digest [--hours 24]`):** plan tahtası, son saatlerde biten işler (birleşme durumu, onay türü), kenara alınan işler ve soruları, bekleyen görevler ve nedenleri, onay bekleyen öneriler, sıradaki fazın onay durumu ve sonunda numaralı "senden beklenen" listesi. Yalnız okur.
+- **Faz geçişi (`crew plan advance`):** etkin faz bitmişse (çıkış 3 değilse) biten fazın görev dallarını yerelde birleştirir (çakışmada çıkış 5, arşivlemez), fazı arşivler, sıradaki planlı fazı yalnız onaylıysa, onaydan sonra eklenen görevi yoksa ve `plan check` temizse etkinleştirir; değilse çıkış 3; etkin faz hâlâ sürüyorsa çıkış 1. `crew next` faz bittiğinde bu komutu söyler.
+- **Sabah raporu (`crew digest [--hours N]`):** plan tahtası, son plan onayından ya da 24 saatten beri (hangisi daha eskiyse; `--hours` ile sabitlenir) biten işler (birleşme durumu, onay türü), kenara alınan işler ve soruları, bekleyen görevler ve nedenleri, onay bekleyen öneriler, sıradaki fazın onay durumu ve sonunda numaralı "senden beklenen" listesi. Yalnız okur.
 - **Arşiv:** `crew archive [--days N]` biten fazı `archive/` altına, kapanmış iş kayıtlarını olaylarıyla `.claude/work/archive/<yıl>.jsonl`'e taşır; kimlikler yeniden kullanılmaz.
 
 ## Dağıtım standardı
+
 `deploy/` kapalı yerleşimdir ve senaryosu `arch/architecture.yaml` içindeki `deploy:` bloğundadır (`single`, `local-prod`, `staged`; ortamlar, kenar: nginx/cloudflare, izleme, uygulamalar). Dosya adları her senaryoda aynıdır; senaryo hangilerinin zorunlu olduğunu söyler. `scripts/deploymap.py` zorunlu dosyaları, izinli yerleri, taşıma önerilerini ve doğrulama komutlarını türetir; `crew layout check` P0–P9 kodlarıyla denetler (taban listesine girmez), `crew layout deploy` haritayı basar, `crew layout deploy-init` bloğu ve eksik iskeletleri yazar (var olan ve taşınınca gelecek dosyaya dokunmaz). Senaryo bir mimari karardır: `/crew:shape` sorar, `arch/decisions.yaml`'a yazılır. Ayrıntı: `standards/deploy/README.md`.
+
+## Testler
+
+Testler yalnız standart kütüphane ve geçici git depoları kullanır; ağ ve ücretli servis gerekmez. Testlerin geçici depo açabilmesi için git kimliği tanımlı olmalıdır (CI bunu `git config --global` ile ayarlar).
+
+```bash
+python3 -m unittest discover -s tests          # bütün birim testleri
+python3 -m unittest tests.test_session_context # tek modül
+python3 scripts/guard_bash.py --self-test      # Bash koruması öz-testi
+python3 scripts/guard_scope.py --self-test     # yazma kapsamı öz-testi
+python3 scripts/guard_read.py --self-test      # okuma sınırı öz-testi
+claude plugin validate .                       # eklenti bildirimi
+```
+
+| Dosya | Neyi sınar |
+|---|---|
+| `tests/test_crew.py` | `bin/crew`: iş yaşam döngüsü, kilit, kapanış kapıları, guard'lar, şemalar, örnek sahiplik dosyası, bağımsızlık denetimi |
+| `tests/test_plan.py` | `crew plan`, `next`, `take`, `flag`, `digest`, `archive` |
+| `tests/test_layout.py` | `crew layout`: yerleşim ve ad kuralları |
+| `tests/test_archmap.py` | Proje haritası, akış doğrulaması, giriş yüzeyleri (yüzey şablonları FastAPI yoksa atlanır) |
+| `tests/test_flow_standard.py` | Akış dosyası standardı uçtan uca; ayrıca beceri, ajan, belge ve örneklerin eski akış düzenini öğretmediğini denetler |
+| `tests/test_discover.py` | `crew discover` |
+| `tests/test_docs.py` | Belgeler kodla eşit: her komut ve kural kodu anlatılmış, her göreli bağlantı var |
+| `tests/test_deploy.py` | Dağıtım standardı (P kodları) |
+| `tests/test_uimap.py` | Frontend sözleşmesi (U kodları) |
+| `tests/test_env.py` | `crew env` |
+| `tests/test_issue.py` | `crew issue` ve temizleyici |
+| `tests/test_session_context.py` | SessionStart izin tablosu ve beceri ayarlarıyla tutarlılığı |
+| `tests/surface_smoke.py` | Yüzey şablonlarının gerçek FastAPI ile davranışı; `python tests/surface_smoke.py <init edilmiş projenin src kökü>` ile elle koşulur |
+
+CI (`.github/workflows/tests.yml`) Python 3.11 ve 3.13'te `python3 -m unittest discover tests` ile üç koruma öz-testini (`guard_bash.py`, `guard_scope.py`, `guard_read.py`) koşar.
+
+Ölçüm düzeneği (`benchmarks/`): aynı isteği crew'lu ve crew'suz kollara verip sonucu gizli kabul testleriyle karşılaştırır. Ayrıntı ve görev listesi: [`benchmarks/tasks.md`](../benchmarks/tasks.md). Düzeneğin kendi sağlamlık testi: `python3 benchmarks/run.py --selftest`.
+
+Eklentiyi düzenledikten sonra açık Claude Code oturumunda `/reload-plugins` çalıştır.
+
+### Bağımsızlık kuralı
+
+Paket hiçbir projeye bağlı değildir. Depoda izlenen dosyalarda projeye özgü ad ya da ev klasörü yolu bırakılmaz; `tests/test_crew.py` içindeki `IndependenceTests` bunu yasaklı sözcük listesiyle denetler. Örnek alan adı olarak `example.com` kullanılır.
+
+## Sürüm ve CHANGELOG düzeni
+
+- Sürüm `.claude-plugin/plugin.json` içindeki `version` alanındadır; `crew --version` onu okur. Katalog `marketplace.json`'dadır.
+- [`CHANGELOG.md`](../CHANGELOG.md) en yeni sürüm üstte olacak biçimde tutulur. Sürüm yayımlanana kadar değişiklikler en üstteki "Yayımlanmadı" başlığında toplanır; sürüm çıkınca bu başlık sürüm numarasını alır.
+- Her sürüm bir giriş paragrafıyla (neyin ürünü olduğu, neyin bilerek alınmadığı) başlar, sonra madde madde değişiklikler gelir. Kullanıcıyı etkileyen davranış değişikliği ve yükseltme notu açıkça yazılır.
+- Bir değişikliğin dayanağı (test, deney, saha koşusu) maddede belirtilir.
+- Değişiklik yapan herkes: davranış değiştiyse ilgili belgeyi ([docs/](README.md)) ve rol dosyasını ya da beceriyi aynı değişiklikte günceller; kural varsa onu zorlayan script ya da test de aynı değişiklikte gelir (bkz. ilkeler).

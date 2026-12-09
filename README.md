@@ -1,158 +1,122 @@
 # crew
 
-Claude Code için bir eklenti: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir.
+Claude Code için bir eklenti. Bir fikri ya da var olan bir projeyi önce konuşarak tasarlanan, sonra fazlara bölünen ve ajanlara denetimli yazdırılan bir sürece çevirir.
 
-- **Önce sorar, sonra yazar.** İstek, kod yazılmadan önce sorularla ürün ya da özellik tanımına ve fazlara çevrilir; onayın olmadan dosya açılmaz.
-- **Mimari bilgisi projede kalır.** Envanter, akışlar, kararlar ve paket kartları projenin `arch/` klasöründe durur; ajanlar dosya gezmek yerine haritayı okur.
-- **Roller ayrıdır.** Yazan (writer; dağıtım dosyalarında deployer), koşan (tester), inceleyen (reviewer) ve belgeye yabancı gözle bakan (outsider) ayrı ajanlardır.
-- **Kurallar metinde kalmaz.** Dosya kilidi, kapsam sınırı, katman sırası, faz sırası ve kapanış kapıları script ve hook'larla zorlanır.
+Akşam planı onaylarsın, gece ajanlar yazar, test eder, birbirini inceler ve yerel dala birleştirir. Sabah tek bir rapor okursun: ne bitti, ne takıldı, senden hangi karar bekleniyor.
 
-Adım adım kullanım: [docs/guide.md](docs/guide.md) · İç yapı: [docs/architecture.md](docs/architecture.md) · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
+```
+  sen                      crew                                   sen
+ ─────                    ──────                                 ─────
+ /crew:shape   ──▶  ürün tanımı, fazlar, plan  ──▶  onay
+                                                     │
+ /crew:start planı yürüt                             ▼
+                    görev ─▶ writer ─▶ tester ─▶ reviewer ─▶ kapanış kapıları ─▶ yerel dal
+                      ▲                    │ düzeltme turu
+                      └────────────────────┘
+                    takılan iş kenara, bağımsız işler sürer
+                                                     │
+                                                     ▼
+                                              crew digest  ──▶  sabah raporu ve kararların
+```
+
+## Neden
+
+- **Önce sorar, sonra yazar.** İstek kod yazılmadan önce sorularla ürün ya da özellik tanımına ve fazlara çevrilir. Kod, onayından önce yazılmaz; ürün belgesi ve karar kaydı yalnız taslak olarak onaydan önce yazılır.
+- **Mimari bilgisi projede kalır.** Paket envanteri, akışlar, kararlar ve paket kartları projenin `arch/` klasöründedir. Ajanlar dosya gezmek yerine bu haritayı okur.
+- **Roller ayrıdır.** Yazan (writer, dağıtımda deployer), test koşan (tester), inceleyen (reviewer) ve belgeye yabancı gözle bakan (outsider) ayrı ajanlardır. Kimse kendi işini onaylamaz.
+- **Kurallar metinde kalmaz.** Dosya kilidi, kapsam sınırı, katman ve import yönü, akış = kod = test eşleşmesi, API sözleşmesi kırılması ve kapanış kapıları script ve hook'larla zorlanır.
+
+## Kimin için
+
+**Uygun:** orta ölçekli SaaS backend'leri (Python, FastAPI; SQL ya da NoSQL), özellikle çok kiracılı, yetki, ödeme ya da kişisel veri içeren projeler. React + TypeScript + Vite arayüzü ve Docker Compose dağıtımı da standart içinde.
+
+**Uygun değil:** tek dosyalık betikler, prototipler, küçük CRUD uygulamaları. Bu ölçekte crew'un denetimi kazandırdığından fazlasını harcatır.
 
 ## Gereksinimler
 
 - Claude Code
 - Python 3.10 ya da üstü (yalnız standart kütüphane; kurulacak paket yok)
-- git (her iş ayrı bir worktree'de yürür; ana kopyada kurulu `node_modules` worktree'ye bağlanır, yeniden kurulmaz; sonradan kurulursa `crew claim` ya da `crew rescope` bağlar)
+- git (her iş ayrı bir worktree'de yürür)
 
 ## Kurulum
 
-Claude Code içinde:
+Terminalde:
 
-```text
-/plugin install crew --marketplace Arslanex/saas-crew
+```bash
+claude plugin install crew --marketplace Arslanex/saas-crew
 ```
 
-Eski sürümlerde iki adım:
+Alternatif olarak Claude Code içinde iki adımda:
 
 ```text
 /plugin marketplace add Arslanex/saas-crew
 /plugin install crew@saas-crew
 ```
 
-Yerel kopyadan denemek için:
+Kurulumdan sonra `/crew:shape`, `/crew:discover`, `/crew:start`, `/crew:work`, `/crew:health`, `/crew:describe` ve `/crew:issue` komutları görünür. Kütüphane dokümanı sunucusu (Context7) eklentiyle gelir; anahtar gerekmez.
 
-```bash
-claude --plugin-dir /path/to/saas-crew
-```
-
-Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work`, `/crew:health`, `/crew:describe` ve `/crew:issue` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez.
+Ayrıntılı kurulum, izin ayarı ve ilk proje: [docs/getting-started.md](docs/getting-started.md).
 
 ## Hızlı başlangıç
 
-### Sıfırdan proje
+**Sıfırdan proje**
 
 ```text
-/crew:shape girişimciler için mentor eşleştirme platformu
+/crew:shape ekip üyelerinin haftalık durum notu bıraktığı bir API
 ```
 
-crew isteği özetler, en çok dört turda sorar (sorun ve ölçü, özellikler, ilk sürümün davranışı), `arch/product.md` belgesini yazar ve fazları önerir. Onayından sonra iskeleti kurar ve ilk fazın görevlerini çıkarır. Ardından:
+crew isteği özetler, en çok dört turda sorar, `arch/product.md` ürün belgesini yazar ve fazları önerir. Onayından sonra iskeleti kurar ve ilk fazın görevlerini çıkarır. Ardından `/crew:start` ile görevler yürütülür.
 
-```text
-/crew:start <ilk görev>
-```
-
-### Var olan proje
+**Var olan proje**
 
 ```text
 /crew:discover
 ```
 
-crew projeyi koddan okur, bulduklarını özetler, cevaplayamadığını sana sorar ve onayınla `arch/` haritasını, taban listesini ve risk alanları taslağını yazar. Sonra:
+crew projeyi koddan okur, cevaplayamadığını sorar ve onayınla `arch/` haritasını, mevcut ihlallerin taban listesini ve risk alanlarını yazar. Eski hatalar kabul edilir, yenileri engellenir.
+
+**Gece yürütme**
 
 ```text
-/crew:shape <ilk istek>
+/crew:start planı yürüt
 ```
 
-İlk kullanımda crew risk alanlarını, özellik haritasını ve ürün belgesini seninle bir kez doğrular; sonra isteği işler.
+Planı `crew plan approve` ile onayladıysan crew sabaha kadar sana sormadan çalışır. Push, PR, dağıtım, plan değişikliği ve mimari karar yine sana kalır. Ön koşullar (izinler, veritabanı, `.env`) ve ajanın neyi sabaha bıraktığı: [docs/workflows/overnight.md](docs/workflows/overnight.md).
 
-### Var olan özelliklerin sağlığı
+## Belgeler
 
-```text
-/crew:health            # tüm özellikler
-/crew:health billing    # tek özellik
-```
-
-Her akış kullanıcının gözünden bir senaryo olarak anlatılır; sana yalnız ürün kararı olan durumlar seçenekli sorulur. Değiştirmek istediğin davranış düzeltme görevine dönüşür.
-
-## Komutlar
-
-| Komut | Ne yapar |
+| Okumak istediğin | Belge |
 |---|---|
-| `/crew:discover` | Var olan projeyi okur, sorar, onayla `arch/` haritasını yazar |
-| `/crew:shape <istek>` | İsteği sorularla tanıma, fazlara ve onaya çevirir; kod yazmaz |
-| `/crew:start <istek> [--plan]` | İşi açar, yazdırır, test ettirir, gerekirse incelemeye ve onaya götürür, kapatır; onaylı planı sormadan sonuna kadar yürütür |
-| `/crew:work` | Açık işleri, engelleri ve bekleyen onayları özetler |
-| `/crew:health [özellik]` | Var olan akışları seninle gözden geçirir |
-| `/crew:describe <özellik>` | Akışlara insan dilinde açıklama yazar (her akışa özet, her adıma cümle); davranışa dokunmaz |
-| `/crew:issue [ne oldu]` | crew'un kuralı ya da aracı işi engellediğinde "issue olarak açayım mı?" diye sorar; evet dersen temizlenmiş metinle crew deposunda açar (ajanlar da kendiliğinden kullanır) |
+| Nereden başlamalı, okuma sırası | [docs/README.md](docs/README.md) |
+| Kurulum, izinler, ilk proje | [docs/getting-started.md](docs/getting-started.md) |
+| Terimler: iş, faz, görev, kapı, akış, risk sınıfı | [docs/concepts.md](docs/concepts.md) |
+| Adım adım senaryolar | [docs/workflows/](docs/workflows/) |
+| Bütün komutlar ve örnek çıktıları | [docs/commands/](docs/commands/) |
+| Backend mimarisi: katmanlar, kurallar, kiracı ayrımı, olaylar | [docs/backend/](docs/backend/overview.md) |
+| `arch/` dosyalarının biçimi | [docs/arch-files.md](docs/arch-files.md) |
+| Ajanlar ve yetkileri, güvenlik | [docs/agents.md](docs/agents.md), [docs/safety.md](docs/safety.md) |
+| Bir şey ters gittiğinde | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| crew'a katkı vermek | [docs/internals.md](docs/internals.md) |
 
-Terminalde `crew` komutu (ajanların ve senin kullandığın araçlar):
+Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü). Değişiklikler: [CHANGELOG.md](CHANGELOG.md).
 
-| Komut | Ne yapar |
-|---|---|
-| `crew layout init backend --profile <sql\|nosql>` / `crew layout init frontend` | Boş projede mimari iskeletini ve `arch/architecture.yaml` dosyasını kurar (kodu olan proje: `/crew:discover`) |
-| `crew layout scaffold <katman> <ad> [--purpose "…"]` | Paketi doğru yerde açar ve envantere yazar |
-| `crew layout check` | Yerleşim, ad, import yönü ve feature sözleşmesini denetler |
-| `crew layout anchor [katman/paket]` | Tek ekran proje haritası ya da paketin ayrıntısı |
-| `crew layout audit [özellik] [--details]` | Harita ne kadar doğru: kapsam, kodla uyum, teste bağlı dallar, gerçekten testsiz dallar (script; `--write-tests` var olan testleri eşler) |
-| `crew layout flow <akış> [--part ...]` | Tek akışın girişi, adımları, dalları ve testleri (dosya açmadan) |
-| `crew layout verify [akış] [--run]` | Akış, kod ve testler birbirini tutuyor mu |
-| `crew layout impact <dosyalar>` | Değişikliğin etkilediği paketler, akışlar ve testler |
-| `crew layout ownership [--write]` | Haritadan risk alanları taslağı |
-| `crew layout deploy` | Dağıtım senaryosu, zorunlu dosyaların durumu, doğrulama komutları ve standarda taşıma önerileri |
-| `crew layout deploy-init <senaryo>` | Dağıtım senaryosunu (`single`, `local-prod`, `staged`) yazar ve eksik dosyaların iskeletini açar |
-| `crew discover run` / `finalize` | Var olan projeyi okur ve `arch/` üretir |
-| `crew plan`, `crew next`, `crew archive` | Fazlar, görevler, sıradaki iş, biten fazın arşivi. Frontend ya da dağıtım görevi `--touch side/frontend`, `--touch side/deploy` alır (sırası `--after` ile) |
-| `crew plan approve P<n>`, `crew plan advance`, `crew digest` | Planı (riskli görevleriyle) onayla; faz bitince birleştir, arşivle, sıradaki onaylı faza geç; sabah raporu |
-| `crew status` | Açık işler, kilitler, engeller |
-| `crew env` / `check` / `set` / `unset` | .env ile değer görmeden çalışma: anahtar adları, dolu/boş, `.env.example`'daki açıklama, eksik ve fazla anahtarlar; tek anahtar yazma (sır için `--stdin`). Alt ajanlar yalnız okur, `.env`'i doğrudan okuyamaz |
-| `crew issue draft` / `show` / `send` / `list` / `drop` | crew'un kendi engeli (kural, yapı, araç hatası) için issue taslağı; metin temizlenir, sana gösterilir, yalnız onayınla crew deposunda açılır |
+## Sürüm sözü
 
-## Projede neler oluşur
+crew 1.0'dan itibaren [anlamsal sürümleme](https://semver.org/lang/tr/) izler. Kararlı sayılanlar:
 
-| Yer | İçerik | Kim yazar |
-|---|---|---|
-| `arch/product.md` | Ürün tanımı, özellik kartları, fazlar | Sen onaylarsın |
-| `arch/architecture.yaml` | Katmanlar, paket envanteri, planlı paketler, veri sahipliği, dağıtım senaryosu (`deploy:`) | Sen onaylarsın |
-| `arch/flows/<özellik>/<kavram>.yaml` | Her akışın girişi, adımları, dalları ve testleri | Sen onaylarsın |
-| `arch/decisions.yaml` | Onayladığın kararlar ve gerekçeleri | Sen onaylarsın |
-| `arch/packages/`, `entries`, `auth`, `tests`, `runtime` | Koddan türetilen harita | Script |
-| `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar | Taslağı script, onayı sen |
-| `.claude/work/`, `.claude/plan/` | İş kayıtları, kilitler, plan | Script |
+- `crew` komutlarının adları, bayrakları ve çıkış kodları;
+- `arch/` dosyalarının ve `.claude/` kayıtlarının biçimi;
+- kural kodları (A1, C2, MG …).
 
-Mimari standardı (katmanlar, dosya adları, feature sözleşmesi): [standards/backend/README.md](standards/backend/README.md) ve `standards/frontend/`. Dağıtım standardı (senaryolar, `deploy/` dosya adları): [standards/deploy/README.md](standards/deploy/README.md). Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü).
-
-## Elle bağlama (ayrıntı)
-
-Keşif ve şekillendirme aşağıdakilerin çoğunu senin yerine üretir; elle kurmak ya da düzeltmek istersen:
-
-1. **`.claude/ownership.yaml`.** Taslağı `crew layout ownership --write` haritadan üretir (keşif kendisi yazar); gözden geçir. Alanlar (yollar, kural dosyası, kontrol dosyaları, risk, test ve lint komutları, kaynak kilitleri), `unowned` listesi ve risk tablosu. Örnek: [examples/.claude/ownership.yaml](examples/.claude/ownership.yaml). Kontrol: `crew area <yol>...` ve `crew unowned`.
-2. **Kural dosyaları** (`.claude/rules/*.md`): yerleşim, yasaklar, test kuralı. Örnek: [examples/.claude/rules/api.md](examples/.claude/rules/api.md).
-3. **Kontrol dosyaları** (`.claude/rules/checks/*.md`): reviewer'ın diff'e uyguladığı maddeler. Örnek: [examples/.claude/rules/checks/security.md](examples/.claude/rules/checks/security.md).
-4. **`AGENTS.md` satırları:** örnek [examples/AGENTS.snippet.md](examples/AGENTS.snippet.md).
-5. **CI kapsam adımı:** PR'da `crew scope --base origin/<taban>` iş kaydı dışındaki dosyada kırmızı olur. Örnek: [examples/ci/crew-scope.yml](examples/ci/crew-scope.yml).
-
-`crew cancel` yalnız insan içindir; ajanlar işi iptal edemez ve onay veremez.
-
-Ana oturum da aynı çizgide durur: crew projesinde her oturumun başında eklenti bir izin tablosu verir. Okuma ve ölçme sorulmadan yapılır. Akış ve karar dosyaları, test bağlarının yazılması, kart onayı, plan değişikliği, ana çalışma dalına commit ve her push senin onayını ister. `/crew:` becerilerini yalnız sen başlatırsın; ajan gerektiğinde hangisini yazacağını söyler. Sessizlik onay sayılmaz.
-
-Onaylı plan bunun tek istisnasıdır: planı (onay isteyen görevleri ayrıca listelenmiş hâliyle) `crew plan approve` ile onayladıysan `/crew:start planı yürüt` sana sormadan yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve sıradaki onaylı faza geçer. Takılan işi kenara alıp bağımsız işlere devam eder; sabah `crew digest` raporu kararlarını tek listede toplar. Push, PR, deploy, plan değişikliği, mimari karar ve dışa açık işlemler yine sana sorulur.
-
-## Geliştirme
-
-```bash
-python3 -m unittest discover tests            # yaklaşık 75 saniye
-python3 scripts/guard_bash.py --self-test
-python3 scripts/guard_scope.py --self-test
-claude plugin validate .
-```
-
-Düzenlemeden sonra açık oturumda `/reload-plugins`. Ölçüm düzeneği: [benchmarks/tasks.md](benchmarks/tasks.md).
+Bunlarda geriye uyumsuz bir değişiklik yalnız ana sürümde (2.0) olur ve CHANGELOG'da geçiş notuyla gelir. Yeni bir kural ya da uyarı ikincil sürümde eklenebilir; mevcut projede yeni ihlal çıkarırsa taban listesine alınabilir.
 
 ## Gizlilik
 
-crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarıya iki yol var: writer ajanının kütüphane dokümanı için kullandığı Context7 sunucusu (kapatılabilir) ve crew'un kendi engeli için yalnız senin onayınla, temizlenmiş metinle açılan crew issue'ları. Ayrıntı: [PRIVACY.md](PRIVACY.md).
+crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarı giden iki yol var:
+- writer ve deployer ajanlarının kütüphane dokümanı için kullandığı Context7 sunucusu (kapatılabilir);
+- crew'un kendi hatası için açılan issue'lar. Metin temizlenir ve yalnız senin onayınla gönderilir.
+
+Ayrıntı: [PRIVACY.md](PRIVACY.md).
 
 ## Lisans
 

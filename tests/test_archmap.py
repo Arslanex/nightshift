@@ -845,6 +845,35 @@ class CrewIntegration(unittest.TestCase):
         _, strict = lay.job_gate(p.root, ["identity.identity.login"], base, strict=True)
         self.assertTrue(any("akış sözleşmesi değişti" in r for r in strict))
 
+    def test_placeholder_test_binding_counts_as_unbound(self):
+        af = lay.archfacts()
+        flow = lambda t, extra="": {"entry": "POST /x", "outcomes": {"ok": {"test": t}, "bad": {"error": "e" + extra}}}
+        self.assertEqual(af.rebound_tests(flow("eksik"), flow("test_a")), [])                  # eksik → test: bağlama
+        self.assertEqual(af.rebound_tests(flow("TODO"), flow("test_a")), [])
+        self.assertEqual(af.rebound_tests(flow("test_a"), flow("eksik")), ["ok: test_a → boş"])
+        self.assertTrue(af.bound_only(flow("eksik"), flow("test_a")))
+        self.assertFalse(af.bound_only(flow("eksik"), flow("test_a", "2")))                     # başka alan da değişti
+        self.assertFalse(af.bound_only(flow("test_a"), flow("test_b")))
+        self.assertTrue(af.tests_only(flow("test_a"), flow("test_b")))
+        self.assertFalse(af.tests_only(flow("test_a"), flow("test_b", "2")))                    # bağ + başka alan
+
+    def test_rebinding_a_branch_to_another_test_needs_approval_filling_an_empty_one_does_not(self):
+        p = Identity()
+        p.edit(FLOWS, "    bad: {error: bad_credentials, test: test_login_bad_password}", "    bad: {error: bad_credentials}")
+        p.commit("boş bağ")
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit(FLOWS, "    bad: {error: bad_credentials}", "    bad: {error: bad_credentials, test: test_login_bad_password}")
+        self.assertEqual(lay.job_gate(p.root, ["identity.identity.login"], base)[1], [])          # boş dalı teste bağlamak açıklamadır
+        self.assertIn("login: yalnız açıklama", p.cli("flow-diff").stdout)
+        p.commit("bağ")
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit(FLOWS, "    bad: {error: bad_credentials, test: test_login_bad_password}", "    bad: {error: bad_credentials, test: test_login_ok}")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertEqual(reasons, [f"akış testi bağı değişti: {FLOWS}::login (identity.identity.login)"])
+        res = p.cli("flow-diff")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("login: test bağı değişti (bad: test_login_bad_password → test_login_ok)", res.stdout)
+
     def test_breaking_schema_change_needs_approval_additive_does_not(self):
         p = Identity()
         base = p.git("rev-parse", "HEAD").strip()

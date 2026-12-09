@@ -1572,7 +1572,7 @@ def run_tests(cfg, template: str, ids: list[str]) -> tuple[bool | None, str]:
     return (None, "komut: " + broken) if broken else (False, "")
 
 
-BROKEN = re.compile(r"(ModuleNotFoundError: .*|ImportError: .*|ImportError while importing .*|command not found.*|"
+BROKEN = re.compile(r"(ModuleNotFoundError: .*|No module named .*|ImportError: .*|ImportError while importing .*|command not found.*|"
                     r"No such file or directory.*|ERROR: (?:usage|file or directory not found).*|no tests ran.*|"
                     r"SyntaxError: .*)", re.I)
 
@@ -2904,6 +2904,20 @@ def _dedupe(tests: set[str]) -> list[str]:
 
 
 # ── Taban listesi ve sözleşme değişiklikleri ──────────────────────────────────────────────────
+def baseline_key(v) -> tuple:
+    """Taban listesi anahtarı: satır numaraları kaymasın diye atılır; izinli dosya listesi (A4) standart genişleyince
+    değişir, anahtara girmez."""
+    msg = re.sub(r":\d+\b", "", v[2])
+    msg = re.sub(r"\(?\bsatır \d+\)?:? ?", "", msg).strip()   # C6 "satır 47: ...", B0 "(satır 1)"
+    if v[0] == "A4" and " yalnız şunları taşır:" in msg:
+        msg = msg.split(" yalnız şunları taşır:")[0] + " yalnız şunları taşır:"
+    # envanter ya da standart genişleyince değişen listeler (S1 envanter, A1/A3 izinliler) anahtara girmez
+    msg = re.sub(r"\((envanter|katmanlar|izinliler): [^)]*\)", r"(\1)", msg)
+    if v[0] == "A1" and msg.startswith("kökte yalnız "):
+        msg = "kökte yalnız izinli dosyalar olabilir"
+    return (v[0], v[1], msg)
+
+
 def load_baseline(cfg) -> set[tuple[str, str, str]]:
     path = cfg.project / BASELINE
     if not path.exists():
@@ -3061,7 +3075,13 @@ def flow_changes(cfg, base: str, files: list[str]) -> list[tuple[str, str, str]]
             if key not in old or key not in new:
                 out.append((f, key, "intent"))
             elif old[key] != new[key]:
-                out.append((f, key, af.change_kind(old[key], new[key])))
+                kind = af.change_kind(old[key], new[key])
+                if kind != "intent" and af.rebound_tests(old[key], new[key]):
+                    # dolu bağı çevirmek niyet düzeyindedir; yalnız bağlar değiştiyse özgül tür (test görevi plan onayıyla kapatır)
+                    kind = "rebind" if af.tests_only(old[key], new[key]) else "intent"
+                elif kind == "describe" and af.bound_only(old[key], new[key]):
+                    kind = "bind"   # yalnız bağsız dallar teste bağlandı
+                out.append((f, key, kind))
     return out
 
 
@@ -3087,12 +3107,26 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
     out = []
     files = changed_files(cfg, base)
     src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
-    if strict:
-        out += [f"akış sözleşmesi değişti: {f}" for f in files if f.startswith(FLOWS_DIR + "/")]
+    def test_reason(f: str, key: str, kind: str) -> str:   # hangi akış olduğu gerekçede (test görevi kendi akışında plan onayıyla kapanır)
+        verb = "bağı değişti" if kind == "rebind" else "bağlandı"
+        return f"akış testi {verb}: {f}::{key} ({f[len(FLOWS_DIR) + 1:-len('.yaml')].replace('/', '.')}.{key})"
+    rebind = lambda f, key: test_reason(f, key, "rebind")
+    changes = flow_changes(cfg, base, files)
+    if strict:   # yüksek risk: her akış dosyası değişikliği onay ister; yalnız test bağları değiştiyse gerekçe bunu söyler
+        for f in files:
+            if not f.startswith(FLOWS_DIR + "/"):
+                continue
+            mine = [(key, kind) for g, key, kind in changes if g == f]
+            if mine and all(kind in ("rebind", "bind") for _, kind in mine):
+                out += [test_reason(f, key, kind) for key, kind in mine]
+            else:
+                out.append(f"akış sözleşmesi değişti: {f}")
     else:
-        for f, key, kind in flow_changes(cfg, base, files):
+        for f, key, kind in changes:
             if kind == "intent":
                 out.append(f"akış niyeti değişti: {f} {key}")
+            elif kind == "rebind":
+                out.append(rebind(f, key))
     for f in files:   # dış sözleşme: *Out'tan alan çıkmaz/tip değişmez, *In'e zorunlu alan eklenmez (istemci kırılır)
         if f.startswith(src_prefix + "features/") and f.endswith("/schema.py"):
             old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
@@ -3101,13 +3135,13 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
                                                                                  now.read_text(encoding="utf-8") if now.exists() else "")]
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
-        key = lambda x: (x[0], x[1], x[2].split(" yalnız şunları taşır:")[0]) if x[0] == "A4" else tuple(x)   # layout.norm ile aynı
+        key = baseline_key
         before = {key(x) for x in json.loads(old.stdout)} if old.returncode == 0 and old.stdout.strip() else set()
         grown = {key(x) for x in load_baseline(cfg)} - before
         if grown:
             out.append(f"taban listesi {len(grown)} ihlal büyüdü")
     # Tabandaki akışların sonuç testleri değişti ya da silindi mi
-    old_flows = []
+    old_flows: dict[str, list[str]] = {}   # akış testi adı -> onu bağlayan akış kimlikleri
     flows_at = FLOWS_DIR + "/"
     for path in subprocess.run(["git", "ls-tree", "-r", "--name-only", base, flows_at], cwd=cfg.project,
                                capture_output=True, text=True).stdout.split():
@@ -3117,11 +3151,14 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
                 data = cfg.parse_yaml(text) or {}
             except ValueError:
                 continue
-            for spec in data.values():
+            prefix = path[len(flows_at):-len(".yaml")].replace("/", ".")
+            for key, spec in data.items():
                 if isinstance(spec, dict):
                     for oc in (spec.get("outcomes") or {}).values():
                         if isinstance(oc, dict) and oc.get("test"):
-                            old_flows.append(str(oc["test"]))
+                            ids = old_flows.setdefault(str(oc["test"]), [])
+                            if f"{prefix}.{key}" not in ids:
+                                ids.append(f"{prefix}.{key}")
     if not old_flows:
         return out
     troot = tests_root(cfg).relative_to(cfg.project).as_posix() + "/"
@@ -3134,7 +3171,7 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
         after = _test_bodies((cfg.project / f).read_text(encoding="utf-8")) if (cfg.project / f).exists() else {}
         for name in old_flows:
             if name in before and before[name] != after.get(name):
-                out.append(f"akış testi {'silindi' if name not in after else 'değişti'}: {f}::{name}")
+                out.append(f"akış testi {'silindi' if name not in after else 'değişti'}: {f}::{name} ({', '.join(old_flows[name])})")
     return out
 
 

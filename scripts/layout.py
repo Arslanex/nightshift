@@ -634,8 +634,7 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                 continue
             if (t_layer, t_pkg) != (s_layer, s_pkg) and t_pkg:
                 users.setdefault((t_layer, t_pkg), set()).add(s_layer)
-            if excepted(cfg, rel, target):
-                continue
+            # LK ve L3 import YÖNÜ değil biçim kuralıdır: exceptions (izin verilen yön) onları susturmaz
             if t_layer == "lib" and core.get("lib_rules") and t_pkg:
                 own = rel.startswith(f"lib/{t_pkg}/testing.py") or rel.startswith(f"lib/{t_pkg}/testing/")
                 if target.split("/")[2:3] == ["testing"] and not own:
@@ -644,6 +643,8 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                 if s_layer != "lib" and target.count("/") > 1 and not cfg.mapped \
                         and not (target.count("/") == 2 and target.split("/")[2] in _root_all(cfg, t_pkg)):
                     errors.append(("L3", rel, f"lib/{t_pkg} yalnız paket kökünden import edilir: {target}"))
+            if excepted(cfg, rel, target):
+                continue
             if t_layer != s_layer:
                 if t_layer not in ((cfg.layers[s_layer] or {}).get("imports") or []):
                     errors.append(("B1", rel, f"{s_layer} -> {t_layer} import edemez: {target}"))
@@ -1004,16 +1005,8 @@ def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
 
 # ── Denetim ──────────────────────────────────────────────────────────────────────────────────
 def norm(v: Violation) -> Violation:
-    """Taban listesi anahtarı: satır numaraları kaymasın diye atılır; izinli dosya listesi (A4) standart genişleyince
-    değişir, anahtara girmez."""
-    msg = re.sub(r":\d+\b", "", v[2])
-    if v[0] == "A4" and " yalnız şunları taşır:" in msg:
-        msg = msg.split(" yalnız şunları taşır:")[0] + " yalnız şunları taşır:"
-    # envanter ya da standart genişleyince değişen listeler (S1 envanter, A1/A3 izinliler) anahtara girmez
-    msg = re.sub(r"\((envanter|katmanlar|izinliler): [^)]*\)", r"(\1)", msg)
-    if v[0] == "A1" and msg.startswith("kökte yalnız "):
-        msg = "kökte yalnız izinli dosyalar olabilir"
-    return (v[0], v[1], msg)
+    """Taban listesi anahtarı (archmap.baseline_key: kapanıştaki büyüme denetimi de aynı anahtarı kullanır)."""
+    return archmap().baseline_key(v)
 
 
 def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
@@ -1634,7 +1627,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     src_root = project / (root or read_yaml(dest)["root"])
     runtime = base / "template" / "src"
     if runtime.is_dir():
-        for f in sorted(p for p in runtime.rglob("*") if p.is_file()):
+        for f in sorted(p for p in runtime.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".pyo")):
             out = src_root / f.relative_to(runtime)
             if not out.exists():
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -2103,7 +2096,7 @@ def sync_flow(project: Path, ident: str) -> list[str]:
 
 
 def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
-    """Akış dosyalarını base ile karşılaştırır: her akış için 'yalnız açıklama' ya da 'davranış değişti'.
+    """Akış dosyalarını base ile karşılaştırır: her akış için 'yalnız açıklama', 'adımlar koda eşitlendi' ya da 'niyet değişti'.
     /crew:describe sonrası denetim: açıklama yazarken niyet değişmemeli."""
     af = archfacts()
     if base.startswith("-") or not re.fullmatch(r"[\w./@^~{}-]+", base):
@@ -2139,6 +2132,11 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
                 changed = True
             elif old[key] != new[key]:
                 kind = af.change_kind(old[key], new[key])
+                moved = af.rebound_tests(old[key], new[key]) if kind != "intent" else []
+                if moved:
+                    lines.append(f"✗ {rel} {key}: test bağı değişti ({'; '.join(moved)})")
+                    changed = True
+                    continue
                 synced = synced or kind == "sync"
                 changed = changed or kind == "intent"
                 lines.append({"describe": f"✓ {rel} {key}: yalnız açıklama",
@@ -2369,7 +2367,7 @@ def main(argv: list[str], project: Path) -> int:
     rv.add_argument("--state", choices=["doğru", "yanlış", "bilmiyorum"], help="akış için: kullanıcının cevabı (akışta zorunlu)")
     rv.add_argument("--note", default="", help="akış için: kullanıcının kararları, kısa (ör. \"rapor her koşuda gider: böyle kalsın\")")
     fd = sub.add_parser("flow-diff", help="akış dosyalarındaki değişiklik yalnız açıklama mı (summary, do, note): "
-                                          "davranış değiştiyse 1 ile çıkar")
+                                          "niyet değiştiyse (dal, hata kodu, giriş, test, paket) 1 ile çıkar")
     fd.add_argument("--base", default="HEAD", help="karşılaştırılacak git ref (varsayılan HEAD: commit'lenmemiş değişiklik)")
     rs = sub.add_parser("reviews", help="akışların gözden geçirme durumu: bakılmadı, doğru, yanlış, bilmiyorum, bayat")
     rs.add_argument("target", nargs="?", help="feature ya da akış (ör. billing)")
