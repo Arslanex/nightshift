@@ -700,10 +700,37 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
     return out
 
 
+def code_only(text: str) -> str:
+    """Python metninden yorumlar ve docstring'ler boşlukla silinir (satırlar ve konumlar korunur): içerik kuralı
+    kuralı anlatan yorumu değil, kodu yakalar. Ayrıştırılamayan metin olduğu gibi döner."""
+    import io
+    import tokenize
+    try:
+        tree = ast.parse(text)
+        toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (SyntaxError, tokenize.TokenError):
+        return text
+    doc_lines = {n.body[0].lineno for n in ast.walk(tree)
+                 if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+                 and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)
+                 and isinstance(n.body[0].value.value, str)}
+    lines = text.splitlines(keepends=True)
+    for t in toks:
+        if t.type == tokenize.COMMENT or (t.type == tokenize.STRING and t.start[0] in doc_lines):
+            (l1, c1), (l2, c2) = t.start, t.end
+            for ln in range(l1, l2 + 1):
+                row = lines[ln - 1]
+                body = row.rstrip("\r\n")
+                a, b = (c1 if ln == l1 else 0), (c2 if ln == l2 else len(body))
+                lines[ln - 1] = body[:a] + " " * (b - a) + body[b:] + row[len(body):]
+    return "".join(lines)
+
+
 def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     out: list[Violation] = []
+    code = {rel: code_only(text) if rel.endswith(".py") else text for rel, text in files.items()}
     for rule in [*(cfg.core.get("content") or []), *(cfg.profile.get("content") or []), *thin_rules(cfg)]:
-        for rel, text in files.items():
+        for rel, text in code.items():
             if not glob_match(rule["glob"], rel):
                 continue
             if rule.get("require") and not re.search(rule["require"], text):

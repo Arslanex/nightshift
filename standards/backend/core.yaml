@@ -25,7 +25,7 @@ plan:                    # crew plan: görev kimliğinin katman kodu, katman sı
     - "bootstrap.py"
     - "main.py"
 content:                 # dosya metninde yasak kalıp (C1); profil kendi listesini ekler
-  - {glob: "interface/**", forbid: '(?i)[''"]x-tenant', why: "kiracı istemcinin başlığından alınmaz; caller kimliği doğrularken aktörden çözer (README: Çok kiracılık)"}
+  - {glob: "interface/**", forbid: '(?i)[''"]x-tenant|\bx_tenant\w*\s*:[^\n]*\bHeader\(', why: "kiracı istemcinin başlığından alınmaz; caller kimliği doğrularken aktörden çözer (README: Çok kiracılık)"}
 isolated: [lib, interface]   # lib paketleri birbirini, interface yüzeyleri birbirini import etmez
 kernel: {interface: http}     # yalıtılmış katmanda herkesin kullanabildiği tek paket (HTTP taşıma çekirdeği); çekirdek kimseyi kullanmaz
 ordered: [features]      # envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder

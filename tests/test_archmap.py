@@ -873,6 +873,39 @@ class CrewIntegration(unittest.TestCase):
                 self.assertEqual(bool(lay.archmap().schema_breaks(old, old + f"    {line}\n")), breaks)
         self.assertEqual(lay.archmap().schema_breaks("class AOut(FeatureOut):\n    a: str\n", "x = 1\n"), ["AOut kaldırıldı"])
 
+    def test_schema_breaks_edge_cases_from_review(self):
+        br = lay.archmap().schema_breaks
+        same = {   # tel şekli değişmeyen yazımlar: onay yok
+            "Optional yazımı": ("class AOut:\n    a: Optional[int]\n", "class AOut:\n    a: int | None\n"),
+            "typing.List": ("class AOut:\n    a: List[str]\n", "class AOut:\n    a: list[str]\n"),
+            "tırnaklı not": ("class AOut:\n    a: 'int'\n", "class AOut:\n    a: int\n"),
+            "alan tabana taşındı": ("class AOut:\n    a: int\n    b: str\n",
+                                    "class Base:\n    a: int\n\n\nclass AOut(Base):\n    b: str\n"),
+            "model_config, ClassVar": ("class AOut:\n    model_config: ConfigDict = ConfigDict()\n    k: ClassVar[int] = 1\n    a: int\n",
+                                       "class AOut:\n    a: int\n"),
+            "Annotated Field default": ("class AIn:\n    a: int\n", "class AIn:\n    a: int\n    b: Annotated[int, Field(default=1)]\n"),
+            "In tipi genişledi": ("class AIn:\n    a: int\n", "class AIn:\n    a: int | None\n"),
+            "alan adı değişti, alias aynı": ("class AOut:\n    blockers: str\n", "class AOut:\n    blocked_by: str = Field(alias='blockers')\n"),
+        }
+        for why, (old, new) in same.items():
+            with self.subTest(why):
+                self.assertEqual(br(old, new), [], why)
+        broken = {
+            "In varsayılan kalktı": ("class AIn:\n    a: int = 0\n", "class AIn:\n    a: int\n", "AIn.a zorunlu oldu"),
+            "In tipi daraldı": ("class AIn:\n    a: int | None = None\n", "class AIn:\n    a: int = 0\n", "AIn.a tipi daraldı"),
+            "Field(default=...) zorunlu": ("class AIn:\n    a: int\n", "class AIn:\n    a: int\n    b: int = Field(default=...)\n", "AIn.b zorunlu alan"),
+            "alias değişti": ("class AOut:\n    a: str\n", "class AOut:\n    a: str = Field(serialization_alias='b')\n", "AOut.a kaldırıldı"),
+            "taban sınıftan alan gitti": ("class Base:\n    a: int\n\n\nclass AOut(Base):\n    b: str\n",
+                                          "class Base:\n    pass\n\n\nclass AOut(Base):\n    b: str\n", "AOut.a kaldırıldı"),
+            "In alanı gitti": ("class AIn:\n    a: str | None = None\n", "class AIn:\n    b: str | None = None\n", "AIn.a kaldırıldı"),
+            "tabana zorunlu alan": ("class Base:\n    pass\n\n\nclass AIn(Base):\n    b: str\n",
+                                    "class Base:\n    z: int\n\n\nclass AIn(Base):\n    b: str\n", "AIn.z zorunlu alan"),
+        }
+        for why, (old, new, want) in broken.items():
+            with self.subTest(why):
+                got = br(old, new)
+                self.assertTrue(any(g.startswith(want) for g in got), (why, got))
+
     def test_syncing_steps_needs_no_approval_but_a_new_package_does(self):
         p = Identity()
         base = p.git("rev-parse", "HEAD").strip()

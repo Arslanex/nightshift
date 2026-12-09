@@ -16,4 +16,4 @@ contract:
   context: [UnitOfWork]     # servis çağıranın işlem birimini parametre olarak alabilir
 content:
   - {glob: "features/**", forbid: '\b_?session\.(add|add_all|delete|execute|merge|flush|commit)\(', why: "feature veritabanına yalnız depo (repo) üzerinden okur ve yazar; oturum çağrısı infra/database içinde kalır"}
-  - {glob: "**", forbid: '(?i)\bSET\s+(SESSION\s+)?app\.|set_config\(\s*[''"]app\.[^)]*,\s*false\s*\)', why: "kiracı ve istek ayarı transaction'la sınırlıdır: SET LOCAL ya da set_config(..., true); oturum düzeyi ayar havuzdaki bağlantıyla sonraki isteğe sızar"}
+  - {glob: "**", forbid: '(?i)\bSET\s+(SESSION\s+)?app\.|\bset_config\((?:[^()]|\([^()]*\))*,\s*[''"]?false[''"]?\s*\)', why: "kiracı ve istek ayarı transaction'la sınırlıdır: SET LOCAL ya da set_config(..., true); oturum düzeyi ayar havuzdaki bağlantıyla sonraki isteğe sızar"}

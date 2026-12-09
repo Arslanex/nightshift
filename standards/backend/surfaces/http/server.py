@@ -1,4 +1,6 @@
-"""Çekirdek giriş: yüzeyleri (api, webhooks ...) önekleriyle bağlar. Rota taşımaz; yüzeyleri tanımaz, main.py verir."""
+"""Çekirdek giriş: yüzeyleri (api, webhooks ...) önekleriyle bağlar; yüzeyleri tanımaz, main.py verir.
+İş rotası taşımaz; yalnız süreç sağlığı (/health/live, /health/ready) buradadır."""
+import asyncio
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, FastAPI
@@ -11,6 +13,7 @@ from .middleware import request_id
 
 # Her HTTP isteğinde, dıştan içe bu sırayla (ör. request_id, logging, limits). Yüzeyin kendi zinciri bundan sonra koşar.
 MIDDLEWARE = [request_id]
+READY_TIMEOUT = 2.0   # saniye: hazırlık denetiminin üst süresi (sonda beklemez)
 
 
 @dataclass
@@ -37,8 +40,12 @@ def build(container: Container, surfaces: list[Surface]) -> FastAPI:
 
     @root.get("/health/ready", include_in_schema=False)
     async def ready() -> JSONResponse:   # trafik alabilir mi: Container.ready() bağlantıları dener
-        checks = await container.ready()
-        return JSONResponse({"ok": all(checks.values()), "checks": checks}, status_code=200 if all(checks.values()) else 503)
+        try:   # asılı ya da hata veren denetim 503'tür (500 değil), sonda bekletmez
+            checks = await asyncio.wait_for(container.ready(), timeout=READY_TIMEOUT)
+        except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil
+            checks = {"ready": False}
+        ok = all(checks.values())
+        return JSONResponse({"ok": ok, "checks": checks}, status_code=200 if ok else 503)
 
     _apply(root, MIDDLEWARE)
     for s in surfaces:

@@ -274,7 +274,7 @@ Kurallar:
 - İşleyici klasöründe `try` yok; hata `AppError` olarak yukarı çıkar **[C1]**.
 - HTTP'den giren (api, admin, webhooks, realtime, mcp) her akışın hata kodu `http/errors.py` `STATUS`'ta olmalı **[F8]**.
 - Yol tek kaynaktan: yüzey `PREFIX` + router `prefix` + uç yolu; akış dosyası tam yolu yazar **[verify]**.
-- Dış sözleşme `*In`/`*Out`'tur. `*Out`'tan alan çıkarmak, tip değiştirmek ya da `*In`'e varsayılansız alan eklemek kırıcıdır: `crew close` insan onayı ister; kalıcı çözüm `/v2` yüzeyi **[crew close]**.
+- Dış sözleşme `*In`/`*Out`'tur. `*Out`'tan alan çıkarmak ya da tip değiştirmek, `*In`'e varsayılansız alan eklemek ya da `*In`'den alan çıkarmak kırıcıdır: `crew close` insan onayı ister; kalıcı çözüm `/v2` yüzeyi **[crew close]**.
 - İstek doğrulama hatası da aynı gövde: `{"error": "validation", "fields": [...]}` (çekirdek `errors.py`) **[tarif]**.
 - `app.py`, `http/errors.py`, `http/deps.py` ortak kayıt dosyalarıdır: her görev satır ekler, var olanı değiştirmez; birleşmede satırlar toplanır **[crew close]**.
 

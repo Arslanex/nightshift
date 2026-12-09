@@ -233,9 +233,9 @@ kurallarına uyar; yeni klasör türü açmaz. Tarifin dışına çıkmak mimari
 ### Çok kiracılık
 
 - **Karar ilk gün verilir** (`decisions.yaml`): tek kiracılı ya da çok kiracılı. Tek kiracılıda `Actor.tenant_id` her zaman `None`'dır ve hiçbir tabloda kiracı sütunu açılmaz. Sonradan çok kiracılığa geçmek bir göç fazıdır.
-- **Çok kiracılıda kiracı istekten değil aktörden gelir:** `caller` kimliği doğrularken kiracıyı da çözer; istemcinin gönderdiği kiracı başlığına güvenilmez.
+- **Çok kiracılıda kiracı istekten değil aktörden gelir:** `caller` kimliği doğrularken kiracıyı da çözer; istemcinin gönderdiği kiracı başlığına güvenilmez (`interface` içinde `"x-tenant…"` dizgesi ya da `x_tenant…: … Header()` parametresi C1 hatasıdır; başka adlı başlık inceleyiciye kalır).
 - **Kiracı bağlamı veri katmanında zorlanır:** SQL'de RLS; NoSQL'de `tenant.py` taban deposu. Servis kiracı süzgecini elle yazmaz.
-- **SQL'de kiracı transaction'la sınırlıdır.** `UnitOfWork(session_factory, tenant_id)` her transaction başında (`after_begin`) `set_config('app.tenant_id', :t, true)` çalıştırır: değer transaction bitince (commit, rollback, hata) düşer, UoW içindeki her yeni transaction'da yeniden kurulur. Oturum düzeyi `SET app.…` havuzdaki bağlantıyla sonraki isteğe sızar; `crew layout check` bunu C1 hatası sayar. RLS politikası boş değeri hiçbir satırla eşlemez: `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')`.
+- **SQL'de kiracı transaction'la sınırlıdır.** `UnitOfWork(session_factory, tenant_id)` her transaction başında (`after_begin`) `set_config('app.tenant_id', :t, true)` çalıştırır: değer transaction bitince (commit, rollback, hata) düşer, UoW içindeki her yeni transaction'da yeniden kurulur. Oturum düzeyi `SET app.…` havuzdaki bağlantıyla sonraki isteğe sızar; `crew layout check` koddaki `SET app.…` ve `set_config(..., false)` yazımını C1 hatası sayar (yorum ve docstring sayılmaz; değişkenle verilen `false` yakalanmaz, inceleyici bakar). RLS politikası boş değeri hiçbir satırla eşlemez: `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid` (sütun metinse `::uuid` yok).
 - **Sistem aktörü:** zamanlanmış iş, olay tüketicisi ve göç insan değildir: `Actor.system(tenant_id)`. Kiracılı veriye dokunan iş kiracıyı açıkça verir (iş verisinden); kiracısız sistem aktörü kiracı verisi göremez.
 - **Kiracılar arası işlem** (destek ekibinin başka kiracıyı görmesi, toplu rapor) ayrı bir yetkidir: `XAdminService` metodunda `actor.has("cross_tenant")` denetlenir, kiracı her çağrıda açıkça verilir ve işlem denetim kaydına yazılır. Kiracı değiştirme ucu yoktur.
 - **Kuyruğa giren her iş kiracıyı taşır:** iş verisinde `tenant_id`; worker işi koşmadan önce aynı bağlamı kurar (`worker/app.py` `RUNTIME` zincirinde kiracı sarmalayıcısı).
@@ -309,7 +309,7 @@ worker/kinds.py            "orders.on_payment_paid" -> features/orders runner'ı
 
 - Dış sözleşme feature'ın `*In`/`*Out` sınıflarıdır; OpenAPI çatı tarafından bunlardan üretilir, elle yazılmaz.
 - **Geriye uyumlu (serbest):** `*Out`'a alan eklemek, `*In`'e varsayılanlı alan eklemek, yeni uç, yeni hata kodu.
-- **Kırıcı:** `*Out`'tan alan ya da sınıf çıkarmak, alanın tipini değiştirmek, `*In`'e varsayılansız alan eklemek. `crew close` bunları "API sözleşmesi kırıldı" gerekçesiyle insan onayına bağlar.
+- **Kırıcı:** `*Out`'tan alan ya da sınıf çıkarmak, alanın tipini değiştirmek; `*In`'e varsayılansız alan eklemek, `*In`'den alan çıkarmak ya da adını değiştirmek (pydantic bilinmeyen alanı sessizce yok sayar: eski adla gelen değer kaybolur; uç fazla alanı reddetmeliyse `extra="forbid"`), `*In` alanının varsayılanını kaldırmak ya da tipini daraltmak. Karşılaştırma teldeki adla (alias) ve aynı dosyadaki taban sınıflarla yapılır; `Optional[X]` ile `X | None` aynıdır. `crew close` bunları "API sözleşmesi kırıldı" gerekçesiyle insan onayına bağlar.
 - Kırıcı değişiklik gerekiyorsa eski uç kalır, yeni sürüm yeni yüzey önekidir (`PREFIX = "/v2"`, ayrı `routes/`); eski sürümün kaldırılma tarihi `decisions.yaml`'a yazılır. Alanı yeniden adlandırmak: önce yeni alanı ekle, istemciler geçince eskisini kaldır (iki sürüm).
 
 ### Hata kodu yüzeyler arasında

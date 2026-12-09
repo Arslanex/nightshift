@@ -569,6 +569,27 @@ class TenantRules(unittest.TestCase):
                 self.p.write(self.uow, line)
                 self.assertEqual(self.c1(self.uow), [], line)
 
+    def test_comments_and_docstrings_do_not_trigger_content_rules(self):
+        self.p.write(self.uow, '"""Oturum düzeyi SET app.tenant_id sızar; set_config(..., false) da."""\n'
+                               '# SET app.x yazma\nX = 1  # set_config(\'app.t\', t, false)\n')
+        self.assertEqual(self.c1(self.uow), [])
+        self.p.write(self.uow, 'Q = "SET app.x = 1"  # kod\n')
+        self.assertTrue(self.c1(self.uow))
+
+    def test_nested_and_quoted_false_and_header_param_are_caught(self):
+        for line in ("conn.execute(text(\"select set_config('app.t', str(t), false)\"))\n",
+                     "conn.execute(text(\"select set_config('app.t', :t, 'false')\"))\n",
+                     'conn.execute(text("select set_config(:name, :value, false)"))\n'):
+            with self.subTest(line):
+                self.p.write(self.uow, line)
+                self.assertTrue(self.c1(self.uow), line)
+        rel = "src/app/interface/http/deps.py"
+        for line in ("def tenant(x_tenant_id: str = Header()):\n    return x_tenant_id\n",
+                     "def tenant(x_tenant_id: Annotated[str, Header()]):\n    return x_tenant_id\n"):
+            with self.subTest(line):
+                self.p.write(rel, line)
+                self.assertTrue(self.c1(rel), line)
+
     def test_tenant_header_is_refused_in_interface_only(self):
         rel = "src/app/interface/http/deps.py"
         self.p.write(rel, 'def tenant(request):\n    return request.headers.get("X-Tenant-Id")\n')
