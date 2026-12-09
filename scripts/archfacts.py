@@ -828,6 +828,22 @@ def _behaviour(spec):
     return out
 
 
+def change_kind(old, new) -> str:
+    """Akış tanımındaki değişikliğin türü: 'describe' (yalnız açıklama), 'sync' (yalnız adımlar koda eşitlendi: giriş,
+    servis, dallar, hata kodları, testler, adımların gittiği paketler ve attığı hata kodları aynı) ya da 'intent'."""
+    if described_only(old, new):
+        return "describe"
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return "intent"
+    rest = lambda d: {k: v for k, v in _behaviour(d).items() if k != "steps"}
+    if json.dumps(rest(old), sort_keys=True, default=str) != json.dumps(rest(new), sort_keys=True, default=str):
+        return "intent"
+    steps = lambda d: [x for x in d.get("steps") or [] if isinstance(x, dict)]
+    pkgs = lambda d: sorted({str(x.get("uses", "")).split(":")[0] for x in steps(d) if x.get("uses")})
+    codes = lambda d: sorted({str(x["raises"]) for x in steps(d) if x.get("raises")})
+    return "sync" if pkgs(old) == pkgs(new) and codes(old) == codes(new) else "intent"
+
+
 def described_only(old, new) -> bool:
     """İki akış tanımı yalnız açıklama alanlarında mı ayrılıyor (davranış aynı)."""
     return json.dumps(_behaviour(old), sort_keys=True, default=str) == json.dumps(_behaviour(new), sort_keys=True, default=str)

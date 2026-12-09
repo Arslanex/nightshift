@@ -271,6 +271,7 @@ class BackendRules(unittest.TestCase):
         self.assertNotIn("B5", self.p.rules())  # interface infra'yı zaten B1 ile import edemez
         self.p.write("src/app/bootstrap.py", "from app.infra.llm import client\n")
         self.assertIn("B5", self.p.rules())  # yalnız bootstrap kullanıyor
+        self.assertTrue(any(e[0] == "B5" and "bir features servisi bu paketi sarar" in e[2] for e in self.p.check()[0]))
         self.p.write("src/app/features/chat/service.py", "from app.infra.llm import client\n")
         self.assertNotIn("B5", self.p.rules())
 

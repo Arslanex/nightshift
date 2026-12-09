@@ -630,6 +630,75 @@ class Steps:
 STEP_KEYS = ("in", "call", "check", "raises", "uses", "out", "writes", "do", "note")
 
 
+def _calls(v) -> list[str]:
+    return [c.strip() for c in str(v or "").split(",") if c.strip()]
+
+
+def step_matches(have: dict, want: dict) -> bool:
+    """Yazılı adım kodun bu adımı mı: hata kodu aynı, çağrılar kodda (kısa ad Sınıf.metot'un sonu sayılır), paket aynı.
+    Bu üçü yoksa denetim metni karşılaştırılır. out ve in adlandırmadır, eşleşmeyi bozmaz."""
+    if have.get("raises") and str(have["raises"]) != str(want.get("raises", "")):
+        return False
+    if have.get("call"):
+        got = _calls(want.get("call"))
+        if not all(any(g == c or g.endswith("." + c) for g in got) for c in _calls(have["call"])):
+            return False
+    if have.get("uses"):
+        hu, wu = str(have["uses"]), str(want.get("uses", ""))
+        if hu != wu and hu.split(":")[0] != wu.split(":")[0]:
+            return False
+    if not (have.get("raises") or have.get("call") or have.get("uses")):
+        return bool(have.get("check")) and str(have["check"]) == str(want.get("check", ""))
+    return True
+
+
+def match_steps(have: list, want: list) -> list[int | None]:
+    """Yazılı adımları kod adımlarına sırayla eşler (alt dizi): her yazılı adım için kodda karşılığının sırası ya da None."""
+    out: list[int | None] = []
+    j = 0
+    for h in have:
+        h = h if isinstance(h, dict) else {}
+        k = next((k for k in range(j, len(want)) if step_matches(h, want[k])), None)
+        out.append(k)
+        if k is not None:
+            j = k + 1
+    return out
+
+
+def synced_steps(have: list, want: list) -> list[dict]:
+    """Koddan çıkan adımlar, eşleşen yazılı adımın insan alanları (do, note, writes) korunarak."""
+    pairs = match_steps(have, want)
+    keep = {k: have[i] for i, k in enumerate(pairs) if k is not None and isinstance(have[i], dict)}
+    rows = []
+    for k, w in enumerate(want):
+        row = {x: w[x] for x in STEP_KEYS if x in w and x not in ("do", "note", "writes")}
+        old = keep.get(k, {})
+        if old.get("out") and not row.get("out"):
+            row["out"] = old["out"]
+        for x in ("writes", "do", "note"):
+            if x in old:
+                row[x] = old[x]
+        rows.append(row)
+    return rows
+
+
+def sync_flow_text(text: str, key: str, rows: list[dict]) -> str:
+    """Akış dosyasının metninde yalnız 'key' akışının steps bloğunu değiştirir; yorumlar ve diğer alanlar kalır."""
+    lines = text.split("\n")
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"^{re.escape(key)}\s*:", ln)), None)
+    if start is None:
+        raise ValueError(f"akış dosyada yok: {key}")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i] and not lines[i].startswith((" ", "#"))), len(lines))
+    st = next((i for i in range(start + 1, end) if re.match(r"^  steps\s*:", lines[i])), None)
+    if st is None:
+        raise ValueError(f"{key}: steps bloğu yok")
+    stop = st + 1
+    while stop < end and (lines[stop].startswith("    ") or not lines[stop].strip() and stop + 1 < end and lines[stop + 1].startswith("    -")):
+        stop += 1
+    block = ["  steps:", *[f"    - {step_text(r)}" for r in rows]] if rows else ["  steps: []"]
+    return "\n".join(lines[:st] + block + lines[stop:])
+
+
 def step_text(row: dict) -> str:
     parts = []
     for k in STEP_KEYS:
@@ -714,6 +783,8 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 ol = Outline(idx, "")
                 ol.targets, ol.where = set(), {}
                 ol.walk_function(mod, fn, None)
+                if not ol.targets:   # gövde servis çağırmıyor: işi parametredeki Depends(f) yapıyor (ör. /me -> caller)
+                    _follow_depends(idx, mod, fn, ol)
                 out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router),
                             "file": mod.rel, "line": fn.lineno, "calls": calls})
     return out
@@ -1187,19 +1258,22 @@ class Project:
         return rows
 
     def order_status(self, flow: dict) -> tuple[bool, str]:
-        """Yazılı adımlar kodun bugünkü sırasıyla aynı mı (in, call, check, raises, uses, out). do/note/writes insanındır."""
+        """Yazılı adımlar kodda aynı sırayla var mı. Kodun ek adımları (commit, alan doğrulaması, yardımcı çağrısı) sırayı
+        bozmaz: yeni bağımlılığı 'adımlar', yeni hata dalını 'dallar' satırı yakalar. do/note/writes/out insanındır."""
         spec = flow["spec"]
         mod, cls, fn = find_method(self.idx, flow["feature"], spec["service"], flow_code_concept(flow))
         derived = Steps(self.idx, flow["feature"]).run(mod, fn, cls)
+        pairs = match_steps(spec["steps"], derived)
+        missing = [i for i, j in enumerate(pairs) if j is None]
+        extra = len(derived) - sum(1 for j in pairs if j is not None)
+        tail = f" (kodda ayrıca {extra} adım; dosyaya eklemek için: crew layout draft --sync {flow['id']})" if extra else ""
+        if not missing:
+            return True, f"{len(pairs)} adım kodla aynı sırada" + tail
         keys = ("in", "call", "check", "raises", "uses", "out")
-        want = [tuple(str(r.get(k, "")) for k in keys) for r in derived]
-        have = [tuple(str(s.get(k, "")) for k in keys) for s in spec["steps"]]
-        if want == have:
-            return True, f"{len(have)} adım kodla aynı sırada"
-        i = next((i for i, (a, b) in enumerate(zip(have, want)) if a != b), min(len(have), len(want)))
-        show = lambda t: "{" + ", ".join(f"{k}: {v}" for k, v in zip(keys, t) if v) + "}" if t else "-"
-        return False, (f"adım {i + 1} farklı: dosyada {show(have[i] if i < len(have) else ())}, kodda {show(want[i] if i < len(want) else ())}"
-                       f" (dosya {len(have)}, kod {len(want)} adım; koddan yeniden çıkar: crew layout draft)")
+        s = spec["steps"][missing[0]]
+        show = "{" + ", ".join(f"{k}: {s[k]}" for k in keys if s.get(k)) + "}"
+        return False, (f"adım {missing[0] + 1} kodda bu sırada yok: {show} (dosya {len(pairs)}, kod {len(derived)} adım;"
+                       f" koddan eşitle: crew layout draft --sync {flow['id']})")
 
     def entry_status(self, flow: dict) -> tuple[bool | None, str]:
         """Giriş noktası kodda mı ve servisi çağırıyor mu. None: bu tür otomatik doğrulanmıyor."""
@@ -2103,6 +2177,27 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
 
 
 # ── Girişler: dışarı açılan her şey (HTTP, CLI, iş, zamanlanmış iş) ve ardındaki servis metotları ────────────
+def _follow_depends(idx: "Index", mod: "Module", fn, ol: "Outline", depth: int = 0, seen: set | None = None) -> None:
+    """Ucun parametrelerindeki Depends(f) fonksiyonlarını (başka modülde de olsa, ör. interface/http/deps.py) ve onların
+    Depends'lerini yürür; servis çağrıları ucun hedefi sayılır. Yönlendirici ve süsleyici dependencies= koruyucudur, yürünmez."""
+    seen = set() if seen is None else seen
+    if depth > 3:
+        return
+    args = fn.args.args + fn.args.kwonlyargs
+    names = [n for a in args for n in _depends_names(a.annotation)]
+    names += [n for d in [*fn.args.defaults, *[k for k in fn.args.kw_defaults if k is not None]] for n in _depends_names(d)]
+    for name in dict.fromkeys(names):
+        hit = idx.lookup(mod, name)
+        if hit is None:
+            continue
+        dmod, node = idx.definition(*hit)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or (dmod.path, node.name) in seen:
+            continue
+        seen.add((dmod.path, node.name))
+        ol.walk_function(dmod, node, None)
+        _follow_depends(idx, dmod, node, ol, depth + 1, seen)
+
+
 def _depends_names(node) -> list[str]:
     """Bir ifadedeki Depends(f) / Security(f) çağrılarının f adları."""
     out = []
@@ -2946,14 +3041,58 @@ def write_baseline(cfg, errors: list[tuple[str, str, str]]) -> Path:
     return path
 
 
-def contract_changes(cfg, p: Project, base: str) -> list[str]:
-    """Onay gerektiren değişiklikler: akış dosyaları (arch/flows), taban listesinin büyümesi, akış testinin değişmesi ya da silinmesi."""
+def flow_changes(cfg, base: str, files: list[str]) -> list[tuple[str, str, str]]:
+    """Değişen akış dosyalarındaki her akış: (dosya, anahtar, tür). Tür: describe, sync, intent (eklendi/silindi dahil)."""
+    af = _archfacts()
+    out = []
+    for f in files:
+        if not (f.startswith(FLOWS_DIR + "/") and f.endswith(".yaml")):
+            continue
+        old_text = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+        path = cfg.project / f
+        try:
+            old = (cfg.parse_yaml(old_text.stdout) or {}) if old_text.returncode == 0 else {}
+            new = (cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        except ValueError:
+            out.append((f, "*", "intent"))
+            continue
+        old, new = (old if isinstance(old, dict) else {}), (new if isinstance(new, dict) else {})
+        for key in sorted(set(old) | set(new)):
+            if key not in old or key not in new:
+                out.append((f, key, "intent"))
+            elif old[key] != new[key]:
+                out.append((f, key, af.change_kind(old[key], new[key])))
+    return out
+
+
+_AF = None
+
+
+def _archfacts():
+    global _AF
+    if _AF is not None:
+        return _AF
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("crew_archfacts", Path(__file__).with_name("archfacts.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _AF = mod
+    return mod
+
+
+def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[str]:
+    """Onay gerektiren değişiklikler: akış niyeti (dal, hata kodu, giriş, test bağı, yeni paket), taban listesinin büyümesi,
+    akış testinin değişmesi ya da silinmesi. Yalnız açıklama ya da adımları koda eşitleme onay istemez (inceleyici görür);
+    strict (yüksek risk) her akış dosyası değişikliğinde onay ister."""
     out = []
     files = changed_files(cfg, base)
     src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
-    for f in files:
-        if f.startswith(FLOWS_DIR + "/"):
-            out.append(f"akış sözleşmesi değişti: {f}")
+    if strict:
+        out += [f"akış sözleşmesi değişti: {f}" for f in files if f.startswith(FLOWS_DIR + "/")]
+    else:
+        for f, key, kind in flow_changes(cfg, base, files):
+            if kind == "intent":
+                out.append(f"akış niyeti değişti: {f} {key}")
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
         key = lambda x: (x[0], x[1], x[2].split(" yalnız şunları taşır:")[0]) if x[0] == "A4" else tuple(x)   # layout.norm ile aynı

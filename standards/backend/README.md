@@ -34,6 +34,22 @@ bootstrap ─▶ infra, features                süreç ömürlü nesneleri bir 
 | Biz mi başlatıyoruz (kuyruktaki iş, zamanlı iş)? | `worker` (`kinds.py`, `schedules.py`) |
 | Kimin çağırdığı belirsiz mi? | Çağıran katman belirler. Yalnız `interface` kullanıyorsa `infra`'da olamaz |
 
+## Yüzeyin dış sisteme ihtiyacı (kimlik doğrulama gibi)
+
+Ara katman ya da uç (`interface/*`) bir dış sisteme gitmek zorunda kalırsa (jeton ya da belge doğrulama, imza kontrolü,
+hız sınırı sayacı) `infra`'yı doğrudan import edemez (B1). Kalıp hep aynıdır:
+
+```
+infra/<sağlayıcı>          belgeyi doğrular, ham sonucu döner (iş kuralı yok)
+features/<ad>/service.py   XService.authenticate(token) -> kimlik (*Out) ya da hata kodu; kuralı burada (rol, durum)
+bootstrap.py               servisi bir kez kurar, yüzeye verir
+interface/http/deps.py     yalnız servisi çağırır (FastAPI Depends); hata kodunu tek tablodan HTTP durumuna çevirir
+```
+
+Paketi yalnız `bootstrap` kurup yüzeye verirse B5 hatası çıkar (sağlayıcı iş kuralını atlayıp yüzeye sızmış olur).
+`deps.py` ortak kayıt dosyasıdır: her yüzey görevi kendi bağımlılığını sona ekler, var olan satırı değiştirmez. Hangi feature: kimliğin sahibi olan (kişiler, hesaplar); yoksa küçük bir `features/auth` açılır. Kimlik doğrulamanın dalları
+(geçersiz, süresi dolmuş, askıda) o servisin akışında yazılır ve testlenir; her uç tekrar yazmaz.
+
 ## Bir feature nasıl yazılır
 
 Her feature aynı okunur; veri tek yönde ve tek biçimde akar:

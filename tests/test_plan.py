@@ -192,6 +192,20 @@ class Plan(unittest.TestCase):
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
         self.assertEqual(r.finish("W-0004", gates=("test", "flows")).returncode, 0)  # birleşen dalın dosyası kapsam dışı sayılmaz
 
+    def test_dropping_the_flagged_task_releases_the_waiting_job(self):
+        r = Repo()
+        r.phase()
+        for tid in ("P1-I01", "P1-I02", "P1-L01"):
+            r.out("take", tid)
+        for w in ("W-0001", "W-0002", "W-0003"):
+            self.assertEqual(r.finish(w).returncode, 0)
+        r.out("take", "P1-F01")
+        r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=r.wt("W-0004"))
+        r.out("plan", "drop", "P1-I03", "--why", "gerek yok")
+        self.assertIn("P1-I03 düşürüldü: crew claim W-0004", r.out("next"))
+        self.assertIn("bekleme bağı kaldırıldı", r.out("claim", "W-0004"))
+        self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
+
     def test_flow_written_after_the_task_is_attached_without_replanning(self):
         r = Repo()
         r.out("plan", "init")
@@ -630,7 +644,7 @@ class AutonomousPlan(unittest.TestCase):
         f.write_text(f.read_text().replace("test: test_browse_lists_newest_first}", "test: test_browse_lists_newest_first, note: x}", 1))
         r.commit("akış", cwd=r.wt("W-0001"))
         r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
-        self.assertIn("insan onayı yok — gerekçe: akış sözleşmesi değişti", r.crew("close", "W-0001", ok=False).stderr)
+        self.assertIn("insan onayı yok — gerekçe: akış niyeti değişti", r.crew("close", "W-0001", ok=False).stderr)
 
     def test_done_phase_takes_no_new_tasks(self):
         r = Repo()

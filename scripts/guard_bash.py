@@ -372,6 +372,8 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
                 raise Deny(f"crew layout {lsub or '?'} deployer'a kapalı (izinli: {', '.join(sorted(LAYOUT_DEPLOYER))})")
             if lsub == "audit" and any(t.startswith("--w") for t in crew[3:]):
                 raise Deny("crew layout audit --write-tests yalnız ana oturum")
+            if lsub == "draft" and any(t.startswith("--s") for t in crew[3:]):
+                raise Deny("crew layout draft --sync akış dosyasına yazar; yalnız yazar")
             return
         if sub == "report":
             check_report(crew, "writer")
@@ -524,6 +526,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny(f"crew layout {lsub or '?'} bu role kapalı (izinli: {', '.join(sorted(allowed))})")
             if lsub == "audit" and any(t.startswith("--w") for t in tokens[3:]):   # kısaltma da (--wr) yazar
                 raise Deny("crew layout audit --write-tests tüm akış dosyalarına yazar; yalnız ana oturum (insan onayıyla)")
+            if lsub == "draft" and role != "writer" and any(t.startswith("--s") for t in tokens[3:]):
+                raise Deny("crew layout draft --sync akış dosyasına yazar; yalnız yazar (tester ve inceleyici okur)")
             return
         if sub == "discover":
             dsub = subcommand(tokens, 2)
@@ -713,6 +717,9 @@ def self_test() -> int:
         ("crew:writer", "/x/bin/crew layout baseline --accept-growth", False),
         ("crew:tester", "crew layout baseline --list", True), ("crew:reviewer", "crew layout baseline --list --details", True),
         ("crew:writer", "crew layout baseline --li", True), ("crew:writer", "crew layout baseline", False),
+        ("crew:writer", "crew layout draft --sync notes.notes.submit", True), ("crew:reviewer", "crew layout draft --sync notes.notes.submit", False),
+        ("crew:tester", "crew layout draft --sy x.y.z", False), ("crew:reviewer", "crew layout draft notes", True),
+        ("crew:deployer", "crew layout draft --sync x.y.z", False),
         ("crew:reviewer", "crew layout baseline --list --accept-growth", False), ("crew:tester", "crew layout baseline --list --a", False),
         ("crew:deployer", "crew layout baseline --list", True), ("crew:deployer", "crew layout baseline", False), ("crew:writer", "/x/bin/crew layout check", True),
         ("crew:reviewer", "crew layout audit --details", True), ("crew:tester", "crew layout audit --write-tests", False), ("crew:writer", "crew layout audit --wr", False), ("crew:writer", "/x/bin/crew layout audit --write-tests", False),

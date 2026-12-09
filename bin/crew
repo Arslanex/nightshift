@@ -961,7 +961,8 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None) -> li
             if name in changed:
                 reasons.append(f"{name} değişti")
         try:
-            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"), defer)
+            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"), defer,
+                                                   strict=bool(requires_for(project, rec.get("risk"))["approval"]))   # onaylı sınıfta her akış değişikliği gerekçede görünür
             problems += flow_problems
             reasons += contract
         except lay.LayoutError as exc:
@@ -1503,8 +1504,13 @@ def resume_dependency(project: Project, rec: dict) -> None:
     dep = rec.get("waiting_on")
     pl = plan_module().Plan(sys.modules[__name__], project)
     state = pl.status_of(dep) if dep else None
+    if state in ("dropped", None):   # beklenen görev düşürüldü ya da yok: bağ çözülür, iş kendi kapsamıyla sürer
+        rec.pop("waiting_on", None)
+        print(f"{dep or 'beklenen görev'} {'düşürüldü' if state else 'planda yok'}: bekleme bağı kaldırıldı, {rec['id']} kendi kapsamıyla sürer"
+              " (gereken dosya kapsamda değilse: crew rescope)")
+        return
     if state != "done":
-        raise Refuse(f"{rec['id']} hâlâ {dep} görevini bekliyor (durum: {state or '?'})")
+        raise Refuse(f"{rec['id']} hâlâ {dep} görevini bekliyor (durum: {state})")
     _, _, t = pl.find(dep)
     tips = merge_branches(project.worktree_of(rec), [f"crew/{t['work']}"]) if t.get("work") else []
     if tips:

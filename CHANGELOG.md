@@ -1,5 +1,19 @@
 # Değişiklik günlüğü
 
+## 0.9.0
+
+Akış sürtünmesi: onay yalnız niyet değişince.
+
+- Akış dosyası değişikliği üç türe ayrılır: yalnız açıklama, adımları koda eşitleme ve niyet (dal, hata kodu, giriş, test bağı, adımların yeni paketi ya da hata kodu). `crew close` yalnız niyet değişikliğinde onay ister; risk sınıfı zaten onay istiyorsa her akış değişikliği gerekçede görünmeye devam eder. `crew layout flow-diff` üç türü ayrı yazar.
+- `verify` sıra satırı: yazılı adımlar kodda aynı sırayla bulunmalı; kodun ek adımları (commit, alan doğrulaması, yardımcı çağrısı) artık sırayı bozmaz. Kısa çağrı adı `Sınıf.metot`'un sonuyla eşleşir, `out` ve `in` adlandırma sayılır.
+- Yeni `crew layout draft --sync <kimlik>`: tek akışın adımlarını koddan yeniden yazar; eşleşen adımın do/note/writes alanı, yorumlar ve diğer akışlar korunur. Yalnız yazar çalıştırabilir.
+- Backend standardına "Yüzeyin dış sisteme ihtiyacı" kalıbı (kimlik doğrulama: infra → features servisi → bootstrap → ara katman). Paketi yalnız bootstrap kullandığında B5 hatası bu kalıbı gösterir.
+- `interface/http/deps.py` plan ortak kayıt dosyalarına eklendi: giriş görevi arayan kişi, rol gibi bağımlılığı ayrı görev açmadan ekler (yalnız ekleme).
+- `crew flag` ile bir göreve bağlanan iş, o görev düşürülünce sonsuza dek bekliyordu (`crew claim` reddediyordu). Artık bağ çözülür; `crew next` işi "devam ettirilebilir" gösterir.
+- Uç gövdesi servis çağırmıyor da işi parametredeki `Depends(f)` yapıyorsa (ör. `/me` → `interface/http/deps.py` `caller`), giriş denetimi o fonksiyonu ve onun Depends'lerini izler; önceden "servisi çağırmıyor" diyordu. Yönlendirici düzeyindeki `dependencies=` koruyucu sayılır, izlenmez.
+- SQL profili `infra database` iskeletinde `UnitOfWork` tipli depo alanları ve `__enter__ -> Self` ile gelir (akış analizi depo çağrılarını görür).
+- Yükseltme notu: önceden "sıra" yüzünden kırmızı olan akışların bir kısmı yeşile döner; ek adımlar bilgi olarak görünür.
+
 ## 0.8.6
 
 Yavaş ve asılı kapılar, çok sayıda paralel iş, günlerce kullanım ve gerçek Postgres ile yapılan denemelerin bulguları.

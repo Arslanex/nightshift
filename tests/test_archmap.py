@@ -840,8 +840,24 @@ class CrewIntegration(unittest.TestCase):
         p.commit("change")
         problems, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
         self.assertTrue(any("niyette yok: bad_credentials" in x for x in problems))
-        self.assertTrue(any("akış sözleşmesi değişti" in r for r in reasons))
+        self.assertTrue(any("akış niyeti değişti" in r and "login" in r for r in reasons))   # dal silindi
         self.assertTrue(any("akış testi değişti" in r and "test_login_bad_password" in r for r in reasons))
+        _, strict = lay.job_gate(p.root, ["identity.identity.login"], base, strict=True)
+        self.assertTrue(any("akış sözleşmesi değişti" in r for r in strict))
+
+    def test_syncing_steps_needs_no_approval_but_a_new_package_does(self):
+        p = Identity()
+        base = p.git("rev-parse", "HEAD").strip()
+        text = (p.root / FLOWS).read_text()
+        first = next(l for l in text.splitlines() if l.strip().startswith("- {call"))
+        p.edit(FLOWS, first + "\n", first.replace("}", ', out: "renamed"}') + "\n")
+        p.commit("rename out")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertEqual([r for r in reasons if "akış" in r], [])
+        p.edit(FLOWS, first.replace("}", ', out: "renamed"}'), first.replace("}", ', out: "renamed"}') + '\n    - {call: "X.y", uses: "infra/other"}')
+        p.commit("new pkg")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertTrue(any("akış niyeti değişti" in r for r in reasons))
 
     def test_open_records_flows_and_adds_gate(self):
         p = Identity()
@@ -956,6 +972,42 @@ class WorkerAndCalls(unittest.TestCase):
         steps = lay.archmap().Steps(proj.idx, "identity").run(mod, fn, cls)
         self.assertIn("UsersRepo.find_by_email", [s.get("call") for s in steps])
 
+    def test_extra_code_steps_keep_order_and_sync_restores_them(self):
+        p = Identity()
+        drop = '    - {call: "verify_password", uses: "lib/passwords", do: "parolayı doğrula"}\n'
+        p.edit(FLOWS, drop, "")
+        rows = dict((lb, (ok, d)) for lb, ok, d in p.project().evaluate(p.project().flow("identity.identity.login")))
+        self.assertTrue(rows["sıra"][0], rows["sıra"])
+        self.assertIn("kodda ayrıca 1 adım", rows["sıra"][1])
+        p.edit(FLOWS, '"SessionsRepo.create"', '"SessionsRepo.nope"')   # yazılı adım kodda yok
+        rows = dict((lb, (ok, d)) for lb, ok, d in p.project().evaluate(p.project().flow("identity.identity.login")))
+        self.assertFalse(rows["sıra"][0])
+        self.assertIn("kodda bu sırada yok", rows["sıra"][1])
+        p.edit(FLOWS, '"SessionsRepo.nope"', '"SessionsRepo.create"')
+        out = lay.sync_flow(p.root, "identity.identity.login")
+        self.assertIn("3 adım → 4 adım", out[0])
+        text = (p.root / FLOWS).read_text()
+        self.assertIn('do: "kullanıcıyı bul"', text)
+        self.assertIn('do: "oturum aç"', text)
+        self.assertIn("verify_password", text)
+        self.assertIn("logout:", text)
+        self.assertEqual(lay.sync_flow(p.root, "identity.identity.login"), ["identity.identity.login: adımlar zaten kodla aynı"])
+        rows = dict((lb, (ok, d)) for lb, ok, d in p.project().evaluate(p.project().flow("identity.identity.login")))
+        self.assertEqual(rows["sıra"][1], "4 adım kodla aynı sırada")
+
+    def test_route_whose_work_is_a_depends_function_reaches_the_service(self):
+        p = Identity()
+        deps = "src/app/interface/http/deps.py"
+        p.write(deps, (p.root / deps).read_text() + "\n\nasync def logged_out(token: str, c: Container = Depends(container)) -> None:\n"
+                "    await c.identity.logout(token)\n")
+        p.edit(deps, "from fastapi import Request", "from fastapi import Depends, Request")
+        route = "src/app/interface/api/routes/identity.py"
+        p.edit(route, "async def logout(token: str, c: Container = Depends(container)):\n    await c.identity.logout(token)",
+               "async def logout(done: None = Depends(logged_out)):\n    return done")
+        p.edit(route, "import container", "import container, logged_out")
+        rows = dict((lb, (ok, d)) for lb, ok, d in p.project().evaluate(p.project().flow("identity.identity.logout")))
+        self.assertTrue(rows["giriş"][0], rows["giriş"])
+
     def test_error_raised_in_a_called_feature_passes_through(self):
         p = Identity()
         p.write("src/app/features/audit/__init__.py", '"""Denetim."""\n')
@@ -1063,10 +1115,14 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIn("1. Video kaydı (media) yazılır.", flow)
         self.assertIn("kayıt döner", flow)
         self.assertIn("açıklama    1/3 akışın", p.cli("audit", "library").stdout)
-        p.edit(lib, 'out: "row", do: "Video kaydı', 'out: "media", do: "Video kaydı')   # davranış alanı
+        p.edit(lib, 'out: "row", do: "Video kaydı', 'out: "media", do: "Video kaydı')   # adım adı: koda eşitleme
+        res = p.cli("flow-diff")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("add: adımlar koda eşitlendi", res.stdout)
+        p.edit(lib, "writes: [media], test: test_add_records_media,", "writes: [media, files], test: test_add_records_media,")   # dal
         res = p.cli("flow-diff")
         self.assertEqual(res.returncode, 1)
-        self.assertIn("add: davranış değişti", res.stdout)
+        self.assertIn("add: niyet değişti", res.stdout)
         res = p.cli("flow-diff", "--base=--output=x")
         self.assertEqual(res.returncode, 2)
         self.assertFalse((p.root / "x").exists())

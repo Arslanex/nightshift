@@ -674,7 +674,10 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
             if not got:
                 warns.append(("B5", f"{layer}/{pkg}", "kullanıcısı yok (silinebilir mi?)"))
             elif not got & set(allowed_layers):
-                errors.append(("B5", f"{layer}/{pkg}", f"yalnız {', '.join(sorted(got))} kullanıyor; yeri o katman olmalı ya da {'/'.join(allowed_layers)} kullanmalı"))
+                hint = (" (yüzeyin ihtiyacıysa, ör. belge/jeton doğrulama: bir features servisi bu paketi sarar,"
+                        " bootstrap o servisi kurar, ara katman yalnız servisi çağırır; standards/backend/README.md"
+                        " \"Yüzeyin dış sisteme ihtiyacı\")") if got <= {"bootstrap", "main"} else ""
+                errors.append(("B5", f"{layer}/{pkg}", f"yalnız {', '.join(sorted(got))} kullanıyor; yeri o katman olmalı ya da {'/'.join(allowed_layers)} kullanmalı" + hint))
     return errors, warns
 
 
@@ -1220,7 +1223,16 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
                 "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine"]\n',
                 "engine.py": "def make_engine(url: str):\n    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\"\"\"\n    raise NotImplementedError\n",
-                "uow.py": "class UnitOfWork:\n    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\"\"\"\n",
+                "uow.py": ("from typing import Self\n\n\nclass UnitOfWork:\n"
+                           "    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
+                           "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
+                           "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\"\"\"\n\n"
+                           "    def __init__(self, session_factory) -> None:\n        self._factory = session_factory\n\n"
+                           "    def __enter__(self) -> Self:\n        self.session = self._factory()\n"
+                           "        # self.users: UsersRepo = UsersRepo(self.session)\n        return self\n\n"
+                           "    def __exit__(self, *exc) -> None:\n        if exc[0] is not None:\n            self.session.rollback()\n"
+                           "        self.session.close()\n\n"
+                           "    def commit(self) -> None:\n        self.session.commit()\n"),
                 "base.py": "# Tablo tabanı (declarative base) ve ortak sütunlar\n",
                 "models/__init__.py": "",
                 "repos/__init__.py": "",
@@ -1776,7 +1788,8 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, 
     return out
 
 
-def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None,
+             strict: bool = False) -> tuple[list[str], list[str]]:
     """crew close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
     cfg = load(project)
     if cfg.ts:
@@ -1812,7 +1825,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
         others = [x for x in others if key(*x) not in before]
     problems += [f"akış {i} (değişiklikten etkilenen akış) [{lb}] {d}" for i, lb, d in others]
     try:
-        reasons = am.contract_changes(cfg, proj, base) if base else []
+        reasons = am.contract_changes(cfg, proj, base, strict) if base else []
     except ValueError as exc:
         problems.append(str(exc))
         reasons = []
@@ -1996,6 +2009,38 @@ def env_hint(project: Path, hosts: list[str]) -> list[str]:
     return out
 
 
+def sync_flow(project: Path, ident: str) -> list[str]:
+    """crew layout draft --sync: tek akışın adımlarını kodun bugünkü sırasıyla yeniden yazar. Giriş, servis, dallar ve
+    testler değişmez; eşleşen adımın do/note/writes alanı korunur. Sonuç flow-diff'te 'koda eşitleme' sayılır."""
+    cfg = load(project)
+    if cfg.ts:
+        raise LayoutError("--sync yalnız backend akışları için")
+    am = archmap()
+    proj = am.Project(cfg, list_files(cfg))
+    f = proj.flow(ident)
+    if f is None:
+        raise LayoutError(f"akış yok: {ident} (kimlik: <feature>.<kavram>.<ad>; liste: crew layout audit)")
+    spec = f["spec"]
+    mod, cls, fn = am.find_method(proj.idx, f["feature"], spec["service"], am.flow_code_concept(f))
+    if fn is None:
+        raise LayoutError(f"{ident}: servis metodu kodda yok ({spec['service']}); adımlar eşitlenemez")
+    derived = am.Steps(proj.idx, f["feature"]).run(mod, fn, cls)
+    old = [s for s in spec.get("steps") or [] if isinstance(s, dict)]
+    rows = am.synced_steps(old, derived)
+    path = project / f["file"] if not Path(f["file"]).is_absolute() else Path(f["file"])
+    text = path.read_text(encoding="utf-8")
+    try:
+        new = am.sync_flow_text(text, f["key"], rows)
+    except ValueError as exc:
+        raise LayoutError(str(exc))
+    if new == text:
+        return [f"{ident}: adımlar zaten kodla aynı"]
+    path.write_text(new, encoding="utf-8")
+    kept = sum(1 for r in rows if "do" in r)
+    return [f"{ident}: {len(old)} adım → {len(rows)} adım (açıklaması korunan {kept}); yazıldı: {f['file']}",
+            "dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (crew layout flow-diff ile denetle)"]
+
+
 def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
     """Akış dosyalarını base ile karşılaştırır: her akış için 'yalnız açıklama' ya da 'davranış değişti'.
     /crew:describe sonrası denetim: açıklama yazarken niyet değişmemeli."""
@@ -2009,7 +2054,7 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
                                 capture_output=True, text=True, check=True).stdout.split()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise LayoutError(f"git diff okunamadı ({base}): {getattr(exc, 'stderr', '') or exc}")
-    lines, changed = [], False
+    lines, changed, synced = [], False, False
     for rel in sorted(set(n for n in names if n.endswith(".yaml"))):
         try:
             old_text = subprocess.run(["git", "-C", str(project), "show", f"{base}:{rel}"], capture_output=True, text=True,
@@ -2032,10 +2077,14 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
                 lines.append(f"✗ {rel} {key}: akış {'eklendi' if key in new else 'silindi'}")
                 changed = True
             elif old[key] != new[key]:
-                same = af.described_only(old[key], new[key])
-                changed = changed or not same
-                lines.append(f"{'✓' if same else '✗'} {rel} {key}: {'yalnız açıklama' if same else 'davranış değişti'}")
-    lines.append("flow-diff: " + ("davranış değişikliği var (niyet değişikliği onay ister)" if changed else
+                kind = af.change_kind(old[key], new[key])
+                synced = synced or kind == "sync"
+                changed = changed or kind == "intent"
+                lines.append({"describe": f"✓ {rel} {key}: yalnız açıklama",
+                              "sync": f"✓ {rel} {key}: adımlar koda eşitlendi (dallar, testler, paketler aynı; onay gerekmez)",
+                              "intent": f"✗ {rel} {key}: niyet değişti"}[kind])
+    lines.append("flow-diff: " + ("niyet değişikliği var (dal, hata kodu, giriş, test ya da paket; onay ister)" if changed else
+                                  "adımlar koda eşitlendi, niyet aynı" if synced else
                                   "yalnız açıklama değişti" if lines else "akış dosyası değişmedi"))
     return lines, changed
 
@@ -2277,7 +2326,9 @@ def main(argv: list[str], project: Path) -> int:
     di.add_argument("--app", action="append", help="Dockerfile'ı olan uygulama klasörü (boşsa kökte paket tanımı olan klasörler)")
     di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
-    d.add_argument("feature")
+    d.add_argument("feature", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")
+    d.add_argument("--sync", action="store_true",
+                   help="tek akışın adımlarını koddan yeniden yazar (do/note/writes korunur; giriş, dallar, testler değişmez)")
     args = p.parse_args(argv)
     try:
         if args.cmd == "check":
@@ -2455,6 +2506,10 @@ def main(argv: list[str], project: Path) -> int:
         if args.cmd == "deploy-init":
             edge = None if args.edge is None else [e for e in args.edge if e != "none"]
             for line in deploy_init(project, args.scenario, args.env, edge, args.monitoring, args.app, args.dry_run):
+                print(line)
+            return 0
+        if args.cmd == "draft" and args.sync:
+            for line in sync_flow(project, args.feature):
                 print(line)
             return 0
         if args.cmd == "draft":

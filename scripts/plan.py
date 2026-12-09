@@ -567,8 +567,11 @@ class Plan:
                 continue
             for tid, t in ph["tasks"].items():
                 st = t.get("status")
-                if st == "waiting" and t.get("on") and t.get("work") and self.status_of(t["on"]) == "done":
+                dep = self.status_of(t["on"]) if st == "waiting" and t.get("on") and t.get("work") else ""
+                if dep == "done":
                     out["resume"].append((tid, t, [f"{t['on']} bitti: crew claim {t['work']} (bağımlılık dalı birleşir), sonra writer"]))
+                elif dep in ("dropped", None):
+                    out["resume"].append((tid, t, [f"{t['on']} düşürüldü: crew claim {t['work']} (bağ kalkar; gereken dosya için crew rescope), sonra writer"]))
                 elif st in HELD:
                     out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
                 elif st == "proposed":

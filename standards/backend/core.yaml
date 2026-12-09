@@ -19,6 +19,7 @@ plan:                    # crew plan: görev kimliğinin katman kodu, katman sı
   registries:            # birçok görevin satır eklediği dosyalar: aynı anda açılabilir, yalnız ekleme yapılır, git union birleştirir
     - "interface/*/app.py"
     - "interface/http/errors.py"
+    - "interface/http/deps.py"     # uca özel bağımlılıklar (arayan kişi, rol, kota): her yüzey görevi ekler
     - "worker/kinds.py"
     - "worker/schedules.py"
     - "bootstrap.py"
