@@ -92,7 +92,7 @@ nightshift deposuna `gh issue create` çalışmaz. `nightshift issue draft`, gö
 guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/passwords/, tests/unit/lib/passwords/); nightshift block yetki-yok ile dur
 ```
 
-Dosya işin kapsamında değil. Gerçekten gerekliyse: plan görevine bağlı işte görev değiştiyse (`nightshift plan edit`) `nightshift rescope W-xxxx` kapsamı görevin dosyalarıyla eşitler (ana oturum). Plan dışı işte `nightshift rescope` dosya eklemez, yalnız kapı komutunu ve sınıfı `ownership.yaml`'ın bugünkü hâline getirir; dosya eklemek için işi iptal edip yeniden aç. Ajan işi iptal etmez, kapsam dışına yazmaz; plan görevindeyse `nightshift flag`, değilse `nightshift block W-xxxx yetki-yok` açar.
+Dosya işin kapsamında değil. Gerçekten gerekliyse: plan görevine bağlı işte görev değiştiyse (`nightshift plan edit`) `nightshift rescope W-xxxx` kapsamı görevin dosyalarıyla eşitler (ana oturum). Plan dışı işte ana oturum dosyayı `nightshift rescope W-xxxx --file <yol> --why "<neden>"` ile ekler (çakışma ve sınıf denetlenir). Ajan işi iptal etmez, kapsam dışına yazmaz; plan görevindeyse `nightshift flag`, değilse `nightshift block W-xxxx yetki-yok` açar.
 
 ```text
 guard_scope: src/app/lib/passwords/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri nightshift layout scaffold ile aç, olmuyorsa nightshift block yetki-yok ile dur
@@ -120,7 +120,7 @@ Her satır bir eksiktir; sırayla gider:
 | `reviewer raporu yok` / `bayat` / `reviewer hükmü: düzeltilmeli` | Reviewer'ı çağır ya da bulguları düzelt (tur aç) |
 | `insan onayı yok` | Risk sınıfı onay istiyor: `nightshift approve W-xxxx --why "..."` (yalnız sen) |
 | `insan onayı bayat (onaydan sonra commit değişti)` | Yeniden onay ver |
-| `iş kaydı dışında değişiklik: ...` | O dosyaları geri al; plan görevindeki işte kapsam görevden daraldıysa `nightshift rescope`; plan dışı işte iptal edip yeniden aç |
+| `iş kaydı dışında değişiklik: ...` | O dosyaları geri al; plan görevindeki işte kapsam görevden daraldıysa `nightshift rescope`; plan dışı işte dosya gerçekten gerekliyse `nightshift rescope W-xxxx --file <yol> --why "<neden>"` |
 | `mimari [X] ...` | `nightshift layout check` hatası; kural kodunun anlamı [backend/rules.md](backend/rules.md) |
 | `iş engelli: ...` | Önce engeli çöz (aşağıda) |
 | `dalda commit yok` | Değişiklik gerekmiyorsa `nightshift close --abandon --why "..."` |

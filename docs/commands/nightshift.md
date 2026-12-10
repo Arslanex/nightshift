@@ -404,14 +404,14 @@ W-0002 devralındı
 **Ne yapar.** Açık işin kaydını bugünkü duruma eşitler. İki biçimi var:
 
 - **Plan görevine bağlı iş:** kapsamı görevin bugünkü dosyalarıyla genişletir (yalnız ekler, çıkarmaz), akış kapısını görevin akışlarına uydurur, kapı komutlarını sahiplik dosyasından yeniler, sınıfı gerekirse yükseltir. Çakışma denetlenir. Görev sonradan akış ya da paket aldıysa (`nightshift plan edit`) iş iptal edilmeden sürer.
-- **Plan dışı iş:** dosyalar aynı kalır; yalnız kapı komutları ve sınıf `ownership.yaml`'ın bugünkü hâlinden yenilenir. Dosya eklemek için işi iptal edip yeniden açmak gerekir.
+- **Plan dışı iş:** kapı komutları ve sınıf `ownership.yaml`'ın bugünkü hâlinden yenilenir. `--file <yol> --why "<neden>"` dosya ekler (yalnız ekler): yazar kapsam dışı bir dosyaya takıldıysa (ör. değişen fonksiyonun eski testi) iş iptal edilmeden sürer. Çakışma ve yol denetlenir, sınıf gerekirse yükselir, kilit yeni dosyayı taşır. Plan görevine bağlı işte `--file` reddedilir; dosya göreve eklenir.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
 
 ```bash
-nightshift rescope <W-xxxx>
+nightshift rescope <W-xxxx> [--file <yol> ... --why "<neden>"] [--new-dirs]
 ```
 
 **Örnek.** Plan görevine bağlı iş (görev sonradan `infra/store` aldı):
@@ -429,11 +429,21 @@ $ nightshift rescope W-0002
 W-0002: kapsam güncel
 ```
 
-Plan dışı iş: dosyalar aynı kalır, yalnız kapılar ve sınıf yenilenir:
+Plan dışı iş: kapılar ve sınıf yenilenir; `--file` ile dosya eklenir:
 
 ```text
-$ nightshift rescope W-0002
-W-0002: kapılar ve sınıf güncel (plan dışı işte kapsam değişmez; dosya eklemek için işi iptal edip yeniden aç)
+$ nightshift rescope W-0001
+W-0001: kapılar ve sınıf güncel (dosya eklemek için --file <yol> --why '<neden>')
+
+$ nightshift rescope W-0001 --file src/b.py
+nightshift: plan dışı işe dosya eklemek --why "<neden>" ister
+
+$ nightshift rescope W-0001 --file src/b.py --why "a'yı kullanan test"
+W-0001 kapsamı genişledi: src/b.py
+
+$ nightshift rescope W-0001 --file migrations/0002.py --why "göç gerekiyor"
+  sınıf yükseldi: C3 (inceleme: True, onay: True)
+W-0001 kapsamı genişledi: migrations/0002.py
 ```
 
 Kapı komutu değişirse (burada `.claude/ownership.yaml`'daki `test` komutu değişti) eski tester raporu eski komutladır; `nightshift rescope` bunu söyler ve kapıların yeniden koşulmasını ister:
@@ -984,7 +994,7 @@ nightshift: geçersiz iş kimliği: abc
 
 ### nightshift gate
 
-**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `flows` kapısı bu komutla koşmaz (`nightshift layout verify <akışlar> --base <base> --run` kullan).
+**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `nightshift gate W-xxxx flows` işin akışlarıyla `nightshift layout verify <akışlar> --base <base> --run` koşar; kapı süre sınırı uygulanmaz, her dalın kendi sınırı vardır.
 
 **Kim çalıştırır.** Tester (kapıları böyle koşar), writer ve reviewer (bir testi doğrulamak için), ana oturum. Yorumlayıcıyı ya da `pytest`'i doğrudan çağırmak yerine bunu kullan: iş kaydındaki ortamla koşar.
 
@@ -1049,11 +1059,11 @@ nightshift: W-0001 kaydında 'test' kapı komutu yok (kapılar: -)
 $ nightshift gate W-0002 nope
 nightshift: W-0002 kaydında 'nope' kapı komutu yok (kapılar: lint, test)
 
-$ nightshift gate W-0002 flows
-nightshift: flows kapısı nightshift layout verify <akışlar> --base <base> --run ile koşulur (her dalın kendi süre sınırı var)
+$ nightshift gate W-0001 flows
+nightshift: W-0001 kaydında akış ya da base yok: flows kapısı yok
 ```
 
-**Çıkış kodları.** Komutun çıkış kodu · 124 süre sınırı aşıldı (rapora `--gate test=fail:süre aşıldı (20 dk)` yaz) · 1 kayıtta o kapı yok, worktree yok ya da `flows` istendi.
+**Çıkış kodları.** Komutun çıkış kodu · 124 süre sınırı aşıldı (rapora `--gate test=fail:süre aşıldı (20 dk)` yaz) · 1 kayıtta o kapı yok ya da worktree yok.
 
 **İlgili.** [nightshift report](#nightshift-report), [../agents.md](../agents.md).
 
@@ -1405,7 +1415,7 @@ nightshift: P1 aktif değil (durum planned): nightshift plan phase P1 --activate
 
 **Ne yapar.** İş, kendi paketinin dışında bir değişikliğe ihtiyaç duyduğunda çağrılır. Hedefe göre bir öneri görevi açar ya da var olan göreve bağlanır ve işi `bagimlilik-bekliyor` ile bekletir (iş kilidini ve dosyalarını tutar, ama aynı dosyalar için kesişim sayılmaz). Öneri görevi `proposed` durumundadır: kullanıcı `nightshift plan approve <görev> --why ...` ile onaylayana kadar başlamaz; onaylı plan gece yürütülürken sorulmaz, iş bekler ve sabah raporuna (`nightshift digest`) girer. Düzeltme bitince `nightshift next` "devam ettirilebilir" der, `nightshift claim` dalı birleştirir.
 
-Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; öneri fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç bulguları böyle gelir).
+Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; öneri fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç bulguları böyle gelir); bunun için plan gerekmez, `nightshift plan init` birikimi korur.
 
 **Kim çalıştırır.** Writer ve deployer (iş bekletir), reviewer (yalnız `--backlog`), ana oturum. Tester çalıştıramaz: kırmızı kapıyı raporlar. İş plan görevine bağlı değilse `nightshift block` kullanılır.
 

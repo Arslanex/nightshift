@@ -393,6 +393,36 @@ class RescopeOutsidePlanTests(Base):
         self.assertIn("güncel", self.r.nightshift("rescope", "W-0001").stdout)
 
 
+    def test_rescope_adds_files_to_a_job_without_task(self):
+        self.r.open("src/a.py")
+        self.assertEqual(self.r.nightshift("rescope", "W-0001", "--file", "src/b.py").returncode, 2)   # neden ister
+        res = self.r.nightshift("rescope", "W-0001", "--file", "src/b.py", "--why", "a'yı kullanan test")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.r.commit_in_wt(name="src/b.py", text="y = 2\n")
+        self.assertNotIn("src/b.py", self.r.nightshift("close", "W-0001").stderr)   # artık kapsam içinde
+        self.assertEqual(self.r.open("src/b.py", title="ikinci").returncode, 5)   # kilit yeni dosyayı taşır
+
+    def test_rescope_file_raises_class_and_checks_overlap_and_path(self):
+        self.r.open("src/a.py")
+        self.assertEqual(self.r.open("migrations/0001.py", title="göç", area="db").returncode, 0)
+        busy = self.r.nightshift("rescope", "W-0001", "--file", "migrations/0001.py", "--why", "x")
+        self.assertEqual(busy.returncode, 5, busy.stdout + busy.stderr)
+        res = self.r.nightshift("rescope", "W-0001", "--file", "migrations/0002.py", "--why", "x")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rec = next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
+        self.assertIn("risk: C3", rec)
+        self.assertIn("approval: true", rec)
+
+    def test_flag_backlog_works_without_plan(self):
+        self.r.open("src/a.py")
+        res = self.r.nightshift("flag", "W-0001", "lib/text", "ortak kısaltma", "--backlog")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("ortak kısaltma", (self.r.root / ".claude/plan/backlog.yaml").read_text())
+        self.assertNotEqual(self.r.nightshift("flag", "W-0001", "lib/text", "bekle").returncode, 0)   # bekletmek plan ister
+        self.assertEqual(self.r.nightshift("plan", "init").returncode, 0)
+        self.assertIn("ortak kısaltma", (self.r.root / ".claude/plan/backlog.yaml").read_text())   # init birikimi korur
+
+
 class GateTests(Base):
     def test_gate_runs_the_recorded_command_and_kills_a_hanging_one(self):
         own = self.r.root / ".claude" / "ownership.yaml"

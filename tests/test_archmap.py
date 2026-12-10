@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -960,6 +961,14 @@ class NightshiftIntegration(unittest.TestCase):
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn("akışlar: identity.identity.login", ok.stdout)
         self.assertIn("flows", ok.stdout)
+        gate = subprocess.run([*NIGHTSHIFT, "gate", "W-0001", "flows"], cwd=p.root, env=env, capture_output=True, text=True)
+        rec = next((p.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
+        base = re.search(r"base: (\w+)", rec).group(1)
+        wt = next(x for x in (p.root.parent / "id-wt").iterdir() if x.name.startswith("W-0001"))
+        direct = subprocess.run([*NIGHTSHIFT, "layout", "verify", "identity.identity.login", "--base", base, "--run"], cwd=wt, env=env,
+                                capture_output=True, text=True)
+        self.assertIn(f"layout verify identity.identity.login --base {base} --run", gate.stdout)
+        self.assertEqual(gate.returncode, direct.returncode, gate.stdout + gate.stderr)   # gate flows = verify, worktree'de
         shutil.rmtree(p.root.parent / "id-wt", ignore_errors=True)
 
 

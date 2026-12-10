@@ -25,7 +25,7 @@ Dış kütüphane API'sini yazmadan önce sürümü paket kartından, imzayı ku
 
 ## tester
 
-**Ne yapar.** İş worktree'sinde istenen kapıları birer kez koşar. Önce `git rev-parse HEAD` ve `git status --porcelain` çıktısıyla raporu başlatır; ağaç kirliyse kapı koşmaz. Her kapıyı `nightshift gate W-xxxx <ad>` ile koşar (komutu kendi yazmaz). `flows` kapısı `nightshift layout verify <akışlar> --base <base> --run`'dır. Geçen, kalan ve atlanan test sayısını ve atlama nedenlerini yazar. Kırmızı kapıda ilk hatanın dosya:satır ve mesajını kopyalar. `nightshift report W-xxxx --role tester --gate lint=pass --gate test=fail:<hata>` ile bağlar.
+**Ne yapar.** İş worktree'sinde istenen kapıları birer kez koşar. Önce `git rev-parse HEAD` ve `git status --porcelain` çıktısıyla raporu başlatır; ağaç kirliyse kapı koşmaz. Her kapıyı `nightshift gate W-xxxx <ad>` ile koşar (komutu kendi yazmaz). `flows` kapısını da `nightshift gate W-xxxx flows` koşar (`nightshift layout verify <akışlar> --base <base> --run`). Geçen, kalan ve atlanan test sayısını ve atlama nedenlerini yazar. Kırmızı kapıda ilk hatanın dosya:satır ve mesajını kopyalar. `nightshift report W-xxxx --role tester --gate lint=pass --gate test=fail:<hata>` ile bağlar.
 
 **Yapamadıkları.** Dosya değiştiremez (Edit/Write engellenir). Yorum, öneri ve hüküm yazmaz. Bayrak açamaz (`nightshift flag`), `nightshift close` gibi yaşam döngüsü komutlarını çalıştıramaz, başka rolün raporunu yazamaz. Aynı kapıyı ikinci kez koşmaz; önceki turda aynı hata çıkmışsa `nightshift block` yazıp durur.
 

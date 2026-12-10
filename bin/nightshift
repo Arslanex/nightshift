@@ -734,7 +734,32 @@ def relink(project: Project, rec: dict) -> None:
             print(f"  bağımlılık: {rel} ana kopyadan bağlandı")
 
 
-def rescope_from_ownership(project: Project, rec: dict, a) -> int:
+def widen(project: Project, rec: dict, added: list[str], new_shared: list[str], a, tid: str | None) -> None:
+    """Açık işe dosya ekler: çakışma denetlenir, sınıf ancak yükselir, kilit yeni dosyaları taşır. Çağıran mutex'i tutar."""
+    hits = active_overlap(project, added, skip=rec["id"], shared=new_shared, task=tid)
+    if hits:
+        raise Refuse("yol kesişimi, kapsam genişlemedi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+    rec["files"] = [*(rec.get("files") or []), *added]
+    if new_shared:
+        rec["shared"] = list(dict.fromkeys([*(rec.get("shared") or []), *new_shared]))
+    risk = file_risk(project, rec["files"], rec.get("area"), None)   # yeni dosyalar sınıfı ancak yükseltir
+    top = strictest(project, [risk, rec.get("risk")])
+    if top != rec.get("risk"):
+        req = requires_for(project, top)
+        rec["risk"] = top
+        rec["requires"] = {k: bool((rec.get("requires") or {}).get(k)) or bool(req.get(k)) for k in ("review", "approval")}
+        print(f"  sınıf yükseldi: {top} (inceleme: {rec['requires']['review']}, onay: {rec['requires']['approval']})")
+    project.save(rec)
+    lock = project.lock_path(rec["id"])
+    if lock.exists():
+        data = json.loads(lock.read_text(encoding="utf-8") or "{}")
+        data["files"] = rec["files"]
+        lock.write_text(json.dumps(data), encoding="utf-8")
+    why = f"kapsam genişledi ({tid}): " if tid else f"kapsam genişledi ({a.why}): "
+    project.event(a.who, rec["id"], "note", why=why + ", ".join(added), data={"kind": "rescope", "files": added})
+
+
+def rescope_from_ownership(project: Project, rec: dict, a, quiet: bool = False) -> int:
     """Plan görevine bağlı olmayan açık iş: insan sahiplik dosyasında kapı komutunu ya da sınıfı değiştirdiyse iş kaydı
     onu izler (dosya eklenmez; kapsam değişikliği için iş yeniden açılır). Sınıf ancak yükselir. Çağıran mutex'i tutar."""
     areas = project.ownership().get("areas") or {}
@@ -756,7 +781,9 @@ def rescope_from_ownership(project: Project, rec: dict, a) -> int:
         rec["requires"] = {k: bool((rec.get("requires") or {}).get(k)) or bool(req.get(k)) for k in ("review", "approval")}
         changed.append(f"sınıf yükseldi: {top} (inceleme: {rec['requires']['review']}, onay: {rec['requires']['approval']})")
     if not changed:
-        print(f"{rec['id']}: kapılar ve sınıf güncel (plan dışı işte kapsam değişmez; dosya eklemek için işi iptal edip yeniden aç)")
+        if quiet:
+            return 0
+        print(f"{rec['id']}: kapılar ve sınıf güncel (dosya eklemek için --file <yol> --why '<neden>')")
         return 0
     project.save(rec)
     project.event(a.who, rec["id"], "note", why="iş kaydı sahiplik dosyasıyla eşitlendi", data={"kind": "rescope"})
@@ -772,8 +799,24 @@ def cmd_rescope(project: Project, a) -> int:
         rec = open_record(project, a.id)
         relink(project, rec)
         tid = rec.get("task")
+        if not tid and a.file:   # plan dışı işe dosya: yazar kapsam dışı dosyaya takıldıysa iş iptal edilmeden sürer
+            have = set(rec.get("files") or [])
+            added = [f for f in dict.fromkeys(clean_file(f) for f in a.file) if f not in have]
+            if not (a.why or "").strip():
+                raise Refuse("plan dışı işe dosya eklemek --why \"<neden>\" ister", 2)
+            wrong = [] if a.new_dirs else missing_path_problems(project, added)
+            if wrong:
+                raise Refuse("kapsam genişlemedi, yol büyük olasılıkla yanlış:\n  " + "\n  ".join(wrong)
+                             + "\nYolu düzelt; yol gerçekten yeniyse --new-dirs ekle.", 2)
+            if added:
+                widen(project, rec, added, [], a, None)
+            rescope_from_ownership(project, rec, a, quiet=True)   # yeni dosyanın alanı kapı komutu getirebilir
+            print(f"{a.id} kapsamı genişledi: " + (", ".join(added) or "yok (dosyalar zaten kayıtta)"))
+            return 0
         if not tid:   # plan dışı iş: dosyalar aynı kalır, kapı komutları ve sınıf sahiplik dosyasının bugünkü hâlinden
             return rescope_from_ownership(project, rec, a)
+        if a.file:
+            raise Refuse("plan görevine bağlı işin kapsamı plandan gelir: dosyayı göreve ekle (nightshift plan), sonra rescope", 2)
         pl.require()
         _, _, t = pl.find(tid)
         files, shared = pl.task_files(t, tid)
@@ -807,27 +850,7 @@ def cmd_rescope(project: Project, a) -> int:
             else:
                 print(f"{a.id}: kapsam güncel")
             return 0
-        new_shared = [f for f in shared if f in added]
-        hits = active_overlap(project, added, skip=a.id, shared=new_shared, task=tid)
-        if hits:
-            raise Refuse("yol kesişimi, kapsam genişlemedi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
-        rec["files"] = [*(rec.get("files") or []), *added]
-        if new_shared:
-            rec["shared"] = list(dict.fromkeys([*(rec.get("shared") or []), *new_shared]))
-        risk = file_risk(project, rec["files"], rec.get("area"), None)   # yeni dosyalar sınıfı ancak yükseltir
-        top = strictest(project, [risk, rec.get("risk")])
-        if top != rec.get("risk"):
-            req = requires_for(project, top)
-            rec["risk"] = top
-            rec["requires"] = {k: bool((rec.get("requires") or {}).get(k)) or bool(req.get(k)) for k in ("review", "approval")}
-            print(f"  sınıf yükseldi: {top} (inceleme: {rec['requires']['review']}, onay: {rec['requires']['approval']})")
-        project.save(rec)
-        lock = project.lock_path(a.id)
-        if lock.exists():
-            data = json.loads(lock.read_text(encoding="utf-8") or "{}")
-            data["files"] = rec["files"]
-            lock.write_text(json.dumps(data), encoding="utf-8")
-        project.event(a.who, a.id, "note", why=f"kapsam genişledi ({tid}): {', '.join(added)}", data={"kind": "rescope", "files": added})
+        widen(project, rec, added, [f for f in shared if f in added], a, tid)
     print(f"{a.id} kapsamı genişledi: " + ", ".join(added))
     return 0
 
@@ -1349,8 +1372,18 @@ def cmd_gate(project: Project, a) -> int:
     """İş kaydındaki kapı komutunu worktree'de süre sınırıyla koşar (tester bununla koşar). Asılı ya da sonsuz bekleyen
     komut süre dolunca bütün süreç grubuyla öldürülür; kapı "süre aşıldı" ile düşer (çıkış 124). Çıktı olduğu gibi akar."""
     rec = project.record(a.id)
-    if a.gate == "flows":
-        raise Refuse("flows kapısı nightshift layout verify <akışlar> --base <base> --run ile koşulur (her dalın kendi süre sınırı var)")
+    if a.gate == "flows":   # akış kapısı: verify her dalı kendi süre sınırıyla koşar, kapı sınırı uygulanmaz
+        flows = rec.get("flows") or []
+        if not flows or not rec.get("base"):
+            raise Refuse(f"{a.id} kaydında akış ya da base yok: flows kapısı yok")
+        wt = project.worktree_of(rec)
+        if not wt.exists():
+            raise Refuse(f"çalışma klasörü yok: {wt}")
+        cmd = [sys.executable, str(Path(__file__).resolve()), "layout", "verify", *flows, "--base", rec["base"], "--run"]
+        print(f"nightshift gate flows: nightshift layout verify {' '.join(flows)} --base {rec['base']} --run", flush=True)
+        rc = subprocess.run(cmd, cwd=str(wt)).returncode
+        print(f"nightshift gate flows: çıkış {rc}", flush=True)
+        return rc
     cmds = (rec.get("gate_commands") or {}).get(a.gate)
     if not cmds:
         raise Refuse(f"{a.id} kaydında '{a.gate}' kapı komutu yok (kapılar: {', '.join((rec.get('gate_commands') or {}).keys()) or '-'})")
@@ -1711,7 +1744,8 @@ def cmd_flag(project: Project, a) -> int:
     """Kendi paketinin dışında değişiklik gerekiyor: öneri görevi aç, işi beklet (ya da --backlog ile birikime yaz)."""
     pm = plan_module()
     pl = the_plan(project)
-    pl.require()
+    if not a.backlog:   # birikim planı olmayan projede de tutulur (.claude/plan/backlog.yaml); plan init onu korur
+        pl.require()
     with project.mutex():
         rec = project.record(a.id)
         if a.backlog:
@@ -1976,7 +2010,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--id")
     s = add("claim", cmd_claim)
     s.add_argument("--why")
-    add("rescope", cmd_rescope, help="açık işi eşitle: plan görevinin bugünkü dosyaları ve akışları; her işte sahiplik dosyasındaki kapı komutu ve sınıf (ana oturum)")
+    s = add("rescope", cmd_rescope, help="açık işi eşitle: plan görevinin bugünkü dosyaları ve akışları; her işte sahiplik dosyasındaki kapı komutu ve sınıf; plan dışı işe --file ile dosya (ana oturum)")
+    s.add_argument("--file", action="append", help="plan dışı işe eklenecek dosya (yalnız ekler)")
+    s.add_argument("--why", help="dosya eklemenin nedeni")
+    s.add_argument("--new-dirs", action="store_true", help="yol gerçekten yeni klasör istiyor")
     add("beat", cmd_beat)
     s = add("round", cmd_round)
     s.add_argument("--why", help="hüküm uygunken yine de tur açmak için kullanıcının sözü")

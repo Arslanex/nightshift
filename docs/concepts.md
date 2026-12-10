@@ -47,7 +47,7 @@ Kapı, işin kapanabilmesi için geçmesi gereken otomatik denetimdir. Üç tür
 |---|---|
 | `lint` | alanın `ownership.yaml`'daki lint komutları (genellikle `nightshift layout check`) |
 | `test` | alanın test komutu |
-| `flows` | `nightshift layout verify <akışlar> --base <base> --run`: işin akışları kodla ve testlerle tutarlı mı |
+| `flows` | `nightshift gate W-xxxx flows` (`nightshift layout verify <akışlar> --base <base> --run`): işin akışları kodla ve testlerle tutarlı mı |
 
 Kapıları tester koşar: `nightshift gate W-0001 test`. Komut süre sınırıyla koşar (`gate_timeout_minutes`, varsayılan 20); asılı kalırsa durdurulur ve kapı "süre aşıldı" ile düşer (çıkış 124). Kapanış, kapıların güncel commit'te geçtiğini ister.
 
