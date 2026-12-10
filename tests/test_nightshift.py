@@ -109,6 +109,47 @@ class Base(unittest.TestCase):
 
 
 class OpenTests(Base):
+    def path_lines(self, res):
+        out = res.stdout
+        return re.search(r"yol: (\w+)", out).group(1), re.search(r"inceleyici: (\w+)", out).group(1)
+
+    def test_open_marks_small_low_risk_job_light_and_picks_reviewer_model(self):
+        for name in ("c.py", "d.py", "e.py"):
+            (self.r.root / "src" / name).write_text("z = 1\n")
+        (self.r.root / "tests").mkdir()
+        (self.r.root / "tests" / "test_a.py").write_text("")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-qm", "dosyalar")
+        res = self.r.open("src/a.py", "tests/test_a.py")
+        self.assertEqual(self.path_lines(res), ("hafif", "sonnet"), res.stdout)   # C2, tek alan, bir kaynak dosyası
+        res = self.r.open("src/b.py", "src/c.py", "src/d.py", "src/e.py", title="büyük")
+        self.assertEqual(self.path_lines(res), ("tam", "sonnet"), res.stdout)      # dört kaynak dosyası
+        res = self.r.nightshift("open", "--title", "göç", "--area", "db", "--file", "migrations/0001.py")
+        self.assertEqual(self.path_lines(res), ("tam", "opus"), res.stdout)        # onay isteyen sınıf
+
+    def test_open_path_full_when_files_span_areas_or_job_has_no_review(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP
+                       .replace("risk:\n  C0", "  docs:\n    paths: [\"docs/**\"]\n    rules: .claude/rules/backend.md\n    risk: C0\nrisk:\n  C0"))
+        (self.r.root / "docs").mkdir()
+        (self.r.root / "docs" / "x.md").write_text("x\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-qm", "belge")
+        res = self.r.nightshift("open", "--title", "belge", "--area", "docs", "--file", "docs/x.md")
+        self.assertEqual(self.path_lines(res), ("hafif", "yok"), res.stdout)       # incelemesiz sınıf
+        res = self.r.nightshift("open", "--title", "iki", "--area", "backend", "--file", "src/a.py", "--file", "docs/x.md")
+        self.assertEqual(res.returncode, 5, res.stdout + res.stderr)
+        self.r.nightshift("cancel", "W-0001", "x")
+        res = self.r.nightshift("open", "--title", "iki", "--area", "backend", "--file", "src/a.py", "--file", "docs/x.md")
+        self.assertEqual(self.path_lines(res), ("tam", "sonnet"), res.stdout)      # iki alan
+
+    def test_start_skill_parts_it_points_to_exist(self):
+        skill = (PKG / "skills" / "start" / "SKILL.md").read_text()
+        parts = re.findall(r"klasöründeki `([\w-]+\.md)`", skill)
+        self.assertEqual(sorted(set(parts)), ["deploy.md", "flows.md", "plan.md"])
+        for name in parts:
+            self.assertTrue((PKG / "skills" / "start" / name).is_file(), name)
+
     def test_open_creates_record_lock_worktree_event(self):
         res = self.r.open("src/a.py")
         self.assertEqual(res.returncode, 0, res.stderr)

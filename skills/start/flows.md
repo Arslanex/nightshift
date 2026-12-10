@@ -1,0 +1,6 @@
+# Akış niyeti (nightshift:start 1. adım)
+
+Bu dosya `SKILL.md`'nin parçasıdır.
+
+- İstek bir feature akışını ekliyor ya da değiştiriyorsa önce niyeti yaz: `arch/flows/<feature>/<kavram>.yaml` içinde akış (entry, service, kod sırasıyla steps, outcomes; her dalın testi). Kavram, servisin koddaki alt paketidir (düz feature'da feature adı; iç içe alt pakette `<kavram>.<alt>.yaml`, alt klasör açılmaz); yeni alt paket açılacaksa dosya adı onun adıdır. Var olan akışı okumak için `nightshift layout flow <kimlik> [--part ...]` kullan; dosyayı yalnız değiştirirken aç. Niyet değişikliği (dal, hata kodu, giriş, test bağı, yeni paket) insan onayı ister; yalnız açıklama ya da adımları koda eşitleme (`nightshift layout draft --sync`) istemez. `arch/flows/<feature>/` klasörünü iş kaydının dosyalarına ekle; yazar sırası kayan akışı kendisi eşitleyebilsin. Mimari karar gerekiyorsa kullanıcıya sor; `arch/decisions.yaml`'a yalnız onun onayladığını yaz.
+- İstek akışı olmayan bir feature'a dokunuyorsa (var olan proje) önce `nightshift layout draft <feature>` ile taslağı al; `test: eksik` dallarını ve sessiz dalları kodu okuyarak doldur, çıktıdaki her `# ═══ <yol>` bölümü ayrı dosyadır; `arch/flows/<feature>/` klasörünü iş kaydına ekle (onay ister).

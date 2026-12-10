@@ -263,6 +263,8 @@ nightshift open --title "<başlık>" --file <dosya|klasör> [--file ...] \
 | `--base` | Worktree'nin açılacağı ref (varsayılan `HEAD`) |
 | `--id` | Kimliği kendin ver (varsayılan: sıradaki numara) |
 
+Çıktının son iki satırı ana oturumun nasıl yürüteceğini söyler. `yol: hafif`: onay gerekmez, akış ve `arch/` ya da dağıtım dosyası yok, dosyalar tek alanda, plan görevi değil, klasör yok ve en çok 3 test dışı dosya var; kodu ana oturum kendisi yazar, tester ve inceleyici yine ayrı ajandır. Aksi hâlde `yol: tam` (yazar ajanı). `inceleyici:` inceleme isteyen işte modeli verir: onay, akış ya da `arch/` dosyası varsa `opus`, yoksa `sonnet`; incelemesiz sınıfta `yok`.
+
 **Örnek.**
 
 ```text
@@ -272,6 +274,8 @@ W-0001 açıldı
   branch: nightshift/W-0001
   risk: C0 (inceleme: False, onay: False)
   kapılar: -
+  yol: hafif (kodu ana oturum yazar)
+  inceleyici: yok
 
 $ nightshift open --title "Girişte hatalı parola sayacı" --file src/app/features/identity/ --flow identity.identity.login
 W-0002 açıldı
@@ -280,6 +284,8 @@ W-0002 açıldı
   risk: C3 (inceleme: True, onay: True)
   kapılar: lint (nightshift layout check), test (git diff --check HEAD~1), flows
   akışlar: identity.identity.login
+  yol: tam
+  inceleyici: opus
 ```
 
 Aynı dosyaya ikinci iş açılırsa (exit 5):
@@ -300,6 +306,8 @@ W-0003 açıldı
   branch: nightshift/W-0003
   risk: ? (inceleme: True, onay: True)
   kapılar: -
+  yol: tam
+  inceleyici: opus
 ```
 
 Kapı komutunda `{ids}` ya da `{report}` gibi doldurulmamış yer tutucu varsa uyarı verilir (tester komutu olduğu gibi koşar):
@@ -312,6 +320,8 @@ W-0001 açıldı
   branch: nightshift/W-0001
   risk: C3 (inceleme: True, onay: True)
   kapılar: lint (nightshift layout check), test (python -m pytest -q {ids})
+  yol: tam
+  inceleyici: opus
 ```
 
 Reddedilen çağrılar:
@@ -1385,6 +1395,8 @@ W-0001 açıldı
   branch: nightshift/W-0001
   risk: C3 (inceleme: True, onay: True)
   kapılar: lint (nightshift layout check), test (git diff --check HEAD~1)
+  yol: tam
+  inceleyici: opus
   kart: nightshift plan show P1-L01
 ```
 

@@ -607,6 +607,29 @@ def missing_path_problems(project: Project, files: list[str]) -> list[str]:
     return problems
 
 
+LIGHT_MAX_SOURCE = 3   # hafif yol: en çok bu kadar test dışı dosya
+
+
+def is_test_path(f: str) -> bool:
+    name = f.rsplit("/", 1)[-1]
+    return "/tests/" in "/" + f or "/test/" in "/" + f or name.startswith("test_") or name.endswith(("_test.py", "_test.go")) \
+        or ".test." in name or ".spec." in name
+
+
+def job_path(rec: dict, areas_hit: list[str]) -> tuple[bool, str | None]:
+    """(hafif mi, inceleyici modeli). Hafif: onaysız, akışsız, arch/ ve dağıtım dosyası yok, tek alan, plan görevi değil,
+    klasör yok, en çok LIGHT_MAX_SOURCE test dışı dosya: kodu ana oturum yazar, tester ve inceleyici yine ayrı ajandır.
+    İnceleyici: onaysız, akışsız ve arch/ dosyası olmayan işte sonnet; onay, akış ya da mimari değişebilen işte opus."""
+    req, files = rec.get("requires") or {}, rec.get("files") or []
+    risky = bool(req.get("approval")) or bool(rec.get("flows")) or any(f.startswith("arch/") for f in files)
+    model = None if not (req.get("review") or req.get("approval")) else ("opus" if risky else "sonnet")
+    deploy = any(f.startswith(("deploy/", ".github/workflows/")) or f.rsplit("/", 1)[-1].startswith("Dockerfile")
+                 or f.rsplit("/", 1)[-1] in (".dockerignore", ".env.example") for f in files)
+    light = (not risky and not deploy and not rec.get("task") and len(areas_hit) <= 1 and not any(f.endswith("/") for f in files)
+             and sum(1 for f in files if not is_test_path(f)) <= LIGHT_MAX_SOURCE)
+    return light, model
+
+
 def cmd_open(project: Project, a) -> int:
     shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
     files = list(dict.fromkeys([clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
@@ -689,7 +712,9 @@ def cmd_open(project: Project, a) -> int:
               "ağaçta o adla dosya kalır, kapanış reddedilir. .claude/ownership.yaml'daki komuttan çıkar, sonra nightshift rescope "
               f"{ident}", file=sys.stderr)
     shown = [f"{g} ({' && '.join(commands[g])})" if commands.get(g) else g for g in gates]
-    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(shown) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else ""))
+    light, model = job_path(rec, hit)
+    print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(shown) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else "")
+          + f"\n  yol: {'hafif (kodu ana oturum yazar)' if light else 'tam'}\n  inceleyici: {model or 'yok'}")
     return 0
 
 

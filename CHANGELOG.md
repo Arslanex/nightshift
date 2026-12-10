@@ -1,5 +1,10 @@
 # Değişiklik günlüğü
 
+## Yayınlanmamış
+
+- Hafif yol: `nightshift open` çıktısı `yol: hafif|tam` ve `inceleyici: sonnet|opus|yok` satırlarını verir. Onaysız, akışsız, `arch/` ve dağıtım dosyası olmayan, tek alanlı, en çok 3 test dışı dosyalı plansız işte kodu ana oturum yazar (ayrı yazar ajanı yok); kapsam koruması, tester ve inceleyici aynen kalır. İnceleyici modeli kuralı da beceriden komuta taşındı.
+- `nightshift:start` becerisi bölündü: plan yürütme (`plan.md`), akış niyeti (`flows.md`) ve dağıtım (`deploy.md`) yalnız gerektiğinde okunur. Her işte okunan metin yaklaşık yarıya indi.
+
 ## 1.3.0
 
 - Plan dışı işe dosya eklenebilir: `nightshift rescope W-xxxx --file <yol> --why "<neden>"`. Yazar değişen fonksiyonun kapsam dışı kalmış eski testine takılınca iş iptal edilmeden sürer; yol, yol kesişimi ve kaynak kilidi `open`'daki gibi denetlenir, sınıf gerekirse yükselir. Yalnız ana oturum çalıştırır.
