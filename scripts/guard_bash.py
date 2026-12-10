@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import fnmatch
 import shlex
 import sys
 from pathlib import Path
@@ -212,6 +213,258 @@ def env_name(name: str) -> bool:
     if not (".env".startswith(prefix) or prefix.startswith(".env")):
         return False
     return not any(name.lower().endswith(ok) for ok in SECRET_OK + (".dist",))
+
+
+ENV_NAMES = (".env", ".env.local", ".env.production", ".env.staging", ".env.development", ".env.dev", ".env.test",
+             ".env.prod", ".env.ci", ".env.docker", ".env.bak", ".env.backup", ".env.old")
+CODE_EXT = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "yaml", "yml", "md", "toml", "txt", "sql", "html",
+            "css", "scss", "sh", "cfg", "ini", "lock", "vue", "svelte", "go", "rs", "java", "kt", "rb", "php"}
+
+
+def _values(tokens: list[str], *names: str) -> list[str]:
+    """--ad=değer, --ad değer ve kısa -X değer / -Xdeğer biçimlerindeki değerler (sırayla)."""
+    out = []
+    for i, t in enumerate(tokens):
+        for n in names:
+            if t == n and i + 1 < len(tokens):
+                out.append(tokens[i + 1])
+            elif n.startswith("--") and t.startswith(n + "="):
+                out.append(t[len(n) + 1:])
+            elif not n.startswith("--") and t.startswith(n) and len(t) > len(n):
+                out.append(t[len(n):])
+    return out
+
+
+def _candidates(patterns: list[str]) -> list[str]:
+    """Denetlenecek sır adları: bilinen .env adları ve desenin kuyruğundan türeyen .env.<ek> (kod uzantıları hariç)."""
+    out = list(ENV_NAMES)
+    for x in patterns:
+        m = re.search(r"\.([A-Za-z0-9_-]+)$", x)
+        if m and m.group(1).lower() not in CODE_EXT:
+            out.append(".env." + m.group(1))
+    return out
+
+
+def _excludes_all_env(pattern: str) -> bool:
+    """Dışlama deseni her .env* adını kapsıyor mu: yalnız '.env*', '.en*', '.e*', '.*' biçimi (önek + tek *)."""
+    return pattern.endswith("*") and not any(c in pattern[:-1] for c in "*?[{") and ".env".startswith(pattern[:-1])
+
+
+GREP_VALUE = {"-e", "-f", "-A", "-B", "-C", "-m", "-d", "-D", "--regexp", "--file", "--max-count",
+              "--after-context", "--before-context", "--directories", "--devices", "--label"}   # --color/--context değerini yalnız = ile alır
+
+
+def _grep_paths(args: list[str]) -> list[str]:
+    """grep'in yol argümanları: seçenek ve değerleri atılır; -e yoksa ilk serbest argüman desendir."""
+    free, skip = [], False
+    for t in args:
+        if skip:
+            skip = False
+            continue
+        if t == "--":
+            continue
+        if t.startswith("-") and t != "-":
+            skip = t in GREP_VALUE
+            continue
+        free.append(t)
+    # desen -e/-f ile verildiyse (kısa kümede de: -ne, -nf) konumsal desen yoktur; hepsi yoldur
+    given = any(t.startswith(("--regexp", "--file=")) or t == "--file" or (t.startswith("-") and not t.startswith("--") and
+                re.search(r"[ef]", t.lstrip("-").split("A")[0].split("B")[0].split("C")[0].split("m")[0])) for t in args)
+    return free if given else free[1:]
+
+
+SAFE_GREP_SHORT = set("nicvlLqshHowxEFGPbuUTZaIz")   # özyineleme, gizli dosya ya da dizin seçeneği olmayan kısa bayraklar
+SAFE_GREP_LONG = ("--line-number", "--ignore-case", "--no-ignore-case", "--count", "--files-with-matches",
+                  "--files-without-match", "--only-matching", "--with-filename", "--no-filename", "--word-regexp",
+                  "--line-regexp", "--invert-match", "--extended-regexp", "--fixed-strings", "--basic-regexp",
+                  "--perl-regexp", "--quiet", "--silent", "--max-count", "--after-context", "--before-context",
+                  "--context", "--regexp", "--file", "--color", "--colour", "--include", "--exclude", "--byte-offset",
+                  "--text", "--binary-files", "--null", "--label")
+
+
+def _safe_grep_short(cluster: str) -> bool:
+    """-nA3, -in gibi küme yalnız güvenli bayraklardan mı oluşuyor; değer alan harften (A B C m e f) sonrası değerdir."""
+    for ch in cluster[1:]:
+        if ch in "ABCmef":
+            return True
+        if ch not in SAFE_GREP_SHORT:
+            return False
+    return True
+
+
+RG_VALUE = set("ABCmMefjEtTrg")   # rg'de değer alan kısa bayraklar (kümede kalan ya da sonraki token değerdir)
+
+
+def rg_globs(args: list[str]) -> list[str]:
+    """rg'nin glob'ları sırayla: -g X, -gX, --glob=X, --iglob X ve kümenin sonundaki g (-ig X, -Sg'*')."""
+    out, i = [], 0
+    while i < len(args):
+        t = args[i]
+        if t in ("--glob", "--iglob"):
+            out.append(args[i + 1] if i + 1 < len(args) else "")
+            i += 2
+            continue
+        if t.startswith(("--glob=", "--iglob=")):
+            out.append(t.split("=", 1)[1])
+        elif t.startswith("-") and not t.startswith("--") and len(t) > 1:
+            for k, ch in enumerate(t[1:], 1):
+                if ch in RG_VALUE:
+                    value = t[k + 1:]
+                    if not value:
+                        value = args[i + 1] if i + 1 < len(args) else ""
+                        i += 1
+                    if ch == "g":
+                        out.append(value)
+                    break
+        i += 1
+    return out
+
+
+def recursive_env_leak(tokens: list[str], cwd: str | None = ".") -> str:
+    """Özyinelemeli arama .env dosyasının içeriğini de basar: dışlanmadıkça reddedilir (boş: sorun yok). İhtiyatlı okunur:
+    grep'te r/R taşıyan her kısa küme (-rA0) ve her uzun önek (--recur, --direc=...) özyineleme sayılır; --include varsa
+    hiçbiri bir .env adına uymamalı (BSD'de sonraki --include dışlamayı geri alır), yoksa .env* dışlaması şart; rg'de her
+    .env adı için son eşleşen glob kazanır (pozitif glob gizli dosyaya da girer); git grep --untracked/--no-index kapalı."""
+    if not tokens:
+        return ""
+    cmd = os.path.basename(tokens[0])
+    args = tokens[1:]
+    longs = [t.split("=", 1)[0] for t in args if t.startswith("--") and len(t) > 2]
+    shorts = [t for t in args if t.startswith("-") and not t.startswith("--") and len(t) > 1]
+    if cmd in ("grep", "egrep", "fgrep"):
+        # Claude Code'un grep'i (ugrep) dizin argümanını -r olmadan da gizli dosyalarla tarar; -NUM, -S, --depth da
+        # özyinelemedir. Beyaz liste: bilinen güvenli kısa/uzun seçenekler ve dosya olduğu kesin yollar dışındaki her şey
+        # (., src, glob, cd sonrası göreli yol, tanınmayan seçenek) özyineleme sayılır
+        dirs = [x for x in _grep_paths(args) if x != "-" and (any(c in x for c in "*?[{") or
+                (cwd is None and not os.path.isabs(x)) or not os.path.isfile(os.path.join(cwd or "/", x)))]
+        recursive = bool(dirs) or any(not _safe_grep_short(t) for t in shorts) \
+            or any(not t.startswith(SAFE_GREP_LONG) for t in longs)
+        if not recursive:
+            return ""
+        if any(t == "--include" or t == "--exclude" or (t.startswith(("--inc", "--exc")) and not t.startswith(("--include=", "--exclude=")))
+               for t in args):
+            return "grep -r: --include/--exclude yalnız bitişik yazılır (--include='*.py', --exclude='.env*')"
+        includes = [t[len("--include="):] for t in args if t.startswith("--include=")]
+        excludes = [t[len("--exclude="):] for t in args if t.startswith("--exclude=")]
+        if includes:   # beyaz liste: yalnız *.<kod uzantısı>
+            if all(re.fullmatch(r"\*\.[A-Za-z0-9]+", x) and x[2:].lower() in CODE_EXT for x in includes):
+                return ""
+        elif any(_excludes_all_env(x) for x in excludes):
+            return ""
+        return "grep -r .env dosyasını da okur: --exclude='.env*' ekle ya da --include ile dosya türünü sınırla"
+    if cmd == "rg":
+        us = sum(t.count("u") for t in shorts) + sum(1 for t in longs if t.startswith("--unr"))
+        hidden = any(t.startswith("--hid") for t in longs) or any("." in t for t in shorts) or us >= 2
+        globs = rg_globs(args)
+        risky = [g for g in globs if not g.startswith("!") and not
+                 (re.fullmatch(r"\*\.[A-Za-z0-9]+", g) and g[2:].lower() in CODE_EXT)]   # pozitif glob gizli süzgeci aşar
+        loose = any(t.startswith(("--ig", "--glob-c", "--type-a")) for t in longs)
+        if (hidden or risky or loose) and not (globs and globs[-1].startswith("!") and _excludes_all_env(globs[-1][1:])):
+            return "rg .env dosyasını da okur (--hidden/-uu ya da -g ile): en sona -g '!.env*' ekle"
+        return ""
+    if cmd == "git" and any(t.startswith("--no-i") for t in args):
+        return "git --no-index izlenmeyen .env'i okur (git diff/grep --no-index): izlenen dosyalarla çalış"
+    if cmd == "git" and "grep" in args and any(t.startswith("--un") for t in args):
+        return "git grep --untracked izlenmeyen .env'i okur: izlenen dosyalarda ara (bayraksız git grep)"
+    return ""
+
+
+def exclusion_values(tokens: list[str]) -> set[int]:
+    """Dışlama deseni olan argümanların yeri (dosya okumaz; .env denetimi bunlara bakmaz): --exclude=..., --glob=!...,
+    -g'den hemen sonra gelen !... ve bitişik -g!..."""
+    out = set()
+    for i, t in enumerate(tokens):
+        if t.startswith(("--exclude=", "--glob=!", "--iglob=!", "-g!")):
+            out.add(i)
+        elif t.startswith("!") and i > 0 and tokens[i - 1] in ("-g", "--glob", "--iglob"):
+            out.add(i)
+    return out
+
+
+def unquoted_paren(seg: str) -> bool:
+    """Tırnak dışında ( var mı: zsh'te glob niteleyicisi (*(D)) ve gruplama (.e(n)v) gizli dosyaları açar."""
+    quote, esc = "", False
+    for ch in seg:
+        if esc:
+            esc = False
+        elif ch == "\\" and quote != "'":
+            esc = True
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "(":
+            return True
+    return False
+
+
+SHELL_FLAGS = {"--norc", "--noprofile", "--login", "--posix", "--restricted", "--verbose", "--noediting", "--no-rcs",
+               "--no-globalrcs"}   # değer almayan, tanınan uzun kabuk seçenekleri
+
+
+def shell_text(tokens: list[str]) -> str | None:
+    """bash/sh/zsh çağrısındaki komut metni: -c (kümede de: -ec, -lc) varsa seçeneklerden ve -o/-O değerlerinden sonraki ilk
+    konumsal; betik dosyası koşuluyorsa None. Stdin'den okuyan kabuk (dosyasız, -s), tanınmayan uzun seçenek ve okunamayan
+    bayrak reddedilir: komut metninin yeri belirsiz kalmasın."""
+    command_mode, i = False, 1
+    while i < len(tokens):
+        t = tokens[i]
+        if t == "--":
+            i += 1
+            break
+        if t in ("--rcfile", "--init-file"):
+            i += 2
+            continue
+        if t.startswith("--"):
+            if t not in SHELL_FLAGS:
+                raise Deny(f"kabuk seçeneği tanınmıyor ({t}): komutu doğrudan yaz")
+            i += 1
+            continue
+        if t[:1] in "-+" and len(t) > 1:
+            if not re.fullmatch(r"[-+][A-Za-z]+", t):
+                raise Deny(f"kabuk bayrağı okunamadı ({t}): komutu doğrudan yaz")
+            letters = t[1:]
+            if "s" in letters:
+                raise Deny("kabuğa stdin'den betik verilmez (-s): komutu doğrudan yaz")
+            command_mode = command_mode or "c" in letters
+            i += 1 + sum(1 for ch in letters if ch in "oO")   # -euo pipefail: her o/O bir değer tüketir
+            continue
+        break
+    rest = tokens[i:]
+    if command_mode:
+        if not rest:
+            raise Deny("kabuk -c metni bulunamadı")
+        return rest[0]
+    if not rest:
+        raise Deny("kabuğa stdin'den betik verilmez (echo ... | bash): komutu doğrudan yaz")
+    return None
+
+
+def env_guard(segments: list[str], cwd: str | None) -> None:
+    """.env içeriğine giden her yol: adı ya da glob'u, özyinelemeli arama, zsh parantezi; bash -c/sh -c metnine de iner.
+    cd/pushd (sarmalayıcı ardında da) sonrası göreli yollar çözülemez sayılır."""
+    moved = cwd is None
+    for seg in segments:
+        if unquoted_paren(seg):
+            raise Deny("tırnak dışı parantez engelli (zsh'te glob niteleyicisi ve gruplama gizli dosyaları açar)")
+        tokens = shlex.split(seg)
+        skip = exclusion_values(tokens)
+        if any(env_token(t) for n, t in enumerate(tokens) if n not in skip) and not is_crew_env(tokens):
+            raise Deny(".env değeri okunmaz ve elle yazılmaz: anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check")
+        core = unwrap(list(tokens))
+        grep = bool(core) and os.path.basename(core[0]) in ("grep", "egrep", "fgrep")
+        # kabuk {a,b}'yi argümana açar (--include=*.{py,env}); rg glob'u kendisi açar, ham hâli denetlenir
+        expanded = [y for t in core for y in braces(t)] if grep else core
+        leak = recursive_env_leak(expanded, None if moved else cwd)
+        if leak:
+            raise Deny(leak)
+        if core and os.path.basename(core[0]) in SHELLS:
+            text = shell_text(core)
+            if text is not None:
+                env_guard(split_segments(text), None if moved else cwd)
+        moved = moved or (bool(core) and core[0] in ("cd", "pushd", "popd"))
+
+
 
 
 def is_crew_env(tokens: list[str]) -> bool:
@@ -518,9 +771,10 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             return
         cmd = tokens[0]
         if os.path.basename(cmd) in SHELLS:
-            if "-c" not in tokens or tokens.index("-c") + 1 >= len(tokens):
-                return  # betik dosyası koşmak: yazarın kendi worktree işi
-            for inner in split_segments(tokens[tokens.index("-c") + 1]):
+            text = shell_text(tokens)
+            if text is None:
+                return  # betik dosyası koşmak: yazarın kendi worktree işi (içeriği guard görmez; bkz. docs/safety.md)
+            for inner in split_segments(text):
                 check_segment(inner, extra, role)
             return
         if cmd == "git":
@@ -670,7 +924,10 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
     try:
         extra = extra if extra is not None else project_commands(project_dir)
         ctx = Ctx(str(payload.get("cwd") or os.getcwd()))
-        for seg in split_segments(command):
+        segments = split_segments(command)
+        if role != "deployer":   # deployer yalnız worktree'yi okur (check_deployer)
+            env_guard(segments, ctx.cwd)
+        for seg in segments:
             if role == "deployer":
                 tokens = shlex.split(seg)
                 if tokens:
@@ -679,9 +936,6 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
                         raise Deny(f"ortam ataması ve sarmalayıcı ({cmd}) deployer'a kapalı: komutu doğrudan yaz")
                     check_deployer(tokens, ctx)
                 continue
-            tokens = shlex.split(seg)
-            if any(env_token(t) for t in tokens) and not is_crew_env(tokens):
-                raise Deny(".env değeri okunmaz ve elle yazılmaz: anahtar adları, dolu/boş ve eksikler için crew env keys | crew env check")
             check_segment(seg, extra, role)
     except Deny as exc:
         msg = str(exc)
@@ -714,7 +968,7 @@ def self_test() -> int:
         ("crew:tester", "sed -i s/a/b/ f", False), ("crew:tester", "cat .env*", False), ("crew:writer", "cat .en?", False),
         ("crew:reviewer", "head .[e]nv", False), ("crew:reviewer", "cat cfg/.*", False), ("crew:tester", "ls *.py", True),
         ("crew:reviewer", "cat .env.example", True), ("crew:reviewer", "sed -n 55,110p tests/a.py", True),
-        ("crew:tester", "ls src/*", True), ("crew:reviewer", "grep -n foo *", True), ("crew:writer", "cat *", True),
+        ("crew:tester", "ls src/*", True), ("crew:reviewer", "grep -n foo *", False), ("crew:writer", "cat *", True),
         ("crew:reviewer", "wc -l tests/*", True), ("crew:writer", "ls *.local", True), ("crew:tester", "cat cfg/*env", True),
         ("crew:reviewer", "ls .git*", True), ("crew:reviewer", "cat .e*.staging", False), ("crew:writer", "cat .{env,x}", False),
         ("crew:tester", "cat .e{nv,x}", False), ("crew:reviewer", "cat {a,.env}", False), ("crew:reviewer", "cat .env.st*", False),
@@ -723,6 +977,61 @@ def self_test() -> int:
         ("crew:reviewer", "cat .e{n..n}v", False), ("crew:writer", "cat {,}{,}{,}{,}{,}.{env,x}", False),
         ("crew:tester", "cat {.,.}/{.,.}/{.,.}/{.,.}/{.,.}/{.env,x}", False), ("crew:reviewer", "git log @{u}..HEAD", True),
         ("crew:writer", "cat {a,{b,{c,{d,{e,{f,.env}}}}}}", False),
+        ("crew:reviewer", "grep -rn KEY .", False), ("crew:tester", "grep -r KEY src", False), ("crew:writer", "grep -Rn KEY .", False),
+        ("crew:reviewer", "grep --recursive KEY .", False), ("crew:reviewer", "grep -d recurse KEY .", False),
+        ("crew:reviewer", "grep -rn KEY --exclude=.env* .", True), ("crew:tester", "grep -rn KEY --exclude='.env*' src", True),
+        ("crew:tester", "grep -rn KEY --exclude .env* src", False), ("crew:reviewer", "cat !.env", True), ("crew:writer", "cat '!/../.env'", False),
+        ("crew:reviewer", "grep -rn KEY --include=*.py .", True), ("crew:reviewer", "grep -rn KEY --include=.env* .", False),
+        ("crew:reviewer", "grep -rn KEY --exclude=*.pyc .", False), ("crew:reviewer", "grep -n KEY src/a.py", True),
+        ("crew:reviewer", "rg KEY .", True), ("crew:tester", "rg --hidden KEY .", False), ("crew:writer", "rg -uu KEY .", False),
+        ("crew:reviewer", "rg -u -u KEY .", False), ("crew:reviewer", "rg -. KEY .", False), ("crew:reviewer", "rg -u KEY .", True),
+        ("crew:reviewer", "rg --hidden -g '!.env*' KEY .", True), ("crew:tester", "rg -uu --glob=!.env* KEY .", True),
+        ("crew:writer", "git grep --untracked KEY", False), ("crew:writer", "git grep --no-index KEY", False),
+        ("crew:writer", "git grep -n KEY", True),
+        ("crew:reviewer", "grep -rA0 K .", False), ("crew:reviewer", "grep -rC2 K .", False), ("crew:reviewer", "grep -rm1 K .", False),
+        ("crew:reviewer", "grep --recur K .", False), ("crew:reviewer", "grep --dereference-rec K .", False),
+        ("crew:reviewer", "grep --direc=recurse K .", False), ("crew:reviewer", "grep -rn K --exclude='.env*' --include='*' .", False),
+        ("crew:reviewer", "grep -rn K --exclude='.env*' --include '*.py' .", False), ("crew:reviewer", "grep -n -A2 K src/a.py", True),
+        ("crew:reviewer", "rg --hidden -g '!.env*' -g '*' K .", False), ("crew:reviewer", "rg --hidden -g '*.py' -g '!.env*' K .", True),
+        ("crew:reviewer", "rg --hid K .", False), ("crew:reviewer", "rg -g '*' K .", False), ("crew:reviewer", "rg -g '*env*' K .", False),
+        ("crew:reviewer", "rg -g '*.staging' K .", False), ("crew:reviewer", "rg --hidden -g '!.env*' -g '*nv' K .", False),
+        ("crew:reviewer", "rg -g '*.py' -g '!.env*' K .", True), ("crew:reviewer", "rg --hidden '-g!.env*' K .", True),
+        ("crew:reviewer", "grep -rnA2 K .", False), ("crew:reviewer", "grep -r5 K .", False), ("crew:reviewer", "grep --rec K .", False),
+        ("crew:reviewer", "grep --di=recurse K .", False), ("crew:reviewer", "grep -r --include=*.staging K .", False),
+        ("crew:reviewer", "grep -r --exclude=.e*[vln] K .", False), ("crew:reviewer", "grep -r --exclude=.env* --include=*nv K .", False),
+        ("crew:reviewer", "grep -r --exclude=.e* K .", True), ("crew:reviewer", "grep -r --include=*.ts --include=*.tsx K src", True),
+        ("crew:reviewer", "cat *(D)", False), ("crew:tester", "ls *(.D)", False), ("crew:reviewer", "grep -n 'f(.*)' src/a.py", True),
+        ("crew:writer", "git grep --no-ind K", False), ("crew:reviewer", "grep -n K .", False), ("crew:reviewer", "grep -n K src", False),
+        ("crew:reviewer", "grep -2 K src/a.py", False), ("crew:reviewer", "grep -n K src/a.py tests/a.py", True),
+        ("crew:reviewer", "grep -n --exclude='.env*' K .", True), ("crew:tester", "git diff | grep -n K", True),
+        ("crew:reviewer", "grep -e K -e L src/a.py", True), ("crew:reviewer", "grep -A3 K src/a.py", True),
+        ("crew:reviewer", "rg --hidden -g '!.env*' -g 'sub/**' K .", False), ("crew:reviewer", "rg -g 'sub/*' K .", False),
+        ("crew:reviewer", "grep --color K .", False), ("crew:reviewer", "grep --colour K .", False),
+        ("crew:reviewer", "grep --color=never K src/a.py", True), ("crew:reviewer", "cd src && grep -n K a.py", False),
+        ("crew:reviewer", "grep -n K src/a.py && cd src", True),
+        ("crew:writer", "builtin cd src && grep -n K a.py", False), ("crew:writer", "command cd src && grep -n K a.py", False),
+        ("crew:writer", "bash -c 'cat .env'", False), ("crew:writer", "sh -c 'grep -rn K .'", False),
+        ("crew:writer", "bash -c 'cd src && grep -n K a.py'", False), ("crew:writer", "sh -c 'head .env'", False),
+        ("crew:reviewer", "grep -S K src/a.py", False), ("crew:reviewer", "grep --depth=2 K src/a.py", False),
+        ("crew:reviewer", "grep -f src/a.py .", False), ("crew:reviewer", "grep --file=src/a.py src", False),
+        ("crew:reviewer", "grep -f src/a.py tests/a.py", True),
+        ("crew:reviewer", "grep -r K --include=*.{py,env} .", False), ("crew:reviewer", "grep -r K --include=*.x* .", False),
+        ("crew:reviewer", "grep -r K --include=*.{py,ts} .", True), ("crew:reviewer", "grep -in K src/a.py", True),
+        ("crew:reviewer", "rg -g 'src/**' K .", False), ("crew:reviewer", "rg -g '*.{py,env}' K .", False),
+        ("crew:reviewer", "rg --iglob '*ENV*' K .", False), ("crew:reviewer", "rg --type-add 'e:*nv' -te K .", False),
+        ("crew:reviewer", "rg -g '*.py' K .", True), ("crew:reviewer", "rg -g 'src/**' -g '!.env*' K .", True),
+        ("crew:reviewer", "cat *env(D)", False), ("crew:reviewer", "cat .e(n)v", False), ("crew:reviewer", "grep -n 'f(x)' src/a.py", True),
+        ("crew:writer", "git grep --unt K", False), ("crew:reviewer", "rg -ig '*' K .", False), ("crew:writer", "bash -eo pipefail -c 'git push'", False),
+        ("crew:writer", "bash -euo pipefail -c 'cat .env'", False), ("crew:writer", "bash -co pipefail 'git push'", False),
+        ("crew:writer", "bash -eO extglob -c 'git push'", False), ("crew:writer", "zsh --emulate sh -c 'git push'", False),
+        ("crew:writer", "bash -euo pipefail -c 'ls src'", True), ("crew:writer", "bash --norc -c 'ls src'", True),
+        ("crew:reviewer", "rg -Sg '*env*' K .", False), ("crew:reviewer", "rg -ig '*.py' K .", True),
+        ("crew:reviewer", "rg --hidden -ig '!.env*' K .", True), ("crew:reviewer", "git diff --no-index src .", False),
+        ("crew:tester", "git diff --no-ind src .", False), ("crew:reviewer", "grep --files-with-matches K src/a.py", True), ("crew:writer", "bash -ec 'git push'", False),
+        ("crew:writer", "bash -c -- 'git push'", False), ("crew:writer", "sh -ec 'cat .env'", False),
+        ("crew:writer", "bash -lc 'cat .env'", False), ("crew:writer", "zsh -fc 'cat .env'", False),
+        ("crew:writer", "echo git push | bash", False), ("crew:writer", "printf x | bash -s", False), ("crew:writer", "sh -s", False),
+        ("crew:writer", "bash -ec 'ls src'", True), ("crew:writer", "bash scripts/x.sh", True), ("crew:reviewer", "rg -nu -u K .", False), ("crew:writer", "git grep --untr K", False),
         ("crew:tester", "cat " + "{" + "," * 60 + "}" * 1 + ("{" + "," * 60 + "}") * 4 + ".{env,x}", False), ("crew:writer", "head .en{v..v}", False), ("crew:tester", "ls {src,tests}/a.py", True),
         ("crew:reviewer", "sed -n 5p a.py b.py", True), ("crew:reviewer", "sed -n '1,9w out' a.py", False),
         ("crew:reviewer", "sed -n 1,9p -i a.py", False), ("crew:reviewer", "sed -n 1e a.py", False),
@@ -875,13 +1184,20 @@ def self_test() -> int:
         ("crew:deployer", "python3 deploy/scripts/dev/x.py", False), ("crew:deployer", "sed -i s/a/b/ deploy/x.sh", False), ("crew:deployer", "rm deploy/x.sh", False),
         (None, "rm -rf /", True),
     ]
+    import tempfile
+    sandbox = tempfile.mkdtemp(prefix="guard-self-test-")   # grep'in dosya yolu kuralı için gerçek dosyalar
+    for rel in ("f", "a.py", "src/a.py", "tests/a.py", "x.py"):
+        Path(sandbox, rel).parent.mkdir(parents=True, exist_ok=True)
+        Path(sandbox, rel).write_text("")
     failed = 0
     for agent, cmd, want in cases:
-        cwd = "/p/dl-wt/W-0001" if agent == "crew:deployer" else None
+        cwd = "/p/dl-wt/W-0001" if agent == "crew:deployer" else sandbox
         got, why = decide({"agent_type": agent, "cwd": cwd, "tool_input": {"command": cmd}}, extra=extra)
         if got != want:
             failed += 1
             print(f"BAŞARISIZ: {agent} {cmd!r}: beklenen {'izin' if want else 'engel'}, çıktı {'izin' if got else 'engel'} ({why})")
+    import shutil
+    shutil.rmtree(sandbox, ignore_errors=True)
     why = decide({"agent_type": "crew:tester", "tool_input": {"command": "uv run -rs pytest -q"}}, extra=extra)[1]
     if "olduğu gibi" not in why:
         failed += 1

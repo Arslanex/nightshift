@@ -72,6 +72,14 @@ class IssueFlow(unittest.TestCase):
         os.environ.update(self._old)
         self.tmp.cleanup()
 
+    def no_gh(self) -> dict:
+        """gh'nin hiçbir yerde olmadığı ortam: PATH yalnız git'i görür (CI'da /usr/bin/gh var; gerçek gönderim denenmesin)."""
+        d = Path(self.tmp.name) / "nogh"
+        if not d.exists():
+            d.mkdir()
+            (d / "git").symlink_to(shutil.which("git"))
+        return {**self.env, "PATH": str(d)}
+
     def crew(self, *args, env=None):
         return subprocess.run([sys.executable, str(CREW), "issue", *args], cwd=self.root, capture_output=True, text=True,
                               env=env or self.env)
@@ -211,15 +219,14 @@ class IssueFlow(unittest.TestCase):
         self.assertEqual(self.crew("drop", "I-0001", "--why", "kullanıcı istemedi").returncode, 0)
         self.assertIn("taslak yok", self.crew("list", "--pending").stdout)
         self.crew("show", "I-0001", "--offline")                 # gösterilmiş olsa da düşürülen taslak gitmez
-        res = self.crew("send", "I-0001", env={**self.env, "PATH": "/usr/bin:/bin"})   # gh yok: ağa çıkamaz
+        res = self.crew("send", "I-0001", env=self.no_gh())   # gh yok: ağa çıkamaz
         self.assertEqual(res.returncode, 1)
         self.assertIn("bırakıldı", res.stderr)
 
     def test_missing_gh_is_reported_without_sending(self):
         self.draft()
         self.crew("show", "I-0001", "--offline")
-        env = {**self.env, "PATH": "/usr/bin:/bin"}
-        res = self.crew("send", "I-0001", env=env)
+        res = self.crew("send", "I-0001", env=self.no_gh())
         self.assertEqual(res.returncode, 1)
         self.assertIn("gh yok", res.stderr)
         self.assertIsNone(json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())["sent"])

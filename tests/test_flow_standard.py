@@ -232,7 +232,9 @@ class TextsTeachTheStandard(unittest.TestCase):
                      r"arch/flows/[<\w>]+/[<\w>]+/[<\w.>*]+\.yaml|noktayı `?/`? yap")   # alt klasörlü akış düzeni
     # Eski biçimi yalnız geçiş komutunun kendi açıklaması anabilir.
     ALLOWED = {"scripts/archmap.py": re.compile(r"Eski düzen|Ara düzen|anahtar 'kavram\.ad'"),
-               "scripts/layout.py": re.compile(r"flows-migrate")}
+               "scripts/layout.py": re.compile(r"flows-migrate"),
+               "docs/arch-files.md": re.compile(r"flows-migrate"),                       # geçiş komutunun anlatımı
+               "docs/commands/layout.md": re.compile(r"flows-migrate|eski yerde|^arch/flows/\S+ -> arch/flows/")}
 
     def test_no_text_uses_the_old_flow_layout(self):
         files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()

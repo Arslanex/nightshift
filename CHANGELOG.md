@@ -1,5 +1,10 @@
 # Değişiklik günlüğü
 
+## 1.0.1
+
+- `.env` koruması klasör taramasını da kapsar ve beyaz listeyle çalışır: güvenli olduğu gösterilemeyen tarama reddedilir. Claude Code'un `grep`'i dizinleri `-r` olmadan da gizli dosyalarla taradığı için güvenli bayrak listesi dışındaki her bayrak ve dosya olmayan her yol (`.`, `src`, `*`, `cd` sonrası göreli yol) özyineleme sayılır; özyinelemeli `grep` bitişik `--exclude='.env*'` ya da yalnız `*.<kod uzantısı>` `--include` ister. `rg`'de `--hidden`/`-uu`, kod uzantısı dışı pozitif `-g`, `--iglob` ya da `--type-add` varsa son glob `-g '!.env*'` olmalı. `git grep --untracked`, `git diff`/`git grep --no-index` ve tırnak dışı parantez (zsh `*(D)`) reddedilir; `bash -c`/`sh -c` metni (`-ec`, `-lc`, `-c --` dahil) de denetlenir; kabuğa stdin'den betik vermek (`echo … | bash`, `bash -s`) reddedilir.
+- CI: `crew issue send` testi "gh yok" ortamını `PATH=/usr/bin:/bin` ile kuruyordu; gh'si `/usr/bin`'de olan makinede (GitHub Actions) gerçek gh çağrılıyordu. Test artık yalnız git'i gören bir PATH kullanır. Eski akış düzeni testi geçiş komutunun belgelerini (`flows-migrate`) istisna sayar; 1.0.0'da CI bu iki testte kırmızıydı.
+
 ## 1.0.0
 
 İlk kararlı sürüm. Komut adları, bayrakları ve çıkış kodları, `arch/` ve `.claude/` kayıt biçimleri ve kural kodları artık anlamsal sürümlemeyle korunur: geriye uyumsuz değişiklik yalnız ana sürümde ve geçiş notuyla gelir.
