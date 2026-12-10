@@ -1,15 +1,16 @@
 # Değişiklik günlüğü
 
-## Yayınlanmamış
+## 1.2.0
 
 - Akış niyeti değişen plansız işte kilitlenme giderildi: akış dosyası (`arch/flows/`) onu teslim eden kodla aynı işte kalır, `nightshift area` onu bölme sebebi saymaz. Sınıf ve onay yine en sıkı alandan gelir.
 - `flows` kapısı (`layout verify --base --run`), etkilenen akışlarda base'de de olan eksikleri bu işin hatası saymaz; satır "önceden de böyleydi" ile `?` olur. Adı verilen (`--flow`) akışlar her zaman tam olmalı. Eski kırığı olan projede iş kapanamıyordu.
 - `nightshift open` var olmayan, iki ya da daha çok yeni klasör isteyen ve izlenen bir yola benzeyen yolu reddeder, o yolu önerir; yol gerçekten yeniyse `--new-dirs`.
-- Maliyet (190 bin satırlık projede ölçülen 1,65× farkın kaynakları):
+- Maliyet: 190 bin satırlık projede üç görevde 1.1.0'a göre yaklaşık %38 düşük (her görev bir kez koşuldu, kabul testleri geçti):
   - `nightshift round`, inceleyici güncel commit'te `uygun` dediyse ve kapanışı insan onayı dışında bir eksik engellemiyorsa tur açmaz (çıkış 2, tur sayacı değişmez); kullanıcı yine de isterse onun sözü `--why` ile verilir.
-  - Ana oturum kodu satır satır okumaz; dosya listesini çıkarır, baktığı bir şey varsa yazara "Bulgular" olarak geçirir.
+  - Ana oturum kodu satır satır okumaz; dosya listesini çıkarır, imzası ya da davranışı değişen adı kullanan dosyaları ve testlerini `rg -l` ile kapsama katar, baktığı bir şey varsa yazara "Bulgular" olarak geçirir.
   - İnceleyici, insan onayı gerekmeyen, `arch/` dosyası olmayan ve `--flow` ile açılmamış işte Sonnet ile çağrılır; diğerlerinde Opus kalır. Yeniden inceleme, önceki inceleme tamsa yalnız o commit'ten bu yana farkı ve kapatılacak must fix'leri doğrular; `nightshift show` raporun commit'ini ve hükmünü basar, inceleyici notunu kesmez.
   - `nightshift open` kaynak kilitlerini (`locks`) işin dosyalarının düştüğü bütün alanlardan alır; akış dosyası kod işinde kalınca kod alanının kilidi kaybolmaz.
+- Ölçüm betiği (`benchmarks/run.py`): arka plan ajanı olan oturumda her bildirim yeni bir result yazar ve hepsi aynı birikimli maliyeti taşır; bunlar toplanıp maliyet katlanıyordu. Oturum başına son result sayılır; `usage_stale` maliyetin eksik kalabileceğini bildirir.
 
 ## 1.1.0
 
