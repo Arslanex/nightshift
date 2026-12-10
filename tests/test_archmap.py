@@ -1285,6 +1285,29 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertEqual(problems, [])  # statik olarak tam; kırılmayı --run'lı kapı yakalar
 
 
+    def test_affected_flow_old_red_test_does_not_fail_verify_new_one_does(self):
+        p = Downloader()
+        tf = "tests/unit/features/downloads/test_service.py"
+        p.edit(tf, '    assert run(c.downloads.get(out.id)).status == "failed"\n',
+               '    assert run(c.downloads.get(out.id)).status == "failed"\n    assert False, "eski kırık"\n')
+        p.commit("eski kırık test")                              # downloads.run'ın failed dalı base'de de kırmızı
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:",
+               "    async def add(self, data: MediaIn) -> MediaOut:  # yorum")
+        p.commit("iş")
+        res = p.cli("verify", "library.library.add", "--base", base, "--run")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("önceden de böyleydi", res.stdout)
+        self.assertIn("etkilenen akışın eksiği", res.stdout)
+        res = p.cli("verify", "downloads.downloads.run", "--base", base, "--run")   # istenen akış her zaman tam olmalı
+        self.assertEqual(res.returncode, 1, res.stdout)
+        p.edit("src/app/features/library/service.py", "    async def add(self, data: MediaIn) -> MediaOut:  # yorum",
+               "    async def add(self, data: MediaIn, shelf: str) -> MediaOut:")
+        p.commit("yeni kırık")                                    # bu iş downloads.run'ın öteki dallarını da kırar
+        res = p.cli("verify", "library.library.add", "--base", base, "--run")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("✗ downloads.downloads.run", res.stdout)
+
     def test_affected_flow_old_gap_does_not_block_new_gap_does(self):
         p = Downloader()
         fl = "arch/flows/downloads/downloads.yaml"

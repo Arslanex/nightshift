@@ -1814,8 +1814,9 @@ TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("li
                               ("infra", "client"), ("infra", "store"), ("infra", "database"), ("interface", "surface")]}
 
 
-def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, str, str]]:
-    """Akışların base commit'teki eksikleri: geçici, ayrık bir worktree'de değerlendirilir, sonra silinir."""
+def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = None) -> set[tuple[str, str, str]]:
+    """Akışların base commit'teki eksikleri: geçici, ayrık bir worktree'de değerlendirilir, sonra silinir.
+    run verilirse dal testleri de orada koşulur (yalnız çağıranın verdiği akışlar için)."""
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="nightshift-base-"))
     root = cfg.project
@@ -1831,7 +1832,7 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, 
             f = bproj.flow(ident)
             if f is None:
                 continue
-            for label, ok, detail in bproj.evaluate(f):
+            for label, ok, detail in bproj.evaluate(f, run):
                 if ok is False:
                     out.add((ident, label, re.sub(r":\d+\b", "", detail)))
     except (LayoutError, OSError, ValueError):
@@ -1987,11 +1988,13 @@ def code_command(project: Path, args) -> int:
                     say(f"not: {n}")
             return 0
         flows = []
+        named: set[str] = set()   # açıkça istenen akışlar: --base'in eklediği etkilenen akışlardan ayrı tutulur
         for target in args.target or ([] if args.base else [None]):
             got = proj.select(target)
             if not got:
                 raise LayoutError(f"akış yok: {target or '(proje)'}; arch/flows/<feature>/<kavram>.yaml yaz")
             flows += [f for f in got if f not in flows]
+            named |= {f["id"] for f in got}
         if args.base:
             for ident in am.impact(proj, am.changed_files(cfg, args.base), args.base)["flows"]:
                 f = proj.flow(ident)
@@ -2005,14 +2008,30 @@ def code_command(project: Path, args) -> int:
             if main_run and here and str(here) != main_run:
                 say("not: tests.run ana dizindeki güncel hâliyle koşuluyor (iş dalındaki kopya eski)")
             check_test_command(cfg, run)
-        report, failed, blocked = [], 0, 0
-        for f in flows:
-            rows = proj.evaluate(f, run)
+        evaluated = [(f, proj.evaluate(f, run)) for f in flows]
+        # --base'in eklediği (istenmemiş) akışta base'de de aynı biçimde olan eksik bu değişikliğin değil: kapıyı kırmaz,
+        # "önceden" diye ayrı gösterilir. İstenen akışlar her zaman tam olmalı. Karşılaştırma base'in ayrık worktree'sinde
+        # (run varsa yalnız eksiği olan akışların testleri orada da koşulur).
+        old: set[tuple[str, str, str]] = set()
+        suspects = sorted({f["id"] for f, rows in evaluated if f["id"] not in named and any(r[1] is False for r in rows)})
+        if args.base and suspects:
+            old = _flow_problems_at(cfg, args.base, suspects, run)
+        key = lambda ident, label, detail: (ident, label, re.sub(r":\d+\b", "", detail))
+        report, failed, blocked, preexisting = [], 0, 0, 0
+        for f, rows in evaluated:
+            if f["id"] not in named and old:
+                marked = [(a, "önceden" if b is False and key(f["id"], a, c) in old else b, c) for a, b, c in rows]
+                preexisting += any(b == "önceden" for _, b, _ in marked) and not any(b is False for _, b, _ in marked)
+                rows = [(a, None if b == "önceden" else b, f"önceden de böyleydi ({args.base[:10]}): {c}" if b == "önceden" else c)
+                        for a, b, c in marked]
             bad = any(r[1] is False for r in rows)
-            stuck = run is not None and any(r[1] is None and r[0].startswith("dal ") for r in rows)
+            stuck = run is not None and any(r[1] is None and r[0].startswith("dal ") and not r[2].startswith("önceden de böyleydi")
+                                            for r in rows)
             failed += bad
             blocked += stuck and not bad
             ok = None if stuck and not bad else not bad
+            if ok and any(r[2].startswith("önceden de böyleydi") for r in rows):
+                ok = None   # tam değil ama bu değişiklik kırmadı
             report.append({"flow": f["id"], "ok": ok, "rows": [{"check": a, "ok": b, "detail": c} for a, b, c in rows]})
         if args.json:
             say(json.dumps(report, ensure_ascii=False, indent=2))
@@ -2024,8 +2043,10 @@ def code_command(project: Path, args) -> int:
                 for row in r["rows"]:
                     if args.all or row["ok"] is not True:
                         say(f"   {MARK[row['ok']]} {row['check']:12} {row['detail']}")
-            say(f"verify: {len(flows) - failed - blocked}/{len(flows)} akış tam"
+            say(f"verify: {len(flows) - failed - blocked - preexisting}/{len(flows)} akış tam"
                 + (f"; {blocked} akışın testi koşulamadı" if blocked else "")
+                + (f"; {preexisting} etkilenen akışın eksiği {args.base[:10]}'de de vardı (bu değişikliğin değil, kapıyı kırmaz)"
+                   if preexisting else "")
                 + ("" if args.all or not flows else "  (her satır: --all)"))
             if proj.run_note:
                 say(f"test komutu test koşamadı: {proj.run_note}. Kod değil komut ya da ortam (yorumlayıcı, bağımlılık): "

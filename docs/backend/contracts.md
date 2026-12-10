@@ -148,7 +148,7 @@ nightshift layout verify [<akış | feature>…] [--run] [--base REF] [--all] [-
 |---|---|
 | (hedefsiz) | Bütün akışlar. |
 | `--run` | Her dalın testini `architecture.yaml` `tests.run` komutuyla koşar. Komut hiç test koşamıyorsa (`ModuleNotFoundError`, `No module named …`, `ImportError`, komut yok) dal "kaldı" değil "koşulamadı" sayılır: `? dal ok  test_login_ok  …  koşulamadı: No module named pytest` ve `verify: 0/1 akış tam; 1 akışın testi koşulamadı`. `tests.run` komutunun ilk programı makinede yoksa komut hiç koşmaz ve `nightshift layout` hata verip çıkış 2 ile durur (`'python' bu makinede yok … öneri: "python3 -m pytest -q {ids}"`). |
-| `--base REF` | O git ref'ten bu yana değişen paketleri adım olarak kullanan akışları da ekler. |
+| `--base REF` | O git ref'ten bu yana değişen paketleri adım olarak kullanan akışları da ekler. Eklenen (adı verilmemiş) bir akışın eksiği REF'te de aynıysa bu değişikliğin değildir: satır `? … önceden de böyleydi (<REF>): …` olur, kapıyı kırmaz ve özet `N etkilenen akışın eksiği <REF>'de de vardı` der. Karşılaştırma REF'in geçici worktree'sinde yapılır; `--run` varsa yalnız eksiği olan akışların testleri orada da koşulur. Adı verilen akışlar her zaman tam olmalıdır. |
 | `--all` | Tam akışları ve ✓ satırlarını da basar. |
 | `--json` | Makine okunur çıktı (`flow`, `ok`, `rows[check, ok, detail]`). |
 
