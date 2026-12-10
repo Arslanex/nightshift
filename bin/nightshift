@@ -579,12 +579,45 @@ def task_risk(project: Project, files: list[str], shared: list[str]) -> tuple[st
     return task_area(project, paths), file_risk(project, paths, task_area(project, paths), None)
 
 
+def missing_path_problems(project: Project, files: list[str]) -> list[str]:
+    """Var olmayan, iki ya da daha çok yeni klasör isteyen ve son iki parçası var olan bir yolla aynı olan yol büyük
+    olasılıkla yanlış yazılmıştır (ör. backend/src/app yerine backend/app): yazar o dosyaya dokunamaz, plansız iş de kayda
+    sonradan yol ekleyemez. Tek yeni klasör (yeni paket) ve benzeri olmayan yeni ağaç serbest."""
+    tracked: list[str] | None = None
+    problems = []
+    for f in files:
+        rel = f.rstrip("/")
+        if not rel or (project.root / rel).exists():
+            continue
+        parts = rel.split("/")
+        have = 0
+        while have < len(parts) and (project.root / "/".join(parts[:have + 1])).is_dir():
+            have += 1
+        new_dirs = len(parts) - have - 1   # son parça dosya da olabilir
+        if new_dirs < 2:
+            continue
+        if tracked is None:
+            listed = git(["ls-files"], project.root)[1].splitlines()
+            tracked = sorted({"/".join(x.split("/")[:i]) for x in listed for i in range(1, x.count("/") + 2)})
+        tail = "/" + "/".join(parts[-2:])
+        near = [x for x in tracked if x.endswith(tail)][:3]
+        if near:   # benzeri yoksa yeni bir ağaçtır (ör. ilk dağıtım dosyaları): serbest
+            problems.append(f"{f}: yok ve {new_dirs} yeni klasör ister ({'/'.join(parts[:have]) or '.'} sonrası); "
+                            f"bunu mu demek istedin: {', '.join(near)}")
+    return problems
+
+
 def cmd_open(project: Project, a) -> int:
     shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
     files = list(dict.fromkeys([clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
                                 for f in (a.file or [])] + shared))   # var olan klasör: kapsam ve sınıf klasör olarak
     if not files:
         raise Refuse("en az bir --file gerekli", 2)
+    if not getattr(a, "task", None) and not getattr(a, "new_dirs", False):   # plan görevinin dosyaları planda onaylandı
+        wrong = missing_path_problems(project, files)
+        if wrong:
+            raise Refuse("iş açılmadı, yol büyük olasılıkla yanlış:\n  " + "\n  ".join(wrong)
+                         + "\nYolu düzelt; yol gerçekten yeniyse --new-dirs ekle.", 2)
     own = project.ownership()
     area = a.area
     area_row = (own.get("areas") or {}).get(area) if area else None
@@ -1910,6 +1943,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--flow", action="append", help="işin teslim edeceği akış (backend <feature>.<kavram>.<ad>, frontend widgets.<ad>; yinelenebilir); kapanışta verify zorunlu")
     s.add_argument("--review", action="store_true", help="incelemeyi zorunlu kıl")
     s.add_argument("--approval", action="store_true", help="insan onayını zorunlu kıl")
+    s.add_argument("--new-dirs", action="store_true", help="var olmayan yol için iki ya da daha çok yeni klasör açılacağını doğrula")
     s.add_argument("--owner")
     s.add_argument("--base")
     s.add_argument("--id")

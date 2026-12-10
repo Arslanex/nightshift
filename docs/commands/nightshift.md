@@ -258,6 +258,7 @@ nightshift open --title "<başlık>" --file <dosya|klasör> [--file ...] \
 | `--lock` | Aynı anda tek işin tutabileceği kaynak adı (alanın `locks:` listesine eklenir) |
 | `--flow` | İşin teslim ettiği ya da etkilediği akış (yinelenebilir): backend `<feature>.<kavram>.<ad>`, frontend `widgets.<ad>`. `flows` kapısı eklenir; kapanışta akışın tam olması zorunlu olur |
 | `--review`, `--approval` | Sınıf istemese de inceleme ya da insan onayını zorunlu kıl |
+| `--new-dirs` | Var olmayan bir yol iki ya da daha çok yeni klasör istiyor ve son iki parçası var olan bir yolla aynıysa iş açılmaz (`backend/src/app` yerine `backend/app` gibi yanlış yazım; yazar o dosyaya dokunamaz, plansız iş kayda sonradan yol ekleyemez). Hata o var olan yolları önerir. Yol gerçekten yeniyse bu bayrakla doğrula. Tek yeni klasör (yeni paket), benzeri olmayan yeni ağaç (ör. ilk `deploy/` dosyaları) ve plan görevleri (`take`) denetlenmez. |
 | `--owner` | Kayıttaki sahip adı (varsayılan `NIGHTSHIFT_WHO`, o da yoksa `main-session`; `--who` değil) |
 | `--base` | Worktree'nin açılacağı ref (varsayılan `HEAD`) |
 | `--id` | Kimliği kendin ver (varsayılan: sıradaki numara) |

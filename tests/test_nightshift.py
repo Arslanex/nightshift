@@ -822,6 +822,19 @@ class E2EFixes(Base):
         self.assertNotIn("bağlandı", self.r.open("src/a.py").stdout)
         self.assertFalse((self.r.wt() / "web" / "node_modules").exists())
 
+    def test_open_refuses_a_path_that_skips_a_real_directory(self):
+        (self.r.root / "src" / "app" / "features" / "support").mkdir(parents=True)
+        (self.r.root / "src" / "app" / "features" / "support" / "service.py").write_text("x = 1\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "app")
+        res = self.r.open("app/features/support/service.py")          # src/ unutulmuş: üç yeni klasör ister
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn("yol büyük olasılıkla yanlış", res.stderr)
+        self.assertIn("src/app/features/support/service.py", res.stderr)   # öneri
+        self.assertFalse(list((self.r.root / ".claude/work").glob("W-*.yaml")) if (self.r.root / ".claude/work").exists() else [])
+        self.assertEqual(self.r.open("src/app/features/billing/service.py", title="yeni paket").returncode, 0)   # tek yeni klasör serbest
+        self.assertEqual(self.r.open("src/app/lib/cache/store.py", title="açıkça", extra=("--new-dirs",)).returncode, 0)
+
     def test_open_warns_on_file_outside_every_area(self):
         res = self.r.nightshift("open", "--title", "x", "--file", "Untitled")
         self.assertEqual(res.returncode, 0, res.stderr)
