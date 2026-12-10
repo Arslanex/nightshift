@@ -630,6 +630,14 @@ def job_path(rec: dict, areas_hit: list[str]) -> tuple[bool, str | None]:
     return light, model
 
 
+def path_lines(project: Project, rec: dict) -> str:
+    """open, rescope ve show'daki "yol:" ve "inceleyici:" satırları; iş kaydının bugünkü dosyalarından."""
+    areas = project.ownership().get("areas") or {}
+    hit = list(dict.fromkeys(n for f in rec.get("files") or [] for n in path_areas(areas, f))) if areas else []
+    light, model = job_path(rec, hit)
+    return f"  yol: {'hafif (kodu ana oturum yazar)' if light else 'tam'}\n  inceleyici: {model or 'yok'}"
+
+
 def cmd_open(project: Project, a) -> int:
     shared = [clean_file(f) for f in (getattr(a, "shared", None) or [])]
     files = list(dict.fromkeys([clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
@@ -822,6 +830,12 @@ def rescope_from_ownership(project: Project, rec: dict, a, quiet: bool = False) 
 
 
 def cmd_rescope(project: Project, a) -> int:
+    rc = rescope(project, a)
+    print(path_lines(project, project.record(a.id)))   # kapsam değiştiyse yol ve inceleyici de değişebilir
+    return rc
+
+
+def rescope(project: Project, a) -> int:
     """Plan görevine bağlı açık işin kapsamını görevin bugünkü dosyalarıyla genişletir (yalnız ekler): görev sonradan
     akış aldıysa ya da nightshift görev dosyalarını genişlettiyse iş iptal edilmeden sürer. Çakışma denetlenir."""
     pl = the_plan(project)
@@ -1334,6 +1348,7 @@ def cmd_show(project: Project, a) -> int:
     print(f"{rec['id']} [{rec.get('status')}] {rec.get('title')}")
     print(f"  risk {rec.get('risk')} (inceleme: {bool(req.get('review'))}, onay: {bool(req.get('approval'))})  tur {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}"
           + (f"  görev {rec['task']}" if rec.get("task") else ""))
+    print(path_lines(project, rec))
     print(f"  base {rec.get('base')}  dal {rec.get('branch')}")
     print(f"  worktree {rec.get('worktree')}")
     for key, label in (("files", "dosyalar"), ("flows", "akışlar")):

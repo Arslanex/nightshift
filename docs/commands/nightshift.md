@@ -263,7 +263,7 @@ nightshift open --title "<başlık>" --file <dosya|klasör> [--file ...] \
 | `--base` | Worktree'nin açılacağı ref (varsayılan `HEAD`) |
 | `--id` | Kimliği kendin ver (varsayılan: sıradaki numara) |
 
-Çıktının son iki satırı ana oturumun nasıl yürüteceğini söyler. `yol: hafif`: onay gerekmez, akış ve `arch/` ya da dağıtım dosyası yok, dosyalar tek alanda, plan görevi değil, klasör yok ve en çok 3 test dışı dosya var; kodu ana oturum kendisi yazar, tester ve inceleyici yine ayrı ajandır. Aksi hâlde `yol: tam` (yazar ajanı). `inceleyici:` inceleme isteyen işte modeli verir: onay, akış ya da `arch/` dosyası varsa `opus`, yoksa `sonnet`; incelemesiz sınıfta `yok`.
+Çıktının son iki satırı ana oturumun nasıl yürüteceğini söyler. `yol: hafif`: onay gerekmez, akış ve `arch/` ya da dağıtım dosyası yok, dosyalar tek alanda, plan görevi değil, klasör yok ve en çok 3 test dışı dosya var; kodu ana oturum kendisi yazar, tester ve inceleyici yine ayrı ajandır. Aksi hâlde `yol: tam` (yazar ajanı). `inceleyici:` inceleme isteyen işte modeli verir: onay, akış ya da `arch/` dosyası varsa `opus`, yoksa `sonnet`; incelemesiz sınıfta `yok`. `nightshift rescope` ve `nightshift show` iki satırı işin bugünkü dosyalarıyla yeniden verir: kapsam büyüyen hafif iş `tam` yola geçer.
 
 **Örnek.**
 
