@@ -164,12 +164,12 @@ def stream_metrics(messages: list[dict]) -> dict:
     # Arka plan ajanı bitince oturum yeni bir result yazar; her result oturumun birikimli kullanımını taşır (çoğu kez
     # ilk result'ınkini aynen). Toplamak maliyeti result sayısı kadar katlar: oturum başına sonuncusu sayılır.
     # Aynı kullanımı tekrar eden result'lar sonraki turları kaydetmemiştir: usage_stale bunu bildirir, maliyet eksik kalır.
-    last = {}
+    # num_turns ve duration_ms ise result başına sayılır, toplanır.
+    last, stale = {}, False
     for r in results:
+        prev = last.get(r.get("session_id"))
+        stale = stale or (prev is not None and prev.get("modelUsage") == r.get("modelUsage"))
         last[r.get("session_id")] = r
-    stale = len(results) > len(last) and any(
-        sum(1 for r in results if r.get("session_id") == sid and r.get("modelUsage") == lr.get("modelUsage")) > 1
-        for sid, lr in last.items())
     tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     by_model = {}
     for r in last.values():
