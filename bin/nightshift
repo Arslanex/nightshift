@@ -620,7 +620,6 @@ def cmd_open(project: Project, a) -> int:
                          + "\nYolu düzelt; yol gerçekten yeniyse --new-dirs ekle.", 2)
     own = project.ownership()
     area = a.area
-    area_row = (own.get("areas") or {}).get(area) if area else None
     risk = file_risk(project, files, area, a.risk)
     req = requires_for(project, risk)
     req["review"] = req["review"] or a.review
@@ -640,9 +639,8 @@ def cmd_open(project: Project, a) -> int:
                          f"identity.password.request_reset; frontend widgets.<ad>)", 2)
     if flows and "flows" not in gates:
         gates = [*gates, "flows"]
-    # kilitler, kapı komutları gibi dosyaların düştüğü bütün alanlardan: akış dosyası kod işinde kalınca --area en sıkı
-    # alanı (ör. arch) gösterir, kod alanının kilidi (ör. migration) yine işe geçmeli
-    locks = sorted(set((area_row or {}).get("locks") or []) | {l for n in hit for l in (all_areas[n].get("locks") or [])} | set(a.lock or []))
+    # kilitler de dosyaların düştüğü bütün alanlardan: akış dosyası kod işinde kalınca kod alanının kilidi (ör. migration) kaybolmasın
+    locks = sorted({l for n in hit for l in (all_areas[n].get("locks") or [])} | set(a.lock or []))
     with project.mutex():
         hits = active_overlap(project, files, locks=locks, shared=shared, task=getattr(a, "task", None))
         if hits:
@@ -851,27 +849,19 @@ def cmd_beat(project: Project, a) -> int:
 
 
 def needless_round(project: Project, rec: dict) -> str | None:
-    """Güncel commit'te kapılar geçti ve inceleyici "uygun" dediyse düzeltme turu gereksizdir: should fix ve nice to have
-    kapanışı engellemez, tur yazar + tester + inceleyiciyi baştan koşturur. Hükümden sonra insan ret verdiyse tur gerekir."""
+    """Güncel commit'te inceleyici "uygun" dediyse ve kapanışı onay dışında bir şey engellemiyorsa düzeltme turu gereksizdir:
+    should fix ve nice to have kapanışı engellemez, tur yazar + tester + inceleyiciyi baştan koşturur."""
+    events = project.all_events(rec["id"])
+    reviewer = latest_report(events, "reviewer")
+    if not reviewer or reviewer["data"].get("verdict") != "uygun":
+        return None
     try:
-        head, dirty = head_and_dirty(project, rec)
+        head = head_and_dirty(project, rec)[0]
     except Refuse:
         return None
-    if dirty:
+    if reviewer["data"].get("commit") != head or any(e.get("event") == "rejected" for e in events[events.index(reviewer) + 1:]):
         return None
-    events = project.all_events(rec["id"])
-    tester, reviewer = latest_report(events, "tester"), latest_report(events, "reviewer")
-    if not tester or not reviewer or tester["data"].get("commit") != head or reviewer["data"].get("commit") != head:
-        return None
-    if tester["data"].get("dirty") or reviewer["data"].get("verdict") != "uygun":
-        return None
-    got = tester["data"].get("gates") or {}
-    if any((got.get(g) or {}).get("result") != "pass" for g in rec.get("gates") or []):
-        return None
-    if any(e.get("event") == "rejected" for e in events[events.index(reviewer) + 1:]):
-        return None
-    # kapanışı onay dışında bir eksik engelliyorsa (kapsam dışı dosya, kayıt, yerleşim, akış) yazar yeni commit atmalı: tur gerekir
-    if [p for p in close_problems(project, rec) if not p.startswith("insan onayı")]:
+    if close_problems(project, rec, skip_approval=True):   # kapı, kapsam, kayıt, yerleşim, akış eksiği: yazar yeni commit atmalı
         return None
     return (f"commit {head[:10]} kapıları geçti ve inceleyici hükmü uygun: düzeltme turu gerekmez. should fix ve nice to have "
             "bulgularını kullanıcıya özetle; kullanıcı yine de düzeltilmesini isterse onun sözüyle --why \"<kullanıcı sözü>\" ver")
@@ -892,7 +882,7 @@ def cmd_round(project: Project, a) -> int:
         rec["rounds"], rec["status"] = count, "in_progress"
         rec.pop("block", None)   # düzeltme turu engeli kaldırır: eski soru durum ve digest'te kalmasın
         project.save(rec)
-        project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}" + (f": {asked}" if asked else "")},
+        project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}"},
                       data={"kind": "round", "n": count, **({"asked": asked} if asked else {})})
     print(f"tur {count}/{limit}")
     return 0
@@ -989,7 +979,7 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
     return pid
 
 
-def close_problems(project: Project, rec: dict, notes: dict | None = None) -> list[str]:
+def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_approval: bool = False) -> list[str]:
     problems: list[str] = []
     ident = rec["id"]
     if rec.get("status") in CLOSED:
@@ -1073,7 +1063,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None) -> li
         return []
     if req.get("review"):
         problems += review_problems()
-    if req.get("approval"):
+    if req.get("approval") and not skip_approval:
         verdicts = [e for e in events if e.get("event") in ("approved", "rejected")]
         last = verdicts[-1] if verdicts else None
         fresh = bool(last) and last["event"] == "approved" and (last.get("data") or {}).get("commit") == head
