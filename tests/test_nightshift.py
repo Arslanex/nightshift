@@ -399,7 +399,7 @@ class RescopeOutsidePlanTests(Base):
         res = self.r.nightshift("rescope", "W-0001", "--file", "src/b.py", "--why", "a'yı kullanan test")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.r.commit_in_wt(name="src/b.py", text="y = 2\n")
-        self.assertNotIn("src/b.py", self.r.nightshift("close", "W-0001").stderr)   # artık kapsam içinde
+        self.assertEqual(self.r.nightshift("scope", "W-0001", cwd=self.r.wt()).returncode, 0)   # artık kapsam içinde
         self.assertEqual(self.r.open("src/b.py", title="ikinci").returncode, 5)   # kilit yeni dosyayı taşır
 
     def test_rescope_file_raises_class_and_checks_overlap_and_path(self):
@@ -412,6 +412,18 @@ class RescopeOutsidePlanTests(Base):
         rec = next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
         self.assertIn("risk: C3", rec)
         self.assertIn("approval: true", rec)
+
+    def test_rescope_file_takes_resource_lock(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("    risk: C3\n", "    risk: C3\n    locks: [migration]\n"))
+        self.r.open("src/a.py")
+        self.assertEqual(self.r.open("migrations/0001.py", title="göç", area="db").returncode, 0)
+        busy = self.r.nightshift("rescope", "W-0001", "--file", "migrations/0002.py", "--why", "x")
+        self.assertEqual(busy.returncode, 5, busy.stdout + busy.stderr)   # başka yol, aynı kaynak kilidi
+        self.assertIn("kaynak kilidi migration", busy.stderr)
+        self.r.nightshift("cancel", "W-0002", "x")
+        self.assertEqual(self.r.nightshift("rescope", "W-0001", "--file", "migrations/0002.py", "--why", "x").returncode, 0)
+        self.assertEqual(self.r.open("migrations/0003.py", title="üçüncü", area="db").returncode, 5)   # kilit işe geçti
 
     def test_flag_backlog_works_without_plan(self):
         self.r.open("src/a.py")

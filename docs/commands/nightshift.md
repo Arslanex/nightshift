@@ -404,7 +404,7 @@ W-0002 devralındı
 **Ne yapar.** Açık işin kaydını bugünkü duruma eşitler. İki biçimi var:
 
 - **Plan görevine bağlı iş:** kapsamı görevin bugünkü dosyalarıyla genişletir (yalnız ekler, çıkarmaz), akış kapısını görevin akışlarına uydurur, kapı komutlarını sahiplik dosyasından yeniler, sınıfı gerekirse yükseltir. Çakışma denetlenir. Görev sonradan akış ya da paket aldıysa (`nightshift plan edit`) iş iptal edilmeden sürer.
-- **Plan dışı iş:** kapı komutları ve sınıf `ownership.yaml`'ın bugünkü hâlinden yenilenir. `--file <yol> --why "<neden>"` dosya ekler (yalnız ekler): yazar kapsam dışı bir dosyaya takıldıysa (ör. değişen fonksiyonun eski testi) iş iptal edilmeden sürer. Çakışma ve yol denetlenir, sınıf gerekirse yükselir, kilit yeni dosyayı taşır. Plan görevine bağlı işte `--file` reddedilir; dosya göreve eklenir.
+- **Plan dışı iş:** kapı komutları ve sınıf `ownership.yaml`'ın bugünkü hâlinden yenilenir. `--file <yol> --why "<neden>"` dosya ekler (yalnız ekler): yazar kapsam dışı bir dosyaya takıldıysa (ör. değişen fonksiyonun eski testi) iş iptal edilmeden sürer. Yol, yol kesişimi ve kaynak kilidi (`locks`) `nightshift open`'daki gibi denetlenir (çakışmada çıkış 5); sınıf gerekirse yükselir, iş yeni alanın kilidini alır. Plan görevine bağlı işte `--file` reddedilir; dosya göreve eklenir.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
@@ -994,7 +994,7 @@ nightshift: geçersiz iş kimliği: abc
 
 ### nightshift gate
 
-**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `nightshift gate W-xxxx flows` işin akışlarıyla `nightshift layout verify <akışlar> --base <base> --run` koşar; kapı süre sınırı uygulanmaz, her dalın kendi sınırı vardır.
+**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `nightshift gate W-xxxx flows` işin akışlarıyla `nightshift layout verify <akışlar> --base <base> --run` koşar; kapı süre sınırı uygulanmaz, her dalın kendi sınırı vardır; ek argüman almaz (çıkış 2).
 
 **Kim çalıştırır.** Tester (kapıları böyle koşar), writer ve reviewer (bir testi doğrulamak için), ana oturum. Yorumlayıcıyı ya da `pytest`'i doğrudan çağırmak yerine bunu kullan: iş kaydındaki ortamla koşar.
 

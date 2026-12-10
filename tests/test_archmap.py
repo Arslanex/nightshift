@@ -952,6 +952,8 @@ class NightshiftIntegration(unittest.TestCase):
 
     def test_open_records_flows_and_adds_gate(self):
         p = Identity()
+        p.edit("arch/architecture.yaml", 'run: "python -m pytest -q {ids}"', 'run: "true {ids}"')   # test koşucusu makineden bağımsız
+        p.commit("run")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
         bad = subprocess.run([*NIGHTSHIFT, "open", "--title", "t", "--file", "src/app/", "--flow", "Login"], cwd=p.root, env=env,
                              capture_output=True, text=True)
@@ -961,14 +963,16 @@ class NightshiftIntegration(unittest.TestCase):
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn("akışlar: identity.identity.login", ok.stdout)
         self.assertIn("flows", ok.stdout)
-        gate = subprocess.run([*NIGHTSHIFT, "gate", "W-0001", "flows"], cwd=p.root, env=env, capture_output=True, text=True)
-        rec = next((p.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
-        base = re.search(r"base: (\w+)", rec).group(1)
         wt = next(x for x in (p.root.parent / "id-wt").iterdir() if x.name.startswith("W-0001"))
-        direct = subprocess.run([*NIGHTSHIFT, "layout", "verify", "identity.identity.login", "--base", base, "--run"], cwd=wt, env=env,
-                                capture_output=True, text=True)
-        self.assertIn(f"layout verify identity.identity.login --base {base} --run", gate.stdout)
-        self.assertEqual(gate.returncode, direct.returncode, gate.stdout + gate.stderr)   # gate flows = verify, worktree'de
+        self.assertEqual(subprocess.run([*NIGHTSHIFT, "gate", "W-0001", "flows", "--", "x"], cwd=p.root, env=env).returncode, 2)
+        self.assertEqual(subprocess.run([*NIGHTSHIFT, "gate", "W-0001", "flows"], cwd=p.root, env=env, capture_output=True).returncode, 0)
+        # flows kapısı verify'ı işin worktree'sinde koşar: akışın testi yalnız worktree'de silinince kapı kırılır
+        subprocess.run(["git", "rm", "-q", "tests/unit/features/identity/test_service.py"], cwd=wt, env=ENV, check=True)
+        subprocess.run(["git", "commit", "-qm", "drop"], cwd=wt, env=ENV, check=True)
+        gate = subprocess.run([*NIGHTSHIFT, "gate", "W-0001", "flows"], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertIn("layout verify identity.identity.login --base", gate.stdout)
+        self.assertNotEqual(gate.returncode, 0, gate.stdout)
+        self.assertIn("test_login_ok yok", gate.stdout)
         shutil.rmtree(p.root.parent / "id-wt", ignore_errors=True)
 
 

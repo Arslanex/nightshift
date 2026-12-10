@@ -735,10 +735,15 @@ def relink(project: Project, rec: dict) -> None:
 
 
 def widen(project: Project, rec: dict, added: list[str], new_shared: list[str], a, tid: str | None) -> None:
-    """Açık işe dosya ekler: çakışma denetlenir, sınıf ancak yükselir, kilit yeni dosyaları taşır. Çağıran mutex'i tutar."""
-    hits = active_overlap(project, added, skip=rec["id"], shared=new_shared, task=tid)
+    """Açık işe dosya ekler: yol ve kaynak kilidi çakışması denetlenir (open gibi), sınıf ancak yükselir, kilit yeni
+    dosyaları taşır. Çağıran mutex'i tutar."""
+    areas = project.ownership().get("areas") or {}
+    locks = {l for f in added for n in path_areas(areas, f) for l in (areas[n].get("locks") or [])} - set(rec.get("locks") or [])
+    hits = active_overlap(project, added, skip=rec["id"], locks=sorted(locks), shared=new_shared, task=tid)
     if hits:
         raise Refuse("yol kesişimi, kapsam genişlemedi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
+    if locks:
+        rec["locks"] = sorted(set(rec.get("locks") or []) | locks)
     rec["files"] = [*(rec.get("files") or []), *added]
     if new_shared:
         rec["shared"] = list(dict.fromkeys([*(rec.get("shared") or []), *new_shared]))
@@ -761,7 +766,7 @@ def widen(project: Project, rec: dict, added: list[str], new_shared: list[str], 
 
 def rescope_from_ownership(project: Project, rec: dict, a, quiet: bool = False) -> int:
     """Plan görevine bağlı olmayan açık iş: insan sahiplik dosyasında kapı komutunu ya da sınıfı değiştirdiyse iş kaydı
-    onu izler (dosya eklenmez; kapsam değişikliği için iş yeniden açılır). Sınıf ancak yükselir. Çağıran mutex'i tutar."""
+    onu izler (dosya rescope --file ile eklenir). Sınıf ancak yükselir. Çağıran mutex'i tutar."""
     areas = project.ownership().get("areas") or {}
     files = rec.get("files") or []
     commands = {}
@@ -801,7 +806,8 @@ def cmd_rescope(project: Project, a) -> int:
         tid = rec.get("task")
         if not tid and a.file:   # plan dışı işe dosya: yazar kapsam dışı dosyaya takıldıysa iş iptal edilmeden sürer
             have = set(rec.get("files") or [])
-            added = [f for f in dict.fromkeys(clean_file(f) for f in a.file) if f not in have]
+            added = [f for f in dict.fromkeys(clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
+                                              for f in a.file) if f not in have]   # var olan klasör, open'daki gibi klasör olarak
             if not (a.why or "").strip():
                 raise Refuse("plan dışı işe dosya eklemek --why \"<neden>\" ister", 2)
             wrong = [] if a.new_dirs else missing_path_problems(project, added)
@@ -1373,6 +1379,8 @@ def cmd_gate(project: Project, a) -> int:
     komut süre dolunca bütün süreç grubuyla öldürülür; kapı "süre aşıldı" ile düşer (çıkış 124). Çıktı olduğu gibi akar."""
     rec = project.record(a.id)
     if a.gate == "flows":   # akış kapısı: verify her dalı kendi süre sınırıyla koşar, kapı sınırı uygulanmaz
+        if a.args:
+            raise Refuse("flows kapısı ek argüman almaz: tek dalı görmek için nightshift layout flow <kimlik> --part outcomes", 2)
         flows = rec.get("flows") or []
         if not flows or not rec.get("base"):
             raise Refuse(f"{a.id} kaydında akış ya da base yok: flows kapısı yok")
