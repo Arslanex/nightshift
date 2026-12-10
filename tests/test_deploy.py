@@ -51,7 +51,7 @@ class Proj:
 
     def cli(self, *args):
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}
-        return subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", *args], cwd=self.root, env=env,
+        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "layout", *args], cwd=self.root, env=env,
                               capture_output=True, text=True)
 
 
@@ -365,29 +365,29 @@ class InitAndReportTests(unittest.TestCase):
 
 class DeployerGuardTests(unittest.TestCase):
     def allowed(self, cmd):
-        return guard.decide({"agent_type": "crew:deployer", "cwd": "/p/dl-wt/W-0001", "tool_input": {"command": cmd}}, extra=set())[0]
+        return guard.decide({"agent_type": "nightshift:deployer", "cwd": "/p/dl-wt/W-0001", "tool_input": {"command": cmd}}, extra=set())[0]
 
     def test_validators_open_servers_closed(self):
-        crew_bin = str(PKG / "bin" / "crew")
+        nightshift_bin = str(PKG / "bin" / "nightshift")
         for cmd in ("docker compose --env-file .env.example -f deploy/docker/compose.production.yaml config --quiet",
-                    "shellcheck deploy/scripts/dev/start-services.sh", "crew layout deploy", "crew report W-0001 --role writer",
-                    f"python3 {crew_bin} layout check", "bash -n deploy/scripts/dev/start-dev.sh", "cat .env.example", "grep -r KEY deploy"):
+                    "shellcheck deploy/scripts/dev/start-services.sh", "nightshift layout deploy", "nightshift report W-0001 --role writer",
+                    f"python3 {nightshift_bin} layout check", "bash -n deploy/scripts/dev/start-dev.sh", "cat .env.example", "grep -r KEY deploy"):
             self.assertTrue(self.allowed(cmd), cmd)
         for cmd in ("docker compose -f deploy/docker/compose.development.yaml up -d postgres", "nginx -t -c /w/deploy/edge/nginx/nginx.conf",
                     "docker compose -f deploy/docker/compose.staging.yaml config", "ssh deploy@host", "cat .env", "cat .env*",
-                    "bash deploy/scripts/server/deploy-release.sh", "bash -n +n x.sh", "crew layout deploy-init staged",
+                    "bash deploy/scripts/server/deploy-release.sh", "bash -n +n x.sh", "nightshift layout deploy-init staged",
                     "gh workflow run production.yml", "git push", "DOCKER_HOST=ssh://h docker compose -f compose.yaml ps",
-                    "python3 -c \"x\"/crew status", "git -c alias.x='!sh' x", "cat /p/proj/.env", "cat .{env,}", "crew report W-0001 --role writer --role reviewer"):
+                    "python3 -c \"x\"/nightshift status", "git -c alias.x='!sh' x", "cat /p/proj/.env", "cat .{env,}", "nightshift report W-0001 --role writer --role reviewer"):
             self.assertFalse(self.allowed(cmd), cmd)
 
     def test_read_guard_blocks_secrets_for_deployer_and_env_for_every_agent(self):
         rg = load("guard_read_deploy", "scripts/guard_read.py")
         dec = lambda agent, tool, inp: rg.decide({"agent_type": agent, "cwd": "/p/dl-wt/W-0001", "tool_name": tool, "tool_input": inp})[0]
-        self.assertFalse(dec("crew:deployer", "Read", {"file_path": "/p/proj/.env"}))
-        self.assertFalse(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/tmp"}))
-        self.assertTrue(dec("crew:deployer", "Grep", {"pattern": "K", "path": "/p/dl-wt/W-0001/deploy"}))
-        self.assertFalse(dec("crew:writer", "Read", {"file_path": "/w/.env"}))          # 0.8.3: crew env
-        self.assertTrue(dec("crew:writer", "Read", {"file_path": "/w/src/a.py"}))
+        self.assertFalse(dec("nightshift:deployer", "Read", {"file_path": "/p/proj/.env"}))
+        self.assertFalse(dec("nightshift:deployer", "Grep", {"pattern": "K", "path": "/tmp"}))
+        self.assertTrue(dec("nightshift:deployer", "Grep", {"pattern": "K", "path": "/p/dl-wt/W-0001/deploy"}))
+        self.assertFalse(dec("nightshift:writer", "Read", {"file_path": "/w/.env"}))          # 0.8.3: nightshift env
+        self.assertTrue(dec("nightshift:writer", "Read", {"file_path": "/w/src/a.py"}))
         hooks = json.loads((PKG / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
         self.assertTrue(any(h["matcher"] == "Read|Grep|Glob" and "guard_read.py" in h["hooks"][0]["command"] for h in hooks))
 
@@ -407,20 +407,20 @@ class TextTests(unittest.TestCase):
     def test_deployer_agent_and_routing(self):
         agent = (PKG / "agents" / "deployer.md").read_text()
         tools = next(line for line in agent.splitlines() if line.startswith("tools:"))
-        self.assertIn("mcp__plugin_crew_context7__*", tools)
-        for must in ("--role writer", "crew layout deploy", "config --quiet", "nginx -t", "ingress validate", "extends",
-                     "docs.docker.com", "nginx.org", "developers.cloudflare.com", "docs.github.com", "shellcheck", "crew:todo"):
+        self.assertIn("mcp__plugin_nightshift_context7__*", tools)
+        for must in ("--role writer", "nightshift layout deploy", "config --quiet", "nginx -t", "ingress validate", "extends",
+                     "docs.docker.com", "nginx.org", "developers.cloudflare.com", "docs.github.com", "shellcheck", "nightshift:todo"):
             self.assertIn(must, agent, must)
-        self.assertIn("crew:deployer", (PKG / "skills/start/SKILL.md").read_text())
+        self.assertIn("nightshift:deployer", (PKG / "skills/start/SKILL.md").read_text())
         shape = (PKG / "skills/shape/SKILL.md").read_text()
-        for must in ("## Dağıtım senaryosu", "crew layout deploy-init", "--dry-run", "reversible: true"):
+        for must in ("## Dağıtım senaryosu", "nightshift layout deploy-init", "--dry-run", "reversible: true"):
             self.assertIn(must, shape, must)
-        self.assertIn("crew layout deploy", (PKG / "skills/discover/SKILL.md").read_text())
+        self.assertIn("nightshift layout deploy", (PKG / "skills/discover/SKILL.md").read_text())
         std = (PKG / "standards/deploy/README.md").read_text()
         for code in ("P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"):
             self.assertIn(f"| {code} |", std)
         ctx = load("session_ctx_deploy", "scripts/session_context.py").table()
-        self.assertIn("crew layout deploy-init", ctx)
+        self.assertIn("nightshift layout deploy-init", ctx)
 
 
 LEGACY = {"deploy/docker-compose.yml": "services: {}\n", "deploy/docker-compose.prod.yml": "services: {}\n",
@@ -436,7 +436,7 @@ def legacy() -> Proj:
 
 
 def apply_moves(p: Proj) -> None:
-    """crew layout deploy'un önerdiği taşımaları olduğu gibi uygular (geliştiricinin yapacağı gibi)."""
+    """nightshift layout deploy'un önerdiği taşımaları olduğu gibi uygular (geliştiricinin yapacağı gibi)."""
     out = p.cli("deploy").stdout
     rows = out.split("taşıma önerileri", 1)[1].split("önerilemeyen", 1)[0].splitlines()[1:] if "taşıma önerileri" in out else []
     for row in rows:

@@ -1,12 +1,12 @@
 # Öneri: backend lib mimarisi (0.8.0 planı)
 
-Bu belge crew backend standardının **lib** katmanı için hedef mimariyi, katmanlar arası ilişkiyi, `arch/` içinde neyin izleneceğini ve bunu getirecek sürümün planını anlatır. Bağımsız gözden geçirme içindir: okuyanın crew'u ya da herhangi bir projeyi bilmesi gerekmez.
+Bu belge nightshift backend standardının **lib** katmanı için hedef mimariyi, katmanlar arası ilişkiyi, `arch/` içinde neyin izleneceğini ve bunu getirecek sürümün planını anlatır. Bağımsız gözden geçirme içindir: okuyanın nightshift'i ya da herhangi bir projeyi bilmesi gerekmez.
 
 - **Durum:** 0.8.0'da uygulandı (2. sürüm, ilk dış gözden geçirmeden sonra). Uygulamada değişenler: motoru feature'ın `wiring.py`'si kurar, bootstrap onu çağırır (bootstrap lib'i import etmez; katman matrisi değişmedi); örnek projeye motor eklenmedi, motor kuralları testlerde kurulan küçük bir motorla sınanıyor; iskeletlere uydurma aşama konmadı, kurallar yorum olarak yazıldı.
 - **Kapsam:** yalnız `lib` katmanı ve onun diğer katmanlarla sınırı. Feature kuralları (0.7.1) değişmez.
-- **Kaynak:** standart `standards/backend/README.md` (insan için) ve `core.yaml` (denetim için) dosyalarından oluşur. Denetim `crew layout check`, türetilen harita `crew layout facts` ve `crew layout anchor` ile çalışır.
+- **Kaynak:** standart `standards/backend/README.md` (insan için) ve `core.yaml` (denetim için) dosyalarından oluşur. Denetim `nightshift layout check`, türetilen harita `nightshift layout facts` ve `nightshift layout anchor` ile çalışır.
 
-### crew'da bugün zaten olanlar (gözden geçirenin bilmesi için)
+### nightshift'te bugün zaten olanlar (gözden geçirenin bilmesi için)
 
 - **Gerekçeli istisna mekanizması:** `arch/architecture.yaml` içinde `exceptions: [{from, to, why}]`. `why` zorunlu; yoksa denetim başlamaz. Bu plan yeni bir istisna biçimi icat etmez, bunu kullanır.
 - **Taban listesi:** standart sonradan uygulanan projede eski hatalar `arch/baseline.json`'da tutulur, yeni hatalar engellenir, liste yalnız küçülür. Yeni hata kuralları var olan projeleri bu yolla durdurmaz.
@@ -25,7 +25,7 @@ Bu belge crew backend standardının **lib** katmanı için hedef mimariyi, katm
 | lib paketleri birbirini import etmez | var, denetleniyor (B2) |
 | Her lib paketi bir klasör, `__init__.py` zorunlu, ilk satırı amaç, `__all__` dışa açık yüzey | var, denetleniyor (A3, D1, D2) |
 | Kullanıcısı olmayan lib paketi | uyarı (B5) |
-| İki iskelet: `pure` (saf kurallar) ve `engine` (motor: cephe + port) | var (`crew layout scaffold lib <ad> --kind ...`) |
+| İki iskelet: `pure` (saf kurallar) ve `engine` (motor: cephe + port) | var (`nightshift layout scaffold lib <ad> --kind ...`) |
 | "lib saf karardır, I/O yok" | **yazılı ama denetlenmiyor** |
 | Port `lib/<ad>/ports.py`'de, uygulaması feature'ın `adapters.py`'sinde | yazılı, kısmen denetleniyor (feature'da `Protocol` yasak, C5) |
 | Paketin iç düzeni (dosyalar, alt paketler, boyut, döngü) | **yok** |
@@ -263,7 +263,7 @@ types_crossing:
 - **Port uygulayıcısı:** aynı metotları taşıyan sınıflar ve `testing.py`'deki çiftler bulunur. Bulunamayan uygulayıcı (fonksiyon, fabrika, enjeksiyon) uydurulmaz, `bilinmiyor` yazılır.
 - **Saf kural paketinde** `stages` yerine `modules`: konu modülleri, kod satırları, aralarındaki yön ve döngü.
 
-`crew layout anchor lib/<ad>` önce özeti basar; aşamanın modülleri istenince gelir (feature'daki kavram ayrıntısıyla aynı desen):
+`nightshift layout anchor lib/<ad>` önce özeti basar; aşamanın modülleri istenince gelir (feature'daki kavram ayrıntısıyla aynı desen):
 
 ```
 lib/evaluation  Başvuru değerlendirme motoru · engine · saf
@@ -275,10 +275,10 @@ lib/evaluation  Başvuru değerlendirme motoru · engine · saf
      1  assessment
      2  agents
   kullanan: features/evaluations, features/assistant
-  ayrıntı: crew layout anchor lib/evaluation <aşama> · dosyalar: --files
+  ayrıntı: nightshift layout anchor lib/evaluation <aşama> · dosyalar: --files
 ```
 
-Proje haritasında (`crew layout anchor`) lib satırları tür, saflık ve kullananları gösterir:
+Proje haritasında (`nightshift layout anchor`) lib satırları tür, saflık ve kullananları gösterir:
 
 ```
 lib/pricing      Ödeme kuralları · pure · saf · ← pricing, assistant, evaluations
@@ -302,7 +302,7 @@ Gözlenen projede beklenen bulgular:
 | SZ | 2 (iki cephe) | Bilgi; gerekirse aşama açılır |
 | C2L | 3 (`dict` ile ayrıştıran fonksiyonlar) | Tipli girdi |
 
-Kartlar bir kez "kodla uyuşmuyor" uyarısı verir; `crew layout facts` ile yenilenir.
+Kartlar bir kez "kodla uyuşmuyor" uyarısı verir; `nightshift layout facts` ile yenilenir.
 
 ---
 

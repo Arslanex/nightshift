@@ -1,5 +1,5 @@
-# features/downloads: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
-# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+# features/downloads: paket kartı. operations, depends, ports koddan türetilir (nightshift layout facts); contracts ve notes insanındır,
+# review onayla yazılır (nightshift layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
 package: features/downloads
 kind: feature
 purpose: "İndirmeler: istek al, kuyruğa koy, worker'da indir, kitaplığa ekle."

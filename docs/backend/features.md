@@ -32,7 +32,7 @@ Feature `core`, `config`, `infra` ve `lib` import eder (B1). `interface` feature
 
 ## Paket türleri
 
-`crew layout scaffold features <ad> [--kind flat|engine] [--position first|last]` ile açılır.
+`nightshift layout scaffold features <ad> [--kind flat|engine] [--position first|last]` ile açılır.
 
 ```text
 features/orders/               --kind flat
@@ -204,7 +204,7 @@ owns:
 
 ### Feature sırası (B3)
 
-`inventory.features` listesi sıralıdır: soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder. `crew layout scaffold features billing --position last` yeni feature'ı sona, `--position first` başa koyar (başa konan, sağındaki herkesi kullanabilir). Böylece feature'lar arası döngü kurulamaz. Ters yönlü tepki olayla kurulur ([events.md](events.md)).
+`inventory.features` listesi sıralıdır: soldaki feature yalnız sağındakileri, yalnız paket kökünden import eder. `nightshift layout scaffold features billing --position last` yeni feature'ı sona, `--position first` başa koyar (başa konan, sağındaki herkesi kullanabilir). Böylece feature'lar arası döngü kurulamaz. Ters yönlü tepki olayla kurulur ([events.md](events.md)).
 
 ```python
 from app.features.conversations import ConversationsService       # ✓ paket kökünden
@@ -241,7 +241,7 @@ Kardeş `ticket_service.py` açılamaz (A2).
 
 ### Servisler döngü kurmaz (CY uyarısı)
 
-Alt paket üst paketin `schema.py`, `helpers.py` ve `errors.py`'sini kullanabilir; üst `__init__.py` alt paketleri dışa açabilir. Bir `service.py` başka bir alt paketin `service.py`'sini (üstünü, altını ya da aynı üstün altındaki kardeşi) import edebilir, ama feature içindeki servisler arasında doğrudan (A ↔ B) ya da dolaylı (A → B → C → A) döngü olmaz. `crew layout check` döngüyü yolu ile gösterir:
+Alt paket üst paketin `schema.py`, `helpers.py` ve `errors.py`'sini kullanabilir; üst `__init__.py` alt paketleri dışa açabilir. Bir `service.py` başka bir alt paketin `service.py`'sini (üstünü, altını ya da aynı üstün altındaki kardeşi) import edebilir, ama feature içindeki servisler arasında doğrudan (A ↔ B) ya da dolaylı (A → B → C → A) döngü olmaz. `nightshift layout check` döngüyü yolu ile gösterir:
 
 ```text
 uyarı  [CY] src/app/features/billing/invoices/service.py: servis döngüsü: invoices/service.py → ledger/service.py → invoices/service.py; bağımlılık tek yönde olmalı (uyarı)
@@ -251,7 +251,7 @@ Bağımlılık yönünü seçerken genel olan (çok kavramın kullandığı) aş
 
 ### Kavram haritası
 
-`crew layout facts` feature'ın paket kartına `concepts` bölümünü yazar: kavramlar (kavram = feature kökünün bir alt paketi), import yönüne göre seviyeler, döngüler, sınıflar ve kod satırları, en uzun metotlar ve alt paketlerin koddan görülen nedeni. Bilgidir, kural değildir; feature'ı okumaya başlamak içindir. `crew layout anchor features/<ad>` önce bu haritayı basar.
+`nightshift layout facts` feature'ın paket kartına `concepts` bölümünü yazar: kavramlar (kavram = feature kökünün bir alt paketi), import yönüne göre seviyeler, döngüler, sınıflar ve kod satırları, en uzun metotlar ve alt paketlerin koddan görülen nedeni. Bilgidir, kural değildir; feature'ı okumaya başlamak içindir. `nightshift layout anchor features/<ad>` önce bu haritayı basar.
 
 ## Admin işlemi
 
@@ -283,7 +283,7 @@ Motorun kuralları [lib.md](lib.md)'de.
 
 ## Akış dosyası ile bağı
 
-Her giriş (`POST /v1/orders`, `job download`, `webhook stripe paid`…) bir akıştır ve `arch/flows/<feature>/<kavram>.yaml` içinde yazılır. `crew layout verify` giriş, servis metodu, adımlar, hata dalları ve testleri kodla karşılaştırır. Ayrıntı: [arch-files.md](../arch-files.md).
+Her giriş (`POST /v1/orders`, `job download`, `webhook stripe paid`…) bir akıştır ve `arch/flows/<feature>/<kavram>.yaml` içinde yazılır. `nightshift layout verify` giriş, servis metodu, adımlar, hata dalları ve testleri kodla karşılaştırır. Ayrıntı: [arch-files.md](../arch-files.md).
 
 ## İlgili kural kodları
 

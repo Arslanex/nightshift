@@ -1,7 +1,7 @@
 """Harita denetimi: arch/ haritası kodu ve testleri ne kadar doğru anlatıyor. Yalnız script; model çağrısı yok.
 
 Ölçülenler:
-- yapı: crew layout check hataları ve uyarıları (kural başına);
+- yapı: nightshift layout check hataları ve uyarıları (kural başına);
 - kapsam: koddaki her giriş (uç, komut, iş) bir akışta mı;
 - niyet = kod: akışın girişi, servisi, adımları, sırası ve hata kodları kodla aynı mı (verify satırları, testler hariç);
 - test bağı: her dal var olan bir teste bağlı mı; bağsız dal için o dalı gerçekten sınayan test var mı
@@ -262,7 +262,7 @@ def render(res: dict, details: bool = False) -> list[str]:
     out.append(f"  tam         {tot['complete']}/{res['flows']} akış eksiksiz: kodla aynı, her dalın testi var ({pct(tot['complete'], res['flows'])}; "
                "verify ile aynı sayı); testlerin geçtiğini verify --run söyler")
     out.append(f"  açıklama    {tot['described']}/{res['flows']} akışın insan dilinde özeti ve her adımının cümlesi var "
-               f"({pct(tot['described'], res['flows'])}; yazmak: /crew:describe <özellik>)")
+               f"({pct(tot['described'], res['flows'])}; yazmak: /nightshift:describe <özellik>)")
     missing = tot["branches"] - tot["linked"]
     if missing:
         out.append(f"              bağsız {missing} dal: {tot['linkable']} dalı sınayan test var (bağlanmamış), "
@@ -300,11 +300,11 @@ def render(res: dict, details: bool = False) -> list[str]:
             out.append(f"  testsiz       {ident} {name}")
     nxt = []
     if res["linkable"]:
-        nxt.append(f"crew layout audit --write-tests ({len(res['linkable'])} bağı akış dosyalarına yazar; git diff ile gözden geçir)")
+        nxt.append(f"nightshift layout audit --write-tests ({len(res['linkable'])} bağı akış dosyalarına yazar; git diff ile gözden geçir)")
     if not details and (missing or res["suspect"] or res["dup_names"]):
-        nxt.append("crew layout audit --details (her satırı dosya:satır ile listeler)")
+        nxt.append("nightshift layout audit --details (her satırı dosya:satır ile listeler)")
     if res["drift"]:
-        nxt.append("crew layout verify (kodla ayrılan akışlar)")
+        nxt.append("nightshift layout verify (kodla ayrılan akışlar)")
     out += [f"  sıradaki    {n}" for n in nxt]
     return out
 

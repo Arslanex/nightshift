@@ -1,4 +1,4 @@
-"""crew plan testleri: kimlik, katman sırası, çakışma, kayıt dosyaları, bağımlılık dalları, bayrak, arşiv.
+"""nightshift plan testleri: kimlik, katman sırası, çakışma, kayıt dosyaları, bağımlılık dalları, bayrak, arşiv.
 Çalıştır: python3 -m unittest discover tests"""
 import os
 import shutil
@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
-CREW = PKG / "bin" / "crew"
+NIGHTSHIFT = PKG / "bin" / "nightshift"
 DOWNLOADER = PKG / "examples" / "projects" / "downloader"
 OWNERSHIP = """\
 version: 1
@@ -25,7 +25,7 @@ risk:
 
 
 class Repo:
-    """Downloader örneğinin git'li kopyası; crew'u CLI olarak çağırır."""
+    """Downloader örneğinin git'li kopyası; nightshift'i CLI olarak çağırır."""
 
     def __init__(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -48,14 +48,14 @@ class Repo:
         self.git("add", "-A", cwd=cwd)
         self.git("commit", "-q", "--allow-empty", "-m", msg, cwd=cwd)
 
-    def crew(self, *args, cwd=None, ok=True):
-        res = subprocess.run([sys.executable, str(CREW), *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True)
+    def nightshift(self, *args, cwd=None, ok=True):
+        res = subprocess.run([sys.executable, str(NIGHTSHIFT), *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True)
         if ok and res.returncode != 0:
-            raise AssertionError(f"crew {' '.join(args)} -> {res.returncode}\n{res.stdout}{res.stderr}")
+            raise AssertionError(f"nightshift {' '.join(args)} -> {res.returncode}\n{res.stdout}{res.stderr}")
         return res
 
     def out(self, *args, cwd=None):
-        return self.crew(*args, cwd=cwd).stdout
+        return self.nightshift(*args, cwd=cwd).stdout
 
     def wt(self, work):
         return self.root.parent / "dl-wt" / work
@@ -69,8 +69,8 @@ class Repo:
     def finish(self, work, gates=("test",)):
         """Writer'ın commit'i ve tester raporu; sonra kapanış."""
         self.commit(f"{work} iş", cwd=self.wt(work))
-        self.crew("report", work, "--role", "tester", *[x for g in gates for x in ("--gate", f"{g}=pass")], cwd=self.wt(work))
-        return self.crew("close", work, ok=False)
+        self.nightshift("report", work, "--role", "tester", *[x for g in gates for x in ("--gate", f"{g}=pass")], cwd=self.wt(work))
+        return self.nightshift("close", work, ok=False)
 
     def phase(self):
         self.out("plan", "init")
@@ -115,7 +115,7 @@ class Plan(unittest.TestCase):
         r.phase()
         self.assertEqual(ready(r), ["P1-I01", "P1-I02", "P1-L01"])
         self.assertIn("katman sırası: alt katman bitmedi", r.out("next"))
-        res = r.crew("take", "P1-F01", ok=False)
+        res = r.nightshift("take", "P1-F01", ok=False)
         self.assertEqual(res.returncode, 5)
         for tid in ("P1-I01", "P1-I02", "P1-L01"):
             r.out("take", tid)
@@ -156,7 +156,7 @@ class Plan(unittest.TestCase):
         self.assertIn("kayıt dosyasında yalnız ekleme yapılır: src/app/main.py", res.stderr)
         path.write_text(path.read_text().replace("  # değişti", ""))
         r.commit("geri al", cwd=r.wt("W-0003"))
-        r.crew("report", "W-0003", "--role", "tester", "--gate", "test=pass", cwd=r.wt("W-0003"))
+        r.nightshift("report", "W-0003", "--role", "tester", "--gate", "test=pass", cwd=r.wt("W-0003"))
         r.out("close", "W-0003")
         self.assertIn("birleştirilen bağımlılık dalı: 3", r.out("take", "P1-F01"))
         boot = (r.wt("W-0004") / "src/app/bootstrap.py").read_text()
@@ -177,7 +177,7 @@ class Plan(unittest.TestCase):
         nxt = r.out("next")
         self.assertIn("P1-F01   waiting W-0004 → P1-I03", nxt)
         self.assertIn("P1-I03   onay bekliyor (from P1-F01)", nxt)
-        self.assertIn("hâlâ P1-I03", r.crew("claim", "W-0004", ok=False).stderr)
+        self.assertIn("hâlâ P1-I03", r.nightshift("claim", "W-0004", ok=False).stderr)
         r.out("plan", "approve", "P1-I03", "--why", "test fikstürü: insan onayı yerine")
         self.assertEqual(ready(r), ["P1-I03"])  # yeni alt katman görevi başka feature başlatmaz
         self.assertIn("katman sırası: alt katman bitmedi (P1-I03)", r.out("next"))
@@ -185,7 +185,7 @@ class Plan(unittest.TestCase):
         (r.wt("W-0005") / "src/app/infra/store/repos/media.py").write_text(
             (r.wt("W-0005") / "src/app/infra/store/repos/media.py").read_text() + "# sayfalı listeleme\n")
         self.assertEqual(r.finish("W-0005").returncode, 0)
-        self.assertIn("P1-F01   P1-I03 bitti: crew claim W-0004", r.out("next"))     # beklediği görev bitti: döngüye söylenir
+        self.assertIn("P1-F01   P1-I03 bitti: nightshift claim W-0004", r.out("next"))     # beklediği görev bitti: döngüye söylenir
         self.assertIn("devam ettirilebilir", r.out("digest"))
         self.assertIn("P1-I03 dalı birleştirildi", r.out("claim", "W-0004"))
         self.assertIn("# sayfalı listeleme", (r.wt("W-0004") / "src/app/infra/store/repos/media.py").read_text())
@@ -202,7 +202,7 @@ class Plan(unittest.TestCase):
         r.out("take", "P1-F01")
         r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=r.wt("W-0004"))
         r.out("plan", "drop", "P1-I03", "--why", "gerek yok")
-        self.assertIn("P1-I03 düşürüldü: crew claim W-0004", r.out("next"))
+        self.assertIn("P1-I03 düşürüldü: nightshift claim W-0004", r.out("next"))
         self.assertIn("bekleme bağı kaldırıldı", r.out("claim", "W-0004"))
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
 
@@ -217,9 +217,9 @@ class Plan(unittest.TestCase):
         r.out("plan", "phase", "P1", "--exit", "library.library.browse")
         self.assertIn("plan check: 0 hata", r.out("plan", "check", "P1"))
         self.assertIn("P1-F01", ready(r))
-        self.assertIn("kendini", r.crew("plan", "edit", "P1-F01", "--after", "P1-F01", ok=False).stderr)
+        self.assertIn("kendini", r.nightshift("plan", "edit", "P1-F01", "--after", "P1-F01", ok=False).stderr)
         r.out("take", "P1-F01")
-        self.assertIn("crew rescope W-0001", r.out("plan", "edit", "P1-F01", "--title", "y"))   # alınmış görev: iş kaydı eşitlenir
+        self.assertIn("nightshift rescope W-0001", r.out("plan", "edit", "P1-F01", "--title", "y"))   # alınmış görev: iş kaydı eşitlenir
 
     def test_taken_task_gets_an_upper_package_and_loses_a_wrong_flow_without_cancel(self):
         r = Repo()
@@ -229,9 +229,9 @@ class Plan(unittest.TestCase):
         for w in ("W-0001", "W-0002", "W-0003"):
             self.assertEqual(r.finish(w).returncode, 0)
         r.out("take", "P1-F01")                                            # kütüphane, akışlı
-        self.assertIn("taşımıyor", r.crew("plan", "edit", "P1-F01", "--drop-flow", "yok.yok.yok", ok=False).stderr)
+        self.assertIn("taşımıyor", r.nightshift("plan", "edit", "P1-F01", "--drop-flow", "yok.yok.yok", ok=False).stderr)
         out = r.out("plan", "edit", "P1-F01", "--drop-flow", "library.library.browse", "--touch", "features/downloads")
-        self.assertIn("crew rescope W-0004", out)
+        self.assertIn("nightshift rescope W-0004", out)
         res = r.out("rescope", "W-0004")
         self.assertIn("akışları: yok", res)
         self.assertIn("src/app/features/downloads/", res)
@@ -274,7 +274,7 @@ class Plan(unittest.TestCase):
         own = r.root / ".claude" / "ownership.yaml"
         own.write_text(own.read_text().replace("areas:\n", 'areas:\n  deploy:\n    paths: ["deploy/**", ".github/**", "**/Dockerfile*"]\n    risk: C3\n', 1))
         r.commit("web")
-        self.assertIn("side/yok", r.crew("plan", "add", "P1", "--title", "y", "--touch", "side/yok", ok=False).stderr)
+        self.assertIn("side/yok", r.nightshift("plan", "add", "P1", "--title", "y", "--touch", "side/yok", ok=False).stderr)
         r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web", "--after", "P1-F02")
         r.out("plan", "add", "P1", "--title", "Dağıtım", "--touch", "side/deploy")
         r.out("plan", "add", "P1", "--kind", "test", "--title", "Uçtan uca", "--touch", "features/downloads", "--after", "P1-U02")
@@ -298,7 +298,7 @@ class Plan(unittest.TestCase):
         r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web")
         r.out("plan", "add", "P1", "--title", "Admin ekranı", "--touch", "side/web", "--after", "P1-U01")
         r.out("take", "P1-U01")
-        self.assertIn("karşılıklı kilit", r.crew("flag", "W-0001", "P1-U02", "x", ok=False).stderr)
+        self.assertIn("karşılıklı kilit", r.nightshift("flag", "W-0001", "P1-U02", "x", ok=False).stderr)
         out = r.out("flag", "W-0001", "side/web", "önceden kalan katman ihlali")   # aynı uygulamada düzeltme görevi
         self.assertNotIn("P1-U02", out)                                     # U01'i bekleyen görev aday değil
         self.assertIn("W-0001 bekliyor", out)
@@ -324,7 +324,7 @@ class Plan(unittest.TestCase):
         self.assertIn('"id": "W-0001"', (r.root / ".claude" / "work" / "archive").glob("*.jsonl").__next__().read_text())
         self.assertNotIn('"item": "W-0001"', (r.root / ".claude" / "work" / "events.jsonl").read_text())
         self.assertIn("P1-F01 build  Kütüphane", r.out("plan", "show", "P1-F01"))
-        self.assertIn("arşivde", r.crew("claim", "W-0001", ok=False).stderr)
+        self.assertIn("arşivde", r.nightshift("claim", "W-0001", ok=False).stderr)
         r.out("plan", "phase", "P2", "--title", "Sonraki", "--activate")
         r.out("plan", "add", "P2", "--title", "Depo", "--touch", "infra/store")
         self.assertIn("W-0002 açıldı", r.out("take", "P2-I01"))  # arşivlenen kimlik yeniden verilmez
@@ -335,15 +335,15 @@ class Plan(unittest.TestCase):
         r.out("plan", "phase", "P1", "--title", "x", "--exit", "library.library.browse", "--exit", "library.missing")
         r.out("plan", "add", "P1", "--title", "Yok", "--touch", "infra/ghost")
         r.out("plan", "add", "P1", "--title", "A", "--touch", "features/library", "--flow", "library.library.browse")
-        res = r.crew("plan", "check", ok=False)
+        res = r.nightshift("plan", "check", ok=False)
         self.assertEqual(res.returncode, 1)
         self.assertIn("P1-I01: infra/ghost envanterde yok", res.stdout)
         self.assertIn("çıkış akışı library.missing hiçbir görevde yok", res.stdout)
-        self.assertIn("geçersiz paket", r.crew("plan", "add", "P1", "--title", "B", "--touch", "Bad", ok=False).stderr)
-        self.assertIn("--goal", r.crew("plan", "phase", "P1", "--exit", "Kişi notunu bırakır", ok=False).stderr)   # düz cümle akış değildir
+        self.assertIn("geçersiz paket", r.nightshift("plan", "add", "P1", "--title", "B", "--touch", "Bad", ok=False).stderr)
+        self.assertIn("--goal", r.nightshift("plan", "phase", "P1", "--exit", "Kişi notunu bırakır", ok=False).stderr)   # düz cümle akış değildir
         r.out("plan", "phase", "P1", "--clear-exit", "--exit", "library.library.browse")
         self.assertNotIn("library.missing", (r.root / ".claude/plan/P1.yaml").read_text())
-        self.assertIn("katman yok", r.crew("plan", "add", "P1", "--title", "B", "--touch", "nolayer/x", ok=False).stderr)
+        self.assertIn("katman yok", r.nightshift("plan", "add", "P1", "--title", "B", "--touch", "nolayer/x", ok=False).stderr)
 
     def test_lower_tier_task_defers_entry_and_branch_to_planned_tasks(self):
         """Gerçek senaryo: iptal sökülür; servis (F), worker dalı testi (F, test) ve uç (E) ayrı görevlerdir.
@@ -384,7 +384,7 @@ class Plan(unittest.TestCase):
         r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
         r.out("plan", "drop", "P1-F02", "--why", "vazgeçildi")
         self.assertNotIn("P1   done", r.out("plan"))               # ertelenen eksik sahipsiz kaldı
-        res = r.crew("plan", "check", ok=False)
+        res = r.nightshift("plan", "check", ok=False)
         self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
 
 
@@ -393,12 +393,12 @@ class AuditFixes(unittest.TestCase):
         r = Repo()
         r.phase()
         r.out("take", "P1-I01")
-        r.crew("close", "W-0001", "--abandon", ok=False)
+        r.nightshift("close", "W-0001", "--abandon", ok=False)
         self.assertIn("failed", r.out("plan", "tasks"))
         r.out("plan", "drop", "P1-I01", "--why", "gereksiz")
         r.out("next")
         self.assertRegex(r.out("plan", "tasks"), r"P1-I01\s+dropped")
-        res = r.crew("plan", "drop", "P1-F01", "--why", "x", ok=False)
+        res = r.nightshift("plan", "drop", "P1-F01", "--why", "x", ok=False)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("P1-F02", res.stderr)
 
@@ -418,7 +418,7 @@ class AuditFixes(unittest.TestCase):
         for w in ("W-0001", "W-0002", "W-0003"):
             self.assertEqual(r.finish(w).returncode, 0)
         r.out("take", "P1-F01")
-        res = r.crew("flag", "W-0004", "interface/api", "Yeni uç gerekli", cwd=r.wt("W-0004"), ok=False)
+        res = r.nightshift("flag", "W-0004", "interface/api", "Yeni uç gerekli", cwd=r.wt("W-0004"), ok=False)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("üst katmanında", res.stderr)
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))  # iş beklemeye geçmedi
@@ -435,10 +435,10 @@ class AuditFixes(unittest.TestCase):
         i = body.index("P1-I02:")
         j = body.index("status: todo", i)
         path.write_text(body[:j] + "status: dropped" + body[j + len("status: todo"):])
-        res = r.crew("plan", "check", ok=False)
+        res = r.nightshift("plan", "check", ok=False)
         self.assertIn("düşürülmüş", res.stdout + res.stderr)
         path.write_text(body.replace("P1-I02: {", "P1-I02: bozuk # {"))
-        res = r.crew("plan", "check", ok=False)
+        res = r.nightshift("plan", "check", ok=False)
         self.assertNotIn("Traceback", res.stderr)
         self.assertIn("bozuk", res.stderr)
 
@@ -462,7 +462,7 @@ class AuditFixes(unittest.TestCase):
         r.out("plan", "init")
         r.out("plan", "phase", "P1", "--title", "İskelet", "--activate")
         r.out("plan", "phase", "P2", "--title", "Sonraki", "--goal", "yalnız başlık ve amaç")   # şekillendirme serbest
-        self.assertIn("arşivlenmedi", r.crew("plan", "phase", "P2", "--activate", ok=False).stderr)
+        self.assertIn("arşivlenmedi", r.nightshift("plan", "phase", "P2", "--activate", ok=False).stderr)
         r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")           # sonraki faz önceden planlanır
         self.assertNotIn("P2-I01", ready(r))                                                     # ama etkin olmadan dağıtılmaz
         r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")               # etkin faza görev açılır
@@ -484,7 +484,7 @@ def change(r: Repo, work: str, rel: str) -> str:
     path = r.wt(work) / rel
     path.write_text(path.read_text() + f"\n# {work}\n")
     r.commit(f"{work} iş", cwd=r.wt(work))
-    r.crew("report", work, "--role", "tester", "--gate", "test=pass", cwd=r.wt(work))
+    r.nightshift("report", work, "--role", "tester", "--gate", "test=pass", cwd=r.wt(work))
     return r.git("rev-parse", "HEAD", cwd=r.wt(work)).strip()
 
 
@@ -507,18 +507,18 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("onaydan sonra eklenen görevler onaysız: P1-I02", r.out("plan", "check", "P1"))
         self.assertIn("risk: C3 (inceleme: True, onay: True)", r.out("take", "P1-I01"))
         change(r, "W-0001", "src/app/infra/store/client.py")
-        self.assertIn("reviewer raporu yok", r.crew("close", "W-0001", ok=False).stderr)   # plan onayı incelemenin yerine geçmez
-        self.assertNotIn("insan onayı yok", r.crew("close", "W-0001", ok=False).stderr)
-        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        self.assertIn("reviewer raporu yok", r.nightshift("close", "W-0001", ok=False).stderr)   # plan onayı incelemenin yerine geçmez
+        self.assertNotIn("insan onayı yok", r.nightshift("close", "W-0001", ok=False).stderr)
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
         self.assertIn("(onay: plan P1)", r.out("close", "W-0001"))
         self.assertIn('"approval": "plan P1"', (r.root / ".claude" / "work" / "events.jsonl").read_text())
         # onaydan sonra eklenen görev kendiliğinden başlamaz; tek başına onaylansa da riskli listesine girmez
-        self.assertIn("plan onayından sonra eklendi", r.crew("take", "P1-I02", ok=False).stderr)
+        self.assertIn("plan onayından sonra eklendi", r.nightshift("take", "P1-I02", ok=False).stderr)
         r.out("plan", "approve", "P1-I02", "--why", "evet, kiracı görevi de")
         r.out("take", "P1-I02")
         change(r, "W-0002", "src/app/infra/store/tenant.py")
-        r.crew("report", "W-0002", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0002"))
-        self.assertIn("insan onayı yok", r.crew("close", "W-0002", ok=False).stderr)
+        r.nightshift("report", "W-0002", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0002"))
+        self.assertIn("insan onayı yok", r.nightshift("close", "W-0002", ok=False).stderr)
         self.assertIn("W-0002 insan onayı bekliyor", r.out("digest"))
 
     def test_widening_an_approved_risky_task_needs_the_human_again(self):
@@ -532,11 +532,11 @@ class AutonomousPlan(unittest.TestCase):
         r.out("take", "P1-I01")
         out = r.out("plan", "edit", "P1-I01", "--touch", "features/downloads")   # aynı sınıf, daha geniş kapsam
         self.assertIn("onaylı kapsam genişledi", out)
-        self.assertIn("crew approve W-0001", out)
+        self.assertIn("nightshift approve W-0001", out)
         r.out("rescope", "W-0001")
         change(r, "W-0001", "src/app/infra/store/client.py")
-        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
-        self.assertIn("insan onayı yok", r.crew("close", "W-0001", ok=False).stderr)
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok", r.nightshift("close", "W-0001", ok=False).stderr)
 
     def test_human_rejection_wins_over_plan_approval(self):
         r = Repo()
@@ -548,18 +548,18 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "approve", "P1", "--why", "evet")
         r.out("take", "P1-I01")
         change(r, "W-0001", "src/app/infra/store/client.py")
-        r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
         r.out("reject", "W-0001", "--why", "böyle değil")
-        r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", cwd=r.wt("W-0001"))
-        self.assertIn("insan onayı yok (son olay ret)", r.crew("close", "W-0001", ok=False).stderr)
+        r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok (son olay ret)", r.nightshift("close", "W-0001", ok=False).stderr)
 
     def test_unapproved_phase_cannot_be_approved_with_plan_errors(self):
         r = Repo()
         r.out("plan", "init")
         r.out("plan", "phase", "P1", "--title", "x")
-        self.assertIn("görev yok", r.crew("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
+        self.assertIn("görev yok", r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
         r.out("plan", "add", "P1", "--title", "Yok", "--touch", "infra/ghost")
-        self.assertIn("plan hataları", r.crew("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
+        self.assertIn("plan hataları", r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False).stderr)
         r.out("plan", "add", "P1", "--kind", "arch", "--title", "Hayalet paketi aç", "--touch", "infra/ghost")
         self.assertIn("proposed", r.out("plan", "tasks", "P1"))
         out = r.out("plan", "approve", "P1", "--why", "evet")              # arch görevi paketi açar; faz onayı öneriyi de onaylar
@@ -575,14 +575,14 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "phase", "P2", "--title", "Çekici")
         r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")
         r.out("plan", "approve", "P1", "--why", "evet")
-        self.assertIn("sürüyor", r.crew("plan", "advance", ok=False).stderr)
+        self.assertIn("sürüyor", r.nightshift("plan", "advance", ok=False).stderr)
         r.out("take", "P1-I01")
         tip = change(r, "W-0001", "src/app/infra/store/client.py")
-        self.assertIn("yerelde birleşti: crew/W-0001 → main", r.out("close", "W-0001", "--merge"))
+        self.assertIn("yerelde birleşti: nightshift/W-0001 → main", r.out("close", "W-0001", "--merge"))
         self.assertEqual(r.git("merge-base", "--is-ancestor", tip, "main"), "")
         self.assertIn("[W-0001]", r.git("log", "-1", "--format=%s", "main"))
-        self.assertIn("faz geçişi: crew plan advance", r.out("next"))
-        res = r.crew("plan", "advance", ok=False)                              # P2 onaylı değil: plan kullanıcının kararı
+        self.assertIn("faz geçişi: nightshift plan advance", r.out("next"))
+        res = r.nightshift("plan", "advance", ok=False)                              # P2 onaylı değil: plan kullanıcının kararı
         self.assertEqual(res.returncode, 3)
         self.assertIn("P2 onaylı değil", res.stderr)
         self.assertIn("(1 görev, archive/P1.yaml)", r.out("plan"))             # biten faz yine de arşivlendi
@@ -608,7 +608,7 @@ class AutonomousPlan(unittest.TestCase):
         client = r.root / "src/app/infra/store/client.py"
         client.write_text(client.read_text() + "\n# ana dalda çakışan satır\n")
         r.commit("çakışma")
-        res = r.crew("plan", "advance", ok=False)
+        res = r.nightshift("plan", "advance", ok=False)
         self.assertEqual(res.returncode, 5)
         self.assertIn("P1-I01 W-0001", res.stderr)
         self.assertFalse((r.root / ".git" / "MERGE_HEAD").exists())           # yarım birleştirme bırakılmaz
@@ -643,8 +643,8 @@ class AutonomousPlan(unittest.TestCase):
         f = r.wt("W-0001") / "arch/flows/library/library.yaml"
         f.write_text(f.read_text().replace("test: test_browse_lists_newest_first}", "test: test_browse_lists_newest_first, note: x}", 1))
         r.commit("akış", cwd=r.wt("W-0001"))
-        r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
-        self.assertIn("insan onayı yok — gerekçe: akış niyeti değişti", r.crew("close", "W-0001", ok=False).stderr)
+        r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+        self.assertIn("insan onayı yok — gerekçe: akış niyeti değişti", r.nightshift("close", "W-0001", ok=False).stderr)
 
     def test_plan_approval_covers_a_test_task_rewriting_its_flow_test(self):
         """Onaylı test görevi akış testini değiştirmek için vardır: değişiklik plan onayıyla kapanır; testi silmek yine sorulur."""
@@ -675,9 +675,9 @@ risk:
                 t.write_text(body.replace("def test_browse_lists_newest_first():", "def test_browse_gone():" if delete else
                                           "def test_browse_lists_newest_first():\n    assert True", 1))
             r.commit("test", cwd=r.wt("W-0001"))
-            r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
-            r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
-            res = r.crew("close", "W-0001", ok=delete is False)
+            r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+            r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+            res = r.nightshift("close", "W-0001", ok=delete is False)
             if delete:
                 self.assertIn("insan onayı yok", res.stderr)
                 self.assertIn("akış testi silindi" if case == "delete" else "akış testi değişti: tests/unit/features/library/test_service.py::test_link_unknown_media (library.library.link)", res.stderr)
@@ -722,9 +722,9 @@ risk:
                     txt = txt.replace('do: "videoları listele"', 'do: "en yeni videoları listele"', 1)
                 f.write_text(txt)
             r.commit("rebind", cwd=r.wt("W-0001"))
-            r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
-            r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
-            res = r.crew("close", "W-0001", ok=own and not more)
+            r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+            r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+            res = r.nightshift("close", "W-0001", ok=own and not more)
             if own and not more:
                 self.assertIn("(onay: plan P1)", res.stdout)
             elif more:
@@ -742,7 +742,7 @@ risk:
         r.out("take", "P1-I01")
         change(r, "W-0001", "src/app/infra/store/client.py")
         r.out("close", "W-0001")
-        self.assertIn("P1 bitti", r.crew("plan", "add", "P1", "--title", "Geç", "--touch", "infra/fetcher", ok=False).stderr)
+        self.assertIn("P1 bitti", r.nightshift("plan", "add", "P1", "--title", "Geç", "--touch", "infra/fetcher", ok=False).stderr)
 
     def test_unmerged_branch_holds_new_takes_until_the_user_merges(self):
         r = Repo()
@@ -761,7 +761,7 @@ risk:
         self.assertEqual(ready(r), [])                                           # her yeni iş o dalı birleştirmeye çalışırdı
         self.assertIn("ana dala birleşmeyen iş: W-0001", r.out("next"))
         self.assertIn("çözülene kadar yeni görev alınmaz", r.out("digest"))
-        subprocess.run(["git", "merge", "crew/W-0001"], cwd=r.root, env=r.env, capture_output=True)
+        subprocess.run(["git", "merge", "nightshift/W-0001"], cwd=r.root, env=r.env, capture_output=True)
         client.write_text(client.read_text().replace("<<<<<<<", "#").replace("=======", "#").replace(">>>>>>>", "#"))
         r.commit("kullanıcı çözdü")
         self.assertEqual(ready(r), ["P1-F01"])
@@ -803,7 +803,7 @@ risk:
         self.assertIn("kapılar: lint (true), test (true)", r.out("take", "P1-I01"))
         r.out("round", "W-0001")
         r.out("round", "W-0001")
-        self.assertEqual(r.crew("round", "W-0001", ok=False).returncode, 3)
+        self.assertEqual(r.nightshift("round", "W-0001", ok=False).returncode, 3)
         r.out("block", "W-0001", "dogrulama-basarisiz", "Test neden kırmızı?")
         r.out("claim", "W-0001")                                                   # kullanıcı cevapladı
         self.assertIn("tur 1/", r.out("round", "W-0001"))

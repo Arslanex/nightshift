@@ -1,18 +1,18 @@
 # Öneri: backend feature kuralları (güncellenmiş hali)
 
-Bu belge crew backend standardının **feature** bölümünün, önerilen değişiklikler uygulandıktan sonra nasıl okunacağını gösterir. Bağımsız gözden geçirme içindir: okuyanın crew'u ya da herhangi bir projeyi bilmesi gerekmez.
+Bu belge nightshift backend standardının **feature** bölümünün, önerilen değişiklikler uygulandıktan sonra nasıl okunacağını gösterir. Bağımsız gözden geçirme içindir: okuyanın nightshift'i ya da herhangi bir projeyi bilmesi gerekmez.
 
-- **Durum:** 2. sürüm (ilk dış gözden geçirmeden sonra), crew 0.7.1'de uygulandı. Uygulamada kesinleşen ayrıntılar bölüm 4 ve 5'te; farklar bölüm 7'nin sonunda.
+- **Durum:** 2. sürüm (ilk dış gözden geçirmeden sonra), nightshift 0.7.1'de uygulandı. Uygulamada kesinleşen ayrıntılar bölüm 4 ve 5'te; farklar bölüm 7'nin sonunda.
 - **Kapsam:** yalnız `features` katmanı. Katmanlar, import yönü, yüzeyler (interface, worker), depo ve şema kuralları **değişmiyor**.
-- **Kaynak:** standart iki dosyadan oluşur. `README.md` insan için kuralları anlatır; `core.yaml` aynı kuralları `crew layout check` denetimi için makine diliyle tutar.
+- **Kaynak:** standart iki dosyadan oluşur. `README.md` insan için kuralları anlatır; `core.yaml` aynı kuralları `nightshift layout check` denetimi için makine diliyle tutar.
 
-### crew'da bugün zaten olanlar (gözden geçirenin bilmesi için)
+### nightshift'te bugün zaten olanlar (gözden geçirenin bilmesi için)
 
 Bu öneri bunları yeniden tasarlamaz:
 
 - **Taban listesi bulgu kimliklidir.** `arch/baseline.json` her eski ihlali kural, yol ve mesajla tutar. Liste yalnız küçülür; büyütmek açık insan kararıdır. Bir eski ihlal düzelince denetim "listeyi küçült" uyarısı verir.
 - **Türetilen bilgi ile insan bilgisi ayrıdır.** Paket kartında (`arch/packages/<katman>.<ad>.yaml`) `operations`, `depends`, `ports` koddan yazılır; `purpose`, `contracts`, `notes` insanındır. Kart onayı yalnız insan kısmını kapsar.
-- **Davranış ayrı denetlenir.** Yapı `crew layout check` ile; davranış akış dosyaları (`arch/flows/`), test bağları, `crew layout audit`, `crew layout verify`, akış gözden geçirmesi ve inceleyici ajanla denetlenir. Bu öneri yalnız yapı tarafını değiştirir.
+- **Davranış ayrı denetlenir.** Yapı `nightshift layout check` ile; davranış akış dosyaları (`arch/flows/`), test bağları, `nightshift layout audit`, `nightshift layout verify`, akış gözden geçirmesi ve inceleyici ajanla denetlenir. Bu öneri yalnız yapı tarafını değiştirir.
 
 ---
 
@@ -188,10 +188,10 @@ features/payments/
 
 ## 4. Kavram haritası (yeni, koddan türetilir)
 
-Paket kartının türetilen kısmına `crew layout facts` tarafından yazılan yeni bir bölüm. Elle yazılmaz; kart onayı bu bölümü kapsamaz, kod değişince kart "bayat" olmaz.
+Paket kartının türetilen kısmına `nightshift layout facts` tarafından yazılan yeni bir bölüm. Elle yazılmaz; kart onayı bu bölümü kapsamaz, kod değişince kart "bayat" olmaz.
 
 ```yaml
-concepts:   # koddan (crew layout facts). levels: her seviye yalnız alttakileri import eder; lines: kod satırı
+concepts:   # koddan (nightshift layout facts). levels: her seviye yalnız alttakileri import eder; lines: kod satırı
   levels: [[catalog, ledger], [metering], [accounts], [subscriptions]]
   cycles: []
   items:
@@ -215,7 +215,7 @@ concepts:   # koddan (crew layout facts). levels: her seviye yalnız alttakileri
   `?` **uyarı değildir**, yalnız bilgidir. Kavramsal ayrışma koddan çıkarılamaz, listede yok; gerçek nedeni bilen insan kartın notlarına yazar. Bilinen sınır: worker işi servise import yerine enjekte edilmiş nesne üzerinden çağırıyorsa (`deps.billing.renewals.x`) `schedule` görülmez.
 - Alt paketi olmayan (düz) feature'da harita yazılmaz, kart değişmez.
 
-`crew layout anchor <feature>` önce bu haritayı kısa biçimde basar, dosya listesi istenirse gelir:
+`nightshift layout anchor <feature>` önce bu haritayı kısa biçimde basar, dosya listesi istenirse gelir:
 
 ```
 features/payments  5 kavram · 13 klasör · döngü yok
@@ -229,7 +229,7 @@ Amaç: bir ajan feature'ı anlamak için önce bu birkaç satırı okusun, yaln�
 
 ---
 
-## 5. Denetimin (`crew layout check`) yeni hali
+## 5. Denetimin (`nightshift layout check`) yeni hali
 
 ### 5.1 Değişen ve eklenen uyarılar
 
@@ -249,10 +249,10 @@ layout: 0 hata, 35 uyarı
 Önerilen:
 
 ```
-layout: 0 hata, 35 uyarı · tabanda 582 eski hata (crew layout baseline --list)
+layout: 0 hata, 35 uyarı · tabanda 582 eski hata (nightshift layout baseline --list)
 ```
 
-Taban listesindeki bulgular hata ve uyarı sayılarına girmez; yalnız toplamları ayrıca gösterilir. `crew layout baseline --list` (yeni) listeyi kural ve dosyaya göre gruplu basar. Bugünkü özet bu listeyi hiç söylemediği için "0 hata", "temiz" diye okunabiliyor.
+Taban listesindeki bulgular hata ve uyarı sayılarına girmez; yalnız toplamları ayrıca gösterilir. `nightshift layout baseline --list` (yeni) listeyi kural ve dosyaya göre gruplu basar. Bugünkü özet bu listeyi hiç söylemediği için "0 hata", "temiz" diye okunabiliyor.
 
 ### 5.3 `core.yaml` farkı
 
@@ -277,7 +277,7 @@ Dosya izinleri (`files.features.root`, `files.features.sub`), yasak adlar ve di�
 | Fonksiyon sayısı ve docstring uzunluğu ölçümü | Ölçülen şeyin kaliteyle ilişkisi zayıf, gürültü üretir. Uzun metotlar haritada bilgi olarak görünür |
 | Uzun metot uyarısı | Bilgi olarak haritada (`longest`). Uyarı ancak gerçek projelerde gürültüsüz olduğu görülürse eklenir |
 | Türetilen bilgiyi ayrı `generated/` klasörüne taşımak | Kart zaten türetilen ve insan kısmını ayırıyor, onay yalnız insan kısmını kapsıyor. Taşımak bütün projelerde göç demek, ek kazancı yok |
-| crew'u `layout` / `architecture` / `quality` olarak yeniden yapılandırmak | Yapı ve davranış denetimi bugün zaten ayrı komutlarda. Kullanıcı sorunu çözmeyen büyük taşıma |
+| nightshift'i `layout` / `architecture` / `quality` olarak yeniden yapılandırmak | Yapı ve davranış denetimi bugün zaten ayrı komutlarda. Kullanıcı sorunu çözmeyen büyük taşıma |
 
 ---
 

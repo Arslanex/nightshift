@@ -468,7 +468,7 @@ class UiProject:
 
 
 def contract_changes(cfg, base: str, git) -> list[str]:
-    """crew close: widget sözleşmesi değiştiyse ya da test dosyası silindiyse insan onayı."""
+    """nightshift close: widget sözleşmesi değiştiyse ya da test dosyası silindiyse insan onayı."""
     names = git(["diff", "--name-status", "--no-renames", base, "HEAD", "--", str(cfg.manifest["root"])])
     out = []
     for line in names.splitlines():

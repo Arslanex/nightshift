@@ -1,31 +1,31 @@
 # Sözlük
 
-Bu belge crew'un kullandığı terimleri tek tek açıklar. Her terim bir paragraf ve bir örnektir. crew'u ilk kez kullanan herkes, diğer belgelerde takıldığı sözcüğü burada arar. Komutların tam başvurusu [commands/](commands/slash.md) altındadır.
+Bu belge nightshift'in kullandığı terimleri tek tek açıklar. Her terim bir paragraf ve bir örnektir. nightshift'i ilk kez kullanan herkes, diğer belgelerde takıldığı sözcüğü burada arar. Komutların tam başvurusu [commands/](commands/slash.md) altındadır.
 
 ## İş (W-xxxx)
 
-İş, crew'un yürüttüğü en küçük yazma birimidir: tek bir amaç, bir dosya listesi, bir worktree. Kimliği `W-` ve dört hanedir (`W-0001`). Kimlikler yeniden kullanılmaz. Bir iş `crew open` (ya da plan görevinden `crew take`) ile açılır, `crew close` ile kapanır. Kapanmış iş (`done`, `abandoned`, `cancelled`) yeniden açılmaz; devamı yeni bir iştir.
+İş, nightshift'in yürüttüğü en küçük yazma birimidir: tek bir amaç, bir dosya listesi, bir worktree. Kimliği `W-` ve dört hanedir (`W-0001`). Kimlikler yeniden kullanılmaz. Bir iş `nightshift open` (ya da plan görevinden `nightshift take`) ile açılır, `nightshift close` ile kapanır. Kapanmış iş (`done`, `abandoned`, `cancelled`) yeniden açılmaz; devamı yeni bir iştir.
 
 ```text
 W-0001 açıldı
   worktree: <worktree>
-  branch: crew/W-0001
+  branch: nightshift/W-0001
   risk: C3 (inceleme: True, onay: True)
-  kapılar: lint (crew layout check), test (python -m pytest -q tests)
+  kapılar: lint (nightshift layout check), test (python -m pytest -q tests)
 ```
 
 İşin durumu şunlardan biridir: `in_progress` (yazılıyor), `blocked` (engelli), `stalled` (kesik), `done`, `abandoned`, `cancelled`.
 
 ## İş kaydı
 
-İş kaydı, işin bütün bilgisini tutan dosyadır: `.claude/work/W-xxxx-<başlık>.yaml`. İçinde başlık, durum, risk, dosya listesi, kapılar, tur sayısı, dal, base commit, worktree yolu ve süre sınırı vardır. Olaylar (rapor, onay, durum değişikliği) ayrıca `.claude/work/events.jsonl` dosyasına satır satır eklenir. İkisi de projede, git'te durur. Kaydı elle düzenleme; yazan crew komutlarıdır ve guard ajanların buna dokunmasını engeller. Görmek için `crew show W-0001`.
+İş kaydı, işin bütün bilgisini tutan dosyadır: `.claude/work/W-xxxx-<başlık>.yaml`. İçinde başlık, durum, risk, dosya listesi, kapılar, tur sayısı, dal, base commit, worktree yolu ve süre sınırı vardır. Olaylar (rapor, onay, durum değişikliği) ayrıca `.claude/work/events.jsonl` dosyasına satır satır eklenir. İkisi de projede, git'te durur. Kaydı elle düzenleme; yazan nightshift komutlarıdır ve guard ajanların buna dokunmasını engeller. Görmek için `nightshift show W-0001`.
 
 ## Kilit
 
-Kilit, aynı dosyaya iki işin aynı anda dokunmasını önler. İş açılırken dosya listesi için atomik olarak bir kilit dosyası yazılır (`.claude/work/locks/`, git dışı). İşin dosyalarıyla kesişen bir iş açılmak istenirse crew reddeder ve çıkış kodu 5 verir. Ajanlar çalışırken `crew beat` ile yaşam sinyali yazar; sinyal 30 dakika (varsayılan) kesilirse kilit eskir. Kilit kendiliğinden düşmez: `crew status` ya da `crew next` çalışınca eskimiş kilidi düşürür ve işi `stalled` yapar (`crew digest` yalnız gösterir). Süre bütçesi de ayrıdır: her iş `budget_minutes` kadar çalışma süresi alır (varsayılan 120; `crew layout ownership` taslağı 60 yazar); dolunca `crew beat` çıkış 4 verir ve ajan durur. Bütçe çalışma süresidir: `crew claim` onu yeniden başlatır. Örnek ret:
+Kilit, aynı dosyaya iki işin aynı anda dokunmasını önler. İş açılırken dosya listesi için atomik olarak bir kilit dosyası yazılır (`.claude/work/locks/`, git dışı). İşin dosyalarıyla kesişen bir iş açılmak istenirse nightshift reddeder ve çıkış kodu 5 verir. Ajanlar çalışırken `nightshift beat` ile yaşam sinyali yazar; sinyal 30 dakika (varsayılan) kesilirse kilit eskir. Kilit kendiliğinden düşmez: `nightshift status` ya da `nightshift next` çalışınca eskimiş kilidi düşürür ve işi `stalled` yapar (`nightshift digest` yalnız gösterir). Süre bütçesi de ayrıdır: her iş `budget_minutes` kadar çalışma süresi alır (varsayılan 120; `nightshift layout ownership` taslağı 60 yazar); dolunca `nightshift beat` çıkış 4 verir ve ajan durur. Bütçe çalışma süresidir: `nightshift claim` onu yeniden başlatır. Örnek ret:
 
 ```text
-crew: yol kesişimi, iş açılmadı:
+nightshift: yol kesişimi, iş açılmadı:
   W-0001: src/app/infra/mail/ ↔ src/app/infra/mail/x.py
 ```
 
@@ -35,9 +35,9 @@ Ortak kayıt dosyaları (`HANDLERS`, `STATUS` gibi) istisnadır: birçok iş bun
 
 Worktree, git'in aynı depodan açtığı ikinci çalışma klasörüdür. Her iş kendi worktree'sinde çalışır: `<proje>-wt/W-0001`. Ajanlar yalnız orada yazar; ana kopyan etkilenmez. Ana kopyadaki `node_modules` worktree'ye bağlanır.
 
-## Dal (crew/W-xxxx)
+## Dal (nightshift/W-xxxx)
 
-Her işin dalı `crew/W-xxxx` adını taşır ve işin worktree'siyle birlikte açılır. Ajanların commit'leri bu dalda kalır. Dallar crew'undur: elle dal açma ya da silme. Kapanışta `crew close --merge` dalı ana çalışma dizininin o anki dalına yerelde birleştirir (push yoktur). Hangi dala birleşeceği, ilk işten önce sana sorulur. Faz bitince `crew archive` birleşmiş işlerin dallarını ve worktree'lerini siler (birleşmemiş ya da worktree'si kirli dal durur ve söylenir); `crew close --remove-worktree` o işin worktree'sini kapanışta siler.
+Her işin dalı `nightshift/W-xxxx` adını taşır ve işin worktree'siyle birlikte açılır. Ajanların commit'leri bu dalda kalır. Dallar nightshift'indir: elle dal açma ya da silme. Kapanışta `nightshift close --merge` dalı ana çalışma dizininin o anki dalına yerelde birleştirir (push yoktur). Hangi dala birleşeceği, ilk işten önce sana sorulur. Faz bitince `nightshift archive` birleşmiş işlerin dallarını ve worktree'lerini siler (birleşmemiş ya da worktree'si kirli dal durur ve söylenir); `nightshift close --remove-worktree` o işin worktree'sini kapanışta siler.
 
 ## Kapı
 
@@ -45,15 +45,15 @@ Kapı, işin kapanabilmesi için geçmesi gereken otomatik denetimdir. Üç tür
 
 | Kapı | Ne koşar |
 |---|---|
-| `lint` | alanın `ownership.yaml`'daki lint komutları (genellikle `crew layout check`) |
+| `lint` | alanın `ownership.yaml`'daki lint komutları (genellikle `nightshift layout check`) |
 | `test` | alanın test komutu |
-| `flows` | `crew layout verify <akışlar> --base <base> --run`: işin akışları kodla ve testlerle tutarlı mı |
+| `flows` | `nightshift layout verify <akışlar> --base <base> --run`: işin akışları kodla ve testlerle tutarlı mı |
 
-Kapıları tester koşar: `crew gate W-0001 test`. Komut süre sınırıyla koşar (`gate_timeout_minutes`, varsayılan 20); asılı kalırsa durdurulur ve kapı "süre aşıldı" ile düşer (çıkış 124). Kapanış, kapıların güncel commit'te geçtiğini ister.
+Kapıları tester koşar: `nightshift gate W-0001 test`. Komut süre sınırıyla koşar (`gate_timeout_minutes`, varsayılan 20); asılı kalırsa durdurulur ve kapı "süre aşıldı" ile düşer (çıkış 124). Kapanış, kapıların güncel commit'te geçtiğini ister.
 
 ## Risk sınıfı
 
-Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sınıfına bağlıdır. İşin sınıfı dosyalarından çıkar ve en sıkı olan geçerlidir. `--risk` yalnız yükseltir, düşüremez. Sınıf adları projeye aittir; `crew layout ownership` taslağı üç sınıf yazar:
+Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sınıfına bağlıdır. İşin sınıfı dosyalarından çıkar ve en sıkı olan geçerlidir. `--risk` yalnız yükseltir, düşüremez. Sınıf adları projeye aittir; `nightshift layout ownership` taslağı üç sınıf yazar:
 
 | Sınıf | İnceleme | Onay | Taslakta ne |
 |---|---|---|---|
@@ -64,22 +64,22 @@ Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sını
 `C1` taslakta yoktur; istersen tabloya sen eklersin. Tabloda bulunmayan ya da alansız bir dosyanın sınıfı bilinmez ve bilinmeyen sınıf düşük sayılmaz: hem inceleme hem onay ister. `unowned` listesindeki dosyada iş açılmaz.
 
 ```bash
-crew area src/app/lib/passwords/hashing.py README.md
+nightshift area src/app/lib/passwords/hashing.py README.md
 ```
 
 Çıktının sonunda `"risk": "C3"` ve `"requires": {"review": true, "approval": true}` görürsün.
 
 ## İnceleme ve onay
 
-**İnceleme** reviewer'ın işi diff'e kural ve kontrol dosyalarına göre bakıp hüküm vermesidir (`uygun` ya da `düzeltilmeli`). **Onay** sensin: yalnız hassas sınıfta kapanıştan önce "bu değişikliği onaylıyor musun" diye sorulur. Onayı yalnız insan verir: `crew approve W-0001 --why "<senin sözün>"`; ret için `crew reject`. Onaydan sonra commit değişirse onay bayatlar ve yeniden istenir. Onaylı planda bu onay, planı onaylarken verdiğin onayla karşılanır (bkz. [workflows/overnight.md](workflows/overnight.md)).
+**İnceleme** reviewer'ın işi diff'e kural ve kontrol dosyalarına göre bakıp hüküm vermesidir (`uygun` ya da `düzeltilmeli`). **Onay** sensin: yalnız hassas sınıfta kapanıştan önce "bu değişikliği onaylıyor musun" diye sorulur. Onayı yalnız insan verir: `nightshift approve W-0001 --why "<senin sözün>"`; ret için `nightshift reject`. Onaydan sonra commit değişirse onay bayatlar ve yeniden istenir. Onaylı planda bu onay, planı onaylarken verdiğin onayla karşılanır (bkz. [workflows/overnight.md](workflows/overnight.md)).
 
 ## Düzeltme turu
 
-Reviewer ya da tester kırmızı bulursa iş writer'a geri döner. Her geri dönüş bir turdur (`crew round W-0001`). En çok 2 tur yapılır (`max_rounds`); üçüncü tur denenirse crew reddeder ve çıkış kodu 3 verir, iş sana sorulur.
+Reviewer ya da tester kırmızı bulursa iş writer'a geri döner. Her geri dönüş bir turdur (`nightshift round W-0001`). En çok 2 tur yapılır (`max_rounds`); üçüncü tur denenirse nightshift reddeder ve çıkış kodu 3 verir, iş sana sorulur.
 
 ```text
 tur 2/2
-crew: tur sınırı aşıldı: 2 tur yapıldı; dur ve kullanıcıya sor
+nightshift: tur sınırı aşıldı: 2 tur yapıldı; dur ve kullanıcıya sor
 ```
 
 ## Faz (P0, P1…)
@@ -109,26 +109,26 @@ Kaynak kökü dışındaki uygulama ya da dağıtım görevi (`--touch side/fron
 | `fix` | hatayı önce kırmızı bir testle göster, sonra düzelt |
 | `arch` | yeni paket, akış ya da mimari karar; onay ister |
 
-Görev durumu: `proposed` (öneri; yalnız onayla başlar), `todo`, `taken`, `blocked`, `waiting`, `done`, `failed`, `dropped`. Durumu crew yazar, elle değiştirme. Görev kartı için `crew plan show P1-F01`.
+Görev durumu: `proposed` (öneri; yalnız onayla başlar), `todo`, `taken`, `blocked`, `waiting`, `done`, `failed`, `dropped`. Durumu nightshift yazar, elle değiştirme. Görev kartı için `nightshift plan show P1-F01`.
 
 ## Backlog
 
-Backlog (`.claude/plan/backlog.yaml`) faza bağlanmamış önerilerin birikimidir. Reviewer kapsamı aşan mimari borcu `crew flag ... --backlog` ile oraya yazar; bir işi bekletmez. Sonra bir faza alınıp alınmayacağına sen karar verirsin.
+Backlog (`.claude/plan/backlog.yaml`) faza bağlanmamış önerilerin birikimidir. Reviewer kapsamı aşan mimari borcu `nightshift flag ... --backlog` ile oraya yazar; bir işi bekletmez. Sonra bir faza alınıp alınmayacağına sen karar verirsin.
 
 ## Bayrak
 
-Bayrak, writer'ın kendi paketinin dışında bir değişiklik gerektiğini bildirmesidir: `crew flag W-0001 infra/store "<neden>"`. Crew bir öneri görevi açar (ya da fazdaki açık göreve bağlar) ve işi bekletir (`bagimlilik-bekliyor`). Öneri ancak senin onayınla (`crew plan approve`) yürür. Bayrak yalnız aynı ya da alt katmana açılır; üst katmana bayrak açılmaz, o `--backlog` olur. Yalnız plan görevine bağlı iş bayrak açabilir; plan görevi olmayan iş `crew block` kullanır.
+Bayrak, writer'ın kendi paketinin dışında bir değişiklik gerektiğini bildirmesidir: `nightshift flag W-0001 infra/store "<neden>"`. Nightshift bir öneri görevi açar (ya da fazdaki açık göreve bağlar) ve işi bekletir (`bagimlilik-bekliyor`). Öneri ancak senin onayınla (`nightshift plan approve`) yürür. Bayrak yalnız aynı ya da alt katmana açılır; üst katmana bayrak açılmaz, o `--backlog` olur. Yalnız plan görevine bağlı iş bayrak açabilir; plan görevi olmayan iş `nightshift block` kullanır.
 
 ## Engel
 
-Ajan işe devam edemezse `crew block W-0001 <durum> "<soru>"` yazar; iş `blocked` olur. Beş durum vardır: `eksik-baglam`, `yetki-yok`, `karar-celiskisi`, `dogrulama-basarisiz`, `bagimlilik-bekliyor`. Engeli sen cevaplayınca `crew claim W-0001` işi geri alır. Ayrıntı: [troubleshooting.md](troubleshooting.md).
+Ajan işe devam edemezse `nightshift block W-0001 <durum> "<soru>"` yazar; iş `blocked` olur. Beş durum vardır: `eksik-baglam`, `yetki-yok`, `karar-celiskisi`, `dogrulama-basarisiz`, `bagimlilik-bekliyor`. Engeli sen cevaplayınca `nightshift claim W-0001` işi geri alır. Ayrıntı: [troubleshooting.md](troubleshooting.md).
 
 ## Akış
 
-Akış, bir girişten (HTTP ucu, webhook, komut) başlayan davranışın niyetidir: giriş, kodun sırasıyla adımları, dalları (başarı ve her hata) ve her dalın testi. `arch/flows/<özellik>/<kavram>.yaml` içinde yaşar. Kimliği `<özellik>.<kavram>.<ad>`'dır (`identity.identity.register`). Niyet kodla `crew layout verify` ile karşılaştırılır. Niyeti değiştirmek (dal silmek, hata kodu değiştirmek) senin onayını ister.
+Akış, bir girişten (HTTP ucu, webhook, komut) başlayan davranışın niyetidir: giriş, kodun sırasıyla adımları, dalları (başarı ve her hata) ve her dalın testi. `arch/flows/<özellik>/<kavram>.yaml` içinde yaşar. Kimliği `<özellik>.<kavram>.<ad>`'dır (`identity.identity.register`). Niyet kodla `nightshift layout verify` ile karşılaştırılır. Niyeti değiştirmek (dal silmek, hata kodu değiştirmek) senin onayını ister.
 
 ```bash
-crew layout flow identity.identity.register
+nightshift layout flow identity.identity.register
 ```
 
 ```text
@@ -144,15 +144,15 @@ akış identity.identity.register  (arch/flows/identity/identity.yaml:3; …)
 
 ## Paket kartı
 
-Paket kartı, bir paketin koddan türetilen tek sayfalık özetidir: amaç, tür, bağımlılıklar, kullananlar, işlemler (girdi, çıktı, hatalar, etkiler), dış kütüphane sürümleri. `arch/packages/<katman>.<paket>.yaml` içindedir. Ajanlar dosya gezmek yerine kartı okur. İnsan alanları (`contracts`, `notes`, onay durumu `review`) korunur; kaynak değişirse onaylı kart "bayat" olur. Görmek için `crew layout anchor <katman/paket>`.
+Paket kartı, bir paketin koddan türetilen tek sayfalık özetidir: amaç, tür, bağımlılıklar, kullananlar, işlemler (girdi, çıktı, hatalar, etkiler), dış kütüphane sürümleri. `arch/packages/<katman>.<paket>.yaml` içindedir. Ajanlar dosya gezmek yerine kartı okur. İnsan alanları (`contracts`, `notes`, onay durumu `review`) korunur; kaynak değişirse onaylı kart "bayat" olur. Görmek için `nightshift layout anchor <katman/paket>`.
 
 ## Taban listesi
 
-Taban listesi (`arch/baseline.json`), var olan projedeki eski ihlallerin dondurulduğu listedir. Eski kod seni engellemez; yalnız yeni ihlaller engellenir. Liste yalnız küçülür. Büyütmek `--accept-growth` ister ve kapanışta onay gerektirir; writer bu komutu çalıştıramaz. Bkz. `crew layout baseline`.
+Taban listesi (`arch/baseline.json`), var olan projedeki eski ihlallerin dondurulduğu listedir. Eski kod seni engellemez; yalnız yeni ihlaller engellenir. Liste yalnız küçülür. Büyütmek `--accept-growth` ister ve kapanışta onay gerektirir; writer bu komutu çalıştıramaz. Bkz. `nightshift layout baseline`.
 
 ## Digest
 
-`crew digest`, sabah raporudur. Plan tahtasını, son saatlerde biten işleri, kenara alınan işleri ve sorularını, bekleyen görevleri ve numaralı "senden beklenen" listesini verir. Yalnız okur, durumu değiştirmez.
+`nightshift digest`, sabah raporudur. Plan tahtasını, son saatlerde biten işleri, kenara alınan işleri ve sorularını, bekleyen görevleri ve numaralı "senden beklenen" listesini verir. Yalnız okur, durumu değiştirmez.
 
 ```text
 kenara alınan işler:
@@ -163,7 +163,7 @@ senden beklenen:
 
 ## Issue taslağı
 
-crew'un kuralı ya da aracı işi yapmana izin vermezse ya da yanlış davranırsa, ajan bir issue taslağı yazar (`crew issue draft`). Taslak yalnız yerelde durur: `I-0001 taslak yazıldı (gönderilmedi)`. Ana oturum sana metni gösterir ve "crew deposunda issue olarak açayım mı" diye sorar; yalnız "evet" dersen temizlenmiş metin gönderilir. Projenin kendi hataları buraya girmez. Ayrıntı: [safety.md](safety.md#issue-temizleyicisi), [commands/issue.md](commands/issue.md).
+nightshift'in kuralı ya da aracı işi yapmana izin vermezse ya da yanlış davranırsa, ajan bir issue taslağı yazar (`nightshift issue draft`). Taslak yalnız yerelde durur: `I-0001 taslak yazıldı (gönderilmedi)`. Ana oturum sana metni gösterir ve "nightshift deposunda issue olarak açayım mı" diye sorar; yalnız "evet" dersen temizlenmiş metin gönderilir. Projenin kendi hataları buraya girmez. Ayrıntı: [safety.md](safety.md#issue-temizleyicisi), [commands/issue.md](commands/issue.md).
 
 ## İlgili
 

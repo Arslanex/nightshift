@@ -132,7 +132,7 @@ Göçler (şema değişiklikleri, `alembic`) yalnız SQL profilinde vardır. NoS
 
 ### Geri alma ve MG uyarısı
 
-Her göçün `downgrade` fonksiyonu yazılır. Yoksa ya da gövdesi boşsa (yalnız `pass`, ya da yalnız docstring) `crew layout check` MG uyarısı verir (uyarıdır, işi durdurmaz):
+Her göçün `downgrade` fonksiyonu yazılır. Yoksa ya da gövdesi boşsa (yalnız `pass`, ya da yalnız docstring) `nightshift layout check` MG uyarısı verir (uyarıdır, işi durdurmaz):
 
 ```python
 # versions/0002_orders_drop_note.py

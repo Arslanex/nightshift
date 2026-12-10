@@ -1,4 +1,4 @@
-# Girişler: dışarı açılan her şey, koddan türetilir (crew layout facts). Elle düzenleme: check kodla karşılaştırır.
+# Girişler: dışarı açılan her şey, koddan türetilir (nightshift layout facts). Elle düzenleme: check kodla karşılaştırır.
 # özet: http 5, job 1 · akışı olan 6, akışsız 0 · testi bulunmayan 3
 # tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)
 http:

@@ -17,10 +17,10 @@ def choices(*args: str) -> set[str]:
     """argparse'ın kendi listesi: geçersiz alt komutla çağrılınca "choose from ..." basar (döngüyle eklenenler dahil)."""
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
-        r = subprocess.run([sys.executable, str(ROOT / "bin" / "crew"), *args, "zzz-yok"], cwd=tmp, capture_output=True, text=True,
+        r = subprocess.run([sys.executable, str(ROOT / "bin" / "nightshift"), *args, "zzz-yok"], cwd=tmp, capture_output=True, text=True,
                            env={**os.environ, "CLAUDE_PROJECT_DIR": tmp})
     m = re.search(r"choose from (.*)\)", r.stderr)
-    assert m, f"crew {' '.join(args)}: alt komut listesi okunamadı: {r.stderr[-300:]}"
+    assert m, f"nightshift {' '.join(args)}: alt komut listesi okunamadı: {r.stderr[-300:]}"
     names = {x.strip(" '") for x in m.group(1).split(",")}   # 3.12 tırnaksız, 3.13 tırnaklı basar
     assert names and all(re.fullmatch(r"[a-z][a-z\-]*", n) for n in names), names
     return names
@@ -61,13 +61,13 @@ class Docs(unittest.TestCase):
         text = headings(DOCS / "commands" / doc)
         return sorted(n for n in names if not re.search(rf"{prefix} {re.escape(n)}{END}", text))
 
-    def test_every_crew_subcommand_has_a_heading(self):
+    def test_every_nightshift_subcommand_has_a_heading(self):
         names = choices() - {"layout", "plan", "discover", "issue", "env"}
-        self.assertEqual(self.missing(names, "crew", "crew.md"), [], "docs/commands/crew.md başlıklarında yok")
+        self.assertEqual(self.missing(names, "nightshift", "nightshift.md"), [], "docs/commands/nightshift.md başlıklarında yok")
 
     def test_every_nested_subcommand_has_a_heading(self):
         for sub in ("layout", "plan", "discover", "issue", "env"):
-            self.assertEqual(self.missing(choices(sub), f"crew {sub}", f"{sub}.md"), [], f"docs/commands/{sub}.md başlıklarında yok")
+            self.assertEqual(self.missing(choices(sub), f"nightshift {sub}", f"{sub}.md"), [], f"docs/commands/{sub}.md başlıklarında yok")
 
     def test_every_rule_code_is_documented(self):
         text = "\n".join((DOCS / name).read_text(encoding="utf-8") for name in ("backend/rules.md", "frontend.md", "deploy.md"))

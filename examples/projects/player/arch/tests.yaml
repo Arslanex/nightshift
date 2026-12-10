@@ -1,4 +1,4 @@
-# Test takımı, koddan türetilir (crew layout facts). verified yalnız testler koşunca yazılır (crew layout facts --run).
+# Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).
 # özet: 0 dosya, 0 test · testi bulunmayan giriş 0/0 · testi bulunmayan akış dalı 0/0
 root: "tests"
 run: "node_modules/.bin/vitest run --reporter=json --outputFile={report} {ids}"

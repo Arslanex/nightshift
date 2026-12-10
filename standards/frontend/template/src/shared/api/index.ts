@@ -1,5 +1,5 @@
 // Ağ tek kapıdan: widget'ların api.ts dosyaları backend'e yalnız bu yardımcılarla gider (get/post/put/patch/del).
-// crew layout bu çağrıları okur ve widget'ın states.yaml sözleşmesiyle, backend'in akışlarıyla karşılaştırır.
+// nightshift layout bu çağrıları okur ve widget'ın states.yaml sözleşmesiyle, backend'in akışlarıyla karşılaştırır.
 // Hata gövdesi {"error": "<kod>"} -> ApiError.code; ağ kopukluğu 'network'.
 export class ApiError extends Error {
   constructor(

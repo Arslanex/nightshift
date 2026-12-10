@@ -1,13 +1,13 @@
-"""crew plan: fazlar ve görevler (.claude/plan/), katman sıralı çakışmasız dağıtım, görev kartı, arşiv.
+"""nightshift plan: fazlar ve görevler (.claude/plan/), katman sıralı çakışmasız dağıtım, görev kartı, arşiv.
 
-bin/crew yükler ve kendini (`c`) verir: mini YAML, iş kayıtları ve Refuse oradan gelir. Yalnız standart kütüphane.
+bin/nightshift yükler ve kendini (`c`) verir: mini YAML, iş kayıtları ve Refuse oradan gelir. Yalnız standart kütüphane.
 
 Dosyalar:
   .claude/plan/index.yaml     fazlar, her biri tek satır
   .claude/plan/P<n>.yaml      faz: başlık, amaç, çıkış akışları, görevler (her görev tek satır)
   .claude/plan/backlog.yaml   fazsız öneriler (reviewer'ın mimari borç bulguları)
   .claude/plan/archive/       biten fazlar
-Görev durumunu (status, work, on) yalnız crew yazar; asıl kaynak iş kaydıdır (W-xxxx).
+Görev durumunu (status, work, on) yalnız nightshift yazar; asıl kaynak iş kaydıdır (W-xxxx).
 """
 from __future__ import annotations
 
@@ -41,15 +41,15 @@ def emit(c, v) -> str:
 
 
 def render_index(c, phases: dict) -> str:
-    lines = ["# crew plan: fazlar (her faz .claude/plan/<P>.yaml; biten faz archive/ altında).",
-             "# Yapıyı yalnız ana oturum crew plan komutlarıyla değiştirir; durum alanlarını crew yazar."]
+    lines = ["# nightshift plan: fazlar (her faz .claude/plan/<P>.yaml; biten faz archive/ altında).",
+             "# Yapıyı yalnız ana oturum nightshift plan komutlarıyla değiştirir; durum alanlarını nightshift yazar."]
     lines.append("phases:" if phases else "phases: {}")
     lines += [f"  {pid}: {emit(c, row)}" for pid, row in phases.items()]
     return "\n".join(lines) + "\n"
 
 
 def render_phase(c, pid: str, ph: dict) -> str:
-    lines = [f"# {pid} fazı. Görev satırlarının status, work ve on alanlarını yalnız crew yazar; elle düzenleme."]
+    lines = [f"# {pid} fazı. Görev satırlarının status, work ve on alanlarını yalnız nightshift yazar; elle düzenleme."]
     lines.append(f"title: {emit(c, ph.get('title') or '')}")
     lines.append(f"goal: {emit(c, ph.get('goal') or '')}")
     lines.append(f"exit: {emit(c, ph.get('exit') or [])}   # faz ancak bu akışlar tamamlanmış görevlerle verify edilince biter")
@@ -102,7 +102,7 @@ class Plan:
 
     def require(self) -> None:
         if not self.ready():
-            raise self.c.Refuse("plan yok: önce crew plan init")
+            raise self.c.Refuse("plan yok: önce nightshift plan init")
 
     def index(self) -> dict:
         data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}
@@ -349,7 +349,7 @@ class Plan:
         """Bitmemiş görevin akışını, paketini, after'ını ya da başlığını değiştirir (akış dosyası görevden sonra yazıldı,
         akış yanlış göreve bağlandı, alt katman işi üst paketten tek satır istiyor). Onaylı fazda görevin onay
         gerekçesi (riski) değişirse görev onaydan çıkar: kullanıcı yeniden onaylar ya da kapanışta işi onaylar.
-        Görev alınmışsa iş kaydı crew rescope ile görevin yeni hâline getirilir."""
+        Görev alınmışsa iş kaydı nightshift rescope ile görevin yeni hâline getirilir."""
         pid, ph, t = self.find(tid)
         if t.get("status") in FINISHED:
             raise self.c.Refuse(f"{tid} bitti ya da düşürüldü (durum {t.get('status')}): düzenlenemez")
@@ -373,7 +373,7 @@ class Plan:
         pid, ph, t = self.find(tid)
         notes = []
         if t.get("work") and t.get("status") in HELD:
-            notes.append(f"görevde açık iş var: crew rescope {t['work']} iş kaydını görevin yeni hâline getirir")
+            notes.append(f"görevde açık iş var: nightshift rescope {t['work']} iş kaydını görevin yeni hâline getirir")
         ap = approval(ph)
         now = self.risky(tid, t)
         if ap and tid in (ap.get("tasks") or []) and (now != before or (widened and now)):
@@ -382,8 +382,8 @@ class Plan:
             self.save(pid, ph)
             why = (f"onay gerekçesi değişti ({before or 'yok'} → {now or 'yok'})" if now != before
                    else f"onaylı kapsam genişledi (+{', '.join(widened)}; {now})")
-            notes.append(f"{why}: {tid} onaydan çıktı; kullanıcı onaylarsa crew plan approve {pid} --why \"<sözü>\""
-                         + (f" ya da kapanışta crew approve {t['work']}" if t.get("work") else ""))
+            notes.append(f"{why}: {tid} onaydan çıktı; kullanıcı onaylarsa nightshift plan approve {pid} --why \"<sözü>\""
+                         + (f" ya da kapanışta nightshift approve {t['work']}" if t.get("work") else ""))
         return notes
 
     def set_task(self, tid: str, **fields) -> None:
@@ -484,13 +484,13 @@ class Plan:
     def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str]]:
         errors, _ = self.check(pid)
         if errors:
-            raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(crew plan check {pid})")
+            raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(nightshift plan check {pid})")
         ph = self.load(pid)
         if ph.get("status") == "done":
             raise self.c.Refuse(f"{pid} zaten bitti")
         live = {tid: t for tid, t in ph["tasks"].items() if t.get("status") != "dropped"}
         if not live:
-            raise self.c.Refuse(f"{pid} fazında görev yok; önce crew plan add")
+            raise self.c.Refuse(f"{pid} fazında görev yok; önce nightshift plan add")
         risky = []
         for tid, t in live.items():
             reason = self.risky(tid, t)
@@ -529,7 +529,7 @@ class Plan:
             reasons.append(f"ana dala birleşmeyen iş: {', '.join(self.stuck_merges())} (her yeni iş onu birleştirmeye çalışır; kullanıcı çözer)")
         ap = approval(ph)
         if ap and tid not in (ap.get("tasks") or []):
-            reasons.append(f"plan onayından sonra eklendi; kullanıcı onaylayınca başlar (crew plan approve {tid} ya da faz)")
+            reasons.append(f"plan onayından sonra eklendi; kullanıcı onaylayınca başlar (nightshift plan approve {tid} ya da faz)")
         lo, hi = self.tiers(t)
         # yan uygulama (side/...) katman sırasına girmez: sırası yalnız --after ile (ör. ekran API görevinden sonra)
         lower = [] if self.side_only(t) else sorted(
@@ -547,7 +547,7 @@ class Plan:
         return reasons
 
     def waits_for(self, holder: str, tid: str) -> bool:
-        """holder görevi tid'i bekliyor (crew flag): yazmıyor, sürdüğünde tid'in dalını birleştirir; çakışma sayılmaz."""
+        """holder görevi tid'i bekliyor (nightshift flag): yazmıyor, sürdüğünde tid'in dalını birleştirir; çakışma sayılmaz."""
         try:
             _, _, h = self.find(holder)
         except self.c.Refuse:
@@ -569,9 +569,9 @@ class Plan:
                 st = t.get("status")
                 dep = self.status_of(t["on"]) if st == "waiting" and t.get("on") and t.get("work") else ""
                 if dep == "done":
-                    out["resume"].append((tid, t, [f"{t['on']} bitti: crew claim {t['work']} (bağımlılık dalı birleşir), sonra writer"]))
+                    out["resume"].append((tid, t, [f"{t['on']} bitti: nightshift claim {t['work']} (bağımlılık dalı birleşir), sonra writer"]))
                 elif dep in ("dropped", None):
-                    out["resume"].append((tid, t, [f"{t['on']} düşürüldü: crew claim {t['work']} (bağ kalkar; gereken dosya için crew rescope), sonra writer"]))
+                    out["resume"].append((tid, t, [f"{t['on']} düşürüldü: nightshift claim {t['work']} (bağ kalkar; gereken dosya için nightshift rescope), sonra writer"]))
                 elif st in HELD:
                     out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
                 elif st == "proposed":
@@ -634,7 +634,7 @@ class Plan:
             for t in tasks.values():
                 counts[t.get("status", "?")] = counts.get(t.get("status", "?"), 0) + 1
             lines.append("     " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-        return lines or ["faz yok: crew plan phase P1 --title \"...\" --activate"]
+        return lines or ["faz yok: nightshift plan phase P1 --title \"...\" --activate"]
 
     def select(self, phase: str | None, layer: str | None, kind: str | None, status: str | None, flow: str | None) -> list[str]:
         _, _, pc = self.std()
@@ -707,8 +707,8 @@ class Plan:
                 lines.append(f"eksik   {kind}: {what}" + (f"  → {owner} yazar, sen yazma" if owner else ""))
         deps = sorted({d for pkg in t.get("touches") or [] for d in uses.get(pkg, ())})
         feats = sorted({flow_id(f).split(".")[0] for f in t.get("flows") or []})
-        tools = ([f"imza crew layout api {' '.join(deps[:3])}"] if deps else []) + \
-                [f"hata kodları crew layout errors {x}" for x in feats[:1]] + ["yer crew layout find <ad>"]
+        tools = ([f"imza nightshift layout api {' '.join(deps[:3])}"] if deps else []) + \
+                [f"hata kodları nightshift layout errors {x}" for x in feats[:1]] + ["yer nightshift layout find <ad>"]
         lines.append("araç    " + "; ".join(tools))
         files, shared = self.task_files(t, tid)
         lines += [f"dosya   {f}" for f in files]
@@ -716,25 +716,25 @@ class Plan:
         lines += [f"kayıt   {f}  (yalnız satır ekle)" for f in shared if f not in markers]
         if markers:
             lines.append(f"işaret  üst klasörlerin __init__.py dosyaları ({len(markers)}): yoksa boş aç, varsa dokunma")
-        rule = {"test": "yalnız test yaz; kodda değişiklik gerekirse crew flag",
+        rule = {"test": "yalnız test yaz; kodda değişiklik gerekirse nightshift flag",
                 "arch": "mimari değişiklik: kapanışta insan onayı",
                 "fix": "hatayı önce kırmızı bir testle göster, sonra düzelt"}.get(str(t.get("kind")), "")
         work = t.get("work") or "<W-xxxx>"
-        lines.append(f"kural   başka pakete dokunma; gerekirse: crew flag {work} <paket|akış> \"<neden>\"" + (f"; {rule}" if rule else ""))
+        lines.append(f"kural   başka pakete dokunma; gerekirse: nightshift flag {work} <paket|akış> \"<neden>\"" + (f"; {rule}" if rule else ""))
         if t.get("flows"):
             rest: dict[str, set] = {}
             for k, o in later.items():
                 rest.setdefault(o, set()).add(k.split(":")[0])
-            lines.append(f"bitti   crew layout verify {' '.join(sorted({flow_id(f) for f in t['flows']}))} tam"
+            lines.append(f"bitti   nightshift layout verify {' '.join(sorted({flow_id(f) for f in t['flows']}))} tam"
                          + (" (ertelenen: " + ", ".join(f"{o} {'/'.join(sorted(v))}" for o, v in sorted(rest.items()))
-                            + "; crew close bunları beklemez)" if rest else "")
-                         + ", crew layout check temiz")
+                            + "; nightshift close bunları beklemez)" if rest else "")
+                         + ", nightshift layout check temiz")
         elif all(self.layer_of(p) == SIDE for p in t.get("touches") or []):
             lines.append("bitti   kapılar yeşil (alanın lint ve test komutları)")
         else:
-            lines.append("bitti   crew layout check temiz, kapılar yeşil")
+            lines.append("bitti   nightshift layout check temiz, kapılar yeşil")
         if len(lines) > CARD_LINES:
-            lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (crew layout anchor <paket>)"]
+            lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (nightshift layout anchor <paket>)"]
         return lines
 
     def check(self, only: str | None = None) -> tuple[list[str], list[str]]:
@@ -814,9 +814,9 @@ class Plan:
         return sorted(set(errors)), sorted(set(warnings))
 
 
-# ── Komut satırı: crew plan ... ─────────────────────────────────────────────────────────────
+# ── Komut satırı: nightshift plan ... ─────────────────────────────────────────────────────────────
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="crew plan", description="fazlar ve görevler; okuma: (boş) | tasks | show | check")
+    p = argparse.ArgumentParser(prog="nightshift plan", description="fazlar ve görevler; okuma: (boş) | tasks | show | check")
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("tasks", help="süzülmüş görev listesi, satır başına bir görev")
     s.add_argument("phase", nargs="?")
@@ -892,10 +892,10 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                     if tid in (ap.get("tasks") or []) and tid in (ap.get("risky") or []):
                         print(f"onay   {tid}: {reason} — plan onayıyla sormadan kapanır (reviewer yine inceler)")
                     else:
-                        print(f"onay   {tid}: {reason} — onay bekliyor: crew plan approve {pid} (onaysız kapanışta kullanıcıya sorulur)")
+                        print(f"onay   {tid}: {reason} — onay bekliyor: nightshift plan approve {pid} (onaysız kapanışta kullanıcıya sorulur)")
             gaps = pl.approval_gaps(pid, ph) if approval(ph) else []
             if gaps:
-                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} (crew plan approve {pid} ile yeniden onaylat)")
+                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} (nightshift plan approve {pid} ile yeniden onaylat)")
         print(f"plan check: {len(errors)} hata, {len(warnings)} uyarı")
         return 1 if errors else 0
     with project.mutex():
@@ -923,7 +923,7 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 open_ = [p for p, r in index.items() if p != a.id and not r.get("archive") and r.get("status") != "planned"]
                 if open_:
                     raise c.Refuse(f"{', '.join(open_)} arşivlenmedi; faz sırayla ilerler: çıkış ölçütünü doğrula, dalları birleştir, "
-                                   f"crew archive çalıştır (vazgeçilen fazın görevlerini önce crew plan drop ile düşür)")
+                                   f"nightshift archive çalıştır (vazgeçilen fazın görevlerini önce nightshift plan drop ile düşür)")
                 ph["status"] = "active"
             index[a.id] = {"title": ph["title"], "status": ph["status"]}
             pl.write_index(index)
@@ -971,7 +971,7 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             print(f"{a.task} todo")
             reason = pl.risky(a.task, pl.find(a.task)[2])
             if reason:   # faz onayından sonra eklenen riskli görev: plan onayı kapanıştaki insan onayının yerine geçmez
-                print(f"  not: {reason}; bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (crew approve <W-xxxx>)")
+                print(f"  not: {reason}; bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (nightshift approve <W-xxxx>)")
             return 0
         if a.cmd == "drop":
             _, _, t = pl.find(a.task)
@@ -995,7 +995,7 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
     index = pl.index()
     running = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "active"]
     if running:
-        raise c.Refuse(f"{', '.join(running)} sürüyor; faz bitmeden geçilmez (crew next)")
+        raise c.Refuse(f"{', '.join(running)} sürüyor; faz bitmeden geçilmez (nightshift next)")
     unmerged = []
     for pid, r in index.items():
         if r.get("archive") or r.get("status") != "done":
@@ -1016,10 +1016,10 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
         return 0
     ph = pl.load(nxt)
     if not approval(ph):
-        raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa crew plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
+        raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa nightshift plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
     gaps = pl.approval_gaps(nxt, ph)
     if gaps:
-        raise c.Refuse(f"{nxt} onayından sonra eklenen görevler onaysız: {', '.join(gaps)}; kullanıcıya sor, crew plan approve {nxt}", c.EXIT_LIMIT)
+        raise c.Refuse(f"{nxt} onayından sonra eklenen görevler onaysız: {', '.join(gaps)}; kullanıcıya sor, nightshift plan approve {nxt}", c.EXIT_LIMIT)
     errors, _ = pl.check(nxt)
     if errors:
         raise c.Refuse(f"{nxt} plan hataları var; etkinleşmedi:\n  " + "\n  ".join(errors), c.EXIT_LIMIT)
@@ -1040,7 +1040,7 @@ def cmd_init(c, pl: Plan, who: str) -> int:
         made.append(".claude/plan/index.yaml")
     backlog = pl.dir / "backlog.yaml"
     if not backlog.exists():
-        write_atomic(backlog, "# Fazsız öneriler (crew flag --backlog). Faza almak: crew plan add ...\nitems: []\n")
+        write_atomic(backlog, "# Fazsız öneriler (nightshift flag --backlog). Faza almak: nightshift plan add ...\nitems: []\n")
         made.append(".claude/plan/backlog.yaml")
     lines = pl.union_attributes()
     if lines:
@@ -1048,7 +1048,7 @@ def cmd_init(c, pl: Plan, who: str) -> int:
         have = attrs.read_text(encoding="utf-8").splitlines() if attrs.exists() else []
         new = [ln for ln in lines if ln not in have]
         if new:
-            header = [] if any(ln.startswith("# crew") for ln in have) else ["# crew: ortak kayıt dosyaları yalnız satır ekler; iki dalın eklemeleri yan yana birleşir"]
+            header = [] if any(ln.startswith("# nightshift") for ln in have) else ["# nightshift: ortak kayıt dosyaları yalnız satır ekler; iki dalın eklemeleri yan yana birleşir"]
             attrs.write_text("\n".join([*have, *header, *new]) + "\n", encoding="utf-8")
             made.append(f".gitattributes ({len(new)} union kuralı)")
     print("\n".join(made) if made else "plan zaten kurulu")
@@ -1066,7 +1066,7 @@ def backlog_add(c, pl: Plan, row: dict) -> None:
     items = list((data or {}).get("items") or [])
     items.append(row)
     body = "\n".join(f"  - {emit(c, it)}" for it in items)
-    write_atomic(path, "# Fazsız öneriler (crew flag --backlog). Faza almak: crew plan add ...\nitems:\n" + body + "\n")
+    write_atomic(path, "# Fazsız öneriler (nightshift flag --backlog). Faza almak: nightshift plan add ...\nitems:\n" + body + "\n")
 
 
 def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str) -> tuple[str, bool]:
@@ -1084,7 +1084,7 @@ def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str
         touches, flows = [target], []
         if pl.tier(target) > pl.tiers(ph["tasks"][src])[1]:
             raise c.Refuse(f"{target} {src} görevinin üst katmanında: bağımlılık aşağı akar, üst katman beklenmez "
-                           f"(karşılıklı kilit olur). Beklemeyen not: crew flag <iş> {target} \"<neden>\" --backlog")
+                           f"(karşılıklı kilit olur). Beklemeyen not: nightshift flag <iş> {target} \"<neden>\" --backlog")
         layer, _, name = target.partition("/")
         inv = cfg.inventory.get(layer) if cfg is not None else None
         kind = "arch" if inv is not None and name and name not in inv else "build"

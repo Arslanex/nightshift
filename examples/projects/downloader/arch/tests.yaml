@@ -1,4 +1,4 @@
-# Test takımı, koddan türetilir (crew layout facts). verified yalnız testler koşunca yazılır (crew layout facts --run).
+# Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).
 # özet: 5 dosya, 21 test · testi bulunmayan giriş 3/6 · testi bulunmayan akış dalı 0/16
 root: "tests"
 run: "python3 tests/runner.py {ids}"

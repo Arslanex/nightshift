@@ -10,7 +10,7 @@ layers:
   widgets:   {imports: [shared]}
   templates: {imports: [shared]}
   pages:     {imports: [shared]}
-plan:                    # crew plan; kayıt defteri klasörden doğar (app/registry.ts), ortak kayıt dosyası yok
+plan:                    # nightshift plan; kayıt defteri klasörden doğar (app/registry.ts), ortak kayıt dosyası yok
   codes: {shared: S, widgets: U, templates: T, pages: G, app: A}
   tiers: {shared: 1, widgets: 2, templates: 2, pages: 3, app: 3}
   registries: []
@@ -43,5 +43,5 @@ content:
   - {glob: "templates/*/Template.tsx", require: 'export\s+default', why: "Template.tsx default export olmalı: tembel yüklenir"}
   - {glob: "widgets/*/meta.ts", forbid: 'from\s+["'']\./View', why: "meta.ts küçük kalır, hemen yüklenir: View'u import etmez"}
   - {glob: "widgets/**/*.tsx", forbid: '\bfetch\(', why: "ağ çağrısı widget'ta olmaz: api.ts üzerinden shared/api istemcisi"}
-  - {glob: "widgets/*/api.ts", forbid: '\bfetch\(|XMLHttpRequest|axios', why: "api.ts ağa yalnız shared/api yardımcılarıyla çıkar (crew sözleşmeyi bu çağrılardan okur)"}
+  - {glob: "widgets/*/api.ts", forbid: '\bfetch\(|XMLHttpRequest|axios', why: "api.ts ağa yalnız shared/api yardımcılarıyla çıkar (nightshift sözleşmeyi bu çağrılardan okur)"}
   - {glob: "pages/*/page.ts", require: 'definePage', why: "sayfa yalnız definePage ile bildirilen veridir"}

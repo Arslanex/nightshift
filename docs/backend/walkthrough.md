@@ -1,17 +1,17 @@
 # Bir özelliğin baştan sona yazılışı
 
-Bu belge, var olan bir crew projesine yeni bir özelliğin (`POST /v1/auth/password`, parola değiştirme) akış dosyasından teste kadar nasıl eklendiğini komut komut gösterir: akış dosyası, `crew layout plan`, infra, servis, giriş, test, `crew layout verify`, `crew layout check`. Bütün komut çıktıları gerçek koşudan alınmıştır (`examples/projects/identity` kopyası üstünde, yollar kısaltılmıştır). Backend'e ilk kez özellik ekleyecek geliştirici okumalı, ajanların aynı işi hangi sırayla yaptığını görmek isteyen herkes için de örnektir. Akışın ne olduğu için [contracts.md](contracts.md), katmanlar için [overview.md](overview.md), `arch/` dosyaları için [../arch-files.md](../arch-files.md), komut ayrıntıları için [../commands/layout.md](../commands/layout.md) belgelerine bakın.
+Bu belge, var olan bir nightshift projesine yeni bir özelliğin (`POST /v1/auth/password`, parola değiştirme) akış dosyasından teste kadar nasıl eklendiğini komut komut gösterir: akış dosyası, `nightshift layout plan`, infra, servis, giriş, test, `nightshift layout verify`, `nightshift layout check`. Bütün komut çıktıları gerçek koşudan alınmıştır (`examples/projects/identity` kopyası üstünde, yollar kısaltılmıştır). Backend'e ilk kez özellik ekleyecek geliştirici okumalı, ajanların aynı işi hangi sırayla yaptığını görmek isteyen herkes için de örnektir. Akışın ne olduğu için [contracts.md](contracts.md), katmanlar için [overview.md](overview.md), `arch/` dosyaları için [../arch-files.md](../arch-files.md), komut ayrıntıları için [../commands/layout.md](../commands/layout.md) belgelerine bakın.
 
 ## Başlangıç
 
 Örnek proje NoSQL profilinde, tek feature'lı (`identity`: kayıt, giriş, çıkış) küçük bir uygulamadır. Kendi projenizde aynı adımlar geçerlidir; yalnız dosya adları değişir.
 
 ```
-$ crew layout check
+$ nightshift layout check
 layout: 0 hata, 0 uyarı
 ```
 
-Temiz başlamak önemlidir: sonradan çıkan her hata sizin değişikliğinizindir. Gerçek bir projede bu işi bir iş kaydı (`crew open`) yürütür; yazar ajan işin worktree'sinde çalışır ([../workflows/new-feature.md](../workflows/new-feature.md)). Bu belge yalnız yazma sırasını gösterir, o yüzden doğrudan bir kopyada çalışıyoruz.
+Temiz başlamak önemlidir: sonradan çıkan her hata sizin değişikliğinizindir. Gerçek bir projede bu işi bir iş kaydı (`nightshift open`) yürütür; yazar ajan işin worktree'sinde çalışır ([../workflows/new-feature.md](../workflows/new-feature.md)). Bu belge yalnız yazma sırasını gösterir, o yüzden doğrudan bir kopyada çalışıyoruz.
 
 ## 1. Niyeti yaz: akış dosyası
 
@@ -38,7 +38,7 @@ Her satırın anlamı: `entry` HTTP girişi, `service` kodda yazılacak metot, `
 Akışı dosyadan okumak için:
 
 ```
-$ crew layout flow identity.identity.change_password
+$ nightshift layout flow identity.identity.change_password
 akış identity.identity.change_password  (arch/flows/identity/identity.yaml:37; değiştirmek için bu dosya)
   giriş   POST /v1/auth/password rotası yok  (kodda yok)
   servis  IdentityService.change_password  (kodda yok)
@@ -57,12 +57,12 @@ akış identity.identity.change_password  (arch/flows/identity/identity.yaml:37;
     weak  hata weak_password             test test_change_password_weak  (testlerde yok)
 ```
 
-## 2. Eksikleri sor: crew layout verify ve plan
+## 2. Eksikleri sor: nightshift layout verify ve plan
 
 Kod yok; `verify` kırmızıdır ve `plan` ne yazılacağını inşa sırasıyla söyler:
 
 ```
-$ crew layout verify identity.identity.change_password
+$ nightshift layout verify identity.identity.change_password
 ✗ identity.identity.change_password
    ✗ giriş        POST /v1/auth/password rotası yok
    ✗ servis       IdentityService.change_password yok
@@ -72,7 +72,7 @@ $ crew layout verify identity.identity.change_password
    ✗ dal weak     test_change_password_weak yok
 verify: 0/1 akış tam  (her satır: --all)
 
-$ crew layout plan identity.identity.change_password
+$ nightshift layout plan identity.identity.change_password
  1. [servis] IdentityService.change_password yok (features/identity/service.py; yer akış dosyasının yolundan)  ← identity.identity.change_password
  2. [servis] features/identity/errors.py: weak_password hata kodu yok  ← identity.identity.change_password
  3. [giriş] POST /v1/auth/password rotası yok  ← identity.identity.change_password
@@ -134,20 +134,20 @@ class ChangePasswordIn:
 Servis yazıldı; `plan` kısaldı ve `verify` servis ile hata kodlarını artık görüyor:
 
 ```
-$ crew layout plan
+$ nightshift layout plan
  1. [giriş] POST /v1/auth/password rotası yok  ← identity.identity.change_password
  2. [giriş] interface/http/errors.py STATUS: weak_password -> HTTP durumu  ← identity.identity.change_password
  3. [test] test_change_password_bad_old (bad)  ← identity.identity.change_password
  4. [test] test_change_password_ok (ok)  ← identity.identity.change_password
  5. [test] test_change_password_weak (weak)  ← identity.identity.change_password
 
-$ crew layout verify --all identity.identity.change_password
+$ nightshift layout verify --all identity.identity.change_password
 ✗ identity.identity.change_password
    ✓ şema         geçerli
    ✗ giriş        POST /v1/auth/password rotası yok
    ✓ servis       IdentityService.change_password  features/identity/service.py:31
    ✓ adımlar      2/2 kodda
-   ✓ sıra         5 adım kodla aynı sırada (kodda ayrıca 1 adım; dosyaya eklemek için: crew layout draft --sync identity.identity.change_password)
+   ✓ sıra         5 adım kodla aynı sırada (kodda ayrıca 1 adım; dosyaya eklemek için: nightshift layout draft --sync identity.identity.change_password)
    ✓ dallar       her hata dalı kodda
    ✗ dal ok       test_change_password_ok yok
    ✗ dal bad      test_change_password_bad_old yok
@@ -208,21 +208,21 @@ def test_change_password_weak():
     assert exc.value.code == "weak_password"
 ```
 
-Hata dalı testi, dalın hata kodunu söyler (`exc.value.code == "..."`): `crew layout audit` testin dalı gerçekten sınayıp sınamadığını bu izden anlar. `ok` dalının testi yalnız "hata yok" demez, etkiyi doğrular (yeni parolayla giriş çalışır).
+Hata dalı testi, dalın hata kodunu söyler (`exc.value.code == "..."`): `nightshift layout audit` testin dalı gerçekten sınayıp sınamadığını bu izden anlar. `ok` dalının testi yalnız "hata yok" demez, etkiyi doğrular (yeni parolayla giriş çalışır).
 
 Artık `plan` boştur ve `verify --run` testleri de koşar:
 
 ```
-$ crew layout plan
+$ nightshift layout plan
 plan: eksik yok (akışlar kodda ve testte karşılıklı)
 
-$ crew layout verify --run --all identity.identity.change_password
+$ nightshift layout verify --run --all identity.identity.change_password
 ✓ identity.identity.change_password
    ✓ şema         geçerli
    ✓ giriş        POST /v1/auth/password  interface/api/routes/identity.py:26
    ✓ servis       IdentityService.change_password  features/identity/service.py:31
    ✓ adımlar      2/2 kodda
-   ✓ sıra         5 adım kodla aynı sırada (kodda ayrıca 1 adım; dosyaya eklemek için: crew layout draft --sync identity.identity.change_password)
+   ✓ sıra         5 adım kodla aynı sırada (kodda ayrıca 1 adım; dosyaya eklemek için: nightshift layout draft --sync identity.identity.change_password)
    ✓ dallar       her hata dalı kodda
    ✓ dal ok       test_change_password_ok  tests/unit/features/identity/test_service.py:57  geçti
    ✓ dal bad      test_change_password_bad_old  tests/unit/features/identity/test_service.py:64  geçti
@@ -239,9 +239,9 @@ verify: 1/1 akış tam
 Kod `check` içinde `verify_password` çağırıyor, akış dosyası bunu ayrı bir adım olarak yazmamıştı. Bunu elle düzeltmeyin; `draft --sync` adımları koddan yeniden yazar, `do` cümlelerini korur:
 
 ```
-$ crew layout draft --sync identity.identity.change_password
+$ nightshift layout draft --sync identity.identity.change_password
 identity.identity.change_password: 5 adım → 6 adım (açıklaması korunan 3); yazıldı: arch/flows/identity/identity.yaml
-dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (crew layout flow-diff ile denetle)
+dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (nightshift layout flow-diff ile denetle)
 ```
 
 Dosyaya şu satır eklendi:
@@ -253,41 +253,41 @@ Dosyaya şu satır eklendi:
 Bu değişiklik onay gerektirir mi? `flow-diff` söyler:
 
 ```
-$ crew layout flow-diff
+$ nightshift layout flow-diff
 ✓ arch/flows/identity/identity.yaml change_password: adımlar koda eşitlendi (dallar, testler, paketler aynı; onay gerekmez)
 flow-diff: adımlar koda eşitlendi, niyet aynı
 ```
 
-Eşitlemeyi de commit'ledikten sonra (iki commit: özellik ve eşitleme), aynı akış dosyası işin tabanına, yani ilk commit'e (`flow-diff --base HEAD~2`) göre karşılaştırılsaydı, yeni bir akış eklendiği için niyet değişikliği olurdu ve `crew close` insan onayı isterdi:
+Eşitlemeyi de commit'ledikten sonra (iki commit: özellik ve eşitleme), aynı akış dosyası işin tabanına, yani ilk commit'e (`flow-diff --base HEAD~2`) göre karşılaştırılsaydı, yeni bir akış eklendiği için niyet değişikliği olurdu ve `nightshift close` insan onayı isterdi:
 
 ```
-$ crew layout flow-diff --base HEAD~2
+$ nightshift layout flow-diff --base HEAD~2
 ✗ arch/flows/identity/identity.yaml change_password: akış eklendi
 flow-diff: niyet değişikliği var (dal, hata kodu, giriş, test ya da paket; onay ister)
 ```
 
 Bu doğrudur: yeni bir giriş ve yeni bir hata kodu, sistemin dışa verdiği sözleşmeyi genişletir. Onay istemesi tasarım gereğidir ([contracts.md](contracts.md)).
 
-## 8. Son denetim: crew layout check
+## 8. Son denetim: nightshift layout check
 
 ```
-$ crew layout check
-uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/auth.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/tests.yaml: kodla uyuşmuyor (5 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/packages/infra.store.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/packages/lib.passwords.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/packages/features.identity.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
+$ nightshift layout check
+uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/auth.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/tests.yaml: kodla uyuşmuyor (5 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/packages/infra.store.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/packages/lib.passwords.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/packages/features.identity.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 layout: 0 hata, 6 uyarı
 ```
 
-Hata yok: katman, ad, içerik ve şekil kuralları geçti. Altı `AR` uyarısı, türetilen haritanın (giriş listesi, test özeti, paket kartları) yeni koda göre bayatladığını söyler. Türetilen dosyalar elle düzenlenmez ve görev dalında yazılmaz (paralel dallar aynı dosyayı yazar, birleşmede çakışırdı); ana dalda `crew layout facts` yeniler. Gerçek akışta `crew close --merge` birleşmeden sonra bunu kendisi yapar. Elle yenilemek:
+Hata yok: katman, ad, içerik ve şekil kuralları geçti. Altı `AR` uyarısı, türetilen haritanın (giriş listesi, test özeti, paket kartları) yeni koda göre bayatladığını söyler. Türetilen dosyalar elle düzenlenmez ve görev dalında yazılmaz (paralel dallar aynı dosyayı yazar, birleşmede çakışırdı); ana dalda `nightshift layout facts` yeniler. Gerçek akışta `nightshift close --merge` birleşmeden sonra bunu kendisi yapar. Elle yenilemek:
 
 ```
-$ crew layout facts
+$ nightshift layout facts
 facts: arch/entries.yaml, arch/auth.yaml, arch/tests.yaml, arch/packages/infra.store.yaml, arch/packages/lib.passwords.yaml, arch/packages/features.identity.yaml yenilendi
 
-$ crew layout check
+$ nightshift layout check
 layout: 0 hata, 0 uyarı
 ```
 
@@ -307,13 +307,13 @@ layout: 0 hata, 0 uyarı
 | Adım | Ne | Komut |
 |---|---|---|
 | 1 | Niyeti akış dosyasına yaz | (dosya) |
-| 2 | Eksikleri gör | `crew layout verify`, `crew layout plan` |
+| 2 | Eksikleri gör | `nightshift layout verify`, `nightshift layout plan` |
 | 3 | Infra parçası | (kod) |
-| 4 | Hata kodu, şema, servis | (kod), `crew layout plan` |
+| 4 | Hata kodu, şema, servis | (kod), `nightshift layout plan` |
 | 5 | Giriş ve HTTP durumu | (kod) |
-| 6 | Her dalın testi | (kod), `crew layout verify --run` |
-| 7 | Akışı koda eşitle | `crew layout draft --sync`, `crew layout flow-diff` |
-| 8 | Son denetim | `crew layout check`, (ana dalda) `crew layout facts` |
+| 6 | Her dalın testi | (kod), `nightshift layout verify --run` |
+| 7 | Akışı koda eşitle | `nightshift layout draft --sync`, `nightshift layout flow-diff` |
+| 8 | Son denetim | `nightshift layout check`, (ana dalda) `nightshift layout facts` |
 
 Hatırlanacak üç kural: önce niyet, sonra kod (alttan üste); türetilen dosyaya elle dokunulmaz; yeni dal, hata kodu, giriş ya da paket niyet değişikliğidir ve insan onayı ister.
 
@@ -321,5 +321,5 @@ Hatırlanacak üç kural: önce niyet, sonra kod (alttan üste); türetilen dosy
 
 - [contracts.md](contracts.md): akış dosyası biçimi, komutlar, API sözleşmesi
 - [features.md](features.md), [interface.md](interface.md), [infra.md](infra.md): her katmanın yazım kuralları
-- [../workflows/new-feature.md](../workflows/new-feature.md): aynı iş crew'un iş akışında (görev, worktree, tester, reviewer)
+- [../workflows/new-feature.md](../workflows/new-feature.md): aynı iş nightshift'in iş akışında (görev, worktree, tester, reviewer)
 - [../arch-files.md](../arch-files.md): `arch/` klasörü

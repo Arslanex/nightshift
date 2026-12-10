@@ -1,5 +1,17 @@
 # Değişiklik günlüğü
 
+## 1.1.0
+
+- Ad değişti: eklenti, komut ve depo artık `nightshift` (depo `Arslanex/nightshift`, katalog `nightshift`). Beceriler `/nightshift:` önekiyle, ajanlar `nightshift:writer` gibi adlarla çağrılır. Eski kurulumdan geçiş için [Başlangıç: Eski adla kurduysanız](docs/getting-started.md#eski-adla-crew-kurduysanız).
+- Geriye uyum: `crew` komutu `nightshift`'e geçer (uyarı yazarak), `CREW_WHO` ve `CREW_ISSUE_REPO` okunmaya devam eder, `.claude/crew/issues/` ilk kullanımda `.claude/nightshift/issues/` olur. Korumalar iki adı aynı komut sayar. Bunlar bir sonraki büyük sürümde kalkar.
+- Yazar koruması sıkılaştı (bir kısmı 1.0.2'de de açıktı):
+  - Büyük harfli komut adları (`CREW`, `NightShift`, `NICE`, `Bash`) reddedilir; macOS dosya sistemi harfe duyarsız olduğu için aynı programı koşturuyorlardı.
+  - Komutun herhangi bir yerinde `nightshift` ya da `crew` geçerse ardındaki alt komut da yazar kuralıyla denetlenir (`arch`, `script`, `time -o`, `python3 -X dev …`); tanınmayan sarmalayıcılar artık delik açmaz.
+  - `nice -n 5`, `stdbuf -o 0`, `exec -a`, `sudo --user` gibi değer alan seçenekler soyulur.
+  - Değişkenle verilen komut ya da alt komut (`$c approve`, `crew $x`), `eval`, baştaki `--` (`nightshift -- approve`, `plan -- advance`) reddedilir; bu son açık tester ve reviewer'da da vardı.
+  - Komut koşturan git biçimleri yazara kapalı: `bisect run`, `difftool`, `mergetool`, `filter-branch`, `grep -O`.
+- Issue temizleyicisinin sözlüğü eklentinin `.claude/` klasörünü (geliştirme worktree'leri) ve `node_modules/` taramaz; worktree'deki örnek proje adları sözlüğe girip temizlenmeden kalıyordu.
+
 ## 1.0.2
 
 - Yazarda olağan satır içi kod yazımları reddedilir: `python3 -c` (`-W`/`-X` gibi değerli seçeneklerden sonra da), `uv run python -c`, `node -e`/`--eval`, `npx tsx -e`, `ts-node -e`, `perl -e`, `ruby -e`, `php -r`, `deno eval`, `fish -c`, `awk` içinde `system()`/`getline`, yorumlayıcıya stdin'den kod (`echo … | python3`, `python3 -`), `python3 -m timeit`/`pdb`/`code`, `npx -c`/`npm exec -c`. `timeout`, `find -exec`, `xargs`, `env -S` ardındaki kabuk ve yorumlayıcı metni de denetlenir. Bu bir ret listesidir, her aracı kapsamaz; amaç kodun diff'te görünen bir dosyadan koşulması.

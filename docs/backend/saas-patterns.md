@@ -1,10 +1,10 @@
 # SaaS kalıpları
 
-Bu belge, gerçek bir SaaS'ın ilk haftalarında çıkan konuların her biri için crew'un backend standardındaki tek tarifi toplar: kimlik ve yetki, kimlik doğrulamanın yüzeye bağlanışı, arka plan işi ve bildirim, dosya yükleme, önbellek, ödeme, e-posta ve SMS sağlayıcıları, LLM kullanımı, model sınırı, hata kodunun yüzeylere dağılışı ve "bu giriş hangi yüzeyde" tablosu. Hepsi katman ve yerleşim kurallarına uyar, yeni klasör türü açmaz. Yeni bir SaaS özelliğinin nereye ve nasıl yazılacağını arayan geliştirici ve ajan okumalıdır. Kaynak metin `standards/backend/README.md` dosyasındaki "SaaS kalıpları" bölümüdür; bu belge onu açıklar ve örnekler, yeni kural koymaz.
+Bu belge, gerçek bir SaaS'ın ilk haftalarında çıkan konuların her biri için nightshift'in backend standardındaki tek tarifi toplar: kimlik ve yetki, kimlik doğrulamanın yüzeye bağlanışı, arka plan işi ve bildirim, dosya yükleme, önbellek, ödeme, e-posta ve SMS sağlayıcıları, LLM kullanımı, model sınırı, hata kodunun yüzeylere dağılışı ve "bu giriş hangi yüzeyde" tablosu. Hepsi katman ve yerleşim kurallarına uyar, yeni klasör türü açmaz. Yeni bir SaaS özelliğinin nereye ve nasıl yazılacağını arayan geliştirici ve ajan okumalıdır. Kaynak metin `standards/backend/README.md` dosyasındaki "SaaS kalıpları" bölümüdür; bu belge onu açıklar ve örnekler, yeni kural koymaz.
 
 Çok kiracılık, olaylar, sağlık ve göçler, API sözleşmesi ayrı belgelerdedir: [tenancy.md](tenancy.md), [events.md](events.md), [health-and-ops.md](health-and-ops.md), [contracts.md](contracts.md). Katmanların kendisi için [overview.md](overview.md), [core.md](core.md), [lib.md](lib.md), [infra.md](infra.md), [features.md](features.md), [interface.md](interface.md); kural kodları (B4, C1, O1…) için [rules.md](rules.md).
 
-Her kalıp bir **tariftir**: standardın önerdiği tek yol. Tarifin dışına çıkmak mimari karardır (`arch/decisions.yaml`, insan onayıyla). Tarifin çoğu `crew layout check` ile denetlenmez; denetlenen yerler belgede açıkça kod ve ad ile söylenir (B4, C1 gibi), kalanı inceleyici ajan diff'te arar.
+Her kalıp bir **tariftir**: standardın önerdiği tek yol. Tarifin dışına çıkmak mimari karardır (`arch/decisions.yaml`, insan onayıyla). Tarifin çoğu `nightshift layout check` ile denetlenmez; denetlenen yerler belgede açıkça kod ve ad ile söylenir (B4, C1 gibi), kalanı inceleyici ajan diff'te arar.
 
 ## Kimlik ve yetki
 
@@ -98,17 +98,17 @@ await self.cache.set(f"orders:{order_id}", payload, ttl=300)   # sahip "orders" 
 
 README'de ayrı bir "ödeme" bölümü yoktur; ödeme sağlayıcısı ile çalışırken standardın şu kuralları birlikte uygulanır:
 
-- **SDK yalnız `infra`'da (B4).** `stripe` paketi yalnız `infra/` altında import edilebilir; başka yerde import edince `crew layout check` hata verir:
+- **SDK yalnız `infra`'da (B4).** `stripe` paketi yalnız `infra/` altında import edilebilir; başka yerde import edince `nightshift layout check` hata verir:
 
   ```
   HATA   [B4] src/app/interface/http/deps.py: 'stripe' yalnız infra içinde import edilir
   ```
 
-  İstemciyi `crew layout scaffold infra stripe --purpose "..."` açar. İstemci iş kuralı taşımaz: ücretlendir, iade et, abonelik oku gibi çağrılar yapar.
+  İstemciyi `nightshift layout scaffold infra stripe --purpose "..."` açar. İstemci iş kuralı taşımaz: ücretlendir, iade et, abonelik oku gibi çağrılar yapar.
 - **Sağlayıcının bildirimi `webhooks` yüzeyine gelir:** `interface/webhooks/providers/stripe.py`. Dosya adı sağlayıcıdır (S1), `HANDLERS`'ta kayıtlıdır (S3) ve `EVENTS = {"olay": lambda c, yük: c.<feature>.<metot>(yük)}` tablosuyla olayı feature servisine bağlar. Akış girişi `webhook stripe <olay>` olarak yazılır. Kimlik doğrulaması oturum değil imzadır; ara katmanda replay (zaman damgası penceresi) ve dedupe (olay kimliği) durur. İmza doğrulaması SDK gerektiriyorsa yukarıdaki "Kimlik doğrulama yüzeye nasıl bağlanır" kalıbı uygulanır. Yanıt hızlı `2xx` döner, ağır iş kuyruğa bırakılır.
 - **Ödemenin sonucu olaydır:** "ödeme bitti → sipariş güncellensin" olay ile kurulur (`payments.paid`, [events.md](events.md)).
 - **Dışarı giden çağrı tekrar anahtarıyla:** sağlayıcıya yapılan ücretlendirme gibi çağrılar `idempotency_key=event.id` ile yapılır; aksi hâlde yeniden işlenen olay iki kez ücretlendirir.
-- **Para, hassas alandır:** `crew layout ownership` para, kimlik ve yetki paketlerini ad ve katmandan tahmin eden bir taslak basar (`--write` olmadan dosyaya yazmaz; insan gözden geçirir) ve onaylanan taslak bu paketleri inceleme + insan onayı sınıfına koyar; bu paketlerdeki her değişiklik onay ister.
+- **Para, hassas alandır:** `nightshift layout ownership` para, kimlik ve yetki paketlerini ad ve katmandan tahmin eden bir taslak basar (`--write` olmadan dosyaya yazmaz; insan gözden geçirir) ve onaylanan taslak bu paketleri inceleme + insan onayı sınıfına koyar; bu paketlerdeki her değişiklik onay ister.
 - **Plan ve fiyat** `billing`/`usage` gibi sahibi feature'dadır (LLM bölümünde aynı ilke).
 
 ## E-posta ve SMS sağlayıcıları
@@ -188,7 +188,7 @@ async def get(self, order_id: str) -> OrderOut:
     return OrderOut(id=row.id, total=row.total, status=row.status)
 ```
 
-Dış sözleşmenin kırıcı değişikliklerini `crew close` onaya bağlar: [contracts.md](contracts.md).
+Dış sözleşmenin kırıcı değişikliklerini `nightshift close` onaya bağlar: [contracts.md](contracts.md).
 
 ## Hata kodu yüzeyler arasında
 

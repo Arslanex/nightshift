@@ -1,5 +1,5 @@
-# features/library: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,
-# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+# features/library: paket kartı. operations, depends, ports koddan türetilir (nightshift layout facts); contracts ve notes insanındır,
+# review onayla yazılır (nightshift layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
 package: features/library
 kind: feature
 purpose: "Kitaplık: tamamlanmış videolar, listeleme ve imzalı bağlantı."

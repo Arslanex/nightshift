@@ -1,6 +1,6 @@
-"""crew deploy standardı: deploy/ klasörünün kapalı yerleşimi, senaryoya göre zorunlu dosyalar ve taşıma önerileri.
+"""nightshift deploy standardı: deploy/ klasörünün kapalı yerleşimi, senaryoya göre zorunlu dosyalar ve taşıma önerileri.
 
-Senaryo arch/architecture.yaml içindeki deploy: bloğundan okunur (insan kararı; /crew:shape sorar):
+Senaryo arch/architecture.yaml içindeki deploy: bloğundan okunur (insan kararı; /nightshift:shape sorar):
   deploy:
     scenario: staged            # single | local-prod | staged
     environments: [development, staging, production]   # isteğe bağlı; staged'de qa eklenebilir
@@ -29,10 +29,11 @@ KEBAB = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+)*$")
 JUNK = {".DS_Store", ".gitkeep", "Thumbs.db"}
 SECRET = re.compile(r"^\.env(\..+)?$")
 SECRET_OK = (".example", ".sample", ".template")
-TODO = "crew:todo"
+TODO = "nightshift:todo"
+TODO_OLD = "crew:todo"   # 1.1 öncesi iskeletler
 SKIP_PARTS = {"__pycache__", "node_modules", ".pytest_cache"}
 
-# Zorunlu dosyaların amacı: iskelet bu cümleyle açılır, crew layout deploy haritada gösterir.
+# Zorunlu dosyaların amacı: iskelet bu cümleyle açılır, nightshift layout deploy haritada gösterir.
 PURPOSE = {
     "README.md": "Bu projenin ortamları, nasıl başlatıldığı ve nasıl kurulduğu",
     "docker/compose.yaml": "Bütün servisler tek dosyada; yerelde ve sunucuda aynı, fark yalnız .env değerlerinde",
@@ -413,7 +414,7 @@ def check(project: Path, block) -> tuple[list, list]:
         if any(r.startswith(ROOT + "/") for r in present):
             g = guess(project)
             warns.append(("P0", ROOT, "deploy/ var ama arch/architecture.yaml'da deploy: bloğu yok; senaryo kullanıcıyla seçilir "
-                          f"(/crew:shape){f', dosyalardan tahmin: {g}' if g else ''}; taşıma önerileri: crew layout deploy (uyarı)"))
+                          f"(/nightshift:shape){f', dosyalardan tahmin: {g}' if g else ''}; taşıma önerileri: nightshift layout deploy (uyarı)"))
         for rel in present:   # bloksuz: sır dosyası hata; yanlış yerdeki seed yalnız uyarı (blok seçilince hata)
             for c, m in classify(rel, None):
                 (errors if c == "P4" else warns).append((c, rel, m if c == "P4" else m + " (uyarı)"))
@@ -429,9 +430,9 @@ def check(project: Path, block) -> tuple[list, list]:
         p = project / rel
         if not p.is_file():
             why = purpose(rel)
-            errors.append(("P1", rel, f"zorunlu dosya yok{': ' + why if why else ''} (iskelet: crew layout deploy-init)"))
-        elif TODO in _head(p):
-            warns.append(("P8", rel, "iskelet doldurulmamış (crew:todo işareti duruyor) (uyarı)"))
+            errors.append(("P1", rel, f"zorunlu dosya yok{': ' + why if why else ''} (iskelet: nightshift layout deploy-init)"))
+        elif TODO in _head(p) or TODO_OLD in _head(p):
+            warns.append(("P8", rel, "iskelet doldurulmamış (nightshift:todo işareti duruyor) (uyarı)"))
     for app in spec.apps:
         for p in sorted((project / app).glob("Dockerfile.*")) if (project / app).is_dir() else []:
             warns.append(("P7", p.relative_to(project).as_posix(), "tek Dockerfile kullan; ortam farkı build target ile (uyarı)"))
@@ -576,7 +577,7 @@ def commands(spec: Spec) -> list[tuple[str, str]]:
 
 # ── İskelet ──────────────────────────────────────────────────────────────────────────────────
 def skeleton(rel: str, spec: Spec) -> str:
-    """Zorunlu dosyanın iskeleti: amaç cümlesi ve crew:todo işareti (check doldurulana dek P8 uyarır)."""
+    """Zorunlu dosyanın iskeleti: amaç cümlesi ve nightshift:todo işareti (check doldurulana dek P8 uyarır)."""
     why = purpose(rel) or "Bu dosyanın amacı"
     name = rel.rsplit("/", 1)[-1]
     if rel.endswith(".sh"):
@@ -589,7 +590,7 @@ def skeleton(rel: str, spec: Spec) -> str:
     if name == "Dockerfile":
         return f"# {why}.\n# {TODO}: tek Dockerfile; geliştirme ve canlı farkı build target ile (FROM ... AS dev / AS prod).\n"
     if re.search(r"/compose(\.[a-z]+)?\.yaml$", rel):
-        return f"# {why}.\n# {TODO}: servisleri yaz; doğrula: crew layout deploy doğrulama komutları.\nservices: {{}}\n"
+        return f"# {why}.\n# {TODO}: servisleri yaz; doğrula: nightshift layout deploy doğrulama komutları.\nservices: {{}}\n"
     if rel.startswith(WF):
         trigger = "workflow_call" if name == "deploy.yml" else "workflow_dispatch"
         return (f"# {why}.\n# {TODO}: işi yaz. İskelet yalnız elle tetiklenir ve bilerek kalır.\nname: {name[:-4]}\non: {trigger}\n"
@@ -600,11 +601,11 @@ def skeleton(rel: str, spec: Spec) -> str:
                 "ingress:\n  - service: http_status:404\n")
     if rel.endswith(".conf"):
         return f"# {why}.\n# {TODO}: yapılandırmayı yaz; doğrula: nginx -t\n"
-    return f"# {why}.\n# {TODO}: içeriği yaz; resmi dokümana göre doğrula (crew layout deploy doğrulama komutlarını verir).\n"
+    return f"# {why}.\n# {TODO}: içeriği yaz; resmi dokümana göre doğrula (nightshift layout deploy doğrulama komutlarını verir).\n"
 
 
 def block_text(spec: Spec) -> str:
-    lines = ["deploy:                       # dağıtım senaryosu (insan kararı; standart: crew standards/deploy)",
+    lines = ["deploy:                       # dağıtım senaryosu (insan kararı; standart: nightshift standards/deploy)",
              f"  scenario: {spec.scenario}",
              f"  environments: [{', '.join(spec.envs)}]"]
     if spec.edge:
@@ -649,7 +650,7 @@ def detect_apps(project: Path) -> list[str]:
                   and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))))
 
 
-# ── Test ve geliştirme servisleri (crew layout facts -> arch/runtime.yaml; verify --run ortam notu) ──
+# ── Test ve geliştirme servisleri (nightshift layout facts -> arch/runtime.yaml; verify --run ortam notu) ──
 SERVICE_SOURCES = ("deploy/docker/compose.development.yaml", "deploy/docker/compose.yaml",
                    "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 _VAR = re.compile(r"\$\{\w+:?-([^}]*)\}")

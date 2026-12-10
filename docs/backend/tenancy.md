@@ -1,6 +1,6 @@
 # Kiracı ayrımı (çok kiracılık)
 
-Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tutan bir SaaS'ta crew'un kiracı ayrımını nasıl kurduğunu anlatır: kimlik tipi `Actor`, kiracının istekten değil kimlikten gelmesi, SQL'de transaction'la sınırlı kiracı ayarı, Postgres satır düzeyi güvenliği (RLS), iki veritabanı rolü, `rls_problems()` denetimi ve izolasyonun kanıt testi. Çok kiracılı bir backend yazacak ya da böyle bir projeye görev yazacak geliştirici okumalıdır. Katmanların kendisi için [overview.md](overview.md), `infra/database` paketi için [infra.md](infra.md), servislerin `Actor` kullanımı için [features.md](features.md), kural kodları (C1, MG…) için [rules.md](rules.md) belgelerine bakın.
+Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tutan bir SaaS'ta nightshift'in kiracı ayrımını nasıl kurduğunu anlatır: kimlik tipi `Actor`, kiracının istekten değil kimlikten gelmesi, SQL'de transaction'la sınırlı kiracı ayarı, Postgres satır düzeyi güvenliği (RLS), iki veritabanı rolü, `rls_problems()` denetimi ve izolasyonun kanıt testi. Çok kiracılı bir backend yazacak ya da böyle bir projeye görev yazacak geliştirici okumalıdır. Katmanların kendisi için [overview.md](overview.md), `infra/database` paketi için [infra.md](infra.md), servislerin `Actor` kullanımı için [features.md](features.md), kural kodları (C1, MG…) için [rules.md](rules.md) belgelerine bakın.
 
 ## Ne zaman gerekir
 
@@ -11,7 +11,7 @@ Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tut
 | Tek kiracılı | `Actor.tenant_id` her zaman `None`. Hiçbir tabloda kiracı sütunu açılmaz. Bu belgenin geri kalanı gerekmez. |
 | Çok kiracılı | Her kiracılı tabloda `tenant_id` sütunu, veri katmanında zorlanan ayrım ve aşağıdaki bütün kurallar. |
 
-Karar ilk gün verilir. Sonradan tek kiracılıdan çok kiracılıya geçmek bir göç fazıdır (bütün tablolara sütun, politika, depolara kiracı bağlamı); bu yüzden belirsizse erken sorulur (`/crew:shape` kullanıcıya "aynı şirketten birkaç kişi aynı veriyi görecek mi?" gibi, şuna benzer bir soruyla sorar).
+Karar ilk gün verilir. Sonradan tek kiracılıdan çok kiracılıya geçmek bir göç fazıdır (bütün tablolara sütun, politika, depolara kiracı bağlamı); bu yüzden belirsizse erken sorulur (`/nightshift:shape` kullanıcıya "aynı şirketten birkaç kişi aynı veriyi görecek mi?" gibi, şuna benzer bir soruyla sorar).
 
 Kiracı ayrımının üç ilkesi vardır:
 
@@ -55,7 +55,7 @@ def tenant(x_tenant: str = Header()) -> str:
     return x_tenant
 ```
 
-`crew layout check` bunu C1 hatası olarak yakalar:
+`nightshift layout check` bunu C1 hatası olarak yakalar:
 
 ```
 HATA   [C1] src/app/interface/http/deps.py: kiracı istemcinin başlığından alınmaz; caller kimliği doğrularken aktörden çözer (README: Çok kiracılık)
@@ -123,7 +123,7 @@ with UnitOfWork(self._session_factory, actor.tenant_id) as uow:
 
 ### Neden oturum düzeyi SET yasak
 
-`SET app.tenant_id = '...'` (ya da `set_config(..., false)`) değeri bağlantının oturumuna yazar. Uygulama bağlantı havuzu kullanır: bağlantı istek bitince kapanmaz, havuza döner ve sonraki isteğe verilir. İstek A kiracısını `SET` ile kurduysa ve istek B'nin kiracı ayarı yapmadan aynı bağlantıyı alırsa, B A'nın verisini görür. crew sürüm 0.9.1'de bunu gerçek Postgres'te denedi (havuzda tek bağlantıyla): oturum düzeyi `SET` sonraki isteğe sızdı; `set_config(..., true)` sızmadı (hata ve rollback sonrasında da).
+`SET app.tenant_id = '...'` (ya da `set_config(..., false)`) değeri bağlantının oturumuna yazar. Uygulama bağlantı havuzu kullanır: bağlantı istek bitince kapanmaz, havuza döner ve sonraki isteğe verilir. İstek A kiracısını `SET` ile kurduysa ve istek B'nin kiracı ayarı yapmadan aynı bağlantıyı alırsa, B A'nın verisini görür. nightshift sürüm 0.9.1'de bunu gerçek Postgres'te denedi (havuzda tek bağlantıyla): oturum düzeyi `SET` sonraki isteğe sızdı; `set_config(..., true)` sızmadı (hata ve rollback sonrasında da).
 
 ✗ Kötü:
 
@@ -253,7 +253,7 @@ Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağl
 
 ## MG uyarısı: ENABLE > FORCE
 
-Göç dosyalarına bakan `crew layout check` bir tablo için RLS açıp `FORCE` yazmayı unutmayı uyarır (kod MG, uyarıdır, işi durdurmaz):
+Göç dosyalarına bakan `nightshift layout check` bir tablo için RLS açıp `FORCE` yazmayı unutmayı uyarır (kod MG, uyarıdır, işi durdurmaz):
 
 ```
 uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_create.py: 1 tabloda RLS açılıyor, 0 tanesinde FORCE ROW LEVEL SECURITY var: FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
@@ -330,7 +330,7 @@ def test_kiracisiz_baglanti_hicbir_sey_gormez(engine):
     tx.rollback(); conn.close()
 ```
 
-Testi bir kez yazın, sonra her yeni kiracılı tablo için tablo adını listeye ekleyin (parametreli test). Bu testler `crew layout verify` akış dallarına bağlanmaz; izolasyon bir akışın dalı değil, veri katmanının bir özelliğidir. Yine de çalışmaları için bütünleşik test grubunun CI'da veritabanıyla koşması gerekir (`tests.groups` içinde `integration`).
+Testi bir kez yazın, sonra her yeni kiracılı tablo için tablo adını listeye ekleyin (parametreli test). Bu testler `nightshift layout verify` akış dallarına bağlanmaz; izolasyon bir akışın dalı değil, veri katmanının bir özelliğidir. Yine de çalışmaları için bütünleşik test grubunun CI'da veritabanıyla koşması gerekir (`tests.groups` içinde `integration`).
 
 ## Kiracılar arası işlem
 

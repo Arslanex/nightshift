@@ -1,6 +1,6 @@
 # Gizlilik
 
-crew bir Claude Code eklentisidir ve senin makinende çalışır. Kendi sunucusu yoktur; kullanım verisi ya da telemetri toplamaz. Kendiliğinden hiçbir yere hata raporu göndermez; tek istisna aşağıdaki, yalnız senin onayınla açılan crew issue'larıdır.
+nightshift bir Claude Code eklentisidir ve senin makinende çalışır. Kendi sunucusu yoktur; kullanım verisi ya da telemetri toplamaz. Kendiliğinden hiçbir yere hata raporu göndermez; tek istisna aşağıdaki, yalnız senin onayınla açılan nightshift issue'larıdır.
 
 ## Nerede ne tutulur
 Bütün durum projenin kendi klasöründe, düz dosyalarda durur:
@@ -11,7 +11,7 @@ Bütün durum projenin kendi klasöründe, düz dosyalarda durur:
 | `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar |
 | `.claude/work/`, `.claude/plan/` | İş kayıtları, olaylar, kilitler, plan |
 | `.claude/discover/` | Keşif sırasında geçici dosyalar (bitince silinir) |
-| `.claude/crew/issues/` | crew'un kendi engeli için issue taslakları (temizlenmiş metin; gönderilip gönderilmediği) |
+| `.claude/nightshift/issues/` | nightshift'in kendi engeli için issue taslakları (temizlenmiş metin; gönderilip gönderilmediği) |
 
 Bu dosyaları depoya ekleyip eklememek senin kararındır.
 
@@ -27,13 +27,13 @@ Eklenti, kütüphane dokümanı sorgulamak için Context7 MCP sunucusunu (`https
 #### Kapatmak
 Proje ya da kullanıcı ayarlarında sunucuyu devre dışı bırak (`claude` içinde `/mcp`), ya da eklentinin `.mcp.json` dosyasındaki `context7` girdisini sil. Kapalıyken writer ve deployer kurulu paketin kendisinden doğrulamaya devam eder.
 
-### crew issue (yalnız senin onayınla)
-crew'un kendi kuralı, yapısı ya da aracı bir işi yapmaya izin vermediğinde ya da yanlış davrandığında ajan bir taslak yazar ve sana "bunu crew deposunda issue olarak açayım mı?" diye sorar (`/crew:issue`).
+### nightshift issue (yalnız senin onayınla)
+nightshift'in kendi kuralı, yapısı ya da aracı bir işi yapmaya izin vermediğinde ya da yanlış davrandığında ajan bir taslak yazar ve sana "bunu nightshift deposunda issue olarak açayım mı?" diye sorar (`/nightshift:issue`).
 
-- **Ne zaman gider:** yalnız sen o taslak için "aç" dediğinde. Gönderilen metin sana gösterilen metnin aynısıdır; gösterildikten sonra değişirse gönderim reddedilir. Alt ajanlar yalnız taslak yazar, gönderemez; `gh` ile crew deposuna doğrudan issue açmayı guard engeller.
-- **Nereye:** eklentinin deposu (`plugin.json` → `repository`, şu an github.com/Arslanex/saas-crew), **herkese açık**. Makinende `gh`'ye giriş yapmış GitHub hesabıyla açılır.
-- **Giden veri:** başlık ve gövde. Gönderilmeden önce otomatik temizlenir: proje yolu ve adı, ev dizini, git uzak adresi, e-postalar, gizli anahtar biçimleri, IP adresleri, crew'da geçmeyen kod adları ve proje dosya yolları çıkarılır. Temizleyici bir güvenlik ağıdır; metni gönderilmeden önce yine de oku.
+- **Ne zaman gider:** yalnız sen o taslak için "aç" dediğinde. Gönderilen metin sana gösterilen metnin aynısıdır; gösterildikten sonra değişirse gönderim reddedilir. Alt ajanlar yalnız taslak yazar, gönderemez; `gh` ile nightshift deposuna doğrudan issue açmayı guard engeller.
+- **Nereye:** eklentinin deposu (`plugin.json` → `repository`, şu an github.com/Arslanex/nightshift), **herkese açık**. Makinende `gh`'ye giriş yapmış GitHub hesabıyla açılır.
+- **Giden veri:** başlık ve gövde. Gönderilmeden önce otomatik temizlenir: proje yolu ve adı, ev dizini, git uzak adresi, e-postalar, gizli anahtar biçimleri, IP adresleri, nightshift'te geçmeyen kod adları ve proje dosya yolları çıkarılır. Temizleyici bir güvenlik ağıdır; metni gönderilmeden önce yine de oku.
 - **Gitmeyen:** projenin kendi hataları (bunlar projenin planına görevdir), kod parçaları, veriler.
 
 ## Claude Code'un kendisi
-Model çağrıları Claude Code üzerinden yapılır; orada Anthropic'in koşulları geçerlidir. crew bunlara bir şey eklemez.
+Model çağrıları Claude Code üzerinden yapılır; orada Anthropic'in koşulları geçerlidir. nightshift bunlara bir şey eklemez.

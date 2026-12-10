@@ -1,6 +1,6 @@
 # Backend standardı: genel bakış
 
-Bu belge crew'un backend standardının ne olduğunu, kodun hangi katmanlara bölündüğünü, katmanların birbirini nasıl import ettiğini, SQL ve NoSQL profillerini ve `arch/architecture.yaml` ile `crew layout check`'in bu düzeni nasıl zorladığını anlatır. crew ile ilk kez backend yazacak ya da var olan bir projeyi bu düzene getirecek geliştirici okumalıdır. Katman ayrıntıları için sonraki belgelere geçin: [core](core.md), [lib](lib.md), [infra](infra.md), [features](features.md), [interface](interface.md); her kural kodu için [rules](rules.md).
+Bu belge nightshift'in backend standardının ne olduğunu, kodun hangi katmanlara bölündüğünü, katmanların birbirini nasıl import ettiğini, SQL ve NoSQL profillerini ve `arch/architecture.yaml` ile `nightshift layout check`'in bu düzeni nasıl zorladığını anlatır. nightshift ile ilk kez backend yazacak ya da var olan bir projeyi bu düzene getirecek geliştirici okumalıdır. Katman ayrıntıları için sonraki belgelere geçin: [core](core.md), [lib](lib.md), [infra](infra.md), [features](features.md), [interface](interface.md); her kural kodu için [rules](rules.md).
 
 ## Standart nedir
 
@@ -10,8 +10,8 @@ Standart üç parçadan oluşur:
 
 | Parça | Dosya | Kim değiştirir |
 |---|---|---|
-| Evrensel çekirdek | `standards/backend/core.yaml` | Hiçbir proje; yalnız crew paketi |
-| Profil | `standards/backend/profiles/sql.yaml` ya da `nosql.yaml` | Proje seçer (`crew layout init backend --profile sql`) |
+| Evrensel çekirdek | `standards/backend/core.yaml` | Hiçbir proje; yalnız nightshift paketi |
+| Profil | `standards/backend/profiles/sql.yaml` ya da `nosql.yaml` | Proje seçer (`nightshift layout init backend --profile sql`) |
 | Proje envanteri | projenin `arch/architecture.yaml` dosyası | Yalnız insan onayıyla |
 
 Çekirdek katmanları, import yönlerini, yasak adları, dosya kümelerini ve feature sözleşmesini tanımlar. Profil veri katmanının şeklini belirler (`infra/database` ya da `infra/store`). Envanter ise projenin hangi paketlere sahip olduğunu söyler. Her proje için değişen tek şey envanterdir; iskelet aynı kalır.
@@ -66,7 +66,7 @@ Katman içinde ek kurallar vardır:
 - **lib paketleri birbirini import etmez**, **interface yüzeyleri birbirini import etmez** (B2). Yüzeyler yalnız `interface/http` taşıma çekirdeğini kullanabilir; çekirdek hiçbir yüzeyi bilmez.
 - **Feature'lar sıralıdır** (B3): envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden (`from app.features.billing import BillingService`) import eder.
 - **Üçüncü taraf paketler hapsedilir** (B4): `httpx`, `requests`, `openai`, `stripe`… yalnız `infra`'da; `sqlalchemy` yalnız `infra/database`'te (SQL), `pymongo` yalnız `infra/store`'da (NoSQL).
-- **Her infra paketinin kullanıcısı olmalı** (B5): bir feature, worker ya da başka infra paketi kullanır; yalnız `bootstrap` kullanıyorsa hata. `crew layout init` iskeleti `worker/`'ı hep açar; yeni projede ilk `check` kullanıcısız `infra/database` için B5 uyarısı verir (beklenen). Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
+- **Her infra paketinin kullanıcısı olmalı** (B5): bir feature, worker ya da başka infra paketi kullanır; yalnız `bootstrap` kullanıyorsa hata. `nightshift layout init` iskeleti `worker/`'ı hep açar; yeni projede ilk `check` kullanıcısız `infra/database` için B5 uyarısı verir (beklenen). Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
 
 ## Bu kod nereye?
 
@@ -81,7 +81,7 @@ Katman içinde ek kurallar vardır:
 
 ## Profiller: SQL ve NoSQL
 
-`crew layout init backend --profile sql|nosql` komutuyla seçilir. Profil bir kez seçilir ve bir mimari karardır; varsayılanı yoktur. Fark yalnız veri katmanındadır:
+`nightshift layout init backend --profile sql|nosql` komutuyla seçilir. Profil bir kez seçilir ve bir mimari karardır; varsayılanı yoktur. Fark yalnız veri katmanındadır:
 
 | | `sql` | `nosql` |
 |---|---|---|
@@ -100,7 +100,7 @@ Kiracı yalıtımı, RLS ön koşulları ve olaylar [tenancy.md](tenancy.md) ve 
 
 ## architecture.yaml ile ilişkisi
 
-`arch/architecture.yaml` projenin mimari bildirimidir. Standardın çekirdeği "hangi katman neyi import eder" sorusunu cevaplar; envanter "bu projede hangi paketler var" sorusunu cevaplar. İkisi birlikte `crew layout check`'in tam kural kümesini oluşturur. Başlıca alanlar:
+`arch/architecture.yaml` projenin mimari bildirimidir. Standardın çekirdeği "hangi katman neyi import eder" sorusunu cevaplar; envanter "bu projede hangi paketler var" sorusunu cevaplar. İkisi birlikte `nightshift layout check`'in tam kural kümesini oluşturur. Başlıca alanlar:
 
 ```yaml
 version: 1
@@ -128,23 +128,23 @@ confine: {}                  # SDK hapsi: paket → yollar (çekirdeğin hapsini
 
 Üç kural önemlidir:
 
-1. **Envanteri yalnız `crew layout scaffold` değiştirir.** Yeni paket elle açılmaz: `crew layout scaffold features orders`. Scaffold paketi doğru yerde, doğru dosyalarla açar ve envantere yazar. Envanter değişikliği yapısal değişikliktir ve `crew close` sırasında insan onayı ister.
-2. **İstisna gerekçesiz olmaz.** `exceptions` ve `lib.external` satırları `why` taşımazsa `architecture.yaml` okunamaz ve `crew layout` hata verir.
+1. **Envanteri yalnız `nightshift layout scaffold` değiştirir.** Yeni paket elle açılmaz: `nightshift layout scaffold features orders`. Scaffold paketi doğru yerde, doğru dosyalarla açar ve envantere yazar. Envanter değişikliği yapısal değişikliktir ve `nightshift close` sırasında insan onayı ister.
+2. **İstisna gerekçesiz olmaz.** `exceptions` ve `lib.external` satırları `why` taşımazsa `architecture.yaml` okunamaz ve `nightshift layout` hata verir.
 3. **Standardın çekirdeğini proje çoğunlukla değiştirmez.** Proje envanter, istisna, ek hapis, ek bağlam tipi, lib dış paketi, `allow_files`, `owns` ve `planned` ekler. Projenin `confine` satırı çekirdeğin hapsini gevşetebilir; bu bir mimari karardır ve `arch/decisions.yaml`'a yazılır.
 
-## `crew layout check` ne zaman koşar
+## `nightshift layout check` ne zaman koşar
 
 Kuralları aynı motor (`scripts/layout.py`) şu noktalarda zorlar:
 
 | Nerede | Ne zaman | Neyi denetler |
 |---|---|---|
-| Yazma anında (`guard_scope` kancası) | `crew:writer` bir dosya yazarken | Yalnız o dosyanın yerleşimi ve adı: A1–A4, yasak yol, ad kuralları. Yer yanlışsa yazma reddedilir ve `crew layout scaffold` önerilir |
+| Yazma anında (`guard_scope` kancası) | `nightshift:writer` bir dosya yazarken | Yalnız o dosyanın yerleşimi ve adı: A1–A4, yasak yol, ad kuralları. Yer yanlışsa yazma reddedilir ve `nightshift layout scaffold` önerilir |
 | Tester kapısı | İş kaydında kapı olarak tanımlıysa tester onu bir kez koşar (çok hata varsa `--since <base>` ile işin payını ayırır) | Bütün kurallar (hata ve uyarı) |
-| `crew close` | İş kapanırken | Bütün hatalar (ilk on tanesi ayrıntılı gösterilir); `arch/architecture.yaml` ya da `arch/decisions.yaml` değiştiyse ayrıca insan onayı |
-| Reviewer | Her inceleme | `crew layout check` ve akışlar için `crew layout verify` |
-| CI ve el ile | `crew layout check` | Hata varsa çıkış kodu 1 |
+| `nightshift close` | İş kapanırken | Bütün hatalar (ilk on tanesi ayrıntılı gösterilir); `arch/architecture.yaml` ya da `arch/decisions.yaml` değiştiyse ayrıca insan onayı |
+| Reviewer | Her inceleme | `nightshift layout check` ve akışlar için `nightshift layout verify` |
+| CI ve el ile | `nightshift layout check` | Hata varsa çıkış kodu 1 |
 
-Bash ile dosya yazan bir ajanı kanca görmez; `crew close` ve CI bunu yakalar. Kanca yalnız yerleşimi sınar, import ve içerik kuralları kapanışta ve CI'da çalışır. "Mantık doğru katmanda mı" sorusunu makine yalnız kısmen yakalar (B5, L1 gibi); kalanı reviewer'ın işidir.
+Bash ile dosya yazan bir ajanı kanca görmez; `nightshift close` ve CI bunu yakalar. Kanca yalnız yerleşimi sınar, import ve içerik kuralları kapanışta ve CI'da çalışır. "Mantık doğru katmanda mı" sorusunu makine yalnız kısmen yakalar (B5, L1 gibi); kalanı reviewer'ın işidir.
 
 Çıktı tek akışta (stdout) gelir: önce hatalar, sonra uyarılar, en sonda özet. Gerçek bir koşudan kısaltılmış örnek:
 
@@ -154,7 +154,7 @@ HATA   [A2] src/app/features/identity/utils.py: yasak dosya adı 'utils': torba 
 HATA   [B1] src/app/interface/api/routes/identity.py: interface -> infra import edemez: infra/store
 HATA   [C2] src/app/features/identity/service.py: IdentityService.peek:34 User dönüyor: servis yalnız *Out döner (model ya da dict dışarı çıkmaz)
 HATA   [L1] src/app/lib/passwords/clock.py: datetime.datetime.now:5 (saat): lib somut I/O yapmaz; değeri argümanla ya da motorun portuyla al (gerekçeli istisna: architecture.yaml exceptions)
-uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
+uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 layout: 12 hata, 6 uyarı
 ```
 
@@ -162,7 +162,7 @@ layout: 12 hata, 6 uyarı
 
 ## Örnek klasör ağacı
 
-`crew layout init backend --profile sql` ve ardından birkaç `scaffold` sonrası gerçek bir iskelet (kısaltılmıştır; `__init__.py` dosyaları yalnız ilk geçtiği yerde gösterilir):
+`nightshift layout init backend --profile sql` ve ardından birkaç `scaffold` sonrası gerçek bir iskelet (kısaltılmıştır; `__init__.py` dosyaları yalnız ilk geçtiği yerde gösterilir):
 
 ```text
 arch/
@@ -212,7 +212,7 @@ tests/
 
 ## Testler
 
-Testler kaynak ağacının aynasıdır: `tests/<grup>/<katman>/<paket>/` (grup: `unit`, `integration`, `e2e`, `smoke`). Aynı adlı test dosyaları (`test_service.py`) pytest'te çakışmasın diye her klasörde `__init__.py` bulunur; yoksa `crew layout check` T1 uyarısı verir. Her akış dalının testi akış dosyasında adıyla yazılır ve `crew layout verify --run` onları koşar. lib port test çiftleri `lib/<ad>/testing.py`'den alınır (bkz. [lib.md](lib.md)).
+Testler kaynak ağacının aynasıdır: `tests/<grup>/<katman>/<paket>/` (grup: `unit`, `integration`, `e2e`, `smoke`). Aynı adlı test dosyaları (`test_service.py`) pytest'te çakışmasın diye her klasörde `__init__.py` bulunur; yoksa `nightshift layout check` T1 uyarısı verir. Her akış dalının testi akış dosyasında adıyla yazılır ve `nightshift layout verify --run` onları koşar. lib port test çiftleri `lib/<ad>/testing.py`'den alınır (bkz. [lib.md](lib.md)).
 
 ## Sonraki adımlar
 

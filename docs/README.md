@@ -1,10 +1,10 @@
-# crew belgeleri
+# nightshift belgeleri
 
-Bu klasör crew 1.0'ın bütün belgelerini toplar. crew, Claude Code için bir eklentidir: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir. Bu sayfa belgelerin haritasıdır; kim olduğuna göre hangi sırayla okuyacağını gösterir. Her okuyucu için yazılmıştır.
+Bu klasör nightshift 1.0'ın bütün belgelerini toplar. nightshift, Claude Code için bir eklentidir: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir. Bu sayfa belgelerin haritasıdır; kim olduğuna göre hangi sırayla okuyacağını gösterir. Her okuyucu için yazılmıştır.
 
 ## Okuma yolları
 
-### Yeni kullanıcı (crew'u ilk kez kuruyorsun)
+### Yeni kullanıcı (nightshift'i ilk kez kuruyorsun)
 
 1. [getting-started.md](getting-started.md): gereksinimler, kurulum, izin ayarı, veritabanı, `.env`, ilk proje.
 2. [concepts.md](concepts.md): iş, kilit, kapı, risk sınıfı, faz, görev gibi sözcükler.
@@ -30,7 +30,7 @@ Bu klasör crew 1.0'ın bütün belgelerini toplar. crew, Claude Code için bir 
 
 1. [internals.md](internals.md): iki parça, durum dosyaları, zorlama, klasör düzeni, testler, sürüm düzeni.
 2. [agents.md](agents.md) ve [safety.md](safety.md): roller ve korumalar.
-3. [commands/crew.md](commands/crew.md) ve [commands/layout.md](commands/layout.md): komut başvurusu.
+3. [commands/nightshift.md](commands/nightshift.md) ve [commands/layout.md](commands/layout.md): komut başvurusu.
 4. Standartlar: [`standards/backend/README.md`](../standards/backend/README.md), [`standards/frontend/README.md`](../standards/frontend/README.md), [`standards/deploy/README.md`](../standards/deploy/README.md).
 
 ## Belge haritası
@@ -52,12 +52,12 @@ Bu klasör crew 1.0'ın bütün belgelerini toplar. crew, Claude Code için bir 
 | Frontend standardı (özet) | [frontend.md](frontend.md) |
 | Dağıtım standardı (özet) | [deploy.md](deploy.md) |
 | Slash komutları | [commands/slash.md](commands/slash.md) |
-| `crew` komutu | [commands/crew.md](commands/crew.md) |
-| `crew layout` | [commands/layout.md](commands/layout.md) |
-| `crew plan`, `next`, `take`, `digest` | [commands/plan.md](commands/plan.md) |
-| `crew discover` | [commands/discover.md](commands/discover.md) |
-| `crew issue` | [commands/issue.md](commands/issue.md) |
-| `crew env` | [commands/env.md](commands/env.md) |
+| `nightshift` komutu | [commands/nightshift.md](commands/nightshift.md) |
+| `nightshift layout` | [commands/layout.md](commands/layout.md) |
+| `nightshift plan`, `next`, `take`, `digest` | [commands/plan.md](commands/plan.md) |
+| `nightshift discover` | [commands/discover.md](commands/discover.md) |
+| `nightshift issue` | [commands/issue.md](commands/issue.md) |
+| `nightshift env` | [commands/env.md](commands/env.md) |
 | Backend: genel bakış | [backend/overview.md](backend/overview.md) |
 | Backend: katmanlar | [core](backend/core.md), [lib](backend/lib.md), [infra](backend/infra.md), [features](backend/features.md), [interface](backend/interface.md) |
 | Backend: kurallar (denetim kodları) | [backend/rules.md](backend/rules.md) |

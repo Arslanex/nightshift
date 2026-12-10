@@ -1,22 +1,22 @@
-# crew
+# nightshift
 
 Claude Code için bir eklenti. Bir fikri ya da var olan bir projeyi önce konuşarak tasarlanan, sonra fazlara bölünen ve ajanlara denetimli yazdırılan bir sürece çevirir.
 
 Akşam planı onaylarsın, gece ajanlar yazar, test eder, birbirini inceler ve yerel dala birleştirir. Sabah tek bir rapor okursun: ne bitti, ne takıldı, senden hangi karar bekleniyor.
 
 ```
-  sen                      crew                                   sen
+  sen                      nightshift                                   sen
  ─────                    ──────                                 ─────
- /crew:shape   ──▶  ürün tanımı, fazlar, plan  ──▶  onay
+ /nightshift:shape   ──▶  ürün tanımı, fazlar, plan  ──▶  onay
                                                      │
- /crew:start planı yürüt                             ▼
+ /nightshift:start planı yürüt                             ▼
                     görev ─▶ writer ─▶ tester ─▶ reviewer ─▶ kapanış kapıları ─▶ yerel dal
                       ▲                    │ düzeltme turu
                       └────────────────────┘
                     takılan iş kenara, bağımsız işler sürer
                                                      │
                                                      ▼
-                                              crew digest  ──▶  sabah raporu ve kararların
+                                              nightshift digest  ──▶  sabah raporu ve kararların
 ```
 
 ## Neden
@@ -30,7 +30,7 @@ Akşam planı onaylarsın, gece ajanlar yazar, test eder, birbirini inceler ve y
 
 **Uygun:** orta ölçekli SaaS backend'leri (Python, FastAPI; SQL ya da NoSQL), özellikle çok kiracılı, yetki, ödeme ya da kişisel veri içeren projeler. React + TypeScript + Vite arayüzü ve Docker Compose dağıtımı da standart içinde.
 
-**Uygun değil:** tek dosyalık betikler, prototipler, küçük CRUD uygulamaları. Bu ölçekte crew'un denetimi kazandırdığından fazlasını harcatır.
+**Uygun değil:** tek dosyalık betikler, prototipler, küçük CRUD uygulamaları. Bu ölçekte nightshift'in denetimi kazandırdığından fazlasını harcatır.
 
 ## Gereksinimler
 
@@ -43,17 +43,17 @@ Akşam planı onaylarsın, gece ajanlar yazar, test eder, birbirini inceler ve y
 Terminalde:
 
 ```bash
-claude plugin install crew --marketplace Arslanex/saas-crew
+claude plugin install nightshift --marketplace Arslanex/nightshift
 ```
 
 Alternatif olarak Claude Code içinde iki adımda:
 
 ```text
-/plugin marketplace add Arslanex/saas-crew
-/plugin install crew@saas-crew
+/plugin marketplace add Arslanex/nightshift
+/plugin install nightshift@nightshift
 ```
 
-Kurulumdan sonra `/crew:shape`, `/crew:discover`, `/crew:start`, `/crew:work`, `/crew:health`, `/crew:describe` ve `/crew:issue` komutları görünür. Kütüphane dokümanı sunucusu (Context7) eklentiyle gelir; anahtar gerekmez.
+Kurulumdan sonra `/nightshift:shape`, `/nightshift:discover`, `/nightshift:start`, `/nightshift:work`, `/nightshift:health`, `/nightshift:describe` ve `/nightshift:issue` komutları görünür. Kütüphane dokümanı sunucusu (Context7) eklentiyle gelir; anahtar gerekmez.
 
 Ayrıntılı kurulum, izin ayarı ve ilk proje: [docs/getting-started.md](docs/getting-started.md).
 
@@ -62,26 +62,26 @@ Ayrıntılı kurulum, izin ayarı ve ilk proje: [docs/getting-started.md](docs/g
 **Sıfırdan proje**
 
 ```text
-/crew:shape ekip üyelerinin haftalık durum notu bıraktığı bir API
+/nightshift:shape ekip üyelerinin haftalık durum notu bıraktığı bir API
 ```
 
-crew isteği özetler, en çok dört turda sorar, `arch/product.md` ürün belgesini yazar ve fazları önerir. Onayından sonra iskeleti kurar ve ilk fazın görevlerini çıkarır. Ardından `/crew:start` ile görevler yürütülür.
+nightshift isteği özetler, en çok dört turda sorar, `arch/product.md` ürün belgesini yazar ve fazları önerir. Onayından sonra iskeleti kurar ve ilk fazın görevlerini çıkarır. Ardından `/nightshift:start` ile görevler yürütülür.
 
 **Var olan proje**
 
 ```text
-/crew:discover
+/nightshift:discover
 ```
 
-crew projeyi koddan okur, cevaplayamadığını sorar ve onayınla `arch/` haritasını, mevcut ihlallerin taban listesini ve risk alanlarını yazar. Eski hatalar kabul edilir, yenileri engellenir.
+nightshift projeyi koddan okur, cevaplayamadığını sorar ve onayınla `arch/` haritasını, mevcut ihlallerin taban listesini ve risk alanlarını yazar. Eski hatalar kabul edilir, yenileri engellenir.
 
 **Gece yürütme**
 
 ```text
-/crew:start planı yürüt
+/nightshift:start planı yürüt
 ```
 
-Planı `crew plan approve` ile onayladıysan crew sabaha kadar sana sormadan çalışır. Push, PR, dağıtım, plan değişikliği ve mimari karar yine sana kalır. Ön koşullar (izinler, veritabanı, `.env`) ve ajanın neyi sabaha bıraktığı: [docs/workflows/overnight.md](docs/workflows/overnight.md).
+Planı `nightshift plan approve` ile onayladıysan nightshift sabaha kadar sana sormadan çalışır. Push, PR, dağıtım, plan değişikliği ve mimari karar yine sana kalır. Ön koşullar (izinler, veritabanı, `.env`) ve ajanın neyi sabaha bıraktığı: [docs/workflows/overnight.md](docs/workflows/overnight.md).
 
 ## Belgeler
 
@@ -96,15 +96,15 @@ Planı `crew plan approve` ile onayladıysan crew sabaha kadar sana sormadan ça
 | `arch/` dosyalarının biçimi | [docs/arch-files.md](docs/arch-files.md) |
 | Ajanlar ve yetkileri, güvenlik | [docs/agents.md](docs/agents.md), [docs/safety.md](docs/safety.md) |
 | Bir şey ters gittiğinde | [docs/troubleshooting.md](docs/troubleshooting.md) |
-| crew'a katkı vermek | [docs/internals.md](docs/internals.md) |
+| nightshift'e katkı vermek | [docs/internals.md](docs/internals.md) |
 
 Örnek projeler: [examples/projects/](examples/projects/) (kimlik servisi, indirici, React arayüzü). Değişiklikler: [CHANGELOG.md](CHANGELOG.md).
 
 ## Sürüm sözü
 
-crew 1.0'dan itibaren [anlamsal sürümleme](https://semver.org/lang/tr/) izler. Kararlı sayılanlar:
+nightshift 1.0'dan itibaren [anlamsal sürümleme](https://semver.org/lang/tr/) izler. Kararlı sayılanlar:
 
-- `crew` komutlarının adları, bayrakları ve çıkış kodları;
+- `nightshift` komutlarının adları, bayrakları ve çıkış kodları;
 - `arch/` dosyalarının ve `.claude/` kayıtlarının biçimi;
 - kural kodları (A1, C2, MG …).
 
@@ -112,9 +112,9 @@ Bunlarda geriye uyumsuz bir değişiklik yalnız ana sürümde (2.0) olur ve CHA
 
 ## Gizlilik
 
-crew kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarı giden iki yol var:
+nightshift kendi başına veri toplamaz ve göndermez; bütün durum projenin klasöründe durur. Dışarı giden iki yol var:
 - writer ve deployer ajanlarının kütüphane dokümanı için kullandığı Context7 sunucusu (kapatılabilir);
-- crew'un kendi hatası için açılan issue'lar. Metin temizlenir ve yalnız senin onayınla gönderilir.
+- nightshift'in kendi hatası için açılan issue'lar. Metin temizlenir ve yalnız senin onayınla gönderilir.
 
 Ayrıntı: [PRIVACY.md](PRIVACY.md).
 

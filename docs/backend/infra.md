@@ -22,7 +22,7 @@ Bu belge `infra/` katmanını anlatır: veritabanı, nesne deposu, önbellek, e-
 
 ## Paket türleri
 
-`crew layout scaffold infra <ad> --kind ...` ile açılır. Tür verilmezse `store`, `database`, `db` ve `storage` adları profile göre veri iskeletini (SQL'de `database`, NoSQL'de `store`), başka adlar `client` iskeletini alır.
+`nightshift layout scaffold infra <ad> --kind ...` ile açılır. Tür verilmezse `store`, `database`, `db` ve `storage` adları profile göre veri iskeletini (SQL'de `database`, NoSQL'de `store`), başka adlar `client` iskeletini alır.
 
 | Tür | Ne için | Profil |
 |---|---|---|
@@ -193,7 +193,7 @@ Model (`infra/database/models/<ad>.py` ya da `infra/store/collections/<ad>.py`) 
 
 `UnitOfWork` tek işlem sınırıdır: depolar aynı oturumu paylaşır ve commit orada yapılır.
 
-- Depolar `UnitOfWork`'ün **tipli alanlarıdır**: `self.orders: OrdersRepo = OrdersRepo(self.session)`. Tipsiz alan akış analizinde görünmez; `crew layout verify` `uow.orders.add(...)` çağrısını bu tiplerden çözer.
+- Depolar `UnitOfWork`'ün **tipli alanlarıdır**: `self.orders: OrdersRepo = OrdersRepo(self.session)`. Tipsiz alan akış analizinde görünmez; `nightshift layout verify` `uow.orders.add(...)` çağrısını bu tiplerden çözer.
 - Kullanım: `with UnitOfWork(...) as uow:` → `uow.orders.add(...)` → `uow.commit()`.
 - Kiracı her transaction başında `set_config('app.tenant_id', :t, true)` ile kurulur; değer transaction bitince düşer. Oturum düzeyi `SET app.…` ve `set_config(..., false)` yasaktır (C1). Ayrıntı: [tenancy.md](tenancy.md).
 - **Yavaş dış çağrı sırasında transaction açık tutulmaz** (öneri, denetlenmez): kilit → yükle (UoW-1) → dış çağrı → kaydet (UoW-2).

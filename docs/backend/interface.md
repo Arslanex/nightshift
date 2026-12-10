@@ -53,10 +53,10 @@ interface/<yüzey>/
 └── <işleyiciler>/<ad>.py   ince: girdi al, servisi çağır, dön
 ```
 
-`crew layout scaffold interface <yüzey>` yüzeyi `standards/backend/surfaces/<yüzey>/` şablonundan açar ve envantere yazar; yüzey adı kapalı listededir (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`, `http`). İlk kurulumda (`crew layout init`) yalnız `http` ve `api` açılır.
+`nightshift layout scaffold interface <yüzey>` yüzeyi `standards/backend/surfaces/<yüzey>/` şablonundan açar ve envantere yazar; yüzey adı kapalı listededir (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`, `http`). İlk kurulumda (`nightshift layout init`) yalnız `http` ve `api` açılır.
 
 ```bash
-crew layout scaffold interface webhooks
+nightshift layout scaffold interface webhooks
 ```
 
 ## http: taşıma çekirdeği
@@ -192,7 +192,7 @@ Gövde her yüzeyde aynıdır: `{"error": "<kod>"}`. İstek doğrulama hatası d
 | Yüzey | `<yüzey>/app.py` `MIDDLEWARE` + `<yüzey>/middleware/` | O yüzeyin kimliği ve korumaları | api: cors, oturum, kiracı, hız sınırı; webhooks: replay, dedupe; mcp: ajan anahtarı, bütçe; admin: sso, rol, denetim |
 | Uç | `http/deps.py` (`Depends`) | Tek uca özel koşul | caller, rol, kota, sahiplik |
 
-Sıra listede yazandır, dıştan içe; çekirdek önce, yüzey sonra. HTTP ara katman dosyası bir `Middleware` sınıfı taşır. HTTP dışı zincirler (`worker` `RUNTIME`, `events` `MIDDLEWARE`) `wrap(işleyici) -> işleyici` biçimindedir (yeniden deneme, zaman aşımı, kiracı bağlamı). `crew layout anchor` her yüzeyin zincirini ve oradan giren akışları tek ekranda gösterir.
+Sıra listede yazandır, dıştan içe; çekirdek önce, yüzey sonra. HTTP ara katman dosyası bir `Middleware` sınıfı taşır. HTTP dışı zincirler (`worker` `RUNTIME`, `events` `MIDDLEWARE`) `wrap(işleyici) -> işleyici` biçimindedir (yeniden deneme, zaman aşımı, kiracı bağlamı). `nightshift layout anchor` her yüzeyin zincirini ve oradan giren akışları tek ekranda gösterir.
 
 ### Kimlik zinciri
 
@@ -206,7 +206,7 @@ Yüzey `PREFIX` + router `prefix` + uç yolu. Akış dosyası tam yolu yazar:
 /v1 + /orders + "" = POST /v1/orders
 ```
 
-Öneki değiştirmek akışları kırar ve `crew layout verify` bunu gösterir.
+Öneki değiştirmek akışları kırar ve `nightshift layout verify` bunu gösterir.
 
 ## Yüzey seçimi
 
@@ -237,7 +237,7 @@ Birçok görevin satır eklediği dosyalar: `interface/*/app.py`, `interface/htt
 
 ## Sözleşme sürümü
 
-Dış sözleşme feature'ın `*In`/`*Out` sınıflarıdır. `*Out`'tan alan çıkarmak ya da tip değiştirmek, `*In`'e varsayılansız alan eklemek ya da `*In`'den alan çıkarmak kırıcıdır: `crew close` insan onayı ister. Kalıcı çözüm eski ucu bırakıp yeni bir yüzey önekidir (`PREFIX = "/v2"`, ayrı `routes/`). Ayrıntı: [contracts.md](contracts.md).
+Dış sözleşme feature'ın `*In`/`*Out` sınıflarıdır. `*Out`'tan alan çıkarmak ya da tip değiştirmek, `*In`'e varsayılansız alan eklemek ya da `*In`'den alan çıkarmak kırıcıdır: `nightshift close` insan onayı ister. Kalıcı çözüm eski ucu bırakıp yeni bir yüzey önekidir (`PREFIX = "/v2"`, ayrı `routes/`). Ayrıntı: [contracts.md](contracts.md).
 
 ## worker: bizim başlattığımız işler
 
@@ -268,9 +268,9 @@ Kurallar:
 
 - Import: `core`, `config`, `features`, `bootstrap` (B1); motoru ve altyapıyı doğrudan çağırmaz.
 - Şekil yalnız yukarıdaki dosyalardır (A4); zincir dosyası `RUNTIME` listesinde kayıtlı olmalıdır (S2).
-- Akış girişleri: `job <tür>` `KINDS`'ta, `schedule <ad>` `SCHEDULES`'ta bulunmalı ve servisi çağırmalıdır (`crew layout verify`).
+- Akış girişleri: `job <tür>` `KINDS`'ta, `schedule <ad>` `SCHEDULES`'ta bulunmalı ve servisi çağırmalıdır (`nightshift layout verify`).
 - `kinds.py` ve `schedules.py` ortak kayıt dosyalarıdır (yalnız satır eklenir).
-- Kuyruk arka ucu proje kararıdır (SQL: `SKIP LOCKED` tablo; NoSQL: `leases.py` ile kira; ya da redis/kütüphane). `crew layout facts` bunu `arch/runtime.yaml`'a kanıtıyla yazar.
+- Kuyruk arka ucu proje kararıdır (SQL: `SKIP LOCKED` tablo; NoSQL: `leases.py` ile kira; ya da redis/kütüphane). `nightshift layout facts` bunu `arch/runtime.yaml`'a kanıtıyla yazar.
 - Her iş kiracıyı ve istek kimliğini taşır; zincir işi koşmadan önce bağlamı kurar.
 - Geçici hata yeniden denenir, kalıcı iş hatası denenmez ve işaretlenir.
 - SIGTERM'de yeni iş almayı bırakır, elindeki işi bitirir; aynı anda en çok `WORKER_CONCURRENCY` iş koşar; her iş yeniden koşulabilir olmalıdır (kira bitince tekrar alınır).

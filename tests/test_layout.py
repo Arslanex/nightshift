@@ -1,4 +1,4 @@
-"""crew layout testleri. Çalıştır: python3 -m unittest discover tests"""
+"""nightshift layout testleri. Çalıştır: python3 -m unittest discover tests"""
 import importlib.machinery
 import importlib.util
 import json
@@ -57,7 +57,7 @@ class Proj:
 
     def cli(self, *args):
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}
-        return subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", *args], cwd=self.root, env=env, capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "layout", *args], cwd=self.root, env=env, capture_output=True, text=True)
 
 
 def build_backend(proj: Proj) -> None:
@@ -113,7 +113,7 @@ class InitOnExistingProject(unittest.TestCase):
             (root / "backend/src/app/api/routes.py").write_text("x = 1\n")
             with self.assertRaises(lay.LayoutError) as ctx:
                 lay.init(root, "backend", "sql", "backend/src/app")
-            self.assertIn("/crew:discover", str(ctx.exception))
+            self.assertIn("/nightshift:discover", str(ctx.exception))
             self.assertFalse((root / "arch").exists())                  # hiçbir şey yazılmadı
             self.assertFalse((root / "tests").exists())
 
@@ -146,7 +146,7 @@ class InitOnExistingProject(unittest.TestCase):
                 self.assertEqual(lay.check(Path(d))[0], [], prof)
                 need = "database" if prof == "sql" else "store"
                 self.assertEqual(lay.load(Path(d)).inventory["infra"], [need])
-                self.assertIn("sonra: crew layout check", made[-1])
+                self.assertIn("sonra: nightshift layout check", made[-1])
 
     def test_data_package_skeleton_follows_the_profile(self):
         with tempfile.TemporaryDirectory() as d:
@@ -182,7 +182,7 @@ class InitOnExistingProject(unittest.TestCase):
         (p.root / "src/app/api").mkdir()
         (p.root / "src/app/api/routes.py").write_text("x = 1\n")
         env = {**os.environ, "CLAUDE_PROJECT_DIR": str(p.root)}
-        res = subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", "check"], cwd=p.root, env=env,
+        res = subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "layout", "check"], cwd=p.root, env=env,
                              capture_output=True, text=True)
         self.assertEqual(res.returncode, 1)
         self.assertEqual(res.stderr, "")
@@ -713,17 +713,17 @@ class GuardAndClose(unittest.TestCase):
         run("git", "init", "-q", "-b", "main")
         run("git", "add", "-A")
         run("git", "commit", "-q", "-m", "i")
-        opened = subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "open", "--title", "t", "--file", "src/app/"], cwd=p.root, env=env, capture_output=True, text=True)
+        opened = subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "open", "--title", "t", "--file", "src/app/"], cwd=p.root, env=env, capture_output=True, text=True)
         self.assertEqual(opened.returncode, 0, opened.stderr)
         wt = p.root.parent / f"{p.root.name}-wt" / "W-0001"
         good = wt / "src/app/features/chat/service.py"
         bad = wt / "src/app/infra/access/client.py"
-        ok, _ = guard_scope.decide({"agent_type": "crew:writer", "cwd": str(p.root), "tool_input": {"file_path": str(good)}})
+        ok, _ = guard_scope.decide({"agent_type": "nightshift:writer", "cwd": str(p.root), "tool_input": {"file_path": str(good)}})
         self.assertTrue(ok)
-        ok, why = guard_scope.decide({"agent_type": "crew:writer", "cwd": str(p.root), "tool_input": {"file_path": str(bad)}})
+        ok, why = guard_scope.decide({"agent_type": "nightshift:writer", "cwd": str(p.root), "tool_input": {"file_path": str(bad)}})
         self.assertFalse(ok)
         self.assertIn("kapalı yerleşim", why)
-        ok, why = guard_scope.decide({"agent_type": "crew:writer", "cwd": str(p.root), "tool_input": {"file_path": str(wt / "src/app/features/chat/utils.py")}})
+        ok, why = guard_scope.decide({"agent_type": "nightshift:writer", "cwd": str(p.root), "tool_input": {"file_path": str(wt / "src/app/features/chat/utils.py")}})
         self.assertFalse(ok)
 
 

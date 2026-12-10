@@ -10,7 +10,7 @@ areas:
     checks: [.claude/rules/checks/security.md]
     risk: C2
     test: ["python3 -m pytest -q"]
-    lint: ["python3 -m ruff check .", "crew layout check"]   # projede architecture.yaml varsa
+    lint: ["python3 -m ruff check .", "nightshift layout check"]   # projede architecture.yaml varsa
   db:
     paths: ["app/db/**", "tests/db/**", "migrations/**"]
     exclude: ["migrations/FROZEN"]   # alanın dışında tutulan dosya; aşağıda unowned olarak açıkça işaretli

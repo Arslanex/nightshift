@@ -1,4 +1,4 @@
-"""crew discover testleri: kök bulma, rol, alan gruplama (standart ve standart dışı yapı), soru/cevap, finalize, önbellek.
+"""nightshift discover testleri: kök bulma, rol, alan gruplama (standart ve standart dışı yapı), soru/cevap, finalize, önbellek.
 Çalıştır: python3 -m unittest discover tests"""
 import importlib.util
 import json
@@ -229,7 +229,7 @@ class Discover(unittest.TestCase):
         write(root, "backend/app/services/payments.py", "from app.routers.orders import router\n")
         errors, _ = lay.check(root)
         self.assertTrue(any(e[0] == "B1" for e in errors), errors)
-        res = subprocess.run([sys.executable, str(PKG / "bin" / "crew"), "layout", "check"], cwd=root,
+        res = subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "layout", "check"], cwd=root,
                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)}, capture_output=True, text=True)
         line = next(l for l in res.stdout.splitlines() if l.startswith("HATA   [B1]"))
         shown = line.split("] ", 1)[1].split(":", 1)[0]

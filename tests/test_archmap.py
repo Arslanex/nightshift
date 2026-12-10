@@ -1,4 +1,4 @@
-"""Proje haritası testleri: çapa, akış denetimi (verify), plan, etki, taban listesi, crew entegrasyonu.
+"""Proje haritası testleri: çapa, akış denetimi (verify), plan, etki, taban listesi, nightshift entegrasyonu.
 Çalıştır: python3 -m unittest discover tests"""
 import importlib.machinery
 import importlib.util
@@ -13,7 +13,7 @@ from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
 EXAMPLE = PKG / "examples" / "projects" / "identity"
-CREW = [sys.executable, str(PKG / "bin" / "crew")]
+NIGHTSHIFT = [sys.executable, str(PKG / "bin" / "nightshift")]
 SERVICE = "src/app/features/identity/service.py"
 FLOWS = "arch/flows/identity/identity.yaml"
 TEST = "tests/unit/features/identity/test_service.py"
@@ -74,7 +74,7 @@ class Identity:
         return {label: (ok, detail) for label, ok, detail in p.evaluate(p.flow(ident), run)}
 
     def cli(self, *args):
-        return subprocess.run([*CREW, "layout", *args], cwd=self.root, env={**ENV, "CLAUDE_PROJECT_DIR": str(self.root)},
+        return subprocess.run([*NIGHTSHIFT, "layout", *args], cwd=self.root, env={**ENV, "CLAUDE_PROJECT_DIR": str(self.root)},
                               capture_output=True, text=True)
 
 
@@ -430,8 +430,8 @@ class Contradictions(unittest.TestCase):
         p = Identity()
         made = lay.write_ownership(p.root)
         self.assertEqual(made[:2], [".claude/ownership.yaml", ".claude/rules/project.md"])
-        own = lay.CREW.parse_yaml((p.root / ".claude/ownership.yaml").read_text())
-        hit = lambda path: lay.CREW.areas_of(own["areas"], path)
+        own = lay.NIGHTSHIFT.parse_yaml((p.root / ".claude/ownership.yaml").read_text())
+        hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
         self.assertEqual(hit("src/app/features/identity/service.py"), ["sensitive"])   # kimlik: inceleme + onay
         self.assertEqual(hit("src/app/infra/store/client.py"), ["sensitive"])           # veri modeli
         self.assertEqual(hit("src/app/interface/api/app.py"), ["code"])
@@ -439,7 +439,7 @@ class Contradictions(unittest.TestCase):
         self.assertEqual(hit("README.md"), ["docs"])
         self.assertEqual(own["areas"]["sensitive"]["risk"], "C3")
         self.assertTrue(own["risk"]["C3"]["approval"])
-        self.assertIn("crew layout check", (p.root / ".claude/rules/project.md").read_text())
+        self.assertIn("nightshift layout check", (p.root / ".claude/rules/project.md").read_text())
         with self.assertRaises(lay.LayoutError):                                        # var olanın üstüne yazmaz
             lay.write_ownership(p.root)
 
@@ -449,8 +449,8 @@ class Contradictions(unittest.TestCase):
         (p.root / "web" / "package.json").write_text('{"scripts": {"test": "vitest run", "lint": "oxlint"}}')
         (p.root / "web" / "Dockerfile.prod").write_text("FROM node\n")
         (p.root / "tools").mkdir()                                                       # package.json yok: alan olmaz
-        own = lay.CREW.parse_yaml(lay.ownership_draft(p.root)[0])
-        hit = lambda path: lay.CREW.areas_of(own["areas"], path)
+        own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(p.root)[0])
+        hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
         self.assertEqual(own["areas"]["web"]["test"], ["cd web && npm test"])
         self.assertEqual(own["areas"]["web"]["lint"], ["cd web && npm run lint"])
         self.assertEqual(hit("web/src/App.tsx"), ["web"])
@@ -464,7 +464,7 @@ class Contradictions(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             made = lay.init(root, "frontend", None, None)
             self.assertTrue(any("package.json, tsconfig.json yok" in m for m in made))
-            own = lay.CREW.parse_yaml(lay.ownership_draft(root)[0])
+            own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
             test = own["areas"]["code"]["test"][0]
             self.assertNotIn("{report}", test)
             self.assertNotIn("--reporter", test)
@@ -481,7 +481,7 @@ class Contradictions(unittest.TestCase):
             lay.init(root, "frontend", None, None)
             run("add", "-A")
             run("commit", "-qm", "init")
-            msg = lay.CREW.refresh_derived(lay.CREW.Project(root), {"id": "W-0001"})   # arch/packages yok (frontend)
+            msg = lay.NIGHTSHIFT.refresh_derived(lay.NIGHTSHIFT.Project(root), {"id": "W-0001"})   # arch/packages yok (frontend)
             self.assertIn("commit'lendi", msg or "yenilenecek dosya yok")
             if msg:
                 self.assertEqual(run("status", "--porcelain").strip(), "")
@@ -491,7 +491,7 @@ class Contradictions(unittest.TestCase):
         lay.write_ownership(p.root)
         p.commit("own")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
-        run = lambda *a, cwd=None: subprocess.run([*CREW, *a], cwd=cwd or p.root, env=env, capture_output=True, text=True)
+        run = lambda *a, cwd=None: subprocess.run([*NIGHTSHIFT, *a], cwd=cwd or p.root, env=env, capture_output=True, text=True)
         self.assertEqual(run("open", "--title", "satır", "--file", "src/app/lib/passwords/hashing.py").returncode, 0)
         wt = p.root.parent / "id-wt" / "W-0001"
         with open(wt / "src/app/lib/passwords/hashing.py", "a") as fh:
@@ -726,7 +726,7 @@ class Concepts(unittest.TestCase):
         out = self.p.cli("anchor", "features/identity").stdout
         self.assertIn("3 kavram", out)
         self.assertIn(" 2  gamma (1 alt)", out)
-        self.assertIn("crew layout anchor features/identity --files", out)
+        self.assertIn("nightshift layout anchor features/identity --files", out)
         self.assertNotIn("alpha/service.py", out)
         self.assertIn("alpha/service.py", self.p.cli("anchor", "features/identity", "--files").stdout)
 
@@ -781,7 +781,7 @@ class Concepts(unittest.TestCase):
         p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
         lay.baseline(p.root, False)
         out = p.cli("check").stdout
-        self.assertIn("· tabanda 2 eski hata (crew layout baseline --list)", out)
+        self.assertIn("· tabanda 2 eski hata (nightshift layout baseline --list)", out)
         listed = p.cli("baseline", "--list").stdout
         self.assertIn("arch/baseline.json: 2 eski hata", listed)
         self.assertIn("lib/passwords", listed)
@@ -805,24 +805,24 @@ class RunTests(unittest.TestCase):
         self.assertIn("geçti", res.stdout)
 
 
-class CrewIntegration(unittest.TestCase):
+class NightshiftIntegration(unittest.TestCase):
     def test_guard_bash_layout_subcommands(self):
         sys.path.insert(0, str(PKG / "scripts"))
         import guard_bash  # noqa: PLC0415
-        for role, cmd, allowed in (("tester", "crew layout verify identity --run", True),
-                                   ("reviewer", "crew layout impact --base HEAD", True),
-                                   ("tester", "crew layout baseline", False),
-                                   ("reviewer", "crew layout scaffold lib x", False),
-                                   ("writer", "crew layout scaffold lib x", True),
-                                   ("writer", "crew layout baseline --accept-growth", False),
-                                   ("writer", "crew layout init backend", False),
-                                   ("tester", "crew layout api features/identity", True),
-                                   ("reviewer", "crew layout find IdentityService.login", True),
-                                   ("writer", "crew layout errors identity", True),
-                                   ("reviewer", "crew layout flow identity.identity.login --part outcomes", True),
-                                   ("tester", "crew layout flow login", True),
-                                   ("reviewer", "crew layout audit billing --details", True),
-                                   ("writer", "crew layout audit --write-tests", False)):
+        for role, cmd, allowed in (("tester", "nightshift layout verify identity --run", True),
+                                   ("reviewer", "nightshift layout impact --base HEAD", True),
+                                   ("tester", "nightshift layout baseline", False),
+                                   ("reviewer", "nightshift layout scaffold lib x", False),
+                                   ("writer", "nightshift layout scaffold lib x", True),
+                                   ("writer", "nightshift layout baseline --accept-growth", False),
+                                   ("writer", "nightshift layout init backend", False),
+                                   ("tester", "nightshift layout api features/identity", True),
+                                   ("reviewer", "nightshift layout find IdentityService.login", True),
+                                   ("writer", "nightshift layout errors identity", True),
+                                   ("reviewer", "nightshift layout flow identity.identity.login --part outcomes", True),
+                                   ("tester", "nightshift layout flow login", True),
+                                   ("reviewer", "nightshift layout audit billing --details", True),
+                                   ("writer", "nightshift layout audit --write-tests", False)):
             if allowed:
                 guard_bash.check_segment(cmd, set(), role)
             else:
@@ -952,10 +952,10 @@ class CrewIntegration(unittest.TestCase):
     def test_open_records_flows_and_adds_gate(self):
         p = Identity()
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
-        bad = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "Login"], cwd=p.root, env=env,
+        bad = subprocess.run([*NIGHTSHIFT, "open", "--title", "t", "--file", "src/app/", "--flow", "Login"], cwd=p.root, env=env,
                              capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
-        ok = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.identity.login"], cwd=p.root, env=env,
+        ok = subprocess.run([*NIGHTSHIFT, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.identity.login"], cwd=p.root, env=env,
                             capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertIn("akışlar: identity.identity.login", ok.stdout)
@@ -1498,10 +1498,10 @@ class LiveRunRegressions(unittest.TestCase):
         p.git("worktree", "add", "-q", "-b", "job", str(wt))
         (wt / "src/app/lib/passwords/__init__.py").write_text("from .hashing import hash_password\n")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
-        res = subprocess.run([*CREW, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
+        res = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("D1", res.stdout)
-        main = subprocess.run([*CREW, "layout", "check"], cwd=p.root, env=env, capture_output=True, text=True)
+        main = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=p.root, env=env, capture_output=True, text=True)
         self.assertEqual(main.returncode, 0, main.stderr)
 
 
@@ -1613,9 +1613,9 @@ class Surfaces(unittest.TestCase):
         self.assertIn("job download → downloads.downloads.run", out)
 
     def test_surface_templates_run_on_fastapi(self):
-        py = os.environ.get("CREW_FASTAPI_PYTHON", sys.executable)
+        py = os.environ.get("NIGHTSHIFT_FASTAPI_PYTHON", sys.executable)
         if subprocess.run([py, "-c", "import fastapi, httpx"], capture_output=True).returncode != 0:
-            self.skipTest("FastAPI yok (CREW_FASTAPI_PYTHON ile FastAPI'li bir python ver)")
+            self.skipTest("FastAPI yok (NIGHTSHIFT_FASTAPI_PYTHON ile FastAPI'li bir python ver)")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lay.init(root, "backend", "nosql", None)

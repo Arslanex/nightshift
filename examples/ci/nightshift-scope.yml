@@ -1,0 +1,26 @@
+# PR'da değişen dosyaların iş kaydı kapsamında olduğunu denetler. nightshift paketi bu depoda değilse
+# NIGHTSHIFT_REPOSITORY (sahip/ad) ve NIGHTSHIFT_REF (sabit commit SHA) depo değişkenleri tanımlı olmalı.
+name: nightshift-scope
+on: pull_request
+jobs:
+  nightshift-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: require-nightshift-package
+        env:
+          NIGHTSHIFT_REPOSITORY: ${{ vars.NIGHTSHIFT_REPOSITORY }}
+          NIGHTSHIFT_REF: ${{ vars.NIGHTSHIFT_REF }}
+        run: test -n "$NIGHTSHIFT_REPOSITORY" && test -n "$NIGHTSHIFT_REF" || { echo "::error::NIGHTSHIFT_REPOSITORY ve NIGHTSHIFT_REF tanımlı değil"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.NIGHTSHIFT_REPOSITORY }}
+          ref: ${{ vars.NIGHTSHIFT_REF }}
+          path: .nightshift-package
+          ssh-key: ${{ secrets.NIGHTSHIFT_DEPLOY_KEY }}   # paket özel depodaysa salt okunur deploy key; genelse bu satırı sil
+          persist-credentials: false
+      - run: python3 .nightshift-package/bin/nightshift scope --base "origin/${{ github.base_ref }}"

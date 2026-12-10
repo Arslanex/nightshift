@@ -1,4 +1,4 @@
-# Kimlik akışları (niyet). crew layout verify bunu kod ve testlerle karşılaştırır.
+# Kimlik akışları (niyet). nightshift layout verify bunu kod ve testlerle karşılaştırır.
 
 register:
   entry: POST /v1/auth/register

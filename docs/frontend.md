@@ -1,6 +1,6 @@
 # Frontend standardı
 
-Bu belge crew'un frontend standardının (React, TypeScript, Vite) insan için özetidir: sayfa, widget ve şablon nasıl ayrılır, ne nereden gelir, hangi denetimler çalışır ve yeni bir widget'ı nasıl açarsın. Arayüz yazacak ya da arayüzü crew ile geliştirecek herkes için. Tam başvuru: [`standards/frontend/README.md`](../standards/frontend/README.md).
+Bu belge nightshift'in frontend standardının (React, TypeScript, Vite) insan için özetidir: sayfa, widget ve şablon nasıl ayrılır, ne nereden gelir, hangi denetimler çalışır ve yeni bir widget'ı nasıl açarsın. Arayüz yazacak ya da arayüzü nightshift ile geliştirecek herkes için. Tam başvuru: [`standards/frontend/README.md`](../standards/frontend/README.md).
 
 ## Temel fikir
 
@@ -58,7 +58,7 @@ Uçlar ve hata kodları backend'in akış dosyalarından (`arch/flows/`) gelir; 
 
 ## Denetim kodları
 
-`crew layout check` U kodlarıyla sözleşmeyi, B ve A kodlarıyla yerleşimi denetler.
+`nightshift layout check` U kodlarıyla sözleşmeyi, B ve A kodlarıyla yerleşimi denetler.
 
 | Kod | Yakalar |
 |---|---|
@@ -75,11 +75,11 @@ Uçlar ve hata kodları backend'in akış dosyalarından (`arch/flows/`) gelir; 
 
 ## Yeni widget açmak
 
-1. Kurulum (bir kez): `crew layout init frontend`; `arch/architecture.yaml` içindeki `api.backend` backend projesini gösterir.
-2. `crew layout scaffold widgets <ad> --kind data` sözleşme, api, labels ve View iskeletini açar; `TODO`'lar dolana kadar `check` kırmızıdır. Yeni parçayı elle açma; `templates <ad>` ve `pages <ad>` de aynı yolla açılır.
-3. Önce niyet: `states.yaml` yazılır (`crew layout anchor` backend uçlarını ve kodlarını gösterir), sonra `api.ts`, `labels.ts`, `View.tsx`, testler.
-4. Teslimden önce `crew layout check` ve `crew layout verify widgets.<ad> --run` (her hâl ve kod için ✓ ya da ✗).
-5. İş kapısı: `crew open --flow widgets.<ad>`; kapanışta sözleşme tam olmalıdır. `states.yaml` değişirse ya da test silinirse insan onayı gerekir.
+1. Kurulum (bir kez): `nightshift layout init frontend`; `arch/architecture.yaml` içindeki `api.backend` backend projesini gösterir.
+2. `nightshift layout scaffold widgets <ad> --kind data` sözleşme, api, labels ve View iskeletini açar; `TODO`'lar dolana kadar `check` kırmızıdır. Yeni parçayı elle açma; `templates <ad>` ve `pages <ad>` de aynı yolla açılır.
+3. Önce niyet: `states.yaml` yazılır (`nightshift layout anchor` backend uçlarını ve kodlarını gösterir), sonra `api.ts`, `labels.ts`, `View.tsx`, testler.
+4. Teslimden önce `nightshift layout check` ve `nightshift layout verify widgets.<ad> --run` (her hâl ve kod için ✓ ya da ✗).
+5. İş kapısı: `nightshift open --flow widgets.<ad>`; kapanışta sözleşme tam olmalıdır. `states.yaml` değişirse ya da test silinirse insan onayı gerekir.
 
 Frontend görevi plana `--touch side/frontend` ile eklenir; sırası `--after` ile verilir (ekran görevi API görevinden sonra). Örnek proje: [`examples/projects/player`](../examples/projects/player).
 

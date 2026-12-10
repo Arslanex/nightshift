@@ -1,4 +1,4 @@
-"""bin/crew testleri. Çalıştır: python3 -m unittest discover tests"""
+"""bin/nightshift testleri. Çalıştır: python3 -m unittest discover tests"""
 import importlib.machinery
 import importlib.util
 import json
@@ -13,12 +13,12 @@ import unittest
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
-CREW = PKG / "bin" / "crew"
+NIGHTSHIFT = PKG / "bin" / "nightshift"
 
 
-def load_crew():
-    loader = importlib.machinery.SourceFileLoader("crew_lib", str(CREW))
-    spec = importlib.util.spec_from_loader("crew_lib", loader)
+def load_nightshift():
+    loader = importlib.machinery.SourceFileLoader("nightshift_lib", str(NIGHTSHIFT))
+    spec = importlib.util.spec_from_loader("nightshift_lib", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
@@ -66,14 +66,14 @@ class Repo:
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
 
-    def crew(self, *args, cwd=None, env=None):
-        return subprocess.run([sys.executable, str(CREW), *args], cwd=cwd or self.root, env={**self.env, **(env or {})}, capture_output=True, text=True)
+    def nightshift(self, *args, cwd=None, env=None):
+        return subprocess.run([sys.executable, str(NIGHTSHIFT), *args], cwd=cwd or self.root, env={**self.env, **(env or {})}, capture_output=True, text=True)
 
     def open(self, *files, title="iş", area="backend", extra=()):
         a = ["open", "--title", title, "--area", area, *extra]
         for f in files:
             a += ["--file", f]
-        return self.crew(*a)
+        return self.nightshift(*a)
 
     def low(self):
         """Alanı düşük riskli yapar: sınıf dosyalardan gelir, --risk ile düşürülemez."""
@@ -103,9 +103,9 @@ class Base(unittest.TestCase):
 
     def full_pass(self, ident="W-0001", reviewer=True):
         self.r.commit_in_wt(ident)
-        self.assertEqual(self.r.crew("report", ident, "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass").returncode, 0)
+        self.assertEqual(self.r.nightshift("report", ident, "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass").returncode, 0)
         if reviewer:
-            self.assertEqual(self.r.crew("report", ident, "--role", "reviewer", "--verdict", "uygun").returncode, 0)
+            self.assertEqual(self.r.nightshift("report", ident, "--role", "reviewer", "--verdict", "uygun").returncode, 0)
 
 
 class OpenTests(Base):
@@ -118,7 +118,7 @@ class OpenTests(Base):
         self.assertEqual(self.r.events()[0]["event"], "created")
 
     def test_concurrent_open_only_one_wins(self):
-        procs = [subprocess.Popen([sys.executable, str(CREW), "open", "--title", f"p{i}", "--area", "backend", "--file", "src/a.py"],
+        procs = [subprocess.Popen([sys.executable, str(NIGHTSHIFT), "open", "--title", f"p{i}", "--area", "backend", "--file", "src/a.py"],
                                   cwd=self.r.root, env=self.r.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(6)]
         codes = sorted(p.wait() for p in procs)
         self.assertEqual(codes.count(0), 1, codes)
@@ -136,28 +136,28 @@ class OpenTests(Base):
         other = self.r.root.parent / "proj2"
         self.r.git("worktree", "add", "-q", "-b", "feature", str(other))
         env = {"CLAUDE_PROJECT_DIR": str(other)}
-        res = self.r.crew("open", "--title", "x", "--file", "src/a.py", "--area", "backend", cwd=other, env=env)
+        res = self.r.nightshift("open", "--title", "x", "--file", "src/a.py", "--area", "backend", cwd=other, env=env)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue((other / ".claude/work/events.jsonl").exists())
         self.assertFalse((self.r.root / ".claude/work/events.jsonl").exists())
         self.assertTrue((self.r.root.parent / "proj2-wt" / "W-0001").exists())
-        self.assertIn("W-0001", self.r.crew("status", cwd=self.r.root.parent / "proj2-wt" / "W-0001", env={"CLAUDE_PROJECT_DIR": ""}).stdout)
+        self.assertIn("W-0001", self.r.nightshift("status", cwd=self.r.root.parent / "proj2-wt" / "W-0001", env={"CLAUDE_PROJECT_DIR": ""}).stdout)
 
     def test_resource_lock_blocks_disjoint_paths(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("    risk: C3\n", "    risk: C3\n    locks: [migration]\n"))
-        self.assertEqual(self.r.crew("open", "--title", "a", "--area", "db", "--file", "migrations/0001.py").returncode, 0)
-        res = self.r.crew("open", "--title", "b", "--area", "db", "--file", "migrations/0002.py")
+        self.assertEqual(self.r.nightshift("open", "--title", "a", "--area", "db", "--file", "migrations/0001.py").returncode, 0)
+        res = self.r.nightshift("open", "--title", "b", "--area", "db", "--file", "migrations/0002.py")
         self.assertEqual(res.returncode, 5)
         self.assertIn("kaynak kilidi migration", res.stderr)
 
     def test_open_from_worktree_uses_main_records(self):
         self.r.open("src/a.py")
-        res = self.r.crew("status", cwd=self.r.wt())
+        res = self.r.nightshift("status", cwd=self.r.wt())
         self.assertIn("W-0001", res.stdout)
 
     def test_unknown_risk_requires_review_and_approval(self):
-        self.r.crew("open", "--title", "x", "--file", "src/b.py", "--risk", "C9")
+        self.r.nightshift("open", "--title", "x", "--file", "src/b.py", "--risk", "C9")
         rec = (next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))).read_text()
         self.assertIn("review: true", rec)
         self.assertIn("approval: true", rec)
@@ -168,7 +168,7 @@ class CloseTests(Base):
         self.r.low()
         self.r.open("src/a.py")
         self.full_pass(reviewer=False)
-        res = self.r.crew("close", "W-0001")
+        res = self.r.nightshift("close", "W-0001")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse((self.r.root / ".claude/work/locks/W-0001.lock").exists())
         self.assertEqual(self.r.open("src/a.py", title="yeni").returncode, 0)
@@ -177,14 +177,14 @@ class CloseTests(Base):
         self.r.low()
         self.r.open("src/a.py")
         head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt("W-0001")).strip()
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "lint=pass")
-        res = self.r.crew("close", "W-0001", "--merge")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "lint=pass")
+        res = self.r.nightshift("close", "W-0001", "--merge")
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("dalda commit yok", res.stderr)
         self.assertEqual(self.r.git("rev-parse", "HEAD").strip(), head)
-        res = self.r.crew("close", "W-0001", "--abandon", "--why", "zaten doğruydu")
+        res = self.r.nightshift("close", "W-0001", "--abandon", "--why", "zaten doğruydu")
         self.assertEqual(res.returncode, 0, res.stderr)
-        res = self.r.crew("close", "W-0001", "--abandon", "--why", "ikinci kez")   # kapalı iş yeniden kapanmaz
+        res = self.r.nightshift("close", "W-0001", "--abandon", "--why", "ikinci kez")   # kapalı iş yeniden kapanmaz
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("zaten kapalı (abandoned)", res.stderr)
 
@@ -193,7 +193,7 @@ class CloseTests(Base):
         self.r.open("src/a.py")
         self.full_pass(reviewer=False)
         self.r.commit_in_wt(text="x = 3\n")
-        res = self.r.crew("close", "W-0001")
+        res = self.r.nightshift("close", "W-0001")
         self.assertEqual(res.returncode, 1)
         self.assertIn("bayat", res.stderr)
 
@@ -201,41 +201,41 @@ class CloseTests(Base):
         self.r.low()
         self.r.open("src/a.py")
         self.r.commit_in_wt()
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail:1 hata")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail:1 hata")
         (self.r.wt() / "src" / "a.py").write_text("kirli\n")
-        res = self.r.crew("close", "W-0001")
+        res = self.r.nightshift("close", "W-0001")
         self.assertIn("temiz değil", res.stderr)
         self.assertIn("kapı geçmedi: test", res.stderr)
 
     def test_close_requires_review_then_approval(self):
         self.r.open("src/a.py", extra=["--risk", "C3"])
         self.full_pass(reviewer=False)
-        res = self.r.crew("close", "W-0001")
+        res = self.r.nightshift("close", "W-0001")
         self.assertIn("reviewer raporu yok", res.stderr)
         self.assertIn("insan onayı yok", res.stderr)
-        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli")
-        self.assertIn("reviewer hükmü", self.r.crew("close", "W-0001").stderr)
-        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
-        self.assertIn("insan onayı yok", self.r.crew("close", "W-0001").stderr)
-        self.r.crew("approve", "W-0001", "--why", "tamam")
-        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli")
+        self.assertIn("reviewer hükmü", self.r.nightshift("close", "W-0001").stderr)
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertIn("insan onayı yok", self.r.nightshift("close", "W-0001").stderr)
+        self.r.nightshift("approve", "W-0001", "--why", "tamam")
+        self.assertEqual(self.r.nightshift("close", "W-0001").returncode, 0)
 
     def test_approval_goes_stale_after_new_commit(self):
         self.r.open("src/a.py", extra=["--risk", "C3"])
         self.full_pass()
-        self.r.crew("approve", "W-0001")
+        self.r.nightshift("approve", "W-0001")
         self.r.commit_in_wt(text="x = 9\n")
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        self.r.crew("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
-        self.assertIn("onayı bayat", self.r.crew("close", "W-0001").stderr)
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertIn("onayı bayat", self.r.nightshift("close", "W-0001").stderr)
 
     def test_close_refuses_out_of_scope_change(self):
         self.r.low()
         self.r.open("src/a.py")
         self.r.commit_in_wt(name="src/b.py", text="y = 2\n")
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        self.assertIn("kaydı dışında", self.r.crew("close", "W-0001").stderr)
-        self.assertEqual(self.r.crew("scope", "W-0001").returncode, 1)
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertIn("kaydı dışında", self.r.nightshift("close", "W-0001").stderr)
+        self.assertEqual(self.r.nightshift("scope", "W-0001").returncode, 1)
 
 
     def test_close_lists_every_stray_file_including_renamed_and_deleted(self):
@@ -249,8 +249,8 @@ class CloseTests(Base):
         self.r.git("mv", "src/b.py", "src/d.py", cwd=wt)
         self.r.git("rm", "-q", "src/c.py", cwd=wt)
         self.r.git("commit", "-q", "-m", "w2", cwd=wt)
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        err = self.r.crew("close", "W-0001").stderr
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        err = self.r.nightshift("close", "W-0001").stderr
         self.assertIn("kaydı dışında", err)
         self.assertIn("src/d.py", err)
 
@@ -260,7 +260,7 @@ class CloseTests(Base):
         self.full_pass(reviewer=False)
         rec_file = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
         rec_file.write_text("".join(l for l in rec_file.read_text().splitlines(True) if not l.startswith("base:")))
-        self.assertIn("taban commit yok", self.r.crew("close", "W-0001").stderr)
+        self.assertIn("taban commit yok", self.r.nightshift("close", "W-0001").stderr)
 
 
 class CancelTests(Base):
@@ -268,7 +268,7 @@ class CancelTests(Base):
         self.r.open("src/a.py")
         lock = self.r.root / ".claude/work/locks/W-0001.lock"
         self.assertTrue(lock.exists())
-        res = self.r.crew("cancel", "W-0001", "vazgeçildi")
+        res = self.r.nightshift("cancel", "W-0001", "vazgeçildi")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse(lock.exists())
         last = self.r.events()[-1]
@@ -276,10 +276,10 @@ class CancelTests(Base):
         self.assertEqual(self.r.open("src/a.py").returncode, 0)
 
     def test_cancelled_record_and_event_match_schemas(self):
-        crew = load_crew()
+        nightshift = load_nightshift()
         self.r.open("src/a.py")
-        self.r.crew("cancel", "W-0001", "vazgeçildi")
-        rec = crew.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        self.r.nightshift("cancel", "W-0001", "vazgeçildi")
+        rec = nightshift.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
         rec.pop("_file", None)
         checker = SchemaTests()
         self.assertEqual(checker.check(checker.schema("work-item"), rec), [])
@@ -289,15 +289,15 @@ class CancelTests(Base):
     def test_cancel_closed_job_refused_and_note_required(self):
         self.r.low()
         self.r.open("src/a.py")
-        self.assertNotEqual(self.r.crew("cancel", "W-0001").returncode, 0)
-        self.r.crew("cancel", "W-0001", "x")
-        self.assertIn("zaten kapalı", self.r.crew("cancel", "W-0001", "y").stderr)
+        self.assertNotEqual(self.r.nightshift("cancel", "W-0001").returncode, 0)
+        self.r.nightshift("cancel", "W-0001", "x")
+        self.assertIn("zaten kapalı", self.r.nightshift("cancel", "W-0001", "y").stderr)
 
     def test_guard_blocks_cancel_for_subagents_and_skills_say_so(self):
         guard = (PKG / "scripts" / "guard_bash.py").read_text()
         self.assertIn('"cancel"', guard)
         for name in ("start", "work"):
-            self.assertIn("crew cancel", (PKG / "skills" / name / "SKILL.md").read_text())
+            self.assertIn("nightshift cancel", (PKG / "skills" / name / "SKILL.md").read_text())
         self.assertEqual(subprocess.run([sys.executable, str(PKG / "scripts" / "guard_bash.py"), "--self-test"], capture_output=True).returncode, 0)
 
 
@@ -310,17 +310,17 @@ class ScopeTests(Base):
         (self.r.root / "src" / "a.py").write_text("x = 5\n")
         self.r.git("add", "-A")
         self.r.git("commit", "-q", "-m", "a")
-        self.assertEqual(self.r.crew("scope", "--base", "main").returncode, 0)
+        self.assertEqual(self.r.nightshift("scope", "--base", "main").returncode, 0)
         (self.r.root / "src" / "b.py").write_text("y = 5\n")
         self.r.git("add", "-A")
         self.r.git("commit", "-q", "-m", "b")
-        res = self.r.crew("scope", "--base", "main")
+        res = self.r.nightshift("scope", "--base", "main")
         self.assertEqual(res.returncode, 1)
         self.assertIn("src/b.py", res.stderr)
 
     def test_scope_without_record_fails(self):
         self.r.git("checkout", "-q", "-b", "kayitsiz")
-        res = self.r.crew("scope", "--base", "main")
+        res = self.r.nightshift("scope", "--base", "main")
         self.assertEqual(res.returncode, 1)
         self.assertIn("iş kaydı yok", res.stderr)
 
@@ -336,36 +336,36 @@ class AgingTests(Base):
         f = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
         past = (datetime.now() - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%S")
         f.write_text(re.sub(r"^deadline: .*$", f"deadline: {past}", f.read_text(), flags=re.M))
-        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 4)                    # bütçe aşıldı
-        self.r.crew("block", "W-0001", "dogrulama-basarisiz", "veritabanı yok")
-        self.assertEqual(self.r.crew("claim", "W-0001").returncode, 0)
-        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 0)                    # kullanıcı cevapladı: bütçe yeniden
+        self.assertEqual(self.r.nightshift("beat", "W-0001").returncode, 4)                    # bütçe aşıldı
+        self.r.nightshift("block", "W-0001", "dogrulama-basarisiz", "veritabanı yok")
+        self.assertEqual(self.r.nightshift("claim", "W-0001").returncode, 0)
+        self.assertEqual(self.r.nightshift("beat", "W-0001").returncode, 0)                    # kullanıcı cevapladı: bütçe yeniden
 
     def test_archive_deletes_merged_branches_and_keeps_unmerged(self):
         self.r.low()
         self.r.open("src/a.py")
         self.full_pass("W-0001", reviewer=False)
-        self.assertEqual(self.r.crew("close", "W-0001", "--merge", "--remove-worktree").returncode, 0)
+        self.assertEqual(self.r.nightshift("close", "W-0001", "--merge", "--remove-worktree").returncode, 0)
         self.r.open("src/b.py", title="iki")
         self.r.commit_in_wt("W-0002", name="src/b.py", text="y = 42  # yaşlanma\n")
-        self.r.crew("report", "W-0002", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        self.assertEqual(self.r.crew("close", "W-0002").returncode, 0)                 # birleştirilmedi
+        self.r.nightshift("report", "W-0002", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertEqual(self.r.nightshift("close", "W-0002").returncode, 0)                 # birleştirilmedi
         self.age("W-0001", 10)
         self.age("W-0002", 10)
-        res = self.r.crew("archive", "--days", "7")
+        res = self.r.nightshift("archive", "--days", "7")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("silinen dal (ana dala birleşmiş): 1", res.stdout)
         self.assertIn("duran dal", res.stdout)
         branches = self.r.git("branch", "--format=%(refname:short)").split()
-        self.assertNotIn("crew/W-0001", branches)
-        self.assertIn("crew/W-0002", branches)
+        self.assertNotIn("nightshift/W-0001", branches)
+        self.assertIn("nightshift/W-0002", branches)
 
     def test_digest_shows_a_silent_job_without_changing_it(self):
         self.r.open("src/a.py")
         lock = self.r.root / ".claude/work/locks/W-0001.lock"
         old = time.time() - 3 * 86400
         os.utime(lock, (old, old))
-        out = self.r.crew("digest").stdout
+        out = self.r.nightshift("digest").stdout
         self.assertIn("kesik işler", out)
         self.assertIn("W-0001 kesik (3 gün)", out)
         self.assertIn("status: in_progress", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
@@ -376,11 +376,11 @@ class RescopeOutsidePlanTests(Base):
         self.r.open("src/a.py")
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace('test: ["python3 -m unittest"]', 'test: ["python3 -m unittest -v"]'))
-        res = self.r.crew("rescope", "W-0001")
+        res = self.r.nightshift("rescope", "W-0001")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("python3 -m unittest -v", res.stdout)
         self.assertIn("python3 -m unittest -v", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
-        self.assertIn("güncel", self.r.crew("rescope", "W-0001").stdout)
+        self.assertIn("güncel", self.r.nightshift("rescope", "W-0001").stdout)
 
 
 class GateTests(Base):
@@ -392,67 +392,67 @@ class GateTests(Base):
         self.r.git("commit", "-qam", "asılı kapı")
         self.r.open("src/a.py")
         t0 = time.monotonic()
-        res = self.r.crew("gate", "W-0001", "test")
+        res = self.r.nightshift("gate", "W-0001", "test")
         self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
         self.assertLess(time.monotonic() - t0, 30)
         self.assertIn("süre sınırını aştı", res.stdout)
-        ok = self.r.crew("gate", "W-0001", "lint")
+        ok = self.r.nightshift("gate", "W-0001", "lint")
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
         self.assertIn("çıkış 0", ok.stdout)
-        self.assertEqual(self.r.crew("gate", "W-0001", "deploy").returncode, 1)
+        self.assertEqual(self.r.nightshift("gate", "W-0001", "deploy").returncode, 1)
 
 
 class RoundBlockTests(Base):
     def test_round_limit(self):
         self.r.open("src/a.py")
-        self.assertEqual(self.r.crew("round", "W-0001").returncode, 0)
-        self.assertEqual(self.r.crew("round", "W-0001").returncode, 0)
-        res = self.r.crew("round", "W-0001")
+        self.assertEqual(self.r.nightshift("round", "W-0001").returncode, 0)
+        self.assertEqual(self.r.nightshift("round", "W-0001").returncode, 0)
+        res = self.r.nightshift("round", "W-0001")
         self.assertEqual(res.returncode, 3)
         self.assertIn("tur sınırı", res.stderr)
 
     def test_block_and_claim(self):
         self.r.open("src/a.py")
-        self.assertEqual(self.r.crew("block", "W-0001", "yetki-yok", "migrations/ yazılabilir mi?").returncode, 0)
-        self.assertEqual(self.r.crew("block", "W-0001", "baska", "x").returncode, 2)
-        status = self.r.crew("status").stdout
+        self.assertEqual(self.r.nightshift("block", "W-0001", "yetki-yok", "migrations/ yazılabilir mi?").returncode, 0)
+        self.assertEqual(self.r.nightshift("block", "W-0001", "baska", "x").returncode, 2)
+        status = self.r.nightshift("status").stdout
         self.assertIn("ENGEL W-0001 (yetki-yok)", status)
         self.assertIn("yetki-yok=1", status)
-        self.assertIn("iş engelli", self.r.crew("close", "W-0001").stderr)
-        self.assertEqual(self.r.crew("claim", "W-0001").returncode, 0)
+        self.assertIn("iş engelli", self.r.nightshift("close", "W-0001").stderr)
+        self.assertEqual(self.r.nightshift("claim", "W-0001").returncode, 0)
 
     def test_stale_lock_dropped_and_path_freed(self):
         self.r.open("src/a.py")
         lock = self.r.root / ".claude/work/locks/W-0001.lock"
         old = time.time() - 7200
         os.utime(lock, (old, old))
-        out = self.r.crew("status").stdout
+        out = self.r.nightshift("status").stdout
         self.assertIn("kilit düşürüldü: W-0001", out)
         self.assertFalse(lock.exists())
         self.assertEqual(self.r.open("src/a.py", title="devralan").returncode, 0)
-        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 1)  # kilidi düşen iş canlı sayılmaz
+        self.assertEqual(self.r.nightshift("beat", "W-0001").returncode, 1)  # kilidi düşen iş canlı sayılmaz
 
     def test_beat_keeps_lock_alive(self):
         self.r.open("src/a.py")
         lock = self.r.root / ".claude/work/locks/W-0001.lock"
         old = time.time() - 7200
         os.utime(lock, (old, old))
-        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 0)
-        self.assertNotIn("düşürüldü", self.r.crew("status").stdout)
+        self.assertEqual(self.r.nightshift("beat", "W-0001").returncode, 0)
+        self.assertNotIn("düşürüldü", self.r.nightshift("status").stdout)
 
     def test_budget_exceeded_on_beat(self):
         self.r.open("src/a.py")
         rec = next((self.r.root / ".claude/work").glob("W-0001-*.yaml"))
         rec.write_text(rec.read_text().replace("deadline: ", "deadline: 2000-01-01T00:00:00 #"))
-        self.assertEqual(self.r.crew("beat", "W-0001").returncode, 4)
+        self.assertEqual(self.r.nightshift("beat", "W-0001").returncode, 4)
 
 
 class AreaAndYamlTests(Base):
     def test_area_resolves_and_flags_unowned(self):
-        out = json.loads(self.r.crew("area", "src/a.py", "migrations/0001.py").stdout)
+        out = json.loads(self.r.nightshift("area", "src/a.py", "migrations/0001.py").stdout)
         self.assertEqual(sorted(out["areas"]), ["backend", "db"])
         self.assertTrue(out["split"])
-        out = json.loads(self.r.crew("area", "src/a.py", "FROZEN").stdout)
+        out = json.loads(self.r.nightshift("area", "src/a.py", "FROZEN").stdout)
         self.assertEqual(out["unowned"], ["FROZEN"])
         self.assertIsNone(out["risk"])
         self.assertTrue(out["requires"]["approval"])
@@ -460,30 +460,30 @@ class AreaAndYamlTests(Base):
     def test_exclude_and_unowned(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("paths: [src/**, tests/**]", "paths: [src/**, tests/**]\n    exclude: [src/b.py]").replace("risk:\n  C0", "unowned: [.claude/**]\nrisk:\n  C0"))
-        out = json.loads(self.r.crew("area", "src/a.py", "src/b.py").stdout)
+        out = json.loads(self.r.nightshift("area", "src/a.py", "src/b.py").stdout)
         self.assertEqual(out["unowned"], ["src/b.py"])
-        res = self.r.crew("unowned")
+        res = self.r.nightshift("unowned")
         self.assertEqual(res.returncode, 1)
         self.assertIn("src/b.py", res.stderr)
 
     def test_yaml_reads_legacy_record_and_roundtrips(self):
-        crew = load_crew()
+        nightshift = load_nightshift()
         legacy = (PKG / "tests" / "fixtures" / "legacy-record.yaml").read_text()
-        data = crew.parse_yaml(legacy)
+        data = nightshift.parse_yaml(legacy)
         self.assertEqual(data["id"], "W-0002")
         self.assertEqual(data["overlaps_with"], ["W-0001"])
         self.assertEqual(data["plan"], None)
         self.assertEqual(len(data["files"]), 10)
-        self.assertEqual(crew.parse_yaml(crew.dump_yaml(data)), data)
+        self.assertEqual(nightshift.parse_yaml(nightshift.dump_yaml(data)), data)
 
     def test_status_reads_legacy_records(self):
         work = self.r.root / ".claude/work"
         work.mkdir(parents=True, exist_ok=True)
         (work / "W-0002-eski.yaml").write_text((PKG / "tests/fixtures/legacy-record.yaml").read_text())
-        out = self.r.crew("status").stdout
+        out = self.r.nightshift("status").stdout
         self.assertIn("W-0002 [awaiting_human]", out)
         # eski kaydın dosyalarıyla kesişen yeni iş reddedilir
-        self.assertEqual(self.r.crew("open", "--title", "y", "--file", "app/migrations/FROZEN").returncode, 5)
+        self.assertEqual(self.r.nightshift("open", "--title", "y", "--file", "app/migrations/FROZEN").returncode, 5)
 
 
 class SchemaTests(Base):
@@ -523,21 +523,21 @@ class SchemaTests(Base):
         return json.loads((PKG / "schemas" / f"{name}.schema.json").read_text())
 
     def test_written_records_events_and_ownership_match_schemas(self):
-        crew = load_crew()
+        nightshift = load_nightshift()
         self.r.open("src/a.py")
-        self.r.crew("round", "W-0001")
-        self.r.crew("block", "W-0001", "eksik-baglam", "soru")
-        self.r.crew("claim", "W-0001")
+        self.r.nightshift("round", "W-0001")
+        self.r.nightshift("block", "W-0001", "eksik-baglam", "soru")
+        self.r.nightshift("claim", "W-0001")
         self.full_pass()
-        self.r.crew("approve", "W-0001")
-        rec = crew.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
+        self.r.nightshift("approve", "W-0001")
+        rec = nightshift.parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
         rec.pop("_file", None)
         self.assertEqual(self.check(self.schema("work-item"), rec), [])
         for ev in self.r.events():
             self.assertEqual(self.check(self.schema("event"), ev), [], ev)
-        own = crew.parse_yaml(OWNERSHIP)
+        own = nightshift.parse_yaml(OWNERSHIP)
         self.assertEqual(self.check(self.schema("ownership"), own), [])
-        legacy = crew.parse_yaml((PKG / "tests/fixtures/legacy-record.yaml").read_text())
+        legacy = nightshift.parse_yaml((PKG / "tests/fixtures/legacy-record.yaml").read_text())
         self.assertEqual(self.check(self.schema("work-item"), legacy), [])
 
 
@@ -558,8 +558,8 @@ class IndependenceTests(unittest.TestCase):
 
 class ExampleTests(unittest.TestCase):
     def test_example_ownership_matches_schema_and_files_exist(self):
-        crew = load_crew()
-        own = crew.parse_yaml((PKG / "examples/.claude/ownership.yaml").read_text())
+        nightshift = load_nightshift()
+        own = nightshift.parse_yaml((PKG / "examples/.claude/ownership.yaml").read_text())
         checker = SchemaTests()
         self.assertEqual(checker.check(checker.schema("ownership"), own), [])
         for row in own["areas"].values():
@@ -567,14 +567,14 @@ class ExampleTests(unittest.TestCase):
                 self.assertTrue((PKG / "examples" / ref).exists(), ref)
         self.assertTrue(set(own["areas"]["db"]["locks"]))
 
-    def test_example_resolves_areas_with_crew_area(self):
+    def test_example_resolves_areas_with_nightshift_area(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve() / "p"
             (root / ".claude").mkdir(parents=True)
             (root / ".claude" / "ownership.yaml").write_text((PKG / "examples/.claude/ownership.yaml").read_text())
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             env = {**os.environ, "CLAUDE_PROJECT_DIR": str(root)}
-            out = json.loads(subprocess.run([sys.executable, str(CREW), "area", "app/routes/a.py", "migrations/0001.py", "migrations/FROZEN"],
+            out = json.loads(subprocess.run([sys.executable, str(NIGHTSHIFT), "area", "app/routes/a.py", "migrations/0001.py", "migrations/FROZEN"],
                                             cwd=root, env=env, capture_output=True, text=True).stdout)
             self.assertEqual(sorted(out["areas"]), ["api", "db"])
             self.assertEqual(out["unowned"], ["migrations/FROZEN"])
@@ -598,15 +598,15 @@ class RoleTextTests(unittest.TestCase):
         states = "eksik-baglam|yetki-yok|karar-celiskisi|dogrulama-basarisiz"
         for path in list((PKG / "agents").glob("*.md")) + list((PKG / "skills").glob("*/SKILL.md")):
             text = path.read_text()
-            self.assertIsNone(re.search(rf"crew block ({states}) W-", text), path.name)
-            for m in re.finditer(r"crew block (\S+) (\S+)", text):
+            self.assertIsNone(re.search(rf"nightshift block ({states}) W-", text), path.name)
+            for m in re.finditer(r"nightshift block (\S+) (\S+)", text):
                 if m.group(1).startswith("W-"):
                     self.assertRegex(m.group(2), states, path.name)
 
     def test_agent_texts_never_tell_agents_to_cancel(self):
         for path in list((PKG / "agents").glob("*.md")) + list((PKG / "skills").glob("*/SKILL.md")):
             for line in path.read_text().splitlines():
-                if "crew cancel" in line:
+                if "nightshift cancel" in line:
                     self.assertRegex(line.lower(), r"çağırma|yalnız insan|ajan", f"{path.name}: {line}")
 
 
@@ -617,31 +617,31 @@ class AuditFixes(Base):
         self.r.low()
         self.r.open("src/a.py")
         self.full_pass(reviewer=False)
-        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
+        self.assertEqual(self.r.nightshift("close", "W-0001").returncode, 0)
         for cmd in (["reject", "W-0001", "--why", "x"], ["block", "W-0001", "eksik-baglam", "s"], ["round", "W-0001"],
                     ["approve", "W-0001", "--why", "x"], ["report", "W-0001", "--role", "tester", "--gate", "test=pass"]):
-            res = self.r.crew(*cmd)
+            res = self.r.nightshift(*cmd)
             self.assertNotEqual(res.returncode, 0, cmd)
             self.assertIn("kapalı", res.stderr, cmd)
         self.assertIn("status: done", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
 
     def test_pattern_scope_does_not_open_the_whole_directory(self):
-        crew = load_crew()
-        self.assertTrue(crew.in_scope("src/a.py", "src/*.py"))
-        self.assertFalse(crew.in_scope("src/deep/secret.txt", "src/*.py"))
-        self.assertTrue(crew.in_scope("src/deep/x.py", "src/deep/"))
-        self.assertTrue(crew.in_scope("src/deep/x.py", "src/deep"))
-        self.assertFalse(crew.in_scope("src/deeper/x.py", "src/deep"))
+        nightshift = load_nightshift()
+        self.assertTrue(nightshift.in_scope("src/a.py", "src/*.py"))
+        self.assertFalse(nightshift.in_scope("src/deep/secret.txt", "src/*.py"))
+        self.assertTrue(nightshift.in_scope("src/deep/x.py", "src/deep/"))
+        self.assertTrue(nightshift.in_scope("src/deep/x.py", "src/deep"))
+        self.assertFalse(nightshift.in_scope("src/deeper/x.py", "src/deep"))
         self.r.low()
         self.r.open("src/*.py")
         wt = self.r.wt()
         (wt / "src" / "deep").mkdir()
         self.r.commit_in_wt(name="src/deep/secret.txt", text="s\n")
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        self.assertIn("src/deep/secret.txt", self.r.crew("close", "W-0001").stderr)
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertIn("src/deep/secret.txt", self.r.nightshift("close", "W-0001").stderr)
 
     def test_risk_comes_from_files_and_cannot_be_lowered(self):
-        res = self.r.crew("open", "--title", "x", "--area", "backend", "--file", "migrations/001.sql")
+        res = self.r.nightshift("open", "--title", "x", "--area", "backend", "--file", "migrations/001.sql")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("C3", res.stdout)  # alan backend (C2) dense de dosya db alanında
         res = self.r.open("src/a.py", extra=["--risk", "C0"])
@@ -652,14 +652,14 @@ class AuditFixes(Base):
     def test_unowned_file_cannot_enter_a_job(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("risk:\n  C0", "unowned: [migrations/FROZEN]\nrisk:\n  C0"))
-        res = self.r.crew("open", "--title", "x", "--area", "db", "--file", "migrations/FROZEN")
+        res = self.r.nightshift("open", "--title", "x", "--area", "db", "--file", "migrations/FROZEN")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("unowned", res.stderr)
 
     def test_area_reports_the_strictest_risk_not_alphabetical(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("C0", "low").replace("C2", "mid").replace("C3", "high"))
-        out = json.loads(self.r.crew("area", "src/a.py", "migrations/1.sql").stdout)
+        out = json.loads(self.r.nightshift("area", "src/a.py", "migrations/1.sql").stdout)
         self.assertEqual(out["risk"], "high")
 
     def test_tester_report_taken_on_dirty_tree_does_not_close(self):
@@ -667,9 +667,9 @@ class AuditFixes(Base):
         self.r.open("src/a.py")
         self.r.commit_in_wt()
         (self.r.wt() / "src" / "a.py").write_text("x = 3\n")
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
         self.r.git("checkout", "--", "src/a.py", cwd=self.r.wt())
-        res = self.r.crew("close", "W-0001")
+        res = self.r.nightshift("close", "W-0001")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("kirli ağaçta", res.stderr)
 
@@ -679,12 +679,12 @@ class AuditFixes(Base):
         self.r.git("add", "-A")
         self.r.git("commit", "-q", "-m", "arch")
         self.r.low()
-        self.r.crew("open", "--title", "x", "--area", "backend", "--file", "src/a.py", "--file", "arch/")
+        self.r.nightshift("open", "--title", "x", "--area", "backend", "--file", "src/a.py", "--file", "arch/")
         wt = self.r.wt()
         self.r.git("rm", "-q", "arch/architecture.yaml", cwd=wt)
         self.r.commit_in_wt()
-        self.r.crew("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
-        res = self.r.crew("close", "W-0001")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        res = self.r.nightshift("close", "W-0001")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("silinmiş", res.stderr)
 
@@ -694,7 +694,7 @@ class AuditFixes(Base):
         wt = self.r.wt()
         self.r.git("mv", "src/b.py", "src/new.py", cwd=wt)
         self.r.git("commit", "-q", "-m", "mv", cwd=wt)
-        res = self.r.crew("scope", "--base", "main", cwd=wt)
+        res = self.r.nightshift("scope", "--base", "main", cwd=wt)
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("src/b.py", res.stderr)
 
@@ -707,16 +707,16 @@ class E2EFixes(Base):
         self.r.commit_in_wt()
         head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt())
         for ref in ("HEAD", head[:7]):
-            res = self.r.crew("report", "W-0001", "--role", "writer", "--commit", ref)
+            res = self.r.nightshift("report", "W-0001", "--role", "writer", "--commit", ref)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("(güncel)", res.stdout)
         self.assertEqual(self.r.events()[-1]["data"]["commit"], head)
-        self.assertEqual(self.r.crew("report", "W-0001", "--role", "writer", "--commit", "yok").returncode, 1)
+        self.assertEqual(self.r.nightshift("report", "W-0001", "--role", "writer", "--commit", "yok").returncode, 1)
 
     def test_gate_commands_come_from_every_area_the_files_touch(self):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("areas:\n", "areas:\n  maps:\n    paths: [\"arch/**\"]\n    risk: C3\n", 1))
-        res = self.r.crew("open", "--title", "x", "--area", "maps", "--file", "arch/flows/a.yaml", "--file", "src/a.py")
+        res = self.r.nightshift("open", "--title", "x", "--area", "maps", "--file", "arch/flows/a.yaml", "--file", "src/a.py")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("lint (true)", res.stdout)
         self.assertIn("test (python3 -m unittest)", res.stdout)
@@ -735,22 +735,22 @@ class E2EFixes(Base):
         self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
         self.assertTrue((self.r.wt() / "web" / "node_modules" / "lib" / "x.js").exists())
         self.assertEqual(self.r.git("status", "--porcelain", cwd=self.r.wt()), "")       # bağ commit'e girmez
-        self.assertEqual(self.r.crew("cancel", "W-0001", "x", "--remove-worktree").returncode, 0)
+        self.assertEqual(self.r.nightshift("cancel", "W-0001", "x", "--remove-worktree").returncode, 0)
         self.assertTrue((web / "node_modules" / "lib" / "x.js").exists())               # hedef silinmedi
 
     def test_digest_sees_a_hand_merged_branch_and_lists_open_jobs(self):
         self.r.low()
         self.r.open("src/a.py")
         self.full_pass(reviewer=False)
-        self.assertEqual(self.r.crew("close", "W-0001").returncode, 0)
-        out = self.r.crew("digest").stdout
-        if "birleşti →" not in out:                                      # crew birleştirmediyse insan elle birleştirir
+        self.assertEqual(self.r.nightshift("close", "W-0001").returncode, 0)
+        out = self.r.nightshift("digest").stdout
+        if "birleşti →" not in out:                                      # nightshift birleştirmediyse insan elle birleştirir
             self.assertIn("birleştirilmedi", out)
             self.r.git("checkout", "-q", "-b", "feature")
-            self.r.git("merge", "-q", "--no-edit", "crew/W-0001")
-            self.assertIn("birleşti (elle) → feature", self.r.crew("digest").stdout)
+            self.r.git("merge", "-q", "--no-edit", "nightshift/W-0001")
+            self.assertIn("birleşti (elle) → feature", self.r.nightshift("digest").stdout)
         self.r.open("src/b.py")
-        self.assertIn("açık işler:\n  W-0002", self.r.crew("digest").stdout)
+        self.assertIn("açık işler:\n  W-0002", self.r.nightshift("digest").stdout)
 
     def test_node_modules_installed_after_open_is_linked_on_claim(self):
         web = self.r.root / "web"
@@ -762,8 +762,8 @@ class E2EFixes(Base):
         self.r.open("src/a.py")
         self.assertFalse((self.r.wt() / "web" / "node_modules").exists())
         (web / "node_modules").mkdir()                                     # kullanıcı sonradan kurdu
-        self.assertEqual(self.r.crew("block", "W-0001", "eksik-baglam", "kurulum yok").returncode, 0)
-        res = self.r.crew("claim", "W-0001")
+        self.assertEqual(self.r.nightshift("block", "W-0001", "eksik-baglam", "kurulum yok").returncode, 0)
+        res = self.r.nightshift("claim", "W-0001")
         self.assertIn("web/node_modules ana kopyadan bağlandı", res.stdout)
         self.assertTrue((self.r.wt() / "web" / "node_modules").is_symlink())
 
@@ -771,7 +771,7 @@ class E2EFixes(Base):
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace('test: ["python3 -m unittest"]', 'test: ["vitest run --outputFile={report} src"]'))
         self.r.git("commit", "-qam", "gate")
-        res = self.r.crew("open", "--title", "x", "--file", "src/a.py")
+        res = self.r.nightshift("open", "--title", "x", "--file", "src/a.py")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("doldurulmamış yer tutucu ({report})", res.stderr)
 
@@ -782,11 +782,11 @@ class E2EFixes(Base):
         (self.r.root / "src" / "pw" / "h.py").write_text("x = 1\n")
         self.r.git("add", "-A")
         self.r.git("commit", "-q", "-m", "pw")
-        res = self.r.crew("open", "--title", "x", "--file", "src/pw")             # sonda / yok
+        res = self.r.nightshift("open", "--title", "x", "--file", "src/pw")             # sonda / yok
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("risk: C3", res.stdout)
         self.assertIn("- src/pw/", next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
-        area = json.loads(self.r.crew("area", "src/pw").stdout)
+        area = json.loads(self.r.nightshift("area", "src/pw").stdout)
         self.assertIn("secret", area["areas"])
 
     def test_node_modules_not_ignored_by_the_project_is_not_linked(self):
@@ -799,7 +799,7 @@ class E2EFixes(Base):
         self.assertFalse((self.r.wt() / "web" / "node_modules").exists())
 
     def test_open_warns_on_file_outside_every_area(self):
-        res = self.r.crew("open", "--title", "x", "--file", "Untitled")
+        res = self.r.nightshift("open", "--title", "x", "--file", "Untitled")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("alansız dosya", res.stderr)
 
@@ -815,7 +815,7 @@ class PluginBundle(unittest.TestCase):
         self.assertNotIn("headers", servers["context7"])   # anahtar yok: kullanıcıdan bir şey beklenmez
         tools = {a: next(line for line in (root / "agents" / f"{a}.md").read_text().splitlines() if line.startswith("tools:"))
                  for a in ("writer", "tester", "reviewer")}
-        self.assertIn("mcp__plugin_crew_context7__*", tools["writer"])
+        self.assertIn("mcp__plugin_nightshift_context7__*", tools["writer"])
         self.assertNotIn("mcp__", tools["tester"] + tools["reviewer"])
 
 
@@ -825,27 +825,27 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("tools: Read\n", outsider)                  # yazamaz, komut koşamaz, arayamaz
         self.assertIn("Çözüm önerme", outsider)
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
-        for must in ("crew:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
+        for must in ("nightshift:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
                      "arşivlenmeden", "AskUserQuestion", "özellik kartı", "planned:", "Özellik tasarımı",
-                     "Yeni özellik düşük sayılmaz", "## Bağlama", "crew layout ownership --write"):
+                     "Yeni özellik düşük sayılmaz", "## Bağlama", "nightshift layout ownership --write"):
             self.assertIn(must, shape, must)
-        self.assertIn("/crew:shape", (root / "skills" / "start" / "SKILL.md").read_text())
-        self.assertIn("/crew:shape", (root / "README.md").read_text())
+        self.assertIn("/nightshift:shape", (root / "skills" / "start" / "SKILL.md").read_text())
+        self.assertIn("/nightshift:shape", (root / "README.md").read_text())
 
     def test_health_skill_separates_script_answers_from_human_answer(self):
         root = Path(__file__).resolve().parent.parent
         health = (root / "skills" / "health" / "SKILL.md").read_text()
-        for must in ("crew layout verify --run <özellik>", "ortam hazır değil", "iç terim yazma", "crew layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
+        for must in ("nightshift layout verify --run <özellik>", "ortam hazır değil", "iç terim yazma", "nightshift layout review", "yalnız kullanıcı cevaplar", "kod yazılmaz", "AskUserQuestion"):
             self.assertIn(must, health, must)
 
     def test_discover_skill_looks_before_recommending_and_asks_before_writing(self):
         root = Path(__file__).resolve().parent.parent
         text = (root / "skills" / "discover" / "SKILL.md").read_text()
-        for must in ("crew discover run", "crew discover answer", "crew discover finalize", "AskUserQuestion", "**ortak** (`-`)",
+        for must in ("nightshift discover run", "nightshift discover answer", "nightshift discover finalize", "AskUserQuestion", "**ortak** (`-`)",
                      "Kullanıcı onaylamadan cevap yazma", "tests.run", "Hiçbir şeyi commit'leme"):
             self.assertIn(must, text, must)
-        self.assertIn("/crew:discover", (root / "skills" / "shape" / "SKILL.md").read_text())
-        self.assertIn("/crew:discover", (root / "README.md").read_text())
+        self.assertIn("/nightshift:discover", (root / "skills" / "shape" / "SKILL.md").read_text())
+        self.assertIn("/nightshift:discover", (root / "README.md").read_text())
 
     def test_repo_ships_what_publishing_needs(self):
         root = Path(__file__).resolve().parent.parent
@@ -854,7 +854,7 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("MIT License", (root / "LICENSE").read_text())
         self.assertIn(manifest["version"], (root / "CHANGELOG.md").read_text())
         readme = (root / "README.md").read_text()
-        for must in ("/plugin install crew", "LICENSE", "PRIVACY.md", "docs/getting-started.md", "/crew:health"):
+        for must in ("/plugin install nightshift", "LICENSE", "PRIVACY.md", "docs/getting-started.md", "/nightshift:health"):
             self.assertIn(must, readme, must)
         for name in ("PRIVACY.md", "docs/getting-started.md", "THIRD_PARTY_NOTICES.md"):
             self.assertTrue((root / name).exists(), name)

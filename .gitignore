@@ -14,7 +14,7 @@ node_modules/
 dist/
 .vite/
 
-# Yerel Claude Code ve crew durumu (iş kayıtları, plan, keşif önbelleği depoya girmez)
+# Yerel Claude Code ve nightshift durumu (iş kayıtları, plan, keşif önbelleği depoya girmez)
 .claude/settings.local.json
 .claude/launch.json
 .claude/work/

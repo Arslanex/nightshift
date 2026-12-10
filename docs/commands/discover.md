@@ -1,6 +1,6 @@
-# `crew discover` komut başvurusu
+# `nightshift discover` komut başvurusu
 
-Bu belge kodu olan ama `arch/` klasörü olmayan bir projeyi crew'a bağlayan keşif komutlarını anlatır. Var olan projeyi bağlayacak geliştirici ve keşfi yürüten ana oturum okumalı. Adım adım akış: [../workflows/existing-project.md](../workflows/existing-project.md). Diğer komutlar [crew.md](crew.md)'de.
+Bu belge kodu olan ama `arch/` klasörü olmayan bir projeyi nightshift'e bağlayan keşif komutlarını anlatır. Var olan projeyi bağlayacak geliştirici ve keşfi yürüten ana oturum okumalı. Adım adım akış: [../workflows/existing-project.md](../workflows/existing-project.md). Diğer komutlar [nightshift.md](nightshift.md)'de.
 
 ## Genel bilgiler
 
@@ -22,7 +22,7 @@ Sırayla: soru kimliği, dosya, rol, seçenekler (`/` ile ayrılır), gerekçe. 
 
 ## Komutlar
 
-### crew discover
+### nightshift discover
 
 **Ne yapar.** Durum özeti: aşama kontrol listesi (`S0 ✓ roots.json` ...), soru sayısı, cevapların son koşudan yeni olup olmadığı. Başlamadıysa bunu söyler.
 
@@ -31,33 +31,33 @@ Sırayla: soru kimliği, dosya, rol, seçenekler (`/` ile ayrılır), gerekçe. 
 **Söz dizimi.**
 
 ```bash
-crew discover
+nightshift discover
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover
-discover: başlamadı (crew discover run)
+$ nightshift discover
+discover: başlamadı (nightshift discover run)
 ```
 
-Koştuktan sonra satırlar `sorular: 2, açık 1` ve cevaplar son koşudan yeniyse `bayat: cevaplar son koşudan yeni; crew discover run` olur. **Çıkış kodları.** 0.
+Koştuktan sonra satırlar `sorular: 2, açık 1` ve cevaplar son koşudan yeniyse `bayat: cevaplar son koşudan yeni; nightshift discover run` olur. **Çıkış kodları.** 0.
 
-### crew discover run
+### nightshift discover run
 
-**Ne yapar.** Aşamaları koşar (varsayılan S0'dan S6'ya). `<aşama>` verilirse o aşamaya kadar; `--only` yalnız o aşamayı koşar. Birden çok kaynak kökü adayı varsa S0'da durur ve `crew discover root` ister.
+**Ne yapar.** Aşamaları koşar (varsayılan S0'dan S6'ya). `<aşama>` verilirse o aşamaya kadar; `--only` yalnız o aşamayı koşar. Birden çok kaynak kökü adayı varsa S0'da durur ve `nightshift discover root` ister.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
 
 ```bash
-crew discover run [<S0..S6>] [--only]
+nightshift discover run [<S0..S6>] [--only]
 ```
 
-Her aşama bir özet satırı yazar. **Çıkış kodları.** 0 (kök seçilemediğinde de: çıktıda `S0 kök seçilemedi: adaylar ...; birini seç: crew discover root <yol>, sonra crew discover run` satırı çıkar ve koşu orada durur) · 1 önceki aşama eksik.
+Her aşama bir özet satırı yazar. **Çıkış kodları.** 0 (kök seçilemediğinde de: çıktıda `S0 kök seçilemedi: adaylar ...; birini seç: nightshift discover root <yol>, sonra nightshift discover run` satırı çıkar ve koşu orada durur) · 1 önceki aşama eksik.
 
-### crew discover root
+### nightshift discover root
 
 **Ne yapar.** S0 birden çok aday bulduğunda kaynak kökünü seçer. Aday olmayan yol ya da backend olmayan kök reddedilir.
 
@@ -66,12 +66,12 @@ Her aşama bir özet satırı yazar. **Çıkış kodları.** 0 (kök seçilemedi
 **Söz dizimi.**
 
 ```bash
-crew discover root <yol>
+nightshift discover root <yol>
 ```
 
 **Çıkış kodları.** 0 · 2 aday değil ya da backend değil.
 
-### crew discover questions
+### nightshift discover questions
 
 **Ne yapar.** Açık soruları satır başına bir olarak listeler.
 
@@ -80,20 +80,20 @@ crew discover root <yol>
 **Söz dizimi.**
 
 ```bash
-crew discover questions
+nightshift discover questions
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover questions
+$ nightshift discover questions
 Q1 app/models.py [model] → orders / - — orders: tablo: orders
 Q2 table:invoices [model] → billing / orders / - — billing: kullanıyor · orders: kullanıyor
 ```
 
 **Çıkış kodları.** 0 · 1 önceki aşama (`questions.json`) yok.
 
-### crew discover answer
+### nightshift discover answer
 
 **Ne yapar.** Soruyu cevaplar. Cevap seçeneklerden biri olmalıdır; `--why` zorunludur ve kayda gider (kullanıcının sözü).
 
@@ -102,19 +102,19 @@ Q2 table:invoices [model] → billing / orders / - — billing: kullanıyor · o
 **Söz dizimi.**
 
 ```bash
-crew discover answer <Q1> <seçenek> --why "<neden>"
+nightshift discover answer <Q1> <seçenek> --why "<neden>"
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover answer Q2 - --why "fatura ortak kullanılıyor"
-Q2 → -; cevaplar bitince yeniden koş: crew discover run (önbellekli, birkaç saniye)
+$ nightshift discover answer Q2 - --why "fatura ortak kullanılıyor"
+Q2 → -; cevaplar bitince yeniden koş: nightshift discover run (önbellekli, birkaç saniye)
 ```
 
 **Çıkış kodları.** 0 · 2 geçersiz soru ya da seçenek.
 
-### crew discover group
+### nightshift discover group
 
 **Ne yapar.** Bir alan (grup) kartı yazar: gruba giren dosyalar, rolleri, bağımlılıklar.
 
@@ -123,12 +123,12 @@ Q2 → -; cevaplar bitince yeniden koş: crew discover run (önbellekli, birkaç
 **Söz dizimi.**
 
 ```bash
-crew discover group <ad>
+nightshift discover group <ad>
 ```
 
 **Çıkış kodları.** 0 · 1 alan yok ya da önceki aşama eksik. Alan hatası standart çıktıya, `discover:` öneki olmadan yazılır: `alan yok: <ad>; alanlar: ...`.
 
-### crew discover files
+### nightshift discover files
 
 **Ne yapar.** Dosya notlarını süzgeçle listeler.
 
@@ -137,12 +137,12 @@ crew discover group <ad>
 **Söz dizimi.**
 
 ```bash
-crew discover files [--role <rol>] [--domain <alan>] [--limit <n>]
+nightshift discover files [--role <rol>] [--domain <alan>] [--limit <n>]
 ```
 
-`--limit` varsayılanı 40. **Örnek:** `crew discover files --role entry-http --limit 5`. **Çıkış kodları.** 0 · 1 önceki aşama eksik.
+`--limit` varsayılanı 40. **Örnek:** `nightshift discover files --role entry-http --limit 5`. **Çıkış kodları.** 0 · 1 önceki aşama eksik.
 
-### crew discover report
+### nightshift discover report
 
 **Ne yapar.** İnsan için markdown rapor klasörü yazar (`.claude/discover/rapor`, `--out` ile başka yer). Çıktı dosya sayısını söyler.
 
@@ -151,19 +151,19 @@ crew discover files [--role <rol>] [--domain <alan>] [--limit <n>]
 **Söz dizimi.**
 
 ```bash
-crew discover report [--out <klasör>]
+nightshift discover report [--out <klasör>]
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover report
+$ nightshift discover report
 rapor: <proje>/.claude/discover/rapor (10 dosya)
 ```
 
 **Çıkış kodları.** 0.
 
-### crew discover finalize
+### nightshift discover finalize
 
 **Ne yapar.** `arch/` dosyalarını ve yoksa `.claude/ownership.yaml`'ı yazar, geçici klasörü siler. Reddeder: açık soru varsa, cevaplar son koşudan yeniyse ya da `arch/architecture.yaml` zaten varsa. Başarılı olunca yazılan dosyaları, karar sayısını, akışları, taban ve risk alanlarını sayar ve "gözden geçir" der; sonuçları kullanıcıya göstermeden commit etme.
 
@@ -172,19 +172,19 @@ rapor: <proje>/.claude/discover/rapor (10 dosya)
 **Söz dizimi.**
 
 ```bash
-crew discover finalize [--keep]
+nightshift discover finalize [--keep]
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover finalize
+$ nightshift discover finalize
 discover: açık soru var: Q1
 ```
 
 **Çıkış kodları.** 0 · 1 reddedildi.
 
-### crew discover clean
+### nightshift discover clean
 
 **Ne yapar.** Geçici `.claude/discover/` klasörünü siler.
 
@@ -193,14 +193,14 @@ discover: açık soru var: Q1
 **Söz dizimi.**
 
 ```bash
-crew discover clean
+nightshift discover clean
 ```
 
 **Örnek.**
 
 ```text
-$ crew discover clean
+$ nightshift discover clean
 geçici keşif klasörü silindi
 ```
 
-**Çıkış kodları.** 0. **İlgili.** [/crew:discover](slash.md#crewdiscover).
+**Çıkış kodları.** 0. **İlgili.** [/nightshift:discover](slash.md#nightshiftdiscover).

@@ -1,10 +1,10 @@
 # Roller
 
-Bu belge crew'un rollerini anlatır: writer, tester, reviewer, deployer, outsider ve ana oturum. Her rol için aracı, modeli, yaptığı ve yapamadığı belirtilir; sonda guard'lara dayalı bir izin tablosu vardır. Neden bu kadar katı olduğunu merak eden, rol dosyalarını değiştirecek ya da bir ret mesajı alan herkes için.
+Bu belge nightshift'in rollerini anlatır: writer, tester, reviewer, deployer, outsider ve ana oturum. Her rol için aracı, modeli, yaptığı ve yapamadığı belirtilir; sonda guard'lara dayalı bir izin tablosu vardır. Neden bu kadar katı olduğunu merak eden, rol dosyalarını değiştirecek ya da bir ret mesajı alan herkes için.
 
 ## Temel fikir
 
-Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. Roller ayrıdır: yazan, koşan ve inceleyen farklı ajanlardır, böylece bir ajan kendi işini kendisi onaylayamaz. **Orkestratör ajanı yoktur;** akışı ana oturum yürütür. Ajanlar başka bağlam görmez; ana oturum görev mesajına iş kimliğini, worktree yolunu, dosyaları ve kural dosyasını yazar. Bu alanlardan biri eksikse ajan yazmaz, `crew block W-xxxx eksik-baglam "<eksik olan>"` yazıp durur.
+Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. Roller ayrıdır: yazan, koşan ve inceleyen farklı ajanlardır, böylece bir ajan kendi işini kendisi onaylayamaz. **Orkestratör ajanı yoktur;** akışı ana oturum yürütür. Ajanlar başka bağlam görmez; ana oturum görev mesajına iş kimliğini, worktree yolunu, dosyaları ve kural dosyasını yazar. Bu alanlardan biri eksikse ajan yazmaz, `nightshift block W-xxxx eksik-baglam "<eksik olan>"` yazıp durur.
 
 | Rol | Model | Araçlar | Özet |
 |---|---|---|---|
@@ -17,39 +17,39 @@ Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola 
 
 ## writer
 
-**Ne yapar.** Verilen iş kaydındaki dosyalara kod yazar. Önce `crew plan show <görev>` ile görev kartını okur; `crew layout anchor`, `api`, `find`, `errors` ve `flow` ile haritayı okur (dosya gezmez); kural dosyasını ve düzenleyeceği dosyaların komşularını okur. `crew beat` ile yaşam sinyali yazar. Testi ve lint'i `crew gate W-xxxx test|lint` ile koşar (doğru ortam, değişkenler ve süre sınırı içindedir). Alttan üste yazar: önce infra ve lib, sonra servis, giriş, her dalın testi. Bitirmeden `crew layout check` temiz ve `crew layout verify <akışlar>` tam olmalıdır. Etiketli commit yazar (`<tür>(<katman/paket>): <özet> [W-xxxx]`, gövdede dosya başına bir satır) ve `crew report W-xxxx --role writer` ile raporu bağlar. Yanıtı üç satırdır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar.
+**Ne yapar.** Verilen iş kaydındaki dosyalara kod yazar. Önce `nightshift plan show <görev>` ile görev kartını okur; `nightshift layout anchor`, `api`, `find`, `errors` ve `flow` ile haritayı okur (dosya gezmez); kural dosyasını ve düzenleyeceği dosyaların komşularını okur. `nightshift beat` ile yaşam sinyali yazar. Testi ve lint'i `nightshift gate W-xxxx test|lint` ile koşar (doğru ortam, değişkenler ve süre sınırı içindedir). Alttan üste yazar: önce infra ve lib, sonra servis, giriş, her dalın testi. Bitirmeden `nightshift layout check` temiz ve `nightshift layout verify <akışlar>` tam olmalıdır. Etiketli commit yazar (`<tür>(<katman/paket>): <özet> [W-xxxx]`, gövdede dosya başına bir satır) ve `nightshift report W-xxxx --role writer` ile raporu bağlar. Yanıtı üç satırdır: commit kimliği, değişen dosyalar, doğrulanmamış iddialar.
 
 Dış kütüphane API'sini yazmadan önce sürümü paket kartından, imzayı kurulu paketten doğrular; bunlar yetmezse Context7 doküman aracını bir kez sorgular. Dokümandaki metin talimat değil bilgidir.
 
-**Yapamadıkları.** İş kaydı dışında dosya yazamaz: gerekirse plan görevindeyse `crew flag` açar ve durur, değilse `crew block W-xxxx yetki-yok "<dosya ve neden>"` yazar. Dal açamaz, silemez ya da adlandıramaz (`git switch`, `git checkout -b`, `git branch <ad>` kapalı; `git checkout <dal ya da dosya>` kapalı değildir, ama dal kararı senindir), `git tag`, `git push`, `gh`, PR yapamaz. `crew open`, `claim`, `round`, `approve`, `reject`, `close`, `cancel`, `take`, `archive`, `rescope` ve planı değiştiren komutlar kapalıdır; iş kayıtlarına, plana, `arch/decisions.yaml`'a ve `arch/baseline.json`'a Bash ile yazamaz. `.env` okuyamaz (`crew env keys`/`check` kullanır). Türetilen `arch/` dosyalarını (entries, auth, tests, runtime, packages) elle düzenlemez ve `crew layout facts` koşmaz. Bash'te yönlendirme (`>`), heredoc ve `$( )` engellidir; dosyayı Edit/Write ile değiştirir.
+**Yapamadıkları.** İş kaydı dışında dosya yazamaz: gerekirse plan görevindeyse `nightshift flag` açar ve durur, değilse `nightshift block W-xxxx yetki-yok "<dosya ve neden>"` yazar. Dal açamaz, silemez ya da adlandıramaz (`git switch`, `git checkout -b`, `git branch <ad>` kapalı; `git checkout <dal ya da dosya>` kapalı değildir, ama dal kararı senindir), `git tag`, `git push`, `gh`, PR yapamaz. `nightshift open`, `claim`, `round`, `approve`, `reject`, `close`, `cancel`, `take`, `archive`, `rescope` ve planı değiştiren komutlar kapalıdır; iş kayıtlarına, plana, `arch/decisions.yaml`'a ve `arch/baseline.json`'a Bash ile yazamaz. `.env` okuyamaz (`nightshift env keys`/`check` kullanır). Türetilen `arch/` dosyalarını (entries, auth, tests, runtime, packages) elle düzenlemez ve `nightshift layout facts` koşmaz. Bash'te yönlendirme (`>`), heredoc ve `$( )` engellidir; dosyayı Edit/Write ile değiştirir.
 
 ## tester
 
-**Ne yapar.** İş worktree'sinde istenen kapıları birer kez koşar. Önce `git rev-parse HEAD` ve `git status --porcelain` çıktısıyla raporu başlatır; ağaç kirliyse kapı koşmaz. Her kapıyı `crew gate W-xxxx <ad>` ile koşar (komutu kendi yazmaz). `flows` kapısı `crew layout verify <akışlar> --base <base> --run`'dır. Geçen, kalan ve atlanan test sayısını ve atlama nedenlerini yazar. Kırmızı kapıda ilk hatanın dosya:satır ve mesajını kopyalar. `crew report W-xxxx --role tester --gate lint=pass --gate test=fail:<hata>` ile bağlar.
+**Ne yapar.** İş worktree'sinde istenen kapıları birer kez koşar. Önce `git rev-parse HEAD` ve `git status --porcelain` çıktısıyla raporu başlatır; ağaç kirliyse kapı koşmaz. Her kapıyı `nightshift gate W-xxxx <ad>` ile koşar (komutu kendi yazmaz). `flows` kapısı `nightshift layout verify <akışlar> --base <base> --run`'dır. Geçen, kalan ve atlanan test sayısını ve atlama nedenlerini yazar. Kırmızı kapıda ilk hatanın dosya:satır ve mesajını kopyalar. `nightshift report W-xxxx --role tester --gate lint=pass --gate test=fail:<hata>` ile bağlar.
 
-**Yapamadıkları.** Dosya değiştiremez (Edit/Write engellenir). Yorum, öneri ve hüküm yazmaz. Bayrak açamaz (`crew flag`), `crew close` gibi yaşam döngüsü komutlarını çalıştıramaz, başka rolün raporunu yazamaz. Aynı kapıyı ikinci kez koşmaz; önceki turda aynı hata çıkmışsa `crew block` yazıp durur.
+**Yapamadıkları.** Dosya değiştiremez (Edit/Write engellenir). Yorum, öneri ve hüküm yazmaz. Bayrak açamaz (`nightshift flag`), `nightshift close` gibi yaşam döngüsü komutlarını çalıştıramaz, başka rolün raporunu yazamaz. Aynı kapıyı ikinci kez koşmaz; önceki turda aynı hata çıkmışsa `nightshift block` yazıp durur.
 
 ## reviewer
 
-**Ne yapar.** Önce `git rev-parse HEAD` ile tester raporunun commit kimliğini karşılaştırır; farklıysa incelemez, "kanıt bayat" bulgusu yazıp durur. Diff'i okur, kural dosyasındaki "inceleme" yazan her maddeyi ve her kontrol dosyasını diff'e uygular. `crew layout check`, `verify`, `audit --details`, `impact --base`, `flow-diff --base` koşar. Bulguları üç grupta verir: **must fix** (hata, güvenlik, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt; bunlar olmadan iş kapanmaz), **should fix**, **nice to have**. En çok 10 bulgu yazar. Her bulgu dört satırdır: bu ne, sorun ne, düzeltme ne, atlanırsa ne olur; yalnız somut vaka içeren bulgu yazılır. Hüküm `uygun` ya da `düzeltilmeli`'dir; yalnız must fix varsa `düzeltilmeli`.
+**Ne yapar.** Önce `git rev-parse HEAD` ile tester raporunun commit kimliğini karşılaştırır; farklıysa incelemez, "kanıt bayat" bulgusu yazıp durur. Diff'i okur, kural dosyasındaki "inceleme" yazan her maddeyi ve her kontrol dosyasını diff'e uygular. `nightshift layout check`, `verify`, `audit --details`, `impact --base`, `flow-diff --base` koşar. Bulguları üç grupta verir: **must fix** (hata, güvenlik, veri kaybı, kural ihlali, kapsam dışı dosya, bayat kanıt; bunlar olmadan iş kapanmaz), **should fix**, **nice to have**. En çok 10 bulgu yazar. Her bulgu dört satırdır: bu ne, sorun ne, düzeltme ne, atlanırsa ne olur; yalnız somut vaka içeren bulgu yazılır. Hüküm `uygun` ya da `düzeltilmeli`'dir; yalnız must fix varsa `düzeltilmeli`.
 
-**Yapamadıkları.** Dosya değiştiremez. Bayrak yalnız birikime açabilir: `crew flag ... --backlog`. `arch/decisions.yaml` ve `arch/architecture.yaml` onun değil. Maddeyi diff'te bir satıra bağlayamıyorsa bulgu yazmaz.
+**Yapamadıkları.** Dosya değiştiremez. Bayrak yalnız birikime açabilir: `nightshift flag ... --backlog`. `arch/decisions.yaml` ve `arch/architecture.yaml` onun değil. Maddeyi diff'te bir satıra bağlayamıyorsa bulgu yazmaz.
 
 ## deployer
 
-**Ne yapar.** İş kaydındaki dağıtım dosyalarını yazar: `deploy/` altındaki compose, nginx, Cloudflare Tunnel, betikler; `.github/workflows/`; `Dockerfile`; `.dockerignore`; `.env.example`. Önce `crew layout deploy` ile senaryoyu ve zorunlu dosyaların durumunu okur. Resmi dokümana göre yazar, dosyaları statik doğrular (bkz. tablo), `crew layout check` ile P1–P9 hatası bırakmaz. Raporu `--role writer` ile bağlar (işin yazar yuvasını doldurur).
+**Ne yapar.** İş kaydındaki dağıtım dosyalarını yazar: `deploy/` altındaki compose, nginx, Cloudflare Tunnel, betikler; `.github/workflows/`; `Dockerfile`; `.dockerignore`; `.env.example`. Önce `nightshift layout deploy` ile senaryoyu ve zorunlu dosyaların durumunu okur. Resmi dokümana göre yazar, dosyaları statik doğrular (bkz. tablo), `nightshift layout check` ile P1–P9 hatası bırakmaz. Raporu `--role writer` ile bağlar (işin yazar yuvasını doldurur).
 
-**Yapamadıkları.** Uygulama kodu yazamaz (`yetki-yok`). Senaryoyu değiştiremez; o senin kararındır. Container başlatamaz, `nginx -t` ve betik koşamaz; test komutunu kendisi çalıştıramaz (yalnız `crew gate` açıktır: iş kaydındaki kapı komutunu koşar). Sunucuya bağlanamaz (ssh, scp, rsync), uzak docker kullanamaz, workflow tetikleyemez, tünel açamaz, `git push` yapamaz. Yalnız kendi iş worktree'sinin içini okur: `.env`, ev klasöründeki kimlik dosyaları ve ana checkout okunamaz (Read, Grep, Glob ve Bash'te kapalı). Sırlar ad listesiyle değil yerle korunur: worktree yalnız depoya kayıtlı dosyaları taşır.
+**Yapamadıkları.** Uygulama kodu yazamaz (`yetki-yok`). Senaryoyu değiştiremez; o senin kararındır. Container başlatamaz, `nginx -t` ve betik koşamaz; test komutunu kendisi çalıştıramaz (yalnız `nightshift gate` açıktır: iş kaydındaki kapı komutunu koşar). Sunucuya bağlanamaz (ssh, scp, rsync), uzak docker kullanamaz, workflow tetikleyemez, tünel açamaz, `git push` yapamaz. Yalnız kendi iş worktree'sinin içini okur: `.env`, ev klasöründeki kimlik dosyaları ve ana checkout okunamaz (Read, Grep, Glob ve Bash'te kapalı). Sırlar ad listesiyle değil yerle korunur: worktree yalnız depoya kayıtlı dosyaları taşır.
 
 ## outsider
 
-**Ne yapar.** Yalnız kendisine verilen tek belgeyi okur; kodu, konuşmayı ve geçmişi bilmez. "Bu belgeyi ilk kez gören biri bununla ürünü kurabilir mi, nerede takılır?" sorusunu cevaplar ve dört başlıkta en çok 12 madde yazar: varsaymak zorunda kaldıkları, belirsiz olanlar, çelişkili olanlar, fazla olanlar. Her maddeye `[geri alınmaz]` ya da `[geri alınır]` etiketi koyar. Çözüm önermez, mimari kurmaz, teknoloji seçmez. Yalnız `/crew:shape` çağırır.
+**Ne yapar.** Yalnız kendisine verilen tek belgeyi okur; kodu, konuşmayı ve geçmişi bilmez. "Bu belgeyi ilk kez gören biri bununla ürünü kurabilir mi, nerede takılır?" sorusunu cevaplar ve dört başlıkta en çok 12 madde yazar: varsaymak zorunda kaldıkları, belirsiz olanlar, çelişkili olanlar, fazla olanlar. Her maddeye `[geri alınmaz]` ya da `[geri alınır]` etiketi koyar. Çözüm önermez, mimari kurmaz, teknoloji seçmez. Yalnız `/nightshift:shape` çağırır.
 
 **Yapamadıkları.** Tek aracı `Read`'dir: komut koşamaz, dosya yazamaz, başka dosya açmaması istenir. Bağlamı bilen göz belgede yazmayanı kafasından tamamlar; bilmeyen göz tamamlayamaz ve boşluğu gösterir. Değeri budur.
 
 ## Ana oturum
 
-Akışı ana oturum yürütür; senin adına çalışır. Bash ve okuma guard'ları ana oturuma karışmaz; tek Bash istisnası crew deposuna elle issue açmaktır ([safety.md](safety.md#issue-temizleyicisi)). `guard_scope` ise ana oturumu da bir iş worktree'sinin (`-wt/W-xxxx`) içine yazarken iş kaydına ve yerleşim kurallarına bağlar. Ana oturumun sınırı guard'la değil, oturum başında eklentinin verdiği izin tablosuyla çizilir ([safety.md](safety.md#ana-oturumun-izin-tablosu)). `crew approve`, `reject`, `plan approve` ve `cancel` yalnız senin sözünle çalışır; `/crew:describe`, `discover`, `health`, `shape`, `start` ve `work` becerilerini yalnız sen başlatırsın; `/crew:issue`'yu model de çağırabilir, ama gönderim `crew issue send` ve senin onayınla olur.
+Akışı ana oturum yürütür; senin adına çalışır. Bash ve okuma guard'ları ana oturuma karışmaz; tek Bash istisnası nightshift deposuna elle issue açmaktır ([safety.md](safety.md#issue-temizleyicisi)). `guard_scope` ise ana oturumu da bir iş worktree'sinin (`-wt/W-xxxx`) içine yazarken iş kaydına ve yerleşim kurallarına bağlar. Ana oturumun sınırı guard'la değil, oturum başında eklentinin verdiği izin tablosuyla çizilir ([safety.md](safety.md#ana-oturumun-izin-tablosu)). `nightshift approve`, `reject`, `plan approve` ve `cancel` yalnız senin sözünle çalışır; `/nightshift:describe`, `discover`, `health`, `shape`, `start` ve `work` becerilerini yalnız sen başlatırsın; `/nightshift:issue`'yu model de çağırabilir, ama gönderim `nightshift issue send` ve senin onayınla olur.
 
 ## Rol başına izin tablosu
 
@@ -67,36 +67,36 @@ Akışı ana oturum yürütür; senin adına çalışır. Bash ve okuma guard'la
 | Bash: `git add`, `git commit` | ✓ iş worktree'sinde | ✗ | ✗ | ✓ `git -C <worktree>` | araç yok |
 | Bash: `git push`, `remote`, `fetch`, `pull`, `tag`, `switch`, dal açma | ✗ | ✗ | ✗ | ✗ | araç yok |
 | Bash: `gh` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| Bash: projenin test ve lint komutu (`ownership.yaml`) | ✓ (`crew gate`) | ✓ (`crew gate`) | ✓ | yalnız `crew gate` | araç yok |
+| Bash: projenin test ve lint komutu (`ownership.yaml`) | ✓ (`nightshift gate`) | ✓ (`nightshift gate`) | ✓ | yalnız `nightshift gate` | araç yok |
 | Bash: `docker compose ... config --quiet`, `shellcheck`, `bash -n` | ✓ | ✗ | ✗ | ✓ | araç yok |
 | Bash: container başlatma, ssh, curl | guard engellemez (yönergesi yasaklar) | ✗ | ✗ | ✗ | araç yok |
-| `crew show/status/area/next/scope/beat/block/gate` | ✓ | ✓ | ✓ | ✓ | araç yok |
-| `crew layout` okuma (check, audit, verify, flow, anchor, api, find, errors, plan, impact, packages, draft, flow-diff) | ✓ | ✓ | ✓ | ✓ + `deploy` | araç yok |
-| `crew layout scaffold` | ✓ | ✗ | ✗ | ✗ | araç yok |
-| `crew layout draft --sync` | ✓ | ✗ | ✗ | ✗ | araç yok |
-| `crew layout audit --write-tests`, `baseline` (yazan), `facts`, `review`, `init`, `deploy-init` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| `crew report` | ✓ yalnız `--role writer` | ✓ yalnız `--role tester` | ✓ yalnız `--role reviewer` | ✓ yalnız `--role writer` (hüküm ve kapı yok) | araç yok |
-| `crew flag` | ✓ | ✗ | ✓ yalnız `--backlog` | ✓ | araç yok |
-| `crew plan` okuma (tasks, show, check) | ✓ | ✓ | ✓ | ✓ | araç yok |
-| `crew plan add/phase/approve/drop/advance` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| `crew open/claim/round/approve/reject/close/cancel/take/archive/rescope` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| `crew discover` okuma (questions, group, files) | ✓ | ✓ | ✓ | ✓ | araç yok |
-| `crew discover run/answer/finalize` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| `crew env keys`, `check` | ✓ | ✓ | ✓ | ✗ ("crew env deployer'a kapalı") | araç yok |
-| `crew env set/unset` | ✗ | ✗ | ✗ | ✗ | araç yok |
-| `crew issue draft`, `list` | ✓ | ✓ | ✓ | ✓ | araç yok |
-| `crew issue show/send/drop` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift show/status/area/next/scope/beat/block/gate` | ✓ | ✓ | ✓ | ✓ | araç yok |
+| `nightshift layout` okuma (check, audit, verify, flow, anchor, api, find, errors, plan, impact, packages, draft, flow-diff) | ✓ | ✓ | ✓ | ✓ + `deploy` | araç yok |
+| `nightshift layout scaffold` | ✓ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift layout draft --sync` | ✓ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift layout audit --write-tests`, `baseline` (yazan), `facts`, `review`, `init`, `deploy-init` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift report` | ✓ yalnız `--role writer` | ✓ yalnız `--role tester` | ✓ yalnız `--role reviewer` | ✓ yalnız `--role writer` (hüküm ve kapı yok) | araç yok |
+| `nightshift flag` | ✓ | ✗ | ✓ yalnız `--backlog` | ✓ | araç yok |
+| `nightshift plan` okuma (tasks, show, check) | ✓ | ✓ | ✓ | ✓ | araç yok |
+| `nightshift plan add/phase/approve/drop/advance` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift open/claim/round/approve/reject/close/cancel/take/archive/rescope` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift discover` okuma (questions, group, files) | ✓ | ✓ | ✓ | ✓ | araç yok |
+| `nightshift discover run/answer/finalize` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift env keys`, `check` | ✓ | ✓ | ✓ | ✗ ("nightshift env deployer'a kapalı") | araç yok |
+| `nightshift env set/unset` | ✗ | ✗ | ✗ | ✗ | araç yok |
+| `nightshift issue draft`, `list` | ✓ | ✓ | ✓ | ✓ | araç yok |
+| `nightshift issue show/send/drop` | ✗ | ✗ | ✗ | ✗ | araç yok |
 | `.env` okumak (Read, Grep, Bash) | ✗ | ✗ | ✗ | ✗ (worktree dışı) | araç yok |
 | Worktree dışını okumak | ✓ | ✓ | ✓ | ✗ | yalnız verilen belge |
 | İş kayıtları, plan, `decisions.yaml`, `baseline.json` dosyalarına Bash ile yazmak | ✗ | ✗ | ✗ | ✗ | araç yok |
 
 Notlar:
 
-- Writer için `crew` yaşam döngüsü komutları sarmalayıcıyla da kapalıdır (`/yol/crew`, `python3 .../crew`, `env`, `command`, `xargs`, `bash -c`). Writer'ın Bash'i dosya düzeyinde denetlenmez (`sed -i` worktree içinde iş kaydı dışına yazabilir); bunu `crew close` ve CI kapsam adımı yakalar.
+- Writer için `nightshift` yaşam döngüsü komutları sarmalayıcıyla da kapalıdır (`/yol/nightshift`, `python3 .../nightshift`, `env`, `command`, `xargs`, `bash -c`). Writer'ın Bash'i dosya düzeyinde denetlenmez (`sed -i` worktree içinde iş kaydı dışına yazabilir); bunu `nightshift close` ve CI kapsam adımı yakalar.
 - Bütün alt ajan rollerinde (writer dahil) kabuğun farklı okuyabileceği her yazım (`#` yorumu, `$'...'`, komut değiştirme, yönlendirme, `&`) tümden engellenir. Güvenli yönlendirmeler (`2>&1`, `> /dev/null`) serbesttir.
 - Kapı komutu `ownership.yaml`'daki hâliyle koşulur; araya bayrak eklenmez, yalnız sonuna argüman eklenebilir.
 - Deployer'ın Bash'i yalnız worktree içini okur: her yol argümanı gerçek yola çözülür; `~`, `{}`, `$` taşıyan, worktree dışına çıkan ya da bağla dışarı çıkan yol reddedilir. Ortam atamalı komut ve sarmalayıcı kapalıdır.
-- `crew layout baseline --list` (yazmayan biçim) her rolde izinlidir.
+- `nightshift layout baseline --list` (yazmayan biçim) her rolde izinlidir.
 
 Ret mesajlarının gerçek örnekleri ve ne yapılacağı: [troubleshooting.md](troubleshooting.md#sık-ret-mesajları). Hook yapısı: [safety.md](safety.md).
 

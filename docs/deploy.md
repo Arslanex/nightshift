@@ -1,6 +1,6 @@
 # Dağıtım standardı
 
-Bu belge crew'un `deploy/` klasörü standardının insan için özetidir: senaryolar, dosya ağacı, komutlar ve denetim kodları. Projeyi sunucuya çıkaracak ve dağıtım dosyalarını crew'un deployer ajanıyla yazdıracak herkes için. Tam başvuru: [`standards/deploy/README.md`](../standards/deploy/README.md). Adım adım süreç: [workflows/deploy.md](workflows/deploy.md).
+Bu belge nightshift'in `deploy/` klasörü standardının insan için özetidir: senaryolar, dosya ağacı, komutlar ve denetim kodları. Projeyi sunucuya çıkaracak ve dağıtım dosyalarını nightshift'in deployer ajanıyla yazdıracak herkes için. Tam başvuru: [`standards/deploy/README.md`](../standards/deploy/README.md). Adım adım süreç: [workflows/deploy.md](workflows/deploy.md).
 
 ## Temel fikir
 
@@ -46,19 +46,19 @@ deploy/
   scripts/  dev/ ci/ server/ setup/ checks/ load/ lib/ monitoring/
 ```
 
-Zorunlu dosyalar senaryodan türetilir; `crew layout deploy` hepsini ✓ (var), ✗ (yok), … (iskelet doldurulmamış) ile listeler. Her senaryoda: `README.md`, `scripts/dev/start-services.sh`, `scripts/dev/start-dev.sh`, `scripts/server/deploy-release.sh`, `test.yml` ve `apps`'teki her uygulamanın `Dockerfile`'ı.
+Zorunlu dosyalar senaryodan türetilir; `nightshift layout deploy` hepsini ✓ (var), ✗ (yok), … (iskelet doldurulmamış) ile listeler. Her senaryoda: `README.md`, `scripts/dev/start-services.sh`, `scripts/dev/start-dev.sh`, `scripts/server/deploy-release.sh`, `test.yml` ve `apps`'teki her uygulamanın `Dockerfile`'ı.
 
 ## Komutlar
 
 | Komut | Ne yapar | Kim |
 |---|---|---|
-| `crew layout deploy` | senaryo, dosyaların durumu, doğrulama komutları, kurala uymayanlar, taşıma önerileri | herkes (yazmaz) |
-| `crew layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya dokunmaz | ana oturum, senin onayınla |
-| `crew layout check` | P kurallarını backend ve frontend kurallarıyla birlikte denetler | herkes |
+| `nightshift layout deploy` | senaryo, dosyaların durumu, doğrulama komutları, kurala uymayanlar, taşıma önerileri | herkes (yazmaz) |
+| `nightshift layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya dokunmaz | ana oturum, senin onayınla |
+| `nightshift layout check` | P kurallarını backend ve frontend kurallarıyla birlikte denetler | herkes |
 
 `deploy-init` yeniden koşulunca verilmeyen seçenekler eski bloktan gelir; verilen seçenek eski değerin yerini alır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`. Başvuru: [commands/layout.md](commands/layout.md).
 
-İçeriği `crew:deployer` ajanı yazar ([agents.md](agents.md#deployer)): resmi dokümana göre yazar, dosyaları statik doğrular, sunucuya dokunmaz. Container başlatmak ve `nginx -t` senin işindir.
+İçeriği `nightshift:deployer` ajanı yazar ([agents.md](agents.md#deployer)): resmi dokümana göre yazar, dosyaları statik doğrular, sunucuya dokunmaz. Container başlatmak ve `nginx -t` senin işindir.
 
 ## Denetim kodları (P)
 
@@ -72,7 +72,7 @@ Zorunlu dosyalar senaryodan türetilir; `crew layout deploy` hepsini ✓ (var), 
 | P5 | seed verisi `deploy/` altında (blok yokken uyarı) |
 | P6 | betik adı küçük harf ve tireyle değil |
 | P7 | `Dockerfile.<x>`: tek Dockerfile ve build target (uyarı) |
-| P8 | iskelet doldurulmamış: `crew:todo` işareti duruyor (uyarı) |
+| P8 | iskelet doldurulmamış: `nightshift:todo` işareti duruyor (uyarı) |
 | P9 | `deploy:` bloğu geçersiz |
 
 Uyarı yazanlar dışındakiler hatadır. Dağıtım hataları taban listesine girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede blok yazılınca yerinde olmayan dosya P2 hatasıdır; bu yüzden taşımalar ilk deployer görevidir.
@@ -83,7 +83,7 @@ Uyarı yazanlar dışındakiler hatadır. Dağıtım hataları taban listesine g
 - Durdurma SIGTERM ile yapılır ve compose `stop_grace_period` süresine izin verilir; süre, en uzun işin süresinden kısa olmamalıdır.
 - Konteynerin kurulum kullanıcısı (`POSTGRES_USER`) superuser'dır ve RLS'yi (satır düzeyi güvenlik) her zaman aşar: uygulama onunla bağlanmaz. İki rol kullanılır: göç rolü (tabloların sahibi; `MIGRATION_DATABASE_URL`) ve uygulama rolü (`DATABASE_URL`; sahip, superuser ya da `BYPASSRLS` değil).
 
-Sunucudaki gerçek `.env`'i sen koyarsın (sunucuda ya da GitHub ortam sırlarında); crew ve ajanları ona dokunmaz.
+Sunucudaki gerçek `.env`'i sen koyarsın (sunucuda ya da GitHub ortam sırlarında); nightshift ve ajanları ona dokunmaz.
 
 ## İlgili
 

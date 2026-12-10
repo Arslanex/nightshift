@@ -21,7 +21,7 @@ lib yalnız `core` import eder (B1). Başka bir lib paketini import edemez (B2);
 
 | Soru | Tür |
 |---|---|
-| Girdi alıp karar veriyor, I/O yok mu? | Saf kural paketi: `crew layout scaffold lib <ad> --kind pure` |
+| Girdi alıp karar veriyor, I/O yok mu? | Saf kural paketi: `nightshift layout scaffold lib <ad> --kind pure` |
 | Karar verirken çalışmanın ortasında dış iş gerekiyor mu (LLM çağrısı, arama, ilerleme bildirimi), ya da karar birden çok aşamadan mı geçiyor? | Motor: `--kind engine`; dış iş port ile, uygulaması feature'da. Portsuz motor da olabilir (yalnız aşamalı saf hesap) |
 | `async` mı? | Tür ölçütü değildir. Saf kural paketi varsayılan olarak senkrondur; tür I/O ihtiyacına göre seçilir |
 
@@ -52,7 +52,7 @@ lib/pricing/
 
 Terimler: **paket kökü** `lib/<ad>/__init__.py`'dir; **kök yardımcısı** kökteki diğer modüllerdir (`types.py`, `config.py`, `ports.py`, `text.py`…; `engine.py` ve `testing.py` hariç); **aşama** bir alt pakettir.
 
-`crew layout scaffold lib pricing --kind engine --purpose "Fiyat motoru."` bu iskeleti açar (`__init__.py`, `engine.py`, `ports.py`, `config.py`, `types.py`, `testing.py`). Aşamalar elle eklenir.
+`nightshift layout scaffold lib pricing --kind engine --purpose "Fiyat motoru."` bu iskeleti açar (`__init__.py`, `engine.py`, `ports.py`, `config.py`, `types.py`, `testing.py`). Aşamalar elle eklenir.
 
 ## Motor kuralları
 
@@ -220,7 +220,7 @@ from app.lib.pricing import PricingEngine
 
 ## Paket kartı ve çapa
 
-`crew layout facts` her lib paketi için `arch/packages/lib.<ad>.yaml` kartına bir `lib` bölümü yazar: yüzey (cephe, config, port, tip, fonksiyon), port uygulayıcıları (aynı metotları taşıyan sınıflar; bulunamazsa `bilinmiyor`, uydurulmaz) ve test çiftleri, saflık durumu, aşamalar ya da konu modülleri (seviye, döngü, kod satırı, kapı) ve tiplerin dolaştığı yerler. `crew layout anchor lib/<ad>` bu özeti basar; `crew layout anchor lib/<ad> <aşama>` aşamanın modüllerini gösterir. Komutlar [commands/layout.md](../commands/layout.md)'de.
+`nightshift layout facts` her lib paketi için `arch/packages/lib.<ad>.yaml` kartına bir `lib` bölümü yazar: yüzey (cephe, config, port, tip, fonksiyon), port uygulayıcıları (aynı metotları taşıyan sınıflar; bulunamazsa `bilinmiyor`, uydurulmaz) ve test çiftleri, saflık durumu, aşamalar ya da konu modülleri (seviye, döngü, kod satırı, kapı) ve tiplerin dolaştığı yerler. `nightshift layout anchor lib/<ad>` bu özeti basar; `nightshift layout anchor lib/<ad> <aşama>` aşamanın modüllerini gösterir. Komutlar [commands/layout.md](../commands/layout.md)'de.
 
 ## İlgili kural kodları
 

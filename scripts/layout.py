@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crew layout: kapalı yerleşim ve katman denetçisi (backend ve frontend için tek motor).
+"""nightshift layout: kapalı yerleşim ve katman denetçisi (backend ve frontend için tek motor).
 
 Projenin arch/architecture.yaml dosyası + standards/<standart>/core.yaml (+ profil) okunur.
   check              yerleşim, ad ve import kurallarını denetler (hata varsa çıkış 1)
@@ -42,21 +42,21 @@ class LayoutError(Exception):
     pass
 
 
-def load_crew():
-    loader = importlib.machinery.SourceFileLoader("crew_lib", str(PKG / "bin" / "crew"))
-    spec = importlib.util.spec_from_loader("crew_lib", loader)
+def load_nightshift():
+    loader = importlib.machinery.SourceFileLoader("nightshift_lib", str(PKG / "bin" / "nightshift"))
+    spec = importlib.util.spec_from_loader("nightshift_lib", loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
 
 
-CREW = load_crew()
-glob_match = CREW.glob_match
+NIGHTSHIFT = load_nightshift()
+glob_match = NIGHTSHIFT.glob_match
 
 
 def read_yaml(path: Path) -> dict:
     try:
-        return CREW.parse_yaml(path.read_text(encoding="utf-8")) or {}
+        return NIGHTSHIFT.parse_yaml(path.read_text(encoding="utf-8")) or {}
     except (OSError, ValueError) as exc:
         raise LayoutError(f"{path}: okunamadı: {exc}")
 
@@ -80,7 +80,7 @@ class Cfg:
         self.exceptions = list(manifest.get("exceptions") or [])
         self.exts = tuple(core.get("exts") or [])
         self.ts = core.get("language") == "ts"
-        self.parse_yaml = CREW.parse_yaml
+        self.parse_yaml = NIGHTSHIFT.parse_yaml
         self.view = View(manifest.get("map"), manifest.get("layout"))
         self.mapped = self.view.mapped
         self.clashes: list[str] = []
@@ -95,7 +95,7 @@ class Cfg:
 
 
 class View:
-    """Eşlemeli yerleşim (layout: mapped): projenin gerçek dosyaları crew'un mantıksal katman/paket yollarına bağlanır.
+    """Eşlemeli yerleşim (layout: mapped): projenin gerçek dosyaları nightshift'in mantıksal katman/paket yollarına bağlanır.
     map satırı: '<gerçek kalıp> <mantıksal kalıp>'; {name} bir yol parçasını yakalar, mantıksal '-' dosyayı yok sayar.
     İlk eşleşen satır kazanır; hiçbir satıra uymayan dosya gerçek yoluyla kalır (A1 olarak görünür)."""
 
@@ -240,8 +240,8 @@ def archmap():
     """Kod zekâsı modülü (yalnız Python backend için)."""
     global _ARCHMAP
     if _ARCHMAP is None:
-        loader = importlib.machinery.SourceFileLoader("crew_archmap", str(PKG / "scripts" / "archmap.py"))
-        spec = importlib.util.spec_from_loader("crew_archmap", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_archmap", str(PKG / "scripts" / "archmap.py"))
+        spec = importlib.util.spec_from_loader("nightshift_archmap", loader)
         _ARCHMAP = importlib.util.module_from_spec(spec)
         loader.exec_module(_ARCHMAP)
     return _ARCHMAP
@@ -256,8 +256,8 @@ def libmap():
     """lib katmanı analizi (saflık, motor katmanı, döngü, tip yolu)."""
     global _LIBMAP
     if _LIBMAP is None:
-        loader = importlib.machinery.SourceFileLoader("crew_libmap", str(PKG / "scripts" / "libmap.py"))
-        spec = importlib.util.spec_from_loader("crew_libmap", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_libmap", str(PKG / "scripts" / "libmap.py"))
+        spec = importlib.util.spec_from_loader("nightshift_libmap", loader)
         _LIBMAP = importlib.util.module_from_spec(spec)
         loader.exec_module(_LIBMAP)
     return _LIBMAP
@@ -267,8 +267,8 @@ def archaudit():
     """Harita denetimi (yapı, kapsam, niyet = kod, test bağı, kartlar)."""
     global _ARCHAUDIT
     if _ARCHAUDIT is None:
-        loader = importlib.machinery.SourceFileLoader("crew_archaudit", str(PKG / "scripts" / "archaudit.py"))
-        spec = importlib.util.spec_from_loader("crew_archaudit", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_archaudit", str(PKG / "scripts" / "archaudit.py"))
+        spec = importlib.util.spec_from_loader("nightshift_archaudit", loader)
         _ARCHAUDIT = importlib.util.module_from_spec(spec)
         loader.exec_module(_ARCHAUDIT)
     return _ARCHAUDIT
@@ -281,8 +281,8 @@ def deploymap():
     """Dağıtım standardı (deploy/ yerleşimi, senaryo, taşıma önerileri)."""
     global _DEPLOY
     if _DEPLOY is None:
-        loader = importlib.machinery.SourceFileLoader("crew_deploymap", str(PKG / "scripts" / "deploymap.py"))
-        spec = importlib.util.spec_from_loader("crew_deploymap", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_deploymap", str(PKG / "scripts" / "deploymap.py"))
+        spec = importlib.util.spec_from_loader("nightshift_deploymap", loader)
         _DEPLOY = importlib.util.module_from_spec(spec)
         loader.exec_module(_DEPLOY)
     return _DEPLOY
@@ -292,8 +292,8 @@ def archfacts():
     """arch/ altındaki türetilmiş dosyalar (entries, auth, tests, runtime)."""
     global _ARCHFACTS
     if _ARCHFACTS is None:
-        loader = importlib.machinery.SourceFileLoader("crew_archfacts", str(PKG / "scripts" / "archfacts.py"))
-        spec = importlib.util.spec_from_loader("crew_archfacts", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_archfacts", str(PKG / "scripts" / "archfacts.py"))
+        spec = importlib.util.spec_from_loader("nightshift_archfacts", loader)
         _ARCHFACTS = importlib.util.module_from_spec(spec)
         loader.exec_module(_ARCHFACTS)
     return _ARCHFACTS
@@ -306,8 +306,8 @@ def uimap():
     """Frontend sözleşme haritası (widget states.yaml <-> api.ts <-> backend akışları <-> testler)."""
     global _UIMAP
     if _UIMAP is None:
-        loader = importlib.machinery.SourceFileLoader("crew_uimap", str(PKG / "scripts" / "uimap.py"))
-        spec = importlib.util.spec_from_loader("crew_uimap", loader)
+        loader = importlib.machinery.SourceFileLoader("nightshift_uimap", str(PKG / "scripts" / "uimap.py"))
+        spec = importlib.util.spec_from_loader("nightshift_uimap", loader)
         _UIMAP = importlib.util.module_from_spec(spec)
         loader.exec_module(_UIMAP)
     return _UIMAP
@@ -322,7 +322,7 @@ def ui_project(cfg: "Cfg"):
 def load(project: Path) -> Cfg:
     path = manifest_path(project)
     if not path.exists():
-        raise LayoutError(f"{MANIFEST} yok ({project}); crew layout init <backend|frontend> ile kur")
+        raise LayoutError(f"{MANIFEST} yok ({project}); nightshift layout init <backend|frontend> ile kur")
     manifest = read_yaml(path)
     std = manifest.get("standard")
     if not std or not (STANDARDS / str(std) / "core.yaml").exists():
@@ -465,9 +465,9 @@ def placement_violations(cfg: Cfg, rels: list[str], whole: bool = True) -> list[
         pkg = pkg_of(rel)
         if pkg is not None:
             if spec.get("inventory") and pkg in cfg.planned.get(layer, []):
-                out.append(("A1", rel, f"'{layer}/{pkg}' planlı paket, kodu henüz açılmadı: crew layout scaffold {layer} {pkg} envantere taşır"))
+                out.append(("A1", rel, f"'{layer}/{pkg}' planlı paket, kodu henüz açılmadı: nightshift layout scaffold {layer} {pkg} envantere taşır"))
             elif spec.get("inventory") and pkg not in cfg.inventory.get(layer, []):
-                out.append(("A1", rel, f"'{layer}/{pkg}' envanterde yok: önce crew layout scaffold {layer} {pkg}, yapısal değişiklik insan onayı ister"))
+                out.append(("A1", rel, f"'{layer}/{pkg}' envanterde yok: önce nightshift layout scaffold {layer} {pkg}, yapısal değişiklik insan onayı ister"))
             if spec.get("children") and pkg not in spec["children"]:
                 out.append(("A1", rel, f"'{layer}/{pkg}' izinli değil (izinliler: {', '.join(spec['children'])})"))
         if layer in (cfg.core.get("packages") or []) and len(parts) == 2 and pkg is not None:
@@ -1083,7 +1083,7 @@ def main_tests_run(cfg: Cfg) -> str | None:
     if not root:
         return None
     try:
-        man = CREW.parse_yaml((root / MANIFEST).read_text(encoding="utf-8")) or {}
+        man = NIGHTSHIFT.parse_yaml((root / MANIFEST).read_text(encoding="utf-8")) or {}
     except (OSError, ValueError):
         return None
     run = (man.get("tests") or {}).get("run") if isinstance(man, dict) else None
@@ -1124,7 +1124,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
         errors = [e for e in errors if norm(e) not in base]
         gone = len(base - now)
         if gone:
-            warns.append(("BL", archmap().BASELINE, f"{gone} eski ihlal düzelmiş: crew layout baseline ile listeyi küçült (uyarı)"))
+            warns.append(("BL", archmap().BASELINE, f"{gone} eski ihlal düzelmiş: nightshift layout baseline ile listeyi küçült (uyarı)"))
     return errors + d_errors, warns + d_warns
 
 
@@ -1206,11 +1206,11 @@ def camel(name: str) -> str:
 
 PURPOSE = "<amaç: bu paket ne yapar, tek cümle>"
 FLOWS_TEMPLATE = """\
-# Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; crew layout verify kodla karşılaştırır.
+# Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; nightshift layout verify kodla karşılaştırır.
 # Feature başına tek klasör; dosya adı koddaki alt paketi izler: düz feature arch/flows/<feature>/<feature>.yaml,
 # alt paket <feature>/<kavram>/ ise <kavram>.yaml, iç içe <feature>/<kavram>/<alt>/ ise <kavram>.<alt>.yaml (alt klasör yok).
 # Bir dosyada en çok 12 akış. Kimlik = feature.dosya adı.ad (ör. billing.catalog.admin.create_plan ->
-# arch/flows/billing/catalog.admin.yaml#create_plan). Ad noktasızdır. Okumak için: crew layout flow <kimlik>.
+# arch/flows/billing/catalog.admin.yaml#create_plan). Ad noktasızdır. Okumak için: nightshift layout flow <kimlik>.
 # <ad>:
 #   entry: POST /yol              # ya da: cli <ad> | job <ad> | schedule <ad> | ws <ad>
 #   service: Sınıf.metot
@@ -1276,7 +1276,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
                            "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\n"
                            "    Kiracı her transaction başında set_config(..., true) ile kurulur: transaction bitince düşer, havuzdaki\n"
-                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; crew layout check C1 yasaklar).\"\"\"\n\n"
+                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\"\"\"\n\n"
                            "    def __init__(self, session_factory, tenant_id: str | None = None) -> None:\n"
                            "        self._factory = session_factory\n        self._tenant = tenant_id\n\n"
                            "    def __enter__(self) -> Self:\n        self.session = self._factory()\n"
@@ -1315,7 +1315,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
                     "# Widget sözleşmesi: çağırdığı uçlar, gösterdiği hâller, karşıladığı hata kodları. Her madde bir teste bağlı.\n"
                     "calls:\n"
                     "  load:\n"
-                    "    endpoint: GET /TODO        # backend akışının entry'si (crew layout anchor backend'de görünür)\n"
+                    "    endpoint: GET /TODO        # backend akışının entry'si (nightshift layout anchor backend'de görünür)\n"
                     "    errors: {}                 # backend bu uç için kod bildiriyorsa: <kod>: {label: <labels.ts anahtarı>, test: \"<test başlığı>\"}\n"
                     "states:\n"
                     "  loading: {test: TODO}\n"
@@ -1463,8 +1463,8 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         run = " ".join(toks)
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
-    common = [f"    rules: {RULES_FILE}", '    lint: ["crew layout check"]'] + ([f"    test: {q([run])}"] if run else [])
-    out = ["# crew layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
+    common = [f"    rules: {RULES_FILE}", '    lint: ["nightshift layout check"]'] + ([f"    test: {q([run])}"] if run else [])
+    out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
     if paths:
         out += ["  sensitive:            # " + "; ".join(f"{k}: {v}" for k, v in why.items()),
@@ -1475,14 +1475,14 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     if paths:
         out.append(f"    exclude: {q(paths)}")
     out += ["    risk: C2", *common,
-            "  deploy:               # dağıtım dosyaları (crew:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
+            "  deploy:               # dağıtım dosyaları (nightshift:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
             '    paths: ["deploy/**", ".github/**", "**/Dockerfile*", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {RULES_FILE}",
-            '    lint: ["crew layout check"]',
+            '    lint: ["nightshift layout check"]',
             *_side_areas(project, {top, troot.split("/")[0]}, q),
             "  config:               # kök yapılandırma: bağımlılık ve araç ayarı",
             '    paths: ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", ".gitignore", "seed/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
             "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {RULES_FILE}",
-            "# Hiçbir alana girmeyen dosyalar: crew unowned listeler; alana ekle ya da buraya yaz.",
+            "# Hiçbir alana girmeyen dosyalar: nightshift unowned listeler; alana ekle ya da buraya yaz.",
             "unowned: []",
             "risk:",
             '  C0: {review: false, approval: false, note: "belge, yorum"}',
@@ -1490,9 +1490,9 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             '  C3: {review: true, approval: true, note: "veri modeli, kimlik, yetki, para, mimari"}', ""]
     rules = "\n".join([
         "# Proje kuralları", "",
-        f"- Yerleşim ve import yönü: `crew layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
+        f"- Yerleşim ve import yönü: `nightshift layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
         "- Mimari haritası `arch/` altındadır; türetilen dosyalar elle düzenlenmez.",
-        "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`crew layout verify`). Akışı dosyayı açmadan oku: `crew layout flow <kimlik>`.",
+        "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`nightshift layout verify`). Akışı dosyayı açmadan oku: `nightshift layout flow <kimlik>`.",
         *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
         "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
@@ -1510,7 +1510,7 @@ def _side_areas(project: Path, taken: set[str], q) -> list[str]:
             scripts = (json.loads(pkg.read_text(encoding="utf-8")) or {}).get("scripts") or {}
         except (OSError, ValueError):
             scripts = {}
-        out += [f"  {d.name}:" + " " * max(1, 21 - len(d.name)) + "# haritanın dışında (crew layout check bakmaz); komutlar package.json betiklerinden",
+        out += [f"  {d.name}:" + " " * max(1, 21 - len(d.name)) + "# haritanın dışında (nightshift layout check bakmaz); komutlar package.json betiklerinden",
                 f'    paths: ["{d.name}/**"]',
                 "    risk: C2", f"    rules: {RULES_FILE}"]
         if scripts.get("lint"):
@@ -1523,7 +1523,7 @@ def _side_areas(project: Path, taken: set[str], q) -> list[str]:
 def write_ownership(project: Path) -> list[str]:
     dest = project / OWNERSHIP
     if dest.exists():
-        raise LayoutError(f"{OWNERSHIP} zaten var; taslağı görmek için: crew layout ownership")
+        raise LayoutError(f"{OWNERSHIP} zaten var; taslağı görmek için: nightshift layout ownership")
     text, why, rules = ownership_draft(project)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
@@ -1592,7 +1592,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     dest = project / MANIFEST
     if has_manifest(project):
         raise LayoutError(f"{MANIFEST} zaten var: proje zaten bağlı, init hiçbir şey yazmadı. "
-                          "Haritayı denetlemek için: crew layout check; özellik tasarlamak için: /crew:shape")
+                          "Haritayı denetlemek için: nightshift layout check; özellik tasarlamak için: /nightshift:shape")
     text = (base / "template" / "architecture.yaml").read_text(encoding="utf-8")
     want_root = root or re.search(r"(?m)^root:\s*(\S+)", text).group(1)
     code = existing_code(project / want_root)
@@ -1603,7 +1603,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     if code:
         raise LayoutError(
             f"{where} kod var ({', '.join(code[:3])}{' …' if len(code) > 3 else ''}): init yalnız boş proje içindir "
-            "(çalışsaydı kodun yanına ikinci bir şablon açardı); hiçbir şey yazılmadı. Kodu olan proje keşifle bağlanır: /crew:discover")
+            "(çalışsaydı kodun yanına ikinci bir şablon açardı); hiçbir şey yazılmadı. Kodu olan proje keşifle bağlanır: /nightshift:discover")
     profiles = sorted(p.stem for p in (base / "profiles").glob("*.yaml")) if (base / "profiles").is_dir() else []
     if profiles and not profile:
         raise LayoutError(f"profil seçilmeli: --profile {' | '.join(profiles)} (veri katmanı; sonradan değiştirmek pahalıdır)")
@@ -1680,7 +1680,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                         "lint ve test betiklerini yaz; kurulum kullanıcı onayıyla; sahiplik dosyasının lint/test komutları bunlara bağlanır")
         if not (project / ".gitignore").exists():
             made.append("not: .gitignore yok (node_modules, dist ve .env dışarıda kalmalı)")
-    made.append("sonra: crew layout check; özellikleri tasarlamak için /crew:shape")
+    made.append("sonra: nightshift layout check; özellikleri tasarlamak için /nightshift:shape")
     return made
 
 
@@ -1807,7 +1807,7 @@ def discover(project: Path, root: str | None) -> list[str]:
     dest.write_text(text, encoding="utf-8")
     return [f"{MANIFEST} yazıldı (profil {profile}, kök {root}): gözden geçir, insan onayıyla commit'le",
             *[f"not: {n}" for n in notes],
-            "sonra: crew layout check, ardından crew layout baseline (eski ihlaller donar, yenileri engellenir)"]
+            "sonra: nightshift layout check, ardından nightshift layout baseline (eski ihlaller donar, yenileri engellenir)"]
 
 
 TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("lib", "engine"), ("lib", "pure"),
@@ -1817,7 +1817,7 @@ TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("li
 def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, str, str]]:
     """Akışların base commit'teki eksikleri: geçici, ayrık bir worktree'de değerlendirilir, sonra silinir."""
     import tempfile
-    tmp = Path(tempfile.mkdtemp(prefix="crew-base-"))
+    tmp = Path(tempfile.mkdtemp(prefix="nightshift-base-"))
     root = cfg.project
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True).stdout.strip()
     sub = root.resolve().relative_to(Path(top).resolve()) if top else Path(".")
@@ -1844,7 +1844,7 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str]) -> set[tuple[str, 
 
 def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None,
              strict: bool = False) -> tuple[list[str], list[str]]:
-    """crew close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
+    """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
     cfg = load(project)
     if cfg.ts:
         return ui_gate(cfg, flows, base)
@@ -1967,7 +1967,7 @@ def code_command(project: Path, args) -> int:
             return 0
         if args.cmd == "plan":
             if args.target and not proj.select(args.target):
-                raise LayoutError(f"akış ya da feature yok: {args.target} (akışlar: crew layout anchor; ad: crew layout find <ad>)")
+                raise LayoutError(f"akış ya da feature yok: {args.target} (akışlar: nightshift layout anchor; ad: nightshift layout find <ad>)")
             rows = am.plan(proj, args.target)
             if not rows:
                 say("plan: eksik yok (akışlar kodda ve testte karşılıklı)")
@@ -2064,7 +2064,7 @@ def env_hint(project: Path, hosts: list[str]) -> list[str]:
 
 
 def sync_flow(project: Path, ident: str) -> list[str]:
-    """crew layout draft --sync: tek akışın adımlarını kodun bugünkü sırasıyla yeniden yazar. Giriş, servis, dallar ve
+    """nightshift layout draft --sync: tek akışın adımlarını kodun bugünkü sırasıyla yeniden yazar. Giriş, servis, dallar ve
     testler değişmez; eşleşen adımın do/note/writes alanı korunur. Sonuç flow-diff'te 'koda eşitleme' sayılır."""
     cfg = load(project)
     if cfg.ts:
@@ -2073,7 +2073,7 @@ def sync_flow(project: Path, ident: str) -> list[str]:
     proj = am.Project(cfg, list_files(cfg))
     f = proj.flow(ident)
     if f is None:
-        raise LayoutError(f"akış yok: {ident} (kimlik: <feature>.<kavram>.<ad>; liste: crew layout audit)")
+        raise LayoutError(f"akış yok: {ident} (kimlik: <feature>.<kavram>.<ad>; liste: nightshift layout audit)")
     spec = f["spec"]
     mod, cls, fn = am.find_method(proj.idx, f["feature"], spec["service"], am.flow_code_concept(f))
     if fn is None:
@@ -2092,12 +2092,12 @@ def sync_flow(project: Path, ident: str) -> list[str]:
     path.write_text(new, encoding="utf-8")
     kept = sum(1 for r in rows if "do" in r)
     return [f"{ident}: {len(old)} adım → {len(rows)} adım (açıklaması korunan {kept}); yazıldı: {f['file']}",
-            "dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (crew layout flow-diff ile denetle)"]
+            "dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (nightshift layout flow-diff ile denetle)"]
 
 
 def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
     """Akış dosyalarını base ile karşılaştırır: her akış için 'yalnız açıklama', 'adımlar koda eşitlendi' ya da 'niyet değişti'.
-    /crew:describe sonrası denetim: açıklama yazarken niyet değişmemeli."""
+    /nightshift:describe sonrası denetim: açıklama yazarken niyet değişmemeli."""
     af = archfacts()
     if base.startswith("-") or not re.fullmatch(r"[\w./@^~{}-]+", base):
         raise LayoutError(f"--base bir git ref'i olmalı (ör. HEAD, main, HEAD~1): {base!r}")
@@ -2113,14 +2113,14 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
         try:
             old_text = subprocess.run(["git", "-C", str(project), "show", f"{base}:{rel}"], capture_output=True, text=True,
                                       check=True).stdout
-            old = CREW.parse_yaml(old_text) or {}
+            old = NIGHTSHIFT.parse_yaml(old_text) or {}
         except subprocess.CalledProcessError:
             old = {}
         except ValueError as exc:
             raise LayoutError(f"{rel} ({base}) okunamadı: {exc}")
         path = project / rel
         try:
-            new = CREW.parse_yaml(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+            new = NIGHTSHIFT.parse_yaml(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
         except ValueError as exc:
             lines.append(f"✗ {rel}: okunamadı: {exc}")
             changed = True
@@ -2150,7 +2150,7 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
 
 # ── Dağıtım ──────────────────────────────────────────────────────────────────────────────────
 def deploy_report(project: Path) -> list[str]:
-    """crew layout deploy: senaryo, zorunlu dosyaların durumu, komutlar, kurala uymayanlar ve taşıma önerileri."""
+    """nightshift layout deploy: senaryo, zorunlu dosyaların durumu, komutlar, kurala uymayanlar ve taşıma önerileri."""
     dm = deploymap()
     path = manifest_path(project)
     block = read_yaml(path).get("deploy") if path.exists() else None
@@ -2159,7 +2159,7 @@ def deploy_report(project: Path) -> list[str]:
     if block is None:
         g = dm.guess(project)
         lines.append("deploy: bloğu yok. Senaryo kullanıcıyla seçilir (single | local-prod | staged)"
-                     + (f"; var olan dosyalardan tahmin: {g}" if g else "") + "; kurmak: crew layout deploy-init <senaryo>")
+                     + (f"; var olan dosyalardan tahmin: {g}" if g else "") + "; kurmak: nightshift layout deploy-init <senaryo>")
     else:
         try:
             spec = dm.parse_spec(block)
@@ -2202,7 +2202,7 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     dm = deploymap()
     path = manifest_path(project)
     if not path.exists():
-        raise LayoutError(f"{MANIFEST} yok; önce crew layout init ya da /crew:discover")
+        raise LayoutError(f"{MANIFEST} yok; önce nightshift layout init ya da /nightshift:discover")
     prev = read_yaml(path).get("deploy")
     prev = prev if isinstance(prev, dict) else {}
     # verilmeyen seçenek eski bloktan gelir: yeniden koşmak önceki kararları silmez
@@ -2265,8 +2265,8 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     left = [a for a in dm.detect_apps(project) if a not in spec.apps]
     if left:
         out.append(f"Dockerfile'ı olup listede olmayan: {', '.join(left)} (dağıtılıyorsa --app ile ekle)")
-    out.append("var olan dosyalara dokunulmadı" + (f"; {len(planned)} dosya için taşıma önerisi var: crew layout deploy" if planned else ""))
-    out.append("sonra: crew layout check (P1 eksik, P8 doldurulmamış iskelet); içerik crew:deployer işidir")
+    out.append("var olan dosyalara dokunulmadı" + (f"; {len(planned)} dosya için taşıma önerisi var: nightshift layout deploy" if planned else ""))
+    out.append("sonra: nightshift layout check (P1 eksik, P8 doldurulmamış iskelet); içerik nightshift:deployer işidir")
     return out
 
 
@@ -2307,7 +2307,7 @@ def scenario_notes(project: Path, before, spec, planned: list[tuple[str, str]]) 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────────────────────
 def main(argv: list[str], project: Path) -> int:
-    p = argparse.ArgumentParser(prog="crew layout", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="nightshift layout", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="yerleşim ve import kurallarını denetle")
     c.add_argument("--json", action="store_true")
@@ -2406,7 +2406,7 @@ def main(argv: list[str], project: Path) -> int:
                 for r, path, msg in warns:
                     print(f"uyarı  [{r}] {repo_path(cfg, cfg.show(path))}: {cfg.show(msg)}")
                 base = getattr(check, "hidden", 0) if not cfg.ts else 0
-                tail = f" · tabanda {base} eski hata (crew layout baseline --list)" if base else ""
+                tail = f" · tabanda {base} eski hata (nightshift layout baseline --list)" if base else ""
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı{tail}")
                 if args.since:
                     proc = subprocess.run(["git", "diff", "--name-only", "--no-renames", args.since], cwd=project, capture_output=True, text=True)
@@ -2423,18 +2423,18 @@ def main(argv: list[str], project: Path) -> int:
                     dep = getattr(check, "deploy_codes", set())
                     fresh = sorted({r for r, _, _ in errors} - known - dep)
                     if fresh:   # sürüm yükseltmesi yeni kural getirdiyse kullanıcı ne yapacağını bilsin
-                        print(f"not: {', '.join(fresh)} tabanda hiç yok; crew sürümü yeni kural getirdiyse bu eski kod demektir. "
-                              "Tabana almak insan kararıdır: crew layout baseline --accept-growth (ya da önce düzelt)")
+                        print(f"not: {', '.join(fresh)} tabanda hiç yok; nightshift sürümü yeni kural getirdiyse bu eski kod demektir. "
+                              "Tabana almak insan kararıdır: nightshift layout baseline --accept-growth (ya da önce düzelt)")
                 if dep := sorted({r for r, _, _ in errors} & getattr(check, "deploy_codes", set())):
                     print(f"not: dağıtım kuralları ({', '.join(dep)}) tabana girmez (deploy bloğu bir tercihtir). Düzeltmek: "
-                          "crew layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (crew:deployer)")
+                          "nightshift layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (nightshift:deployer)")
             return 1 if errors else 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors"):
             return code_command(project, args)
         if args.cmd == "audit":
             cfg = load(project)
             if cfg.ts:
-                raise LayoutError("audit frontend için yok; crew layout verify kullan")
+                raise LayoutError("audit frontend için yok; nightshift layout verify kullan")
             res_check = check(project)
             am, aud = archmap(), archaudit()
             proj = am.Project(cfg, list_files(cfg))
@@ -2448,7 +2448,7 @@ def main(argv: list[str], project: Path) -> int:
                     print(cfg.show(f"yazıldı  {line}"))
                 for line in skipped:
                     print(cfg.show(f"yazılamadı  {line}  (dal satırı bulunamadı ya da test değeri eksik değil: elle yaz)"))
-                print(f"audit: {len(done)} dal testine bağlandı (kapsam: {args.target or 'bütün proje'}); git diff ile gözden geçir, sonra crew layout facts")
+                print(f"audit: {len(done)} dal testine bağlandı (kapsam: {args.target or 'bütün proje'}); git diff ile gözden geçir, sonra nightshift layout facts")
                 return 0
             print("\n".join(cfg.show(x) for x in aud.render(res, args.details)))
             return 0
@@ -2474,7 +2474,7 @@ def main(argv: list[str], project: Path) -> int:
                     print(f"  {o} -> {n}")
             for rel in refs:
                 print(f"uyarı: {rel} eski kimlik geçiriyor; elle güncelle")
-            print("sonra: crew layout facts (türetilen dosyalar yeni kimlikleri alır), crew layout check")
+            print("sonra: nightshift layout facts (türetilen dosyalar yeni kimlikleri alır), nightshift layout check")
             return 0
         if args.cmd == "ownership":
             print("\n".join(write_ownership(project)) if args.write else ownership_draft(project)[0])
@@ -2589,7 +2589,7 @@ def main(argv: list[str], project: Path) -> int:
             print(line)
         return 0
     except LayoutError as exc:
-        print(f"crew layout: {exc}", file=sys.stderr)
+        print(f"nightshift layout: {exc}", file=sys.stderr)
         return 2
 
 

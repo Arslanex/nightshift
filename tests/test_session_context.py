@@ -1,4 +1,4 @@
-"""SessionStart kancası: crew projesinde izin tablosu, dışında sessizlik; tablo beceri ayarlarıyla tutarlı.
+"""SessionStart kancası: nightshift projesinde izin tablosu, dışında sessizlik; tablo beceri ayarlarıyla tutarlı.
 Çalıştır: python3 -m unittest tests.test_session_context"""
 import json
 import re
@@ -32,14 +32,14 @@ class SessionContext(unittest.TestCase):
         for cwd in (self.root, self.root / "src" / "app"):
             res = run(cwd)
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("crew izin tablosu", res.stdout)
+            self.assertIn("nightshift izin tablosu", res.stdout)
             self.assertIn("Sessizlik onay değildir", res.stdout)
-            self.assertIn("crew layout audit --write-tests", res.stdout)
+            self.assertIn("nightshift layout audit --write-tests", res.stdout)
 
     def test_approved_plan_runs_without_asking_but_keeps_outward_steps_asked(self):
         out = run(self.root).stdout
         part = out.split("Onaylı plan yürütülürken", 1)[1].split("Yalnız kullanıcı başlatır", 1)[0]
-        for step in ("crew close --merge", "crew plan advance", "crew block", "crew digest", "reviewer yine inceler"):
+        for step in ("nightshift close --merge", "nightshift plan advance", "nightshift block", "nightshift digest", "reviewer yine inceler"):
             self.assertIn(step, part)
         asked = part.split("Onaylı planda da kullanıcıya kalır", 1)[1]
         for step in ("push", "PR", "deploy", "planı değiştirmek", "onaysız fazı", "arch/decisions.yaml", "dışa açık"):
@@ -52,10 +52,10 @@ class SessionContext(unittest.TestCase):
         self.assertEqual((res.returncode, res.stdout), (0, ""))
 
     def test_table_names_exactly_the_skills_only_the_user_can_start(self):
-        want = sorted(f"/crew:{f.parent.name}" for f in (PKG / "skills").glob("*/SKILL.md")
+        want = sorted(f"/nightshift:{f.parent.name}" for f in (PKG / "skills").glob("*/SKILL.md")
                       if re.search(r"(?m)^disable-model-invocation:\s*true\s*$", f.read_text().split("---", 2)[1]))
         line = next(x for x in run(self.root).stdout.splitlines() if x.startswith("Yalnız kullanıcı başlatır:"))
-        self.assertEqual(sorted(re.findall(r"/crew:\w+", line.split(".")[0])), want)
+        self.assertEqual(sorted(re.findall(r"/nightshift:\w+", line.split(".")[0])), want)
         self.assertTrue(want)
 
     def test_hook_is_registered_and_cannot_block_the_session(self):

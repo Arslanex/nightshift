@@ -111,18 +111,18 @@ Kurallar: `states.ok` her zaman; GET çağıran widget `loading`, `ok`, `error` 
 
 ## Test ve takip planı
 
-1. **Kurulum:** `crew layout init frontend`; `arch/architecture.yaml → api.backend` backend projesini gösterir.
-2. **Yeni widget:** `crew layout scaffold widgets <ad> --kind data` sözleşme, api, labels ve View iskeletini açar; `TODO`'lar dolana kadar `check` kırmızıdır.
-3. **Önce niyet:** `states.yaml` yazılır (`crew layout anchor` backend uçlarını ve kodlarını gösterir), sonra `api.ts`, `labels.ts`, `View.tsx`, testler.
-4. **Teslimden önce:** `crew layout check` (statik: U0–U7) ve `crew layout verify widgets.<ad> --run` (testleri koşar, her hâl ve kod için ✓/✗).
-5. **İş kapısı:** `crew open --flow widgets.<ad>`; kapanışta sözleşme tam olmalı. `states.yaml` değiştiyse ya da test silindiyse insan onayı gerekir.
+1. **Kurulum:** `nightshift layout init frontend`; `arch/architecture.yaml → api.backend` backend projesini gösterir.
+2. **Yeni widget:** `nightshift layout scaffold widgets <ad> --kind data` sözleşme, api, labels ve View iskeletini açar; `TODO`'lar dolana kadar `check` kırmızıdır.
+3. **Önce niyet:** `states.yaml` yazılır (`nightshift layout anchor` backend uçlarını ve kodlarını gösterir), sonra `api.ts`, `labels.ts`, `View.tsx`, testler.
+4. **Teslimden önce:** `nightshift layout check` (statik: U0–U7) ve `nightshift layout verify widgets.<ad> --run` (testleri koşar, her hâl ve kod için ✓/✗).
+5. **İş kapısı:** `nightshift open --flow widgets.<ad>`; kapanışta sözleşme tam olmalı. `states.yaml` değiştiyse ya da test silindiyse insan onayı gerekir.
 6. **Backend değişince:** frontend `check` yeni hata kodunu (U2) ya da kaldırılan ucu (U1) hemen gösterir; backend işi frontend'i sessizce bozamaz.
 
 ## Denetim
 
-`crew layout check`: B1 katman matrisi, B2 widget/şablon/sayfa yalıtımı, B4 paket hapsi, A1–A3 kapalı yerleşim, C1 içerik kuralları (default export, `meta.ts` View'u import etmez, sayfa `definePage` kullanır).
+`nightshift layout check`: B1 katman matrisi, B2 widget/şablon/sayfa yalıtımı, B4 paket hapsi, A1–A3 kapalı yerleşim, C1 içerik kuralları (default export, `meta.ts` View'u import etmez, sayfa `definePage` kullanır).
 
-Yeni parça elle açılmaz: `crew layout scaffold widgets <ad>`, `templates <ad>`, `pages <ad>`.
-Kurulum: `crew layout init frontend` (çalışma zamanı dosyalarını `src/` altına koyar).
+Yeni parça elle açılmaz: `nightshift layout scaffold widgets <ad>`, `templates <ad>`, `pages <ad>`.
+Kurulum: `nightshift layout init frontend` (çalışma zamanı dosyalarını `src/` altına koyar).
 
 Not: çalışma zamanı dosyaları (`template/src/`) Vite + React + react-router-dom varsayar. `examples/projects/player` ile React 19, react-router 7, vitest 5 üzerinde derlendi, test edildi ve tarayıcıda denendi (sahte backend: `dev/fake-backend.ts`).

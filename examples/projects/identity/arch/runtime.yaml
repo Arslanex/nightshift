@@ -1,4 +1,4 @@
-# Çalışma zamanı, koddan türetilir (crew layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;
+# Çalışma zamanı, koddan türetilir (nightshift layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;
 # kuyruğun türü kanıtlardan okunur, karar değildir (değişiklik arch/decisions.yaml'a).
 processes:
   api: {entry: "src/app/interface/http/server.py"}

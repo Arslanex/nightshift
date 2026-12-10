@@ -1,4 +1,4 @@
-# Kimlik doğrulama, koddan türetilir (crew layout facts). mechanism yalnız kanıttır; hangi stratejinin
+# Kimlik doğrulama, koddan türetilir (nightshift layout facts). mechanism yalnız kanıttır; hangi stratejinin
 # geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.
 # özet: 3 HTTP ucu · koruyuculu 0 · açık 3 · isteğe bağlı oturum 0
 mechanism: {}

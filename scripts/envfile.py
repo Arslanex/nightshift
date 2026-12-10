@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""crew env: .env dosyalarıyla değer görmeden çalışmak. Anahtar adları, dolu/boş bilgisi ve .env.example'daki açıklama
+"""nightshift env: .env dosyalarıyla değer görmeden çalışmak. Anahtar adları, dolu/boş bilgisi ve .env.example'daki açıklama
 satırı basılır; değer hiçbir çıktıya girmez. Yazma yalnız tek anahtarı değiştirir, öbür satırlara dokunmaz.
 
-  crew env [keys] [--file F]                 anahtarlar: ad, dolu|boş, örnekteki açıklama (kısa)
-  crew env check [--file F] [--example E]    örnekte olup dosyada olmayan (eksik), dosyada olup örnekte olmayan (fazla), boşlar
-  crew env set KEY [--file F] (--value V | --stdin)   anahtarı yazar ya da değiştirir; çıktı yalnız anahtar adı
-  crew env unset KEY [--file F]              anahtarı siler
+  nightshift env [keys] [--file F]                 anahtarlar: ad, dolu|boş, örnekteki açıklama (kısa)
+  nightshift env check [--file F] [--example E]    örnekte olup dosyada olmayan (eksik), dosyada olup örnekte olmayan (fazla), boşlar
+  nightshift env set KEY [--file F] (--value V | --stdin)   anahtarı yazar ya da değiştirir; çıktı yalnız anahtar adı
+  nightshift env unset KEY [--file F]              anahtarı siler
 
 --file ana proje köküne göre çözülür, iş worktree'sinden koşulsa da: .env git dışıdır, worktree'de yoktur, tek kopyası
 ana dizindedir. Dosya verilmezse proje kökünde ve bir alt klasörde (backend/.env gibi) bulunan .env dosyaları gezilir. Sır değeri için
@@ -129,7 +129,7 @@ def cmd_check(root: Path, a) -> int:
 
 def write_atomic(path: Path, text: str) -> None:
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".crew-env-")
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".nightshift-env-")
     with os.fdopen(fd, "w", encoding="utf-8") as h:
         h.write(text)
     os.chmod(tmp, mode)
@@ -190,7 +190,7 @@ def cmd_unset(root: Path, a) -> int:
 
 
 def main(argv: list[str], root: Path) -> int:
-    p = argparse.ArgumentParser(prog="crew env", description="değer görmeden .env: anahtarlar, denetim, yazma")
+    p = argparse.ArgumentParser(prog="nightshift env", description="değer görmeden .env: anahtarlar, denetim, yazma")
     sub = p.add_subparsers(dest="cmd")
     for name in ("keys", "check"):
         s = sub.add_parser(name)
@@ -210,7 +210,7 @@ def main(argv: list[str], root: Path) -> int:
     try:
         return {"keys": cmd_keys, "check": cmd_check, "set": cmd_set, "unset": cmd_unset}[a.cmd](root, a)
     except EnvError as exc:
-        print(f"crew env: {exc}", file=sys.stderr)
+        print(f"nightshift env: {exc}", file=sys.stderr)
         return 2
 
 

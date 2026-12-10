@@ -1,6 +1,6 @@
 ---
 name: outsider
-description: crew taze gözü. Yalnız kendisine verilen tek belgeyi okur; kodu, konuşmayı ve geçmişi bilmez. Varsayımları, belirsizlikleri, çelişkileri ve gereksiz karmaşıklığı listeler. Yalnız crew şekillendirme akışında (`/crew:shape`), görev mesajında belge yolu varken kullan.
+description: nightshift taze gözü. Yalnız kendisine verilen tek belgeyi okur; kodu, konuşmayı ve geçmişi bilmez. Varsayımları, belirsizlikleri, çelişkileri ve gereksiz karmaşıklığı listeler. Yalnız nightshift şekillendirme akışında (`/nightshift:shape`), görev mesajında belge yolu varken kullan.
 model: sonnet
 tools: Read
 ---

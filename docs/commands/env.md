@@ -1,20 +1,20 @@
-# `crew env` komut başvurusu
+# `nightshift env` komut başvurusu
 
-Bu belge `.env` dosyalarını **değer göstermeden** okuyan ve değiştiren `crew env` komutlarını anlatır. Uygulamanın ortam değişkenlerini yöneten geliştirici ve ajanların sırlara nasıl dokunduğunu merak eden herkes okuyabilir. Diğer komutlar [crew.md](crew.md)'de; güvenlik gerekçesi [../safety.md](../safety.md)'de.
+Bu belge `.env` dosyalarını **değer göstermeden** okuyan ve değiştiren `nightshift env` komutlarını anlatır. Uygulamanın ortam değişkenlerini yöneten geliştirici ve ajanların sırlara nasıl dokunduğunu merak eden herkes okuyabilir. Diğer komutlar [nightshift.md](nightshift.md)'de; güvenlik gerekçesi [../safety.md](../safety.md)'de.
 
 ## Genel bilgiler
 
-Ajanlar `.env` dosyasını doğrudan okuyamaz (guard engeller). Bunun yerine `crew env` anahtar adlarını ve dolu/boş bilgisini verir; **değer hiçbir çıktıya girmez**.
+Ajanlar `.env` dosyasını doğrudan okuyamaz (guard engeller). Bunun yerine `nightshift env` anahtar adlarını ve dolu/boş bilgisini verir; **değer hiçbir çıktıya girmez**.
 
 - `.env` dosyaları proje kökünde ve bir alt klasör düzeyinde aranır. `--file` ana proje köküne göre çözülür (iş worktree'sinden bile).
 - Örnek dosya: `.env.example`, `.env.sample`, `.env.template` ya da `.env.dist`.
 - Alt komut yazılmazsa ya da ilk argüman `-` ile başlıyorsa `keys` çalışır.
-- Hata çıkış kodu 2'dir; mesaj `crew env: ...` biçimindedir.
-- Rol izni: `keys` ve `check` writer, tester ve reviewer'a açık; `set` ve `unset` ile deployer'ın tüm `crew env` komutları kapalıdır (ana oturum ve insan çalıştırır).
+- Hata çıkış kodu 2'dir; mesaj `nightshift env: ...` biçimindedir.
+- Rol izni: `keys` ve `check` writer, tester ve reviewer'a açık; `set` ve `unset` ile deployer'ın tüm `nightshift env` komutları kapalıdır (ana oturum ve insan çalıştırır).
 
 ## Komutlar
 
-### crew env keys
+### nightshift env keys
 
 **Ne yapar.** Dosyadaki anahtarları ve her birinin `dolu` ya da `boş` olduğunu listeler; örnek dosyada açıklama yorumu varsa yanına yazar.
 
@@ -23,7 +23,7 @@ Ajanlar `.env` dosyasını doğrudan okuyamaz (guard engeller). Bunun yerine `cr
 **Söz dizimi.**
 
 ```bash
-crew env [keys] [--file <dosya>] [--example <dosya>]
+nightshift env [keys] [--file <dosya>] [--example <dosya>]
 ```
 
 **Örnek.** `.env.example` şöyleyken:
@@ -38,7 +38,7 @@ DEBUG=
 ```
 
 ```text
-$ crew env keys
+$ nightshift env keys
 .env: 4 anahtar (açıklama: .env.example)
   DATABASE_URL    dolu  # Postgres bağlantısı (uygulama rolü)
   SESSION_SECRET  boş   # oturum imzası
@@ -48,9 +48,9 @@ $ crew env keys
 
 Açıklama, örnek dosyada (ya da `.env`'de) anahtarın hemen üstündeki `#` satırından gelir; satır sonu yorumu (`A=1 # not`) değerden atılır ve açıklama sayılmaz (`--example` ile başka örnek dosya verilebilir). Hem `.env` hem `.env.local` varken `--file` verilmezse hepsi sırayla listelenir.
 
-**Çıkış kodları.** 0 · 2 projede `.env` yok (`crew env: projede .env dosyası yok (örnek dosyalar sayılmaz); --file ile ver`).
+**Çıkış kodları.** 0 · 2 projede `.env` yok (`nightshift env: projede .env dosyası yok (örnek dosyalar sayılmaz); --file ile ver`).
 
-### crew env check
+### nightshift env check
 
 **Ne yapar.** `.env`'i örnek dosyayla karşılaştırır: `eksik:` (örnekte var, `.env`'de yok), `fazla (örnekte yok):` ve `boş:` anahtarlar. Yalnız **eksik** anahtar varsa 1 ile çıkar; fazla ve boş anahtar başarısızlık sayılmaz.
 
@@ -59,13 +59,13 @@ Açıklama, örnek dosyada (ya da `.env`'de) anahtarın hemen üstündeki `#` sa
 **Söz dizimi.**
 
 ```bash
-crew env check [--file <dosya>] [--example <dosya>]
+nightshift env check [--file <dosya>] [--example <dosya>]
 ```
 
 **Örnek.**
 
 ```text
-$ crew env check
+$ nightshift env check
 .env ↔ .env.example
   eksik: MAIL_FROM
   fazla (örnekte yok): DEBUG
@@ -76,7 +76,7 @@ Her şey yerindeyse `  tamam` yazılır; örnek dosya yoksa ilk satır `.env (ö
 
 **Çıkış kodları.** 0 eksik yok · 1 eksik anahtar var · 2 dosya yok.
 
-### crew env set
+### nightshift env set
 
 **Ne yapar.** Anahtarı yazar ya da günceller. Yeni değer komut satırında görünmesin diye sırlar için `--stdin` kullan; değer çıktıya yazılmaz.
 
@@ -85,26 +85,26 @@ Her şey yerindeyse `  tamam` yazılır; örnek dosya yoksa ilk satır `.env (ö
 **Söz dizimi.**
 
 ```bash
-crew env set <ANAHTAR> (--value "<değer>" | --stdin) [--file <dosya>]
+nightshift env set <ANAHTAR> (--value "<değer>" | --stdin) [--file <dosya>]
 ```
 
 **Örnek.**
 
 ```text
-$ crew env set SESSION_SECRET --value example-secret
+$ nightshift env set SESSION_SECRET --value example-secret
 .env: SESSION_SECRET güncellendi (dolu)
 
-$ crew env set SESSION_SECRET
-crew env: değer için --value V ya da --stdin (biri)
+$ nightshift env set SESSION_SECRET
+nightshift env: değer için --value V ya da --stdin (biri)
 ```
 
-Sır için: `printf '%s' "$DEGER" | crew env set SESSION_SECRET --stdin`. `--stdin` yalnız ilk satırı okur. `--file` verilen dosya yoksa oluşturulur (klasörü olmalı); anahtar yoksa `eklendi` der.
+Sır için: `printf '%s' "$DEGER" | nightshift env set SESSION_SECRET --stdin`. `--stdin` yalnız ilk satırı okur. `--file` verilen dosya yoksa oluşturulur (klasörü olmalı); anahtar yoksa `eklendi` der.
 
-Birden çok `.env` varken (örneğin `.env` ve `.env.local`) ya da hiç yokken `--file` verilmezse komut `crew env: hangi dosya? --file ile ver (.env, .env.local)` (hiç yoksa `(projede .env yok)`) der.
+Birden çok `.env` varken (örneğin `.env` ve `.env.local`) ya da hiç yokken `--file` verilmezse komut `nightshift env: hangi dosya? --file ile ver (.env, .env.local)` (hiç yoksa `(projede .env yok)`) der.
 
 **Çıkış kodları.** 0 · 2 değer yok, `--file` ile dosya seçilmedi (birden çok ya da hiç `.env`), geçersiz anahtar, klasör yok.
 
-### crew env unset
+### nightshift env unset
 
 **Ne yapar.** Anahtarı dosyadan siler. Anahtar yoksa `yoktu` der.
 
@@ -113,16 +113,16 @@ Birden çok `.env` varken (örneğin `.env` ve `.env.local`) ya da hiç yokken `
 **Söz dizimi.**
 
 ```bash
-crew env unset <ANAHTAR> [--file <dosya>]
+nightshift env unset <ANAHTAR> [--file <dosya>]
 ```
 
 **Örnek.**
 
 ```text
-$ crew env unset MAIL_HOST
+$ nightshift env unset MAIL_HOST
 .env: MAIL_HOST silindi
 
-$ crew env unset YOK
+$ nightshift env unset YOK
 .env: YOK yoktu
 ```
 

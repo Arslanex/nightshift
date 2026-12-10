@@ -1,4 +1,4 @@
-"""crew layout'un kod zekâsı (yalnız Python backend): çapa, akış denetimi, plan, etki, taban listesi.
+"""nightshift layout'un kod zekâsı (yalnız Python backend): çapa, akış denetimi, plan, etki, taban listesi.
 
 Elle tutulan: arch/architecture.yaml (owns, tests) ve arch/flows/<feature>/<kavram>.yaml. Geri kalan her şey koddan üretilir.
 Yalnız stdlib. layout.py bu modülü yükler; doğrudan çalıştırılmaz.
@@ -147,7 +147,7 @@ def libmap():
     global _LM
     if _LM is None:
         import importlib.util
-        spec = importlib.util.spec_from_file_location("crew_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
+        spec = importlib.util.spec_from_file_location("nightshift_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
         _LM = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_LM)
     return _LM
@@ -937,7 +937,7 @@ def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
         if parts is None:
             errors.append(("F0", rel, f"akış dosyası {FLOWS_DIR}/<feature>/<kavram>.yaml yerinde olmalı; alt kavram "
                                       f"klasör değil dosya adında noktayla (<kavram>.<alt>.yaml). Eski yerleşimi "
-                                      f"çevirmek için: crew layout flows-migrate"))
+                                      f"çevirmek için: nightshift layout flows-migrate"))
             continue
         feature, concept = parts
         bad = [s for s in [feature, *concept] if not SEGMENT.fullmatch(s)]
@@ -1266,14 +1266,14 @@ class Project:
         pairs = match_steps(spec["steps"], derived)
         missing = [i for i, j in enumerate(pairs) if j is None]
         extra = len(derived) - sum(1 for j in pairs if j is not None)
-        tail = f" (kodda ayrıca {extra} adım; dosyaya eklemek için: crew layout draft --sync {flow['id']})" if extra else ""
+        tail = f" (kodda ayrıca {extra} adım; dosyaya eklemek için: nightshift layout draft --sync {flow['id']})" if extra else ""
         if not missing:
             return True, f"{len(pairs)} adım kodla aynı sırada" + tail
         keys = ("in", "call", "check", "raises", "uses", "out")
         s = spec["steps"][missing[0]]
         show = "{" + ", ".join(f"{k}: {s[k]}" for k in keys if s.get(k)) + "}"
         return False, (f"adım {missing[0] + 1} kodda bu sırada yok: {show} (dosya {len(pairs)}, kod {len(derived)} adım;"
-                       f" koddan eşitle: crew layout draft --sync {flow['id']})")
+                       f" koddan eşitle: nightshift layout draft --sync {flow['id']})")
 
     def entry_status(self, flow: dict) -> tuple[bool | None, str]:
         """Giriş noktası kodda mı ve servisi çağırıyor mu. None: bu tür otomatik doğrulanmıyor."""
@@ -1360,7 +1360,7 @@ class Project:
         return None
 
     def contradictions(self) -> list[tuple[str, str, str]]:
-        """Kodla çelişen akışlar (kod henüz yokken hata vermez); crew layout check kullanır."""
+        """Kodla çelişen akışlar (kod henüz yokken hata vermez); nightshift layout check kullanır."""
         out = list(self.flow_errors)
         for f in self.flows:
             problems = schema_problems(self.cfg, f)
@@ -1988,7 +1988,7 @@ def anchor(p: Project, target: str | None, concept: str | None = None, files: bo
         lines.append("  dosyalar:")
         lines += [f"    {mod.rel:52} {mod.doc}" for mod in mine]
     elif not concept:
-        lines.append(f"  dosyalar ({len(mine)}): crew layout anchor {key} --files")
+        lines.append(f"  dosyalar ({len(mine)}): nightshift layout anchor {key} --files")
     flows = [f for f in p.flows if f["feature"] == key.split("/")[1]] if key.startswith("features/") else []
     if concept:
         want = concept.replace("/", ".")
@@ -2000,7 +2000,7 @@ def anchor(p: Project, target: str | None, concept: str | None = None, files: bo
         groups: dict[str, list[str]] = {}
         for f in flows:
             groups.setdefault(f["name"].rsplit(".", 1)[0], []).append(f["key"])
-        lines.append(f"  akışlar ({len(flows)}); ayrıntı: crew layout anchor {key} <kavram>")
+        lines.append(f"  akışlar ({len(flows)}); ayrıntı: nightshift layout anchor {key} <kavram>")
         for name, ids in groups.items():
             lines.append(f"    {name:20} {', '.join(ids)}")
         return lines
@@ -2077,7 +2077,7 @@ def lib_anchor(p: Project, key: str, stage: str | None = None, files: bool = Fal
         out.append("  dosyalar:")
         out += [f"    {m.rel:52} {m.doc}" for m in mine]
     else:
-        out.append(f"  ayrıntı: crew layout anchor {key} <aşama> · dosyalar ({len(mine)}): --files")
+        out.append(f"  ayrıntı: nightshift layout anchor {key} <aşama> · dosyalar ({len(mine)}): --files")
     return out
 
 
@@ -2105,10 +2105,10 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
         group = [x for x in group if not (feature and x["feature"] == ident)]   # düz feature'ın kendi dosyası: anchor
         short = [x for x in p.flows if x["id"].endswith("." + ident) and x not in group]
         if feature and not group and not short:
-            raise ValueError(f"{ident} bir feature: dosyaları ve akışları için crew layout anchor features/{ident}")
+            raise ValueError(f"{ident} bir feature: dosyaları ve akışları için nightshift layout anchor features/{ident}")
         if group and not short and not feature:   # bir dosyanın (kavramın) adı verildi: içindeki akışlar
             files = sorted({x["file"] for x in group})
-            return [f"{', '.join(files)}: {len(group)} akış; tekini: crew layout flow <kimlik>"] + \
+            return [f"{', '.join(files)}: {len(group)} akış; tekini: nightshift layout flow <kimlik>"] + \
                    [f"  {x['id']}" for x in group]
         if len(short) == 1 and not group and not feature:
             f = short[0]
@@ -2118,9 +2118,9 @@ def flow_view(p: Project, ident: str, part: str | None = None) -> list[str]:
                 f = cands[0]
             else:
                 near = ", ".join(x["id"] for x in cands[:12]) + (" ..." if len(cands) > 12 else "")
-                hint = f"; features/{ident} için: crew layout anchor features/{ident}" if feature else ""
+                hint = f"; features/{ident} için: nightshift layout anchor features/{ident}" if feature else ""
                 raise ValueError(f"akış yok: {ident}" + (f"; adaylar: {near}" if cands else
-                                 "; ad biliyorsan: crew layout find <ad>, liste: crew layout anchor features/<feature>") + hint)
+                                 "; ad biliyorsan: nightshift layout find <ad>, liste: nightshift layout anchor features/<feature>") + hint)
     spec = f["spec"] if isinstance(f["spec"], dict) else {}
     try:
         text = (p.cfg.project / f["file"]).read_text(encoding="utf-8").splitlines()
@@ -3093,7 +3093,7 @@ def _archfacts():
     if _AF is not None:
         return _AF
     import importlib.util
-    spec = importlib.util.spec_from_file_location("crew_archfacts", Path(__file__).with_name("archfacts.py"))
+    spec = importlib.util.spec_from_file_location("nightshift_archfacts", Path(__file__).with_name("archfacts.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     _AF = mod
@@ -3365,10 +3365,10 @@ def api(p: Project, pkg: str, name: str | None = None) -> list[str]:
                 on = re.split(r"[ (]", line.removeprefix("async "), 1)[0] == name
             if on:
                 block.append(line)
-        return block or [f"{pkg}: '{name}' yüzeyde yok; adlar: crew layout api {pkg}"]
+        return block or [f"{pkg}: '{name}' yüzeyde yok; adlar: nightshift layout api {pkg}"]
     if len(out) > CAP:
         heads = [re.split(r"[ (]", line.removeprefix("async "), 1)[0] for line in out[1:] if not line.startswith("  ")]
-        return [out[0], f"  yüzey {len(heads)} ad, {len(out) - 1} satır; imzalar: crew layout api {pkg} <Ad>",
+        return [out[0], f"  yüzey {len(heads)} ad, {len(out) - 1} satır; imzalar: nightshift layout api {pkg} <Ad>",
                 "  " + ", ".join(heads)]
     return out
 
@@ -3381,7 +3381,7 @@ def _api(p: Project, pkg: str) -> list[str]:
         mod = SimpleNamespace(doc=p.purpose(pkg), all=None)
     if mod is None:
         near = sorted(k for k, m in p.idx.by_path.items() if m.is_pkg and k.count("/") == 1 and pkg.split("/")[-1][:4] in k)
-        return [f"{pkg}: paket yok" + (f"; yakın: {', '.join(near[:5])}" if near else "; liste: crew layout anchor")]
+        return [f"{pkg}: paket yok" + (f"; yakın: {', '.join(near[:5])}" if near else "; liste: nightshift layout anchor")]
     out = [f"{pkg}  {mod.doc or '(amaç yok)'}"]
     if not mod.all:
         # __all__ bildirmeyen paket (core gibi): alt modüllerin açık adları

@@ -1,4 +1,4 @@
-"""crew issue: crew'un kendi engeli için temizlenmiş taslak, kullanıcıya gösterme ve onayla gönderme.
+"""nightshift issue: nightshift'in kendi engeli için temizlenmiş taslak, kullanıcıya gösterme ve onayla gönderme.
 Çalıştır: python3 -m unittest tests.test_issue"""
 import importlib.machinery
 import importlib.util
@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
-CREW = PKG / "bin" / "crew"
+NIGHTSHIFT = PKG / "bin" / "nightshift"
 
 
 def load(name, rel):
@@ -24,25 +24,25 @@ def load(name, rel):
     return mod
 
 
-issue = load("crew_issue_t", "scripts/issue.py")
-guard = load("crew_guard_t", "scripts/guard_bash.py")
+issue = load("nightshift_issue_t", "scripts/issue.py")
+guard = load("nightshift_guard_t", "scripts/guard_bash.py")
 
 FAKE_GH = """#!/bin/sh
 echo "$@" >> "$GH_LOG"
 case "$1 $2" in
   "issue list") printf '%s' "${GH_LIST:-[]}" ;;
-  "issue create") echo "https://github.com/Arslanex/saas-crew/issues/42" ;;
+  "issue create") echo "https://github.com/Arslanex/nightshift/issues/42" ;;
   "api user") echo "octo" ;;
-  "issue comment") echo "https://github.com/Arslanex/saas-crew/issues/7#issuecomment-1" ;;
+  "issue comment") echo "https://github.com/Arslanex/nightshift/issues/7#issuecomment-1" ;;
 esac
 """
 
 BODY = """## Ne istendi
-Kullanıcı `SubscriptionService.cancel` akışını düzeltme görevine çevirmemi istedi; `crew plan add` çalışmadı.
+Kullanıcı `SubscriptionService.cancel` akışını düzeltme görevine çevirmemi istedi; `nightshift plan add` çalışmadı.
 ## Ne engelledi
 Dosya backend/src/app/features/billing/subscriptions/service.py:202, hata kodu SUBSCRIPTION_NOT_ACTIVE.
 Yol {root}/backend, ev {home}/notlar. Kullanıcı ali@example.com, ghp_abcdefghijklmnopqrstuvwxyz123456, DB_PASSWORD=hunter2.
-Sunucu 10.0.3.4, yerel 127.0.0.1:55442. https://internal.acme.io/x ve https://github.com/Arslanex/saas-crew/blob/main/skills/health/SKILL.md
+Sunucu 10.0.3.4, yerel 127.0.0.1:55442. https://internal.acme.io/x ve https://github.com/Arslanex/nightshift/blob/main/skills/health/SKILL.md
 skills/health/SKILL.md adım 5; audit 18/18; deploy/edge ve arch/flows standart. Proje secret-shop.
 """
 
@@ -62,7 +62,7 @@ class IssueFlow(unittest.TestCase):
         gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
         self.log = base / "gh.log"
         self.env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(self.log),
-                    "CREW_ISSUE_REPO": "Arslanex/saas-crew"}
+                    "NIGHTSHIFT_ISSUE_REPO": "Arslanex/nightshift"}
         self._old = dict(os.environ)
         os.environ.update(self.env)
         self.body = BODY.format(root=self.root, home=Path.home())
@@ -80,14 +80,14 @@ class IssueFlow(unittest.TestCase):
             (d / "git").symlink_to(shutil.which("git"))
         return {**self.env, "PATH": str(d)}
 
-    def crew(self, *args, env=None):
-        return subprocess.run([sys.executable, str(CREW), "issue", *args], cwd=self.root, capture_output=True, text=True,
+    def nightshift(self, *args, env=None):
+        return subprocess.run([sys.executable, str(NIGHTSHIFT), "issue", *args], cwd=self.root, capture_output=True, text=True,
                               env=env or self.env)
 
     def draft(self, title="health: secret-shop için görev açılamıyor"):
-        res = self.crew("draft", "--kind", "eksik", "--title", title, "--body", self.body, "--where", "skills/health/SKILL.md adım 5")
+        res = self.nightshift("draft", "--kind", "eksik", "--title", title, "--body", self.body, "--where", "skills/health/SKILL.md adım 5")
         self.assertEqual(res.returncode, 0, res.stderr)
-        return json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())
+        return json.loads((self.root / ".claude/nightshift/issues/I-0001.json").read_text())
 
     def gh_calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -99,13 +99,13 @@ class IssueFlow(unittest.TestCase):
         for leak in ("secret-shop", "acme", str(self.root), str(Path.home()), "ali@example.com", "ghp_", "hunter2", "10.0.3.4",
                      "internal.acme.io", "SubscriptionService", "SUBSCRIPTION_NOT_ACTIVE", "service.py", "billing/subscriptions"):
             self.assertNotIn(leak, text, leak)
-        for kept in ("skills/health/SKILL.md", "crew plan add", "127.0.0.1:55442", "18/18", "deploy/edge", "arch/flows",
-                     "https://github.com/Arslanex/saas-crew/blob/main/skills/health/SKILL.md", "crew sürümü", "**Tür:** eksik"):
+        for kept in ("skills/health/SKILL.md", "nightshift plan add", "127.0.0.1:55442", "18/18", "deploy/edge", "arch/flows",
+                     "https://github.com/Arslanex/nightshift/blob/main/skills/health/SKILL.md", "nightshift sürümü", "**Tür:** eksik"):
             self.assertIn(kept, text, kept)
         self.assertIn("<proje dosyası (.py)>", text)
         self.assertTrue(any(r.startswith("gizli anahtar") for r in rec["removed"]))
 
-    def test_scrubber_keeps_crew_standard_files_and_tool_paths(self):
+    def test_scrubber_keeps_nightshift_standard_files_and_tool_paths(self):
         text, _ = issue.scrub('`arch/architecture.yaml` tests.run; test: ["node_modules/.bin/vitest run src"]; '
                               '.claude/ownership.yaml; src/shop/billing.py', self.root)
         for kept in ("arch/architecture.yaml", "node_modules/.bin/vitest", ".claude/ownership.yaml"):
@@ -141,7 +141,7 @@ class IssueFlow(unittest.TestCase):
 
     def test_timeout_on_send_marks_result_unknown_and_blocks_a_duplicate(self):
         self.draft()
-        self.crew("show", "I-0001", "--offline")
+        self.nightshift("show", "I-0001", "--offline")
         orig = issue.subprocess.run
 
         def slow(*a, **k):
@@ -152,102 +152,102 @@ class IssueFlow(unittest.TestCase):
                 issue.cmd_send(self.root, type("A", (), {"id": "I-0001", "comment": None})())
         finally:
             issue.subprocess.run = orig
-        rec = json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())
+        rec = json.loads((self.root / ".claude/nightshift/issues/I-0001.json").read_text())
         self.assertTrue(rec["sent"].startswith("belirsiz"))
-        self.assertIn("zaten gönderildi", self.crew("send", "I-0001").stderr)
+        self.assertIn("zaten gönderildi", self.nightshift("send", "I-0001").stderr)
 
     # ── akış ───────────────────────────────────────────────────────────────────────────────────
     def test_send_needs_show_first_and_sends_exactly_what_was_shown(self):
         self.draft()
-        res = self.crew("send", "I-0001")
+        res = self.nightshift("send", "I-0001")
         self.assertEqual(res.returncode, 1)
         self.assertIn("gösterilen metin değil", res.stderr)
         self.assertFalse(any(c.startswith("issue create") for c in self.gh_calls()))
-        shown = self.crew("show", "I-0001")
+        shown = self.nightshift("show", "I-0001")
         self.assertEqual(shown.returncode, 0, shown.stderr)
         self.assertIn("herkese açık", shown.stdout)
         self.assertIn("hesap: octo", shown.stdout)
         self.assertIn("Temizleyicinin çıkardıkları", shown.stdout)
-        res = self.crew("send", "I-0001")
+        res = self.nightshift("send", "I-0001")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("issues/42", res.stdout)
         create = [c for c in self.gh_calls() if c.startswith("issue create")]
         self.assertEqual(len(create), 1)
-        self.assertIn("--repo Arslanex/saas-crew", create[0])
+        self.assertIn("--repo Arslanex/nightshift", create[0])
         self.assertIn("--label enhancement", create[0])
         self.assertNotIn("secret-shop", create[0])
-        again = self.crew("send", "I-0001")
+        again = self.nightshift("send", "I-0001")
         self.assertEqual(again.returncode, 1)
         self.assertIn("zaten gönderildi", again.stderr)
 
     def test_text_changed_after_show_is_refused(self):
         self.draft()
-        self.crew("show", "I-0001", "--offline")
-        f = self.root / ".claude/crew/issues/I-0001.json"
+        self.nightshift("show", "I-0001", "--offline")
+        f = self.root / ".claude/nightshift/issues/I-0001.json"
         rec = json.loads(f.read_text())
         rec["body"] += "\nek satır"
         f.write_text(json.dumps(rec))
-        res = self.crew("send", "I-0001")
+        res = self.nightshift("send", "I-0001")
         self.assertEqual(res.returncode, 1)
         self.assertIn("gösterilen metin değil", res.stderr)
 
     def test_hand_edited_leak_is_refused_even_if_reshown(self):
         self.draft()
-        f = self.root / ".claude/crew/issues/I-0001.json"
+        f = self.root / ".claude/nightshift/issues/I-0001.json"
         rec = json.loads(f.read_text())
         rec["body"] += "\nproje secret-shop"
         f.write_text(json.dumps(rec))
-        self.crew("show", "I-0001", "--offline")
-        res = self.crew("send", "I-0001")
+        self.nightshift("show", "I-0001", "--offline")
+        res = self.nightshift("send", "I-0001")
         self.assertEqual(res.returncode, 1)
         self.assertIn("temizlenmemiş", res.stderr)
 
     def test_similar_open_issue_is_offered_and_comment_goes_to_it(self):
         self.draft()
-        env = {**self.env, "GH_LIST": json.dumps([{"number": 7, "title": "health görev açılamıyor", "url": "https://github.com/Arslanex/saas-crew/issues/7"}])}
-        shown = self.crew("show", "I-0001", env=env)
+        env = {**self.env, "GH_LIST": json.dumps([{"number": 7, "title": "health görev açılamıyor", "url": "https://github.com/Arslanex/nightshift/issues/7"}])}
+        shown = self.nightshift("show", "I-0001", env=env)
         self.assertIn("#7 health görev açılamıyor", shown.stdout)
         self.assertIn("--comment", shown.stdout)
-        res = self.crew("send", "I-0001", "--comment", "7", env=env)
+        res = self.nightshift("send", "I-0001", "--comment", "7", env=env)
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertTrue(any(c.startswith("issue comment 7 --repo Arslanex/saas-crew") for c in self.gh_calls()))
+        self.assertTrue(any(c.startswith("issue comment 7 --repo Arslanex/nightshift") for c in self.gh_calls()))
         self.assertFalse(any(c.startswith("issue create") for c in self.gh_calls()))
 
     def test_list_and_drop(self):
         self.draft()
-        self.assertIn("taslak: kullanıcıya sorulmadı", self.crew("list", "--pending").stdout)
-        self.assertEqual(self.crew("drop", "I-0001", "--why", "kullanıcı istemedi").returncode, 0)
-        self.assertIn("taslak yok", self.crew("list", "--pending").stdout)
-        self.crew("show", "I-0001", "--offline")                 # gösterilmiş olsa da düşürülen taslak gitmez
-        res = self.crew("send", "I-0001", env=self.no_gh())   # gh yok: ağa çıkamaz
+        self.assertIn("taslak: kullanıcıya sorulmadı", self.nightshift("list", "--pending").stdout)
+        self.assertEqual(self.nightshift("drop", "I-0001", "--why", "kullanıcı istemedi").returncode, 0)
+        self.assertIn("taslak yok", self.nightshift("list", "--pending").stdout)
+        self.nightshift("show", "I-0001", "--offline")                 # gösterilmiş olsa da düşürülen taslak gitmez
+        res = self.nightshift("send", "I-0001", env=self.no_gh())   # gh yok: ağa çıkamaz
         self.assertEqual(res.returncode, 1)
         self.assertIn("bırakıldı", res.stderr)
 
     def test_missing_gh_is_reported_without_sending(self):
         self.draft()
-        self.crew("show", "I-0001", "--offline")
-        res = self.crew("send", "I-0001", env=self.no_gh())
+        self.nightshift("show", "I-0001", "--offline")
+        res = self.nightshift("send", "I-0001", env=self.no_gh())
         self.assertEqual(res.returncode, 1)
         self.assertIn("gh yok", res.stderr)
-        self.assertIsNone(json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())["sent"])
+        self.assertIsNone(json.loads((self.root / ".claude/nightshift/issues/I-0001.json").read_text())["sent"])
 
     def test_draft_needs_known_kind_and_text(self):
-        self.assertEqual(self.crew("draft", "--kind", "istek", "--title", "x", "--body", "y").returncode, 1)
-        self.assertEqual(self.crew("draft", "--kind", "öneri", "--title", "x", "--body", "y").returncode, 0)
-        self.assertEqual(self.crew("draft", "--kind", "hata", "--title", "x", "--body", " ").returncode, 1)
+        self.assertEqual(self.nightshift("draft", "--kind", "istek", "--title", "x", "--body", "y").returncode, 1)
+        self.assertEqual(self.nightshift("draft", "--kind", "öneri", "--title", "x", "--body", "y").returncode, 0)
+        self.assertEqual(self.nightshift("draft", "--kind", "hata", "--title", "x", "--body", " ").returncode, 1)
 
     def test_repeated_draft_joins_the_open_one_and_carries_the_version(self):
         def draft(title, where="", kind="hata"):
-            return self.crew("draft", "--kind", kind, "--title", title, "--where", where, "--body", f"gövde {title}").stdout
+            return self.nightshift("draft", "--kind", kind, "--title", title, "--where", where, "--body", f"gövde {title}").stdout
         draft("guard_bash kapı komutunu izin listesinde görmüyor", "scripts/guard_bash.py")
         self.assertIn("I-0001 benzer açık taslağa eklendi (2. kez", draft("guard_bash venv kapı komutunu görmüyor", "scripts/guard_bash.py"))
         self.assertIn("I-0001 benzer açık taslağa eklendi (3. kez", draft("guard_bash kapı komutunu izin listesinde bulamadı"))
         self.assertIn("I-0002 taslak yazıldı", draft("layout check uyarı satırları çok uzun", kind="öneri"))
         # aynı dosyada ayrı bir sorun birleşmez; yazan ve başlık da temizlenir (temizlenmemiş metin gönderimi kilitlerdi)
-        self.assertIn("I-0003 taslak yazıldı", draft("crew close kapanışta tamamen başka sorun", "scripts/guard_bash.py"))
-        self.crew("draft", "--kind", "hata", "--by", f"{self.root} writer", "--title", "guard_bash kapı komutunu izin listesinde görmüyor",
+        self.assertIn("I-0003 taslak yazıldı", draft("nightshift close kapanışta tamamen başka sorun", "scripts/guard_bash.py"))
+        self.nightshift("draft", "--kind", "hata", "--by", f"{self.root} writer", "--title", "guard_bash kapı komutunu izin listesinde görmüyor",
                   "--body", "x")
-        rec = json.loads((self.root / ".claude/crew/issues/I-0001.json").read_text())
+        rec = json.loads((self.root / ".claude/nightshift/issues/I-0001.json").read_text())
         self.assertNotIn(str(self.root), rec["body"])
         self.assertIn("guard_bash venv kapı komutunu görmüyor", rec["body"])   # ikinci başlık kaybolmaz
         again, _ = issue.scrub(rec["title"] + "\n" + rec["body"], self.root)     # gönderim yeniden temizler: değişmemeli
@@ -256,33 +256,33 @@ class IssueFlow(unittest.TestCase):
         rec = {**rec, "repeats": 3, "body": rec["body"]}
         self.assertEqual(rec["body"].count("**Tekrar ("), 3)
         self.assertEqual(rec["body"].count("---\n"), 1)          # altbilgi bir kez, sonda
-        self.assertIn("crew ", self.crew("list").stdout.split("I-0001")[1].split("\n")[0])
-        self.crew("drop", "I-0001", "--why", "x")
+        self.assertIn("nightshift ", self.nightshift("list").stdout.split("I-0001")[1].split("\n")[0])
+        self.nightshift("drop", "I-0001", "--why", "x")
         self.assertIn("I-0004 taslak yazıldı", draft("guard_bash kapı komutunu izin listesinde görmüyor", "scripts/guard_bash.py"))
 
     # ── guard ve oturum ────────────────────────────────────────────────────────────────────────
     def test_agents_only_draft_and_main_session_cannot_bypass_send(self):
         def ok(agent, cmd):
             return guard.decide({"agent_type": agent, "cwd": str(self.root), "tool_input": {"command": cmd}}, extra=set())[0]
-        self.assertTrue(ok("crew:tester", "crew issue draft --kind hata --title x --body y"))
-        self.assertFalse(ok("crew:writer", "crew issue send I-0001"))
-        self.assertFalse(ok("crew:reviewer", "crew issue show I-0001"))
-        self.assertFalse(ok("", "gh issue create --repo Arslanex/saas-crew --title x --body y"))
+        self.assertTrue(ok("nightshift:tester", "nightshift issue draft --kind hata --title x --body y"))
+        self.assertFalse(ok("nightshift:writer", "nightshift issue send I-0001"))
+        self.assertFalse(ok("nightshift:reviewer", "nightshift issue show I-0001"))
+        self.assertFalse(ok("", "gh issue create --repo Arslanex/nightshift --title x --body y"))
         self.assertTrue(ok("", "gh issue create --repo someone/else --title x"))
-        self.assertTrue(ok("", "crew issue send I-0001"))
+        self.assertTrue(ok("", "nightshift issue send I-0001"))
 
     def test_session_start_mentions_pending_drafts(self):
         root = Path(self.tmp.name).resolve() / "p"
         shutil.copytree(PKG / "examples" / "projects" / "identity", root)
         (root / ".git").mkdir()
-        d = root / ".claude/crew/issues"
+        d = root / ".claude/nightshift/issues"
         d.mkdir(parents=True)
         (d / "I-0003.json").write_text(json.dumps({"id": "I-0003", "sent": None}))
         (d / "I-0004.json").write_text(json.dumps({"id": "I-0004", "sent": "https://x"}))
         out = subprocess.run([sys.executable, str(PKG / "scripts/session_context.py")], input=json.dumps({"cwd": str(root)}),
                              capture_output=True, text=True).stdout
-        self.assertIn("Bekleyen crew issue taslakları (I-0003)", out)
-        self.assertIn("crew issue send", out)
+        self.assertIn("Bekleyen nightshift issue taslakları (I-0003)", out)
+        self.assertIn("nightshift issue send", out)
 
 
 if __name__ == "__main__":

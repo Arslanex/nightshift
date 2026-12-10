@@ -1,12 +1,12 @@
 {
-  "name": "saas-crew",
+  "name": "nightshift",
   "owner": {
     "name": "Arslanex"
   },
-  "description": "crew eklentisinin kataloğu.",
+  "description": "nightshift eklentisinin kataloğu.",
   "plugins": [
     {
-      "name": "crew",
+      "name": "nightshift",
       "source": "./",
       "description": "Şekillendir, planla, yaz, doğrula: fazlı plan, mimari haritası ve rol tabanlı iş akışı."
     }

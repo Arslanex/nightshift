@@ -4,7 +4,7 @@
 
 Bu standart şu düzeni varsayar: Docker Compose, GitHub Actions, ortam başına bir sunucu; nginx ve cloudflare isteğe bağlı kenardır. Başka bir CI ya da barındırma kullanan proje `deploy:` bloğunu yazmaz; o zaman yalnız P0 uyarısı ve P4 (sır dosyası) hatası kalır.
 
-Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır. Bu blok bir mimari karardır: crew'ün şekillendirme adımı (`/crew:shape`) kullanıcıya sorar, `crew layout deploy-init` komutu yazar. Blok yoksa P4 dışındaki bütün kurallar yalnız uyarır.
+Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır. Bu blok bir mimari karardır: nightshift'in şekillendirme adımı (`/nightshift:shape`) kullanıcıya sorar, `nightshift layout deploy-init` komutu yazar. Blok yoksa P4 dışındaki bütün kurallar yalnız uyarır.
 
 ```yaml
 deploy:
@@ -54,17 +54,17 @@ deploy/
     setup/ checks/ load/ lib/ monitoring/
 ```
 
-Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile listeler. Her senaryoda: `README.md`, `scripts/dev/start-services.sh`, `scripts/dev/start-dev.sh`, `scripts/server/deploy-release.sh`, `test.yml`, `apps`'teki her uygulamanın `Dockerfile`'ı; artı senaryonun compose dosyaları, sunucu ortamlarının workflow'ları, seçilen kenarın ortam dosyaları.
+Zorunlu dosyalar senaryodan türetilir: `nightshift layout deploy` hepsini ✓/✗ ile listeler. Her senaryoda: `README.md`, `scripts/dev/start-services.sh`, `scripts/dev/start-dev.sh`, `scripts/server/deploy-release.sh`, `test.yml`, `apps`'teki her uygulamanın `Dockerfile`'ı; artı senaryonun compose dosyaları, sunucu ortamlarının workflow'ları, seçilen kenarın ortam dosyaları.
 
 ## Komutlar
 
 | Komut | Ne yapar | Kim |
 |---|---|---|
-| `crew layout deploy` | senaryo, dosyaların durumu, doğrulama komutları, kurala uymayanlar, taşıma önerileri | herkes (yazmaz) |
-| `crew layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya ve taşınınca gelecek dosyaya dokunmaz | ana oturum, kullanıcı onayıyla |
-| `crew layout check` | aşağıdaki P kurallarını projenin öbür yerleşim kurallarıyla (backend, frontend) birlikte denetler; hata varsa 1 ile çıkar | herkes |
+| `nightshift layout deploy` | senaryo, dosyaların durumu, doğrulama komutları, kurala uymayanlar, taşıma önerileri | herkes (yazmaz) |
+| `nightshift layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya ve taşınınca gelecek dosyaya dokunmaz | ana oturum, kullanıcı onayıyla |
+| `nightshift layout check` | aşağıdaki P kurallarını projenin öbür yerleşim kurallarıyla (backend, frontend) birlikte denetler; hata varsa 1 ile çıkar | herkes |
 
-İçeriği crew'ün dağıtım yazarı (`crew:deployer` ajanı) yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` kullanıcının işidir (projenin `ownership.yaml`'ında bir alanın test komutu olarak yazılırsa tester da koşar).
+İçeriği nightshift'in dağıtım yazarı (`nightshift:deployer` ajanı) yazar: resmi dokümana göre yazar, dosyaları doğrular (`docker compose ... config --quiet`, `cloudflared tunnel ingress validate`, `bash -n`, `shellcheck`), sunucuya dokunmaz. Container başlatmak ve `nginx -t` kullanıcının işidir (projenin `ownership.yaml`'ında bir alanın test komutu olarak yazılırsa tester da koşar).
 
 ## Zorunlu denetim (P kodları)
 
@@ -78,12 +78,12 @@ Zorunlu dosyalar senaryodan türetilir: `crew layout deploy` hepsini ✓/✗ ile
 | P5 | seed verisi deploy/ altında (blok yokken uyarı) |
 | P6 | betik adı küçük harf ve tireyle değil |
 | P7 | `Dockerfile.<x>`: tek Dockerfile ve build target (uyarı) |
-| P8 | iskelet doldurulmamış: `crew:todo` işareti duruyor (uyarı) |
+| P8 | iskelet doldurulmamış: `nightshift:todo` işareti duruyor (uyarı) |
 | P9 | `deploy:` bloğu geçersiz |
 
-Uyarı yazanlar dışındaki kodlar hatadır. Dağıtım hataları taban listesine (var olan hataları dondurup yalnız yenilerini sayan liste) girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede: `crew layout deploy` taşıma önerilerini verir; senaryo onaylanınca `deploy-init` bloğu yazar (taşınınca gelecek dosyaya iskelet açmaz); yerinde olmayan dosyalar o andan P2 hatasıdır, bu yüzden taşımalar ilk deployer görevidir. `deploy-init` yeniden koşulunca verilmeyen seçenekler (`--edge`, `--monitoring`, `--app`, `--env`) eski bloktan gelir; verilen seçenek eski değerin yerini alır (ör. `--app api` verilince apps yalnız `[api]` olur); senaryonun kendi ortamları her zaman vardır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`; qa'yı kaldırmak için blok elle düzeltilir.
+Uyarı yazanlar dışındaki kodlar hatadır. Dağıtım hataları taban listesine (var olan hataları dondurup yalnız yenilerini sayan liste) girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede: `nightshift layout deploy` taşıma önerilerini verir; senaryo onaylanınca `deploy-init` bloğu yazar (taşınınca gelecek dosyaya iskelet açmaz); yerinde olmayan dosyalar o andan P2 hatasıdır, bu yüzden taşımalar ilk deployer görevidir. `deploy-init` yeniden koşulunca verilmeyen seçenekler (`--edge`, `--monitoring`, `--app`, `--env`) eski bloktan gelir; verilen seçenek eski değerin yerini alır (ör. `--app api` verilince apps yalnız `[api]` olur); senaryonun kendi ortamları her zaman vardır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`; qa'yı kaldırmak için blok elle düzeltilir.
 
-Sunucudaki gerçek `.env`'i kullanıcı koyar (sunucuda ya da GitHub ortam sırlarında); crew ve ajanları ona dokunmaz. `<ortam>.yml` workflow'unu kimin tetikleyebileceği ve production'a onay gerekip gerekmediği GitHub'ın ortam koruma kurallarıyla (environment protection rules) ayarlanır; bu, depo sahibinin kararıdır.
+Sunucudaki gerçek `.env`'i kullanıcı koyar (sunucuda ya da GitHub ortam sırlarında); nightshift ve ajanları ona dokunmaz. `<ortam>.yml` workflow'unu kimin tetikleyebileceği ve production'a onay gerekip gerekmediği GitHub'ın ortam koruma kurallarıyla (environment protection rules) ayarlanır; bu, depo sahibinin kararıdır.
 
 ## Sağlık denetimi ve kapanma
 

@@ -1,4 +1,4 @@
-# YouTube video indirici: HTTP istek alır, ağır iş worker'da koşar. Sıfırdan crew layout ile kuruldu.
+# YouTube video indirici: HTTP istek alır, ağır iş worker'da koşar. Sıfırdan nightshift layout ile kuruldu.
 version: 1
 standard: backend
 profile: nosql          # nosql | sql

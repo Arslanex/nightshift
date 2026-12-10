@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
-CREW = [sys.executable, str(PKG / "bin" / "crew")]
+NIGHTSHIFT = [sys.executable, str(PKG / "bin" / "nightshift")]
 EXAMPLES = PKG / "examples" / "projects"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -75,10 +75,10 @@ class DevelopmentFlow(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", msg)
 
-    def crew(self, *args, ok=True):
-        res = subprocess.run([*CREW, *args], cwd=self.root, env=self.env, capture_output=True, text=True)
+    def nightshift(self, *args, ok=True):
+        res = subprocess.run([*NIGHTSHIFT, *args], cwd=self.root, env=self.env, capture_output=True, text=True)
         if ok:
-            self.assertEqual(res.returncode, 0, f"crew {' '.join(args)}\n{res.stdout}\n{res.stderr}")
+            self.assertEqual(res.returncode, 0, f"nightshift {' '.join(args)}\n{res.stdout}\n{res.stderr}")
         return res.stdout + res.stderr
 
     def write(self, rel, text):
@@ -87,7 +87,7 @@ class DevelopmentFlow(unittest.TestCase):
         path.write_text(text)
 
     def allowed(self, wt: Path, rel: str) -> bool:
-        return guard_scope.decide({"agent_type": "crew:writer", "cwd": str(self.root),
+        return guard_scope.decide({"agent_type": "nightshift:writer", "cwd": str(self.root),
                                    "tool_input": {"file_path": str(wt / rel)}})[0]
 
     def test_new_concept_flow_from_design_to_code(self):
@@ -98,36 +98,36 @@ class DevelopmentFlow(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertFalse([w for w in warns if w[0] in ("FP", "FS", "F0")])
         # 2. Okuma araçları yeni kimliği tanır
-        self.assertIn(ident, self.crew("layout", "anchor", "features/identity", "password"))
-        self.assertIn(f"akış      arch/flows/identity/password.yaml  {ident}", self.crew("layout", "find", "request_reset"))
-        self.assertIn(f"✗ {ident}", self.crew("layout", "verify", "identity.password", ok=False))
-        plan = self.crew("layout", "plan", ident)
+        self.assertIn(ident, self.nightshift("layout", "anchor", "features/identity", "password"))
+        self.assertIn(f"akış      arch/flows/identity/password.yaml  {ident}", self.nightshift("layout", "find", "request_reset"))
+        self.assertIn(f"✗ {ident}", self.nightshift("layout", "verify", "identity.password", ok=False))
+        plan = self.nightshift("layout", "plan", ident)
         self.assertIn("features/identity/password/service.py", plan)   # kodun yeri akış dosyasının yolundan
-        self.assertIn(ident, self.crew("layout", "impact", "arch/flows/identity/password.yaml"))
+        self.assertIn(ident, self.nightshift("layout", "impact", "arch/flows/identity/password.yaml"))
         # 2b. Ajan akışın parçasını dosya açmadan alır
-        view = self.crew("layout", "flow", ident)
+        view = self.nightshift("layout", "flow", ident)
         self.assertIn(f"akış {ident}  (arch/flows/identity/password.yaml:1;", view)
         for part in ("niyet   problem: parolasını unutan", "giriş   POST /v1/auth/password/reset", "servis  PasswordService.request_reset",
                      "1. kullanıcıyı bul\n        call: UsersRepo.find_by_email  uses: infra/store:users", "ok  döner None"):
             self.assertIn(part, view)
-        only = self.crew("layout", "flow", "request_reset", "--part", "outcomes")      # kısa ad tek akışa denk gelir
+        only = self.nightshift("layout", "flow", "request_reset", "--part", "outcomes")      # kısa ad tek akışa denk gelir
         self.assertIn("test test_request_reset_ok", only)
         self.assertNotIn("giriş", only)
-        self.assertIn(ident, self.crew("layout", "flow", "identity.password"))          # dosya adı: içindeki akışlar
-        self.assertIn("crew layout anchor features/identity", self.crew("layout", "flow", "identity", ok=False))
+        self.assertIn(ident, self.nightshift("layout", "flow", "identity.password"))          # dosya adı: içindeki akışlar
+        self.assertIn("nightshift layout anchor features/identity", self.nightshift("layout", "flow", "identity", ok=False))
         # 3. Plan ve görev (start: faz planlama)
-        self.crew("plan", "init")
-        self.crew("plan", "phase", "P1", "--title", "Parola", "--goal", "sıfırlama", "--exit", ident)
-        self.crew("plan", "add", "P1", "--kind", "build", "--title", "Sıfırlama", "--touch", "features/identity", "--flow", ident)
-        self.assertIn("0 hata", self.crew("plan", "check", "P1"))
-        self.crew("plan", "phase", "P1", "--activate")
+        self.nightshift("plan", "init")
+        self.nightshift("plan", "phase", "P1", "--title", "Parola", "--goal", "sıfırlama", "--exit", ident)
+        self.nightshift("plan", "add", "P1", "--kind", "build", "--title", "Sıfırlama", "--touch", "features/identity", "--flow", ident)
+        self.assertIn("0 hata", self.nightshift("plan", "check", "P1"))
+        self.nightshift("plan", "phase", "P1", "--activate")
         self.commit("plan")
-        taken = self.crew("take", "P1-F01")
+        taken = self.nightshift("take", "P1-F01")
         self.assertIn(f"akışlar: {ident}", taken)
-        card = self.crew("plan", "show", "P1-F01")
+        card = self.nightshift("plan", "show", "P1-F01")
         self.assertIn("dosya   arch/flows/identity/\n", card)
         self.assertIn("features/identity/password/service.py", card)
-        self.assertIn(f"crew layout verify {ident} tam", card)
+        self.assertIn(f"nightshift layout verify {ident} tam", card)
         # 4. Yazarın izinleri: kendi feature'ının akış klasörü ve kodu evet, başkasınınki hayır
         wt = self.root.parent / f"{self.root.name}-wt" / "W-0001"
         self.assertTrue(self.allowed(wt, "arch/flows/identity/password.yaml"))
@@ -142,7 +142,7 @@ class DevelopmentFlow(unittest.TestCase):
         rows = {label: ok for label, ok, _ in p.evaluate(p.flow(ident))}
         self.assertTrue(rows["servis"])
         self.assertFalse([w for w in lay.check(self.root)[1] if w[0] == "FP"])
-        self.assertNotIn("PasswordService.request_reset yok", self.crew("layout", "plan", ident))
+        self.assertNotIn("PasswordService.request_reset yok", self.nightshift("layout", "plan", ident))
         # 6. Akış yanlış dosyada kalırsa standart bunu söyler
         (self.root / "arch/flows/identity/password.yaml").rename(self.root / "arch/flows/identity/reset.yaml")
         fp = [w for w in lay.check(self.root)[1] if w[0] == "FP"]
@@ -204,13 +204,13 @@ async def request_reset(email: str, c: Container = Depends(container)):
         errors, warns = lay.check(self.root)
         self.assertEqual(errors, [])
         self.assertFalse([w for w in warns if w[0] == "FP"])
-        self.assertIn("features/identity/password/reset/service.py", self.crew("layout", "flow", ident, "--part", "entry"))
+        self.assertIn("features/identity/password/reset/service.py", self.nightshift("layout", "flow", ident, "--part", "entry"))
         (self.root / "arch/flows/identity/password.reset.yaml").rename(self.root / "arch/flows/identity/password.yaml")
         fp = [w for w in lay.check(self.root)[1] if w[0] == "FP"]
         self.assertTrue(fp and "arch/flows/identity/password.reset.yaml" in fp[0][2], fp)
 
     def test_open_refuses_two_part_backend_ids(self):
-        res = subprocess.run([*CREW, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"],
+        res = subprocess.run([*NIGHTSHIFT, "open", "--title", "t", "--file", "src/app/", "--flow", "identity.login"],
                              cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 2)
         self.assertIn("identity.identity.register", res.stderr)
@@ -218,7 +218,7 @@ async def request_reset(email: str, c: Container = Depends(container)):
     def test_migrate_refuses_two_keys_with_the_same_new_name(self):
         shutil.rmtree(self.root / "arch/flows")
         self.write("arch/flows/identity.yaml", "login:\n  entry: a\nidentity.login:\n  entry: b\n")
-        res = subprocess.run([*CREW, "layout", "flows-migrate"], cwd=self.root, env=self.env, capture_output=True, text=True)
+        res = subprocess.run([*NIGHTSHIFT, "layout", "flows-migrate"], cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("hiçbir şey yazılmadı", res.stderr)
         self.assertTrue((self.root / "arch/flows/identity.yaml").exists())

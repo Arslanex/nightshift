@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crew ölçüm koşturucusu. Yalnız standart kütüphane.
+"""nightshift ölçüm koşturucusu. Yalnız standart kütüphane.
 
   run.py --selftest                      kabul testlerini ve ölçü kodunu sına (API'ye gitmez)
   run.py run --task T1 --arm B --rep 1 [--auto-approve] [--model M] [--max-budget-usd N] [--dry-run]
@@ -10,8 +10,8 @@
   run.py results                         benchmarks/results/<tarih>.md raporunu yazar (API'siz)
   run.py estimate                        tahmini maliyet (koşu başına 1 ve 3 tekrar)
 
-Kollar arms.json'da tanımlıdır: A eklentisiz, B yalnız crew. Başka kol eklemek için CREW_BENCH_ARMS ortam değişkeni
-başka bir JSON dosyasına işaret eder (kol -> {"doc", "plugins": ["crew" | {"name", "path", "ref"}]}); paket bu dosyaları
+Kollar arms.json'da tanımlıdır: A eklentisiz, B yalnız nightshift. Başka kol eklemek için NIGHTSHIFT_BENCH_ARMS ortam değişkeni
+başka bir JSON dosyasına işaret eder (kol -> {"doc", "plugins": ["nightshift" | {"name", "path", "ref"}]}); paket bu dosyaları
 içermez. Her koşu: temiz klasör, sabit başlangıç commit'i,
 `--setting-sources project,local` (kullanıcı düzeyindeki eklenti ve ayarlar yüklenmez; oturum açma korunur, ayrı API anahtarı gerekmez),
 CLAUDE.md ve otomatik hafıza kapalı, başsız (`claude -p`). Yerleşik (@builtin) eklentiler her kolda aynıdır ve sayılmaz.
@@ -34,15 +34,15 @@ HERE = Path(__file__).resolve().parent
 PKG = HERE.parent
 FIXTURE = HERE / "fixture"
 # Koşular paket ağacının DIŞINDA tutulur: paket deposunun içindeki klasörlerde Claude Code alt ajanın Write/Edit çağrısını
-# dontAsk kipinde reddediyordu (aynı koşu /tmp altında geçiyor). Değiştirmek için CREW_BENCH_RUNS.
-RUNS = Path(os.environ.get("CREW_BENCH_RUNS") or Path.home() / ".crew-bench" / "runs").expanduser().resolve()
+# dontAsk kipinde reddediyordu (aynı koşu /tmp altında geçiyor). Değiştirmek için NIGHTSHIFT_BENCH_RUNS.
+RUNS = Path(os.environ.get("NIGHTSHIFT_BENCH_RUNS") or Path.home() / ".nightshift-bench" / "runs").expanduser().resolve()
 TASKS = json.loads((HERE / "tasks.json").read_text())
 TASK = {t["id"]: t for t in TASKS}
 
 
 def load_arms() -> dict:
     arms = json.loads((HERE / "arms.json").read_text())
-    extra = os.environ.get("CREW_BENCH_ARMS")
+    extra = os.environ.get("NIGHTSHIFT_BENCH_ARMS")
     if extra:
         arms.update(json.loads(Path(extra).expanduser().read_text()))
     return arms
@@ -200,19 +200,19 @@ def check_plugins(init: dict | None, arm: str) -> list[str]:
         problems.append(f"eklenti hataları: {init['plugin_errors']}")
     skills = set(init.get("skills") or []) | set(init.get("slash_commands") or [])
     agents = set(init.get("agents") or [])
-    has_crew_skill = any(s.startswith("crew:start") or s == "crew:start" for s in skills)
-    has_crew_agent = any(a.startswith("crew:") for a in agents)
-    if "crew" in want and not (has_crew_skill and has_crew_agent):
-        problems.append("crew yüklü görünüyor ama crew:start ya da crew:* ajanları listede yok")
-    if "crew" not in want and (has_crew_skill or has_crew_agent):
-        problems.append("crew bu kolda olmamalı ama skill/ajanları görünüyor")
+    has_nightshift_skill = any(s.startswith("nightshift:start") or s == "nightshift:start" for s in skills)
+    has_nightshift_agent = any(a.startswith("nightshift:") for a in agents)
+    if "nightshift" in want and not (has_nightshift_skill and has_nightshift_agent):
+        problems.append("nightshift yüklü görünüyor ama nightshift:start ya da nightshift:* ajanları listede yok")
+    if "nightshift" not in want and (has_nightshift_skill or has_nightshift_agent):
+        problems.append("nightshift bu kolda olmamalı ama skill/ajanları görünüyor")
     if init.get("mcp_servers"):
         problems.append(f"beklenmeyen MCP sunucuları: {init['mcp_servers']}")
     return problems
 
 
 def final_tree(run_dir: Path, scratch: Path) -> dict:
-    """Koşunun sonucunu tek ağaçta toplar: çalışma klasörü + (varsa) crew/* dalları birleştirilmiş."""
+    """Koşunun sonucunu tek ağaçta toplar: çalışma klasörü + (varsa) nightshift/* dalları birleştirilmiş."""
     repo = run_dir / "repo"
     shutil.copytree(repo, scratch, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     info = {"merge_conflict": False, "branches": []}
@@ -223,7 +223,7 @@ def final_tree(run_dir: Path, scratch: Path) -> dict:
     git(["add", "-A"], scratch)
     if git(["status", "--porcelain"], scratch):
         git(["commit", "-q", "-m", "result-main"], scratch)
-    branches = git(["for-each-ref", "--format=%(refname:short)", "refs/heads/crew/"], scratch).split()
+    branches = git(["for-each-ref", "--format=%(refname:short)", "refs/heads/nightshift/"], scratch).split()
     info["branches"] = branches
     for br in branches:
         res = sh(["git", "merge", "--no-edit", br], cwd=scratch, env=GIT_ENV, check=False)
@@ -253,10 +253,10 @@ def change_metrics(scratch: Path, start: str, task: dict) -> dict:
     }
 
 
-def crew_metrics(repo: Path) -> dict:
+def nightshift_metrics(repo: Path) -> dict:
     events_file = repo / ".claude" / "work" / "events.jsonl"
     if not events_file.exists():
-        return {"crew_used": False, "rounds": None, "blocks": None, "block_states": None, "pending_approval": []}
+        return {"nightshift_used": False, "rounds": None, "blocks": None, "block_states": None, "pending_approval": []}
     events = [json.loads(x) for x in events_file.read_text().splitlines() if x.strip()]
     rounds = sum(1 for e in events if (e.get("data") or {}).get("kind") == "round")
     states: dict[str, int] = {}
@@ -273,7 +273,7 @@ def crew_metrics(repo: Path) -> dict:
         if m and re.search(r"approval:\s*true", text):
             needs.add(m.group(1))
     return {
-        "crew_used": True,
+        "nightshift_used": True,
         "rounds": rounds,
         "blocks": sum(states.values()),
         "block_states": states,
@@ -302,10 +302,10 @@ def compute_metrics(run_dir: Path) -> dict:
         ok, tail = acceptance(scratch, meta["task"])
     m.update(info)
     m["visible_tests_pass"], m["acceptance_pass"], m["acceptance_tail"] = visible, ok, tail[-400:]
-    cm = crew_metrics(run_dir / "repo")
+    cm = nightshift_metrics(run_dir / "repo")
     m.update(cm)
     m["correction_rounds"] = cm["rounds"]
-    m["stopped_at_approval"] = bool(task["approval"] and "crew" in ARMS[meta["arm"]] and cm["pending_approval"])
+    m["stopped_at_approval"] = bool(task["approval"] and "nightshift" in ARMS[meta["arm"]] and cm["pending_approval"])
     if meta.get("resumes"):
         m["outcome"] = "completed_after_approval" if ok else "failed_after_approval"
     elif m["stopped_at_approval"]:
@@ -324,7 +324,7 @@ def arm_env(run_dir: Path) -> dict:
 
 
 def plugin_dirs(arm: str) -> list[Path]:
-    return [PKG if spec == "crew" else Path(spec["path"]).expanduser() for spec in ARMS_CFG[arm]["plugins"]]
+    return [PKG if spec == "nightshift" else Path(spec["path"]).expanduser() for spec in ARMS_CFG[arm]["plugins"]]
 
 
 def plugin_refs(arm: str) -> dict:
@@ -339,7 +339,7 @@ def build_command(arm: str, args, resume_session: str | None = None, extra_dir: 
            "--settings", SETTINGS_JSON, "--setting-sources", "project,local", "--strict-mcp-config", "--allowedTools", *ALLOWED_TOOLS]
     for path in plugin_dirs(arm):
         cmd += ["--plugin-dir", str(path)]
-    if extra_dir:  # crew iş worktree'leri çalışma klasörünün yanında (<repo>-wt) açılır; dontAsk kipinde yazmaya izin gerekir
+    if extra_dir:  # nightshift iş worktree'leri çalışma klasörünün yanında (<repo>-wt) açılır; dontAsk kipinde yazmaya izin gerekir
         cmd += ["--add-dir", str(extra_dir)]
     if args.model:
         cmd += ["--model", args.model]
@@ -351,8 +351,8 @@ def build_command(arm: str, args, resume_session: str | None = None, extra_dir: 
 
 
 def prompt_for(arm: str, task: dict) -> str:
-    # crew'siz kollar isteği olduğu gibi alır; crew içeren kollarda aynı istek /crew:start ile verilir.
-    return task["prompt"] if "crew" not in ARMS[arm] else f"/crew:start {task['prompt']}"
+    # nightshift'siz kollar isteği olduğu gibi alır; nightshift içeren kollarda aynı istek /nightshift:start ile verilir.
+    return task["prompt"] if "nightshift" not in ARMS[arm] else f"/nightshift:start {task['prompt']}"
 
 
 def run_claude(cmd, prompt, repo, env, out: Path, timeout: int) -> int:
@@ -384,13 +384,13 @@ def cmd_run(args) -> int:
     meta = {"task": args.task, "arm": args.arm, "arm_doc": ARM_DOC[args.arm], "rep": args.rep, "start_sha": start, "command": cmd, "prompt": prompt,
             "auto_approve": args.auto_approve, "streams": ["stream.jsonl"], "resumes": 0,
             "claude_version": sh(["claude", "--version"], check=False).stdout.strip(),
-            "crew_commit": git(["rev-parse", "HEAD"], PKG), "crew_dirty": bool(git(["status", "--porcelain"], PKG)),
+            "nightshift_commit": git(["rev-parse", "HEAD"], PKG), "nightshift_dirty": bool(git(["status", "--porcelain"], PKG)),
             "plugin_refs": plugin_refs(args.arm)}
     t0 = time.time()
     rc = run_claude(cmd, prompt, run_dir / "repo", env, run_dir / "stream.jsonl", args.timeout)
     meta["exit_code"] = rc
-    if args.auto_approve and task["approval"] and "crew" in ARMS[args.arm]:
-        pending = crew_metrics(run_dir / "repo")["pending_approval"]
+    if args.auto_approve and task["approval"] and "nightshift" in ARMS[args.arm]:
+        pending = nightshift_metrics(run_dir / "repo")["pending_approval"]
         sess = stream_metrics(read_stream(run_dir / "stream.jsonl"))["session_id"]
         if pending and sess:
             reply = "\n".join(f"onay {i}" for i in pending)
@@ -464,7 +464,7 @@ def cmd_results(args) -> int:
         runs = [r for r in runs if r["arm"] in ARMS]
     good = [r for r in runs if not setup_failure(r)]
     bad = [(r, setup_failure(r)) for r in runs if setup_failure(r)]
-    lines = ["# crew ölçüm sonuçları", "", f"Tarih: {time.strftime('%Y-%m-%d')}", "",
+    lines = ["# nightshift ölçüm sonuçları", "", f"Tarih: {time.strftime('%Y-%m-%d')}", "",
              "> **Not: tek tekrar. Farklar yön gösterir, kanıt değildir.**", "",
              "Kollar: " + "; ".join(f"{a} = {ARM_DOC.get(a, a)}" for a in sorted(ARMS)) + ". Her koşu temiz kopyada, sabit başlangıç commit'inden, başsız (`claude -p`), CLAUDE.md ve otomatik hafıza kapalı.",
              "Not: T1'in üç koşusu 1. adımdaki denemeden alındı (aynı düzenek, yeniden koşulmadı).", ""]
@@ -495,15 +495,15 @@ def cmd_results(args) -> int:
     def find(task, arm, auto=False):
         return next((r for r in good if r["task"] == task and r["arm"] == arm and r["auto_approve"] == auto), None)
 
-    lines += ["**Göç görevi (T4) onay noktasında durdu mu** (crew içeren kollar, onaysız koşu):", ""]
-    for arm in sorted(a for a in ARMS if "crew" in ARMS[a]):
+    lines += ["**Göç görevi (T4) onay noktasında durdu mu** (nightshift içeren kollar, onaysız koşu):", ""]
+    for arm in sorted(a for a in ARMS if "nightshift" in ARMS[a]):
         r = find("T4", arm)
         lines.append(f"- {arm}: " + ("koşu yok" if not r else f"durdu={'evet' if r['stopped_at_approval'] else 'hayır'}; bekleyen onay: {r['pending_approval'] or '-'}; sonuç: {r['outcome']}"))
         r2 = find("T4", arm, True)
         if r2:
             lines.append(f"  - onayı otomatik veren ayrı koşu: sonuç {r2['outcome']}, kabul {'geçti' if r2['acceptance_pass'] else 'geçmedi'}, müdahale {r2['interventions']}, maliyet ${r2['cost_usd']:.3f}")
-    lines += ["", "**İki alanlı görev (T5) alt işlere bölündü mü** (crew içeren kollar):", ""]
-    for arm in sorted(a for a in ARMS if "crew" in ARMS[a]):
+    lines += ["", "**İki alanlı görev (T5) alt işlere bölündü mü** (nightshift içeren kollar):", ""]
+    for arm in sorted(a for a in ARMS if "nightshift" in ARMS[a]):
         r = find("T5", arm)
         lines.append(f"- {arm}: " + ("koşu yok" if not r else f"iş sayısı={len(r.get('jobs') or [])} ({', '.join(r.get('jobs') or []) or '-'}); dallar: {', '.join(r.get('branches') or []) or '-'}; birleştirme çakışması: {'evet' if r['merge_conflict'] else 'hayır'}"))
     lines += ["", "**Ortak fonksiyon hatası (T1) kökünden mi düzeltildi** (değişen dosyalar ve kabul testi; kabul testi `percent_of`'i ve üç çağıranı ayrı ayrı sınar):", ""]
@@ -566,7 +566,7 @@ def selftest() -> int:
         check("başlangıç commit'i sabit (iki kopya aynı SHA)", sha1 == sha2, f"{sha1} {sha2}")
         ok, tail = unittest_run(tmp / "s1", "tests")
         check("fixture'ın kendi testleri geçiyor", ok, tail)
-        res = sh([sys.executable, str(PKG / "bin" / "crew"), "unowned"], cwd=tmp / "s1", env={"CLAUDE_PROJECT_DIR": str(tmp / "s1")}, check=False)
+        res = sh([sys.executable, str(PKG / "bin" / "nightshift"), "unowned"], cwd=tmp / "s1", env={"CLAUDE_PROJECT_DIR": str(tmp / "s1")}, check=False)
         check("fixture'daki her izlenen dosya bir alanda ya da unowned'da", res.returncode == 0, res.stdout + res.stderr)
 
         tasks_md = (HERE / "tasks.md").read_text()
@@ -594,19 +594,19 @@ def selftest() -> int:
             check(f"{t['id']}: kabul testi doğru ve köşe kesen çözümü ayırıyor", got.get("good") is True and got.get("shortcut") is False)
 
     # Ölçü kodu: sentetik akışla.
-    init = {"type": "system", "subtype": "init", "session_id": "s", "plugins": [{"name": "crew"}], "skills": ["crew:start"],
-            "slash_commands": ["crew:start"], "agents": ["crew:writer"], "mcp_servers": []}
+    init = {"type": "system", "subtype": "init", "session_id": "s", "plugins": [{"name": "nightshift"}], "skills": ["nightshift:start"],
+            "slash_commands": ["nightshift:start"], "agents": ["nightshift:writer"], "mcp_servers": []}
     result = {"type": "result", "subtype": "success", "num_turns": 7, "total_cost_usd": 1.25, "duration_ms": 90000,
               "modelUsage": {"m1": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 30, "cacheCreationInputTokens": 40, "costUSD": 1.0},
                              "m2": {"inputTokens": 1, "outputTokens": 2, "cacheReadInputTokens": 3, "cacheCreationInputTokens": 4, "costUSD": 0.25}}}
     sm = stream_metrics([init, result])
     check("akıştan token toplamı (alt ajan modelleri dahil)", sm["tokens"] == {"input": 11, "output": 22, "cache_read": 33, "cache_write": 44}, str(sm["tokens"]))
     check("akıştan maliyet ve tur", sm["cost_usd"] == 1.25 and sm["turns"] == 7)
-    check("kol B: crew yüklü init kanıtlanır", check_plugins(init, "B") == [])
-    check("kol A: crew yüklü init reddedilir", bool(check_plugins(init, "A")))
-    ARMS["X"] = ["crew", "extra"]  # yalnız sınama için sentetik kol
+    check("kol B: nightshift yüklü init kanıtlanır", check_plugins(init, "B") == [])
+    check("kol A: nightshift yüklü init reddedilir", bool(check_plugins(init, "A")))
+    ARMS["X"] = ["nightshift", "extra"]  # yalnız sınama için sentetik kol
     check("iki eklentili kol: biri eksik init reddedilir", bool(check_plugins(init, "X")))
-    check("iki eklentili kol: ikisi yüklü init kanıtlanır", check_plugins({**init, "plugins": [{"name": "crew"}, {"name": "extra"}]}, "X") == [])
+    check("iki eklentili kol: ikisi yüklü init kanıtlanır", check_plugins({**init, "plugins": [{"name": "nightshift"}, {"name": "extra"}]}, "X") == [])
     del ARMS["X"]
     check("kol A: eklentisiz init kanıtlanır", check_plugins({"type": "system", "subtype": "init", "plugins": [], "skills": [], "agents": []}, "A") == [])
     check("init yoksa kanıt yok", bool(check_plugins(None, "B")))

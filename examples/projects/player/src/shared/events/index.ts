@@ -1,5 +1,5 @@
 // Widget'lar arası haber: widget'lar birbirini import etmez, olayla konuşur.
-// Ad '<alan>.<olay>' (ör. library.changed) ve sabit dize olmalı: crew layout emit/useEvent çağrılarını okur,
+// Ad '<alan>.<olay>' (ör. library.changed) ve sabit dize olmalı: nightshift layout emit/useEvent çağrılarını okur,
 // widget'ın states.yaml'ındaki emits/listens ile ve diğer widget'larla karşılaştırır (dinleyeni olmayan yayın,
 // yayınlayanı olmayan dinleme). Yük yalnız düz veri olur.
 import { useEffect, useRef } from 'react'

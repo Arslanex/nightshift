@@ -1,10 +1,10 @@
 # Kural ve uyarı kodları (başvuru)
 
-Bu belge `crew layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`), `scripts/layout.py`, `scripts/archmap.py`, `scripts/libmap.py` ve `scripts/archfacts.py` kaynaklarından çıkarılmıştır. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
+Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`), `scripts/layout.py`, `scripts/archmap.py`, `scripts/libmap.py` ve `scripts/archfacts.py` kaynaklarından çıkarılmıştır. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
 
 ## Özet tablo
 
-**Hata** olan kod çıkış kodunu 1 yapar ve `crew close` ile CI'ı durdurur; **uyarı** yalnız bildirir. Taban listesindeki eski hatalar sayılmaz (bkz. [Taban listesi](#taban-listesi)).
+**Hata** olan kod çıkış kodunu 1 yapar ve `nightshift close` ile CI'ı durdurur; **uyarı** yalnız bildirir. Taban listesindeki eski hatalar sayılmaz (bkz. [Taban listesi](#taban-listesi)).
 
 | Kod | Ad | Tür | Kısaca |
 |---|---|---|---|
@@ -52,14 +52,14 @@ Bu belge `crew layout check`'in ürettiği her kural ve uyarı kodunu anlatır: 
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P9](#p0p9-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
 
-Kuralların bir kısmı makine tarafından yakalanmaz; "inceleme" etiketli kuralları reviewer diff'te arar. Bu belgede yalnız `crew layout check`'in ürettiği kodlar vardır; inceleme kuralları katman belgelerinde anlatılır.
+Kuralların bir kısmı makine tarafından yakalanmaz; "inceleme" etiketli kuralları reviewer diff'te arar. Bu belgede yalnız `nightshift layout check`'in ürettiği kodlar vardır; inceleme kuralları katman belgelerinde anlatılır.
 
 ## Çıktıyı okumak
 
 ```text
 HATA   [A2] src/app/features/identity/utils.py: yasak dosya adı 'utils': torba ad
 uyarı  [HP] src/app/features/orders/helpers.py: lonely: 1 kullanıcı; tek kullanıcılı yardımcı kullanıldığı dosyada özel fonksiyon olur (uyarı)
-layout: 12 hata, 6 uyarı · tabanda 3 eski hata (crew layout baseline --list)
+layout: 12 hata, 6 uyarı · tabanda 3 eski hata (nightshift layout baseline --list)
 ```
 
 Satır biçimi `HATA|uyarı  [KOD] <depo-göreli yol>: <ileti>`'dir. Hatalar önce, uyarılar sonra, en sonda özet satırı gelir. Hata varsa çıkış kodu 1'dir. `--json` aynı bilgiyi `{"root", "errors", "warnings", "baseline"}` olarak verir; `--since <ref>` işin payını ayırır. Komut ayrıntıları: [../commands/layout.md](../commands/layout.md).
@@ -81,13 +81,13 @@ Bazı iletiler `dosya:satır` ya da `Sınıf.metot:satır` taşır. Satır numar
 ```text
 HATA   [A1] src/app/stray.py: kökte yalnız __init__.py, bootstrap.py, main.py olabilir
 HATA   [A1] src/app/api/routes.py: 'api' bir katman değil (katmanlar: core, config, infra, lib, features, interface, worker, bootstrap)
-HATA   [A1] src/app/infra/access/__init__.py: 'infra/access' envanterde yok: önce crew layout scaffold infra access, yapısal değişiklik insan onayı ister
+HATA   [A1] src/app/infra/access/__init__.py: 'infra/access' envanterde yok: önce nightshift layout scaffold infra access, yapısal değişiklik insan onayı ister
 ```
 
-✓ Paketi `scaffold` ile aç; envanter güncellenir ve değişiklik `crew close`'ta insan onayına gider:
+✓ Paketi `scaffold` ile aç; envanter güncellenir ve değişiklik `nightshift close`'ta insan onayına gider:
 
 ```bash
-crew layout scaffold infra access --purpose "Erişim sağlayıcısı istemcisi."
+nightshift layout scaffold infra access --purpose "Erişim sağlayıcısı istemcisi."
 ```
 
 Diğer iletiler: `'<katman>/<paket>' planlı paket, kodu henüz açılmadı` (`planned` listesindeki paket; `scaffold` onu envantere taşır), `'<katman>/<paket>' izinli değil` (yüzey adı kapalı listede yok), `inventory.infra içinde 'database' olmalı (profil sql ister)`. Envanterde olup klasörü olmayan paket için **uyarı** çıkar: `envanterde var ama klasör yok (uyarı)`.
@@ -265,7 +265,7 @@ HATA   [B4] src/app/lib/refunds/http.py: 'requests' yalnız infra içinde import
 
 ### B5: infra kullanımı
 
-**Ne denetler.** Her infra paketini bir feature, worker ya da başka bir infra paketi kullanmalıdır (`needs_user`). Kullanıcısı yoksa **uyarı**; yalnız `bootstrap` kullanıyorsa **hata**: sağlayıcı iş kuralını atlayıp yüzeye sızmış demektir. Kullanıcı katmanları (feature, worker) henüz yoksa kural erkendir ve çalışmaz. `crew layout init` iskeleti `worker/` klasörünü her zaman açar; bu yüzden yeni projede ilk `check` (henüz kullanan feature yokken) `B5 infra/database: kullanıcısı yok` uyarısı verir, bu beklenen durumdur. Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
+**Ne denetler.** Her infra paketini bir feature, worker ya da başka bir infra paketi kullanmalıdır (`needs_user`). Kullanıcısı yoksa **uyarı**; yalnız `bootstrap` kullanıyorsa **hata**: sağlayıcı iş kuralını atlayıp yüzeye sızmış demektir. Kullanıcı katmanları (feature, worker) henüz yoksa kural erkendir ve çalışmaz. `nightshift layout init` iskeleti `worker/` klasörünü her zaman açar; bu yüzden yeni projede ilk `check` (henüz kullanan feature yokken) `B5 infra/database: kullanıcısı yok` uyarısı verir, bu beklenen durumdur. Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
 
 **Neden.** Yalnız `bootstrap` kurup yüzeye verdiği bir paket iş kuralı olmadan çalışır: yüzey doğrudan sağlayıcıyı çağırır.
 
@@ -428,7 +428,7 @@ HATA   [C6] src/app/features/orders/service.py: satır 16: global durum; nesneyi
 
 **Ne denetler.** `infra/<ad>/`, `lib/<ad>/`, `features/<ad>/` paketlerinin `__init__.py`'si: ayrıştırılabilir olmalı (D0); ilk satır tek cümlelik amaç docstring'i olmalı, scaffold'un yer tutucusu (`<amaç...`) kalmamalı (D1); `__all__` ile dışa açık yüzeyi listelemeli (D2). `interface` paketleri bu denetimin dışındadır.
 
-**Neden.** Paketin ne yaptığı ilk satırdan okunur; başka paketler yalnız `__all__`'daki adları kullanır; çapa (`crew layout anchor`) bu bilgiden üretilir.
+**Neden.** Paketin ne yaptığı ilk satırdan okunur; başka paketler yalnız `__all__`'daki adları kullanır; çapa (`nightshift layout anchor`) bu bilgiden üretilir.
 
 ✗
 
@@ -647,7 +647,7 @@ STATUS: dict[str, int] = {
 }
 ```
 
-Tablo yoksa ileti: `HTTP girişli akış var ama interface/http/errors.py STATUS tablosu yok (<kod>)`. **Düzeltme.** `STATUS`'a satır ekleyin (ortak kayıt dosyası: yalnız satır eklenir). **İstisna:** yalnız bir plan görevinin sonraki halkası bu satırı yazacaksa `crew close` erteler.
+Tablo yoksa ileti: `HTTP girişli akış var ama interface/http/errors.py STATUS tablosu yok (<kod>)`. **Düzeltme.** `STATUS`'a satır ekleyin (ortak kayıt dosyası: yalnız satır eklenir). **İstisna:** yalnız bir plan görevinin sonraki halkası bu satırı yazacaksa `nightshift close` erteler.
 
 ### O1: veri sahipliği
 
@@ -674,7 +674,7 @@ ya da sahibin servisini çağırın. `shared` anahtarı herkesin olan veriyi lis
 
 ### Akış dosyası kodları
 
-`crew layout check` akış dosyalarını (`arch/flows/<feature>/<kavram>.yaml`) da denetler. Bu kodlar akış belgesinde ([arch-files.md](../arch-files.md)) ve `crew layout verify` çıktısında ayrıntılanır; burada özetlenir.
+`nightshift layout check` akış dosyalarını (`arch/flows/<feature>/<kavram>.yaml`) da denetler. Bu kodlar akış belgesinde ([arch-files.md](../arch-files.md)) ve `nightshift layout verify` çıktısında ayrıntılanır; burada özetlenir.
 
 | Kod | Tür | Anlamı |
 |---|---|---|
@@ -685,7 +685,7 @@ ya da sahibin servisini çağırın. `shared` anahtarı herkesin olan veriyi lis
 | FS | uyarı | Bir akış dosyasında 12'den fazla akış var: kavramı alt paketlere böl |
 | FP | uyarı | Akış dosyasının yolu, servis metodunun koddaki alt paketini izlemiyor |
 
-Kodu henüz yazılmamış akış hata vermez; eksikler `crew plan` ve `crew layout verify`'da görünür. `verify` ayrıca kendi kodlarını üretir; bkz. [../commands/layout.md](../commands/layout.md).
+Kodu henüz yazılmamış akış hata vermez; eksikler `nightshift plan` ve `nightshift layout verify`'da görünür. `verify` ayrıca kendi kodlarını üretir; bkz. [../commands/layout.md](../commands/layout.md).
 
 ---
 
@@ -800,31 +800,31 @@ uyarı  [T1] tests/unit/features/orders: __init__.py yok: aynı adlı test dosya
 ✗
 
 ```text
-uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda crew layout facts ile yenile (uyarı)
-uyarı  [AR] arch/packages/infra.llm.yaml: türetilmiş dosya yok: crew layout facts ile üret (uyarı)
+uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/packages/infra.llm.yaml: türetilmiş dosya yok: nightshift layout facts ile üret (uyarı)
 ```
 
-✓ Ana dalda `crew layout facts` çalıştırıp çıkan dosyaları commit'leyin. Türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışırlar); `crew close` birleşmeden sonra onları yeniler.
+✓ Ana dalda `nightshift layout facts` çalıştırıp çıkan dosyaları commit'leyin. Türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışırlar); `nightshift close` birleşmeden sonra onları yeniler.
 
 ### PK: paket kartı bayat
 
-**Ne denetler.** `crew layout review <paket>` ile onaylanmış bir paket kartı, onaydan sonra paketin kodu değişirse bayat sayılır.
+**Ne denetler.** `nightshift layout review <paket>` ile onaylanmış bir paket kartı, onaydan sonra paketin kodu değişirse bayat sayılır.
 
 ```text
-uyarı  [PK] arch/packages/lib.passwords.yaml: lib/passwords gözden geçirildikten sonra değişti (bayat): yeniden oku, crew layout review lib/passwords (uyarı)
+uyarı  [PK] arch/packages/lib.passwords.yaml: lib/passwords gözden geçirildikten sonra değişti (bayat): yeniden oku, nightshift layout review lib/passwords (uyarı)
 ```
 
-✓ Paketi yeniden okuyup `crew layout review <paket>` ile tekrar onaylayın (insan kararı).
+✓ Paketi yeniden okuyup `nightshift layout review <paket>` ile tekrar onaylayın (insan kararı).
 
 ### BL: düzelmiş taban kaydı
 
 **Ne denetler.** `arch/baseline.json`'daki bir eski hata artık oluşmuyor. Bkz. [Taban listesi](#taban-listesi).
 
 ```text
-uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: crew layout baseline ile listeyi küçült (uyarı)
+uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: nightshift layout baseline ile listeyi küçült (uyarı)
 ```
 
-✓ `crew layout baseline` listeyi küçültür.
+✓ `nightshift layout baseline` listeyi küçültür.
 
 ### MG: göç
 
@@ -857,33 +857,33 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 
 ### P0–P9: dağıtım
 
-`crew layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok). Bu kodlar taban listesine girmez; ayrıntı [../deploy.md](../deploy.md)'de.
+`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok). Bu kodlar taban listesine girmez; ayrıntı [../deploy.md](../deploy.md)'de.
 
 ---
 
 ## Taban listesi
 
-Var olan bir projeyi crew'a bağlarken eski kodda yüzlerce ihlal olabilir. **Taban listesi** (`arch/baseline.json`) bilinen eski hataları dondurur: `crew layout check` onları saymaz ama özet satırında sayısını söyler; yeni hata ise sayılır.
+Var olan bir projeyi nightshift'e bağlarken eski kodda yüzlerce ihlal olabilir. **Taban listesi** (`arch/baseline.json`) bilinen eski hataları dondurur: `nightshift layout check` onları saymaz ama özet satırında sayısını söyler; yeni hata ise sayılır.
 
 ```bash
-crew layout baseline              # mevcut hataları tabana yazar (yalnız küçülür)
-crew layout baseline --list       # yazmadan: kural ve pakete göre sayılar
-crew layout baseline --list --details    # her kaydı tek tek
-crew layout baseline --accept-growth     # listeyi büyütür (insan kararı)
+nightshift layout baseline              # mevcut hataları tabana yazar (yalnız küçülür)
+nightshift layout baseline --list       # yazmadan: kural ve pakete göre sayılar
+nightshift layout baseline --list --details    # her kaydı tek tek
+nightshift layout baseline --accept-growth     # listeyi büyütür (insan kararı)
 ```
 
-**Kim çalıştırır.** İnsan (ya da `/crew:discover` akışı). Ajanlar listeyi okuyabilir (`--list`) ama yazamaz; writer'ın kuralı: "Taban listesi (`crew layout baseline`) senin değil.". İş worktree'sindeyken ana dizindeki taban listesi de geçerlidir: tabanı büyütmek ana dizinde verilen insan kararıdır ve iş dalındaki eski kopya onu görmezden gelmez.
+**Kim çalıştırır.** İnsan (ya da `/nightshift:discover` akışı). Ajanlar listeyi okuyabilir (`--list`) ama yazamaz; writer'ın kuralı: "Taban listesi (`nightshift layout baseline`) senin değil.". İş worktree'sindeyken ana dizindeki taban listesi de geçerlidir: tabanı büyütmek ana dizinde verilen insan kararıdır ve iş dalındaki eski kopya onu görmezden gelmez.
 
 Gerçek bir koşudan:
 
 ```text
-$ crew layout baseline
+$ nightshift layout baseline
 arch/baseline.json: 3 ihlal (önce 0)
 
-$ crew layout check
-layout: 0 hata, 0 uyarı · tabanda 3 eski hata (crew layout baseline --list)
+$ nightshift layout check
+layout: 0 hata, 0 uyarı · tabanda 3 eski hata (nightshift layout baseline --list)
 
-$ crew layout baseline --list --details
+$ nightshift layout baseline --list --details
 arch/baseline.json: 3 eski hata (check bunları saymaz; düzeldikçe liste küçülür)
   kural: A1 1, A2 1, A3 1
   paket:
@@ -898,11 +898,11 @@ arch/baseline.json: 3 eski hata (check bunları saymaz; düzeldikçe liste küç
 Yeni bir ihlal eklenince:
 
 ```text
-$ crew layout baseline
-crew layout: taban listesi yalnız küçülür; 2 yeni ihlal var (önce düzelt). Büyütmek insan kararıdır: --accept-growth
+$ nightshift layout baseline
+nightshift layout: taban listesi yalnız küçülür; 2 yeni ihlal var (önce düzelt). Büyütmek insan kararıdır: --accept-growth
 ```
 
-Çıkış kodu 2'dir. Eski bir hata düzeltilince BL uyarısı çıkar ve `crew layout baseline` listeyi küçültür.
+Çıkış kodu 2'dir. Eski bir hata düzeltilince BL uyarısı çıkar ve `nightshift layout baseline` listeyi küçültür.
 
 Kurallar:
 
@@ -913,7 +913,7 @@ Kurallar:
 
 ## İstisna mekanizmaları
 
-Satır içi istisna (örneğin `# noqa` ya da `# crew:ignore` yorumu) **yoktur**. Kuralın dışına çıkmanın yolları `arch/architecture.yaml`'dadır ve hepsi insan onayı ister:
+Satır içi istisna (örneğin `# noqa` ya da `# nightshift:ignore` yorumu) **yoktur**. Kuralın dışına çıkmanın yolları `arch/architecture.yaml`'dadır ve hepsi insan onayı ister:
 
 | Alan | Neyi gevşetir | Zorunlu alan |
 |---|---|---|
@@ -925,8 +925,8 @@ Satır içi istisna (örneğin `# noqa` ya da `# crew:ignore` yorumu) **yoktur**
 | `owns: {feature: [veri]}` | O1 veri sahipliği (kural değil, tanım) | – |
 | taban listesi | Eski hataları dondurur | – |
 
-`why` taşımayan istisna `architecture.yaml`'ı okunamaz yapar. İstisna eklemek ya da envanteri değiştirmek `crew close`'ta insan onayı gerektirir; kalıcı karar `arch/decisions.yaml`'a yazılır.
+`why` taşımayan istisna `architecture.yaml`'ı okunamaz yapar. İstisna eklemek ya da envanteri değiştirmek `nightshift close`'ta insan onayı gerektirir; kalıcı karar `arch/decisions.yaml`'a yazılır.
 
 ## Kırıcı API değişikliği
 
-`crew close` ayrıca kırıcı API değişikliğini onaya bağlar (`*Out`'tan alan çıkması ya da tip değişmesi; `*In`'e varsayılansız alan eklenmesi, `*In`'den alan çıkması, varsayılanın kalkması, tipin daralması). Bu `crew layout check`'in bir kodu değildir; ayrıntı [contracts.md](contracts.md)'de.
+`nightshift close` ayrıca kırıcı API değişikliğini onaya bağlar (`*Out`'tan alan çıkması ya da tip değişmesi; `*In`'e varsayılansız alan eklenmesi, `*In`'den alan çıkması, varsayılanın kalkması, tipin daralması). Bu `nightshift layout check`'in bir kodu değildir; ayrıntı [contracts.md](contracts.md)'de.

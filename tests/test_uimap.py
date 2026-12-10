@@ -218,9 +218,9 @@ class FrontendJobGate(unittest.TestCase):
         self.assertTrue(any("widget yok: widgets.nope" in x for x in problems))
         self.assertTrue(any("widget sözleşmesi değişti" in r for r in reasons))
 
-    def test_crew_open_accepts_widget_ids(self):
+    def test_nightshift_open_accepts_widget_ids(self):
         import re
-        text = (PKG / "bin" / "crew").read_text()
+        text = (PKG / "bin" / "nightshift").read_text()
         pat = re.search(r're\.fullmatch\(r"([^"]+)", f\)', text).group(1)
         self.assertTrue(re.fullmatch(pat, "widgets.add-download"))
         self.assertTrue(re.fullmatch(pat, "identity.identity.register"))

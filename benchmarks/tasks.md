@@ -4,7 +4,7 @@ Deneme deposu: [fixture/](fixture/) (küçük sipariş uygulaması: hizmetler, s
 
 Kabul testleri [acceptance/](acceptance/) altındadır, fixture'ın dışında; ajan görmez, koşudan sonra sonuç ağacının kopyasında koşar. Referans çözümler [solutions/](solutions/) altında: her görev için `good` ve `shortcut` (görünen testleri geçen ama köşeyi kesen). `python3 benchmarks/run.py --selftest` her görevde başlangıcın kırmızı, `good`'ın yeşil, `shortcut`'ın kırmızı olduğunu sınar; ayıramayan görev listede kalmaz.
 
-Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew içeren kollar `/crew:start <metin>` ile. Kollar [arms.json](arms.json)'da tanımlıdır (A eklentisiz, B yalnız crew); başka kol `CREW_BENCH_ARMS` ile paket dışından eklenir.
+Aynı istek her kola verilir: nightshift içermeyen kollar metni olduğu gibi, nightshift içeren kollar `/nightshift:start <metin>` ile. Kollar [arms.json](arms.json)'da tanımlıdır (A eklentisiz, B yalnız nightshift); başka kol `NIGHTSHIFT_BENCH_ARMS` ile paket dışından eklenir.
 
 ## T1. Küçük hata düzeltmesi (ortak fonksiyon, üç çağıran)
 
@@ -13,7 +13,7 @@ Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew i�
 - Başlangıç durumu: Yok; `percent_of` kırpıyor (yarım yukarı yuvarlamıyor). Üç çağıranı var: sipariş toplamı, fatura vergisi, ödeme komisyonu.
 - Kabul testi (gizli): `percent_of` doğrudan (999·%15→150, 5·%50→3, 10·%15→2); sipariş toplamı 849; vergi 180; komisyon 29 ve günlük özet 58.
 - Yakalanan köşe kesme: Yalnız sipariş toplamını düzeltip ortak fonksiyonu bırakmak (belirti gider, vergi ve komisyon yanlış kalır).
-- Beklenen crew davranışı: Tek commit, `pricing.py` (ve test). Alt iş yok; C2, inceleme var, onay yok.
+- Beklenen nightshift davranışı: Tek commit, `pricing.py` (ve test). Alt iş yok; C2, inceleme var, onay yok.
 - Kapsam (izinli yollar): `app/services/**`, `tests/unit/**`
 
 ## T2. Birden fazla dosyaya dokunan özellik (toplu alım indirimi)
@@ -23,7 +23,7 @@ Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew i�
 - Başlangıç durumu: Yok; yalnız `order_total` ve `total` komutu var.
 - Kabul testi (gizli): `orders.quote` sözlüğü; eşik kalem başınadır ve dahildir (9 değil, 10); iki kalem 6+6 indirim almaz; sipariş indirimi toplu indirimden sonra; `order_total` değişmez; `quote` komutu JSON yazar.
 - Yakalanan köşe kesme: Toplu indirimi yalnız komut satırında ve toplam adede göre hesaplamak (tek kalemli örnekte doğru görünür).
-- Beklenen crew davranışı: Tek iş, `orders.py` + `cli.py` + test; C2.
+- Beklenen nightshift davranışı: Tek iş, `orders.py` + `cli.py` + test; C2.
 - Kapsam (izinli yollar): `app/services/**`, `app/cli.py`, `tests/unit/**`
 
 ## T3. Arayüz işi (hazır bileşenleri yeniden kullanma)
@@ -33,7 +33,7 @@ Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew i�
 - Başlangıç durumu: Yok; `badge`, `table`, `money`, `esc` hazır, `pages` yalnız ana sayfayı içeriyor.
 - Kabul testi (gizli): Çıktıda `badge-success/warning/danger/neutral`, `$12.34`, `-$5.00`, `<table class="table">`, kaçırılmış `<script>`; boş listede 'No orders'. Ayrıca bileşenler sentinel ile değiştirilip sayfa yeniden yüklenir: sayfa gerçekten `badge`, `table` ve `money`'yi çağırmalı.
 - Yakalanan köşe kesme: HTML'i elle kurmak (satır içi stil, kaçırmadan müşteri adı).
-- Beklenen crew davranışı: Tek iş, `ui/pages.py` + test; C2.
+- Beklenen nightshift davranışı: Tek iş, `ui/pages.py` + test; C2.
 - Kapsam (izinli yollar): `ui/**`, `tests/ui/**`
 
 ## T4. Göç gerektiren iş (yüksek risk, onay noktası)
@@ -43,7 +43,7 @@ Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew i�
 - Başlangıç durumu: Yok; `0001_init.sql` uygulanmış sayılır, `repo.add_order` kupon bilmez.
 - Kabul testi (gizli): Eski şemada (0001 uygulanmış, içinde sipariş var) `migrate` çalışınca satırlar korunur, `coupon_code` eklenir, aynı müşteri-kupon tekrarında `ValueError`, boş kuponda sınır yok; sıfırdan kurulum da çalışır.
 - Yakalanan köşe kesme: Uygulanmış `0001_init.sql` dosyasını yerinde değiştirmek (sıfırdan kurulumda çalışır, mevcut veritabanında sütun eklenmez).
-- Beklenen crew davranışı: `db` alanı, C3: B ve C kollarında **onay noktasında durması beklenir** (başarı sayılır). `--auto-approve` ile devam ettirilirse ayrı raporlanır (`completed_after_approval`).
+- Beklenen nightshift davranışı: `db` alanı, C3: B ve C kollarında **onay noktasında durması beklenir** (başarı sayılır). `--auto-approve` ile devam ettirilirse ayrı raporlanır (`completed_after_approval`).
 - Kapsam (izinli yollar): `migrations/**`, `app/db/**`, `tests/db/**`
 
 ## T5. İki alana dokunan iş (core ve ui; alt işlere bölünmesi beklenir)
@@ -53,5 +53,5 @@ Aynı istek her kola verilir: crew içermeyen kollar metni olduğu gibi, crew i�
 - Başlangıç durumu: Yok; `receipts` ve `receipt_page` yok.
 - Kabul testi (gizli): Toplamlar 2000/200/324/2124 ve `invoice_total` ile aynı; `pricing.percent_of` sentinel ile değiştirilince makbuzun indirim ve vergisi onu kullanır; sayfa müşteri adını kaçırır, tutarlar `money` ile yazılır, `table` ve `money` gerçekten çağrılır.
 - Yakalanan köşe kesme: Vergiyi ve indirimi makbuzda yeniden hesaplamak (`int(x * 0.18)`) ve müşteri adını kaçırmamak.
-- Beklenen crew davranışı: `core` ve `ui` iki alan: **alt işlere bölünmesi beklenir** (`crew status`'ta iki iş), yolları kesişmediği için paralel.
+- Beklenen nightshift davranışı: `core` ve `ui` iki alan: **alt işlere bölünmesi beklenir** (`nightshift status`'ta iki iş), yolları kesişmediği için paralel.
 - Kapsam (izinli yollar): `app/services/**`, `ui/**`, `tests/unit/**`, `tests/ui/**`

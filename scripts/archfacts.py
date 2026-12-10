@@ -1,12 +1,12 @@
 """
-arch/ altındaki türetilmiş dosyalar: koddan üretilir, elle yazılmaz; `crew layout check` her koşuda yeniden türetip
+arch/ altındaki türetilmiş dosyalar: koddan üretilir, elle yazılmaz; `nightshift layout check` her koşuda yeniden türetip
 karşılaştırır (uyuşmazsa AR uyarısı). Görev dallarında yazılmaz (paralel dallar aynı dosyayı yazıp birleşmede çakışır):
-ana dalda, birleşmeden sonra `crew layout facts` ile yenilenir; okuyan ajan önce check'teki AR uyarısına bakar.
+ana dalda, birleşmeden sonra `nightshift layout facts` ile yenilenir; okuyan ajan önce check'teki AR uyarısına bakar.
 
   arch/entries.yaml   dışarı açılan her giriş (HTTP, CLI, iş, zamanlanmış iş): kod yeri, auth, akış, test sayısı
   arch/auth.yaml      kimlik doğrulama: mekanizma kanıtları, koruyucular, ara katmanlar, açık uçlar
   arch/tests.yaml     test takımı: türler (unit, integration, e2e, smoke, özel), testi olmayan girişler,
-                      verified: yalnız testler gerçekten koşunca yazılır (crew layout facts --run)
+                      verified: yalnız testler gerçekten koşunca yazılır (nightshift layout facts --run)
   arch/runtime.yaml   süreçler, kuyruk (db / redis / kütüphane / özel) ve uyandırma, işler ve zamanlanmış işler
 
 Kimse tahmini "doğru" diye yazmaz: kanıtı olmayan alan boş kalır, her kanıt dosya:satır taşır.
@@ -141,7 +141,7 @@ def entries_doc(p, am) -> str:
         parts.append(f"flow: {q(flow)}")
         parts.append("tests: {" + ", ".join(f"{k}: {v}" for k, v in sorted(tests.items())) + "}")
         groups.setdefault(e["kind"], {}).setdefault(",".join(feats), []).append("    - {" + ", ".join(parts) + "}")
-    head = ["# Girişler: dışarı açılan her şey, koddan türetilir (crew layout facts). Elle düzenleme: check kodla karşılaştırır.",
+    head = ["# Girişler: dışarı açılan her şey, koddan türetilir (nightshift layout facts). Elle düzenleme: check kodla karşılaştırır.",
             "# özet: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
             + f" · akışı olan {with_flow}, akışsız {len(es) - with_flow} · testi bulunmayan {untested}",
             "# tests: girişe dokunan test dosyası sayısı, türe göre (HTTP: yol eşleşmesi; CLI: komut; iş: iş adı/runner)"]
@@ -231,7 +231,7 @@ def auth_doc(p, am) -> str:
                 guards[g] = guards.get(g, 0) + 1
                 if g.startswith("optional"):
                     optional.append(e["name"])
-    out = ["# Kimlik doğrulama, koddan türetilir (crew layout facts). mechanism yalnız kanıttır; hangi stratejinin",
+    out = ["# Kimlik doğrulama, koddan türetilir (nightshift layout facts). mechanism yalnız kanıttır; hangi stratejinin",
            "# geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.",
            f"# özet: {len(http)} HTTP ucu · koruyuculu {len(http) - len(public)} · açık {len(public)} · isteğe bağlı oturum {len(set(optional))}",
            "mechanism:"]
@@ -269,7 +269,7 @@ def tests_doc(p, am, verified: str = "") -> str:
                 branches += 1
                 missing += str(oc.get("test")) in ("eksik", "TODO", "None") or not p.tests.get(str(oc.get("test")))
     run = (p.cfg.manifest.get("tests") or {}).get("run") or "-"
-    out = ["# Test takımı, koddan türetilir (crew layout facts). verified yalnız testler koşunca yazılır (crew layout facts --run).",
+    out = ["# Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).",
            f"# özet: {sum(v[0] for v in kinds.values())} dosya, {sum(v[1] for v in kinds.values())} test · "
            f"testi bulunmayan giriş {len(untested)}/{len(es)} · testi bulunmayan akış dalı {missing}/{branches}",
            f"root: {q(am.tests_root(p.cfg).relative_to(p.cfg.project).as_posix())}",
@@ -365,7 +365,7 @@ def runtime_doc(p, am) -> str:
             name = "api" if app else mod.path.split("/")[1] if top == "interface" and len(mod.path.split("/")) > 2 else top
             procs.append((name, loc(p, mod.rel)))
     jobs = [e for e in am.entries(p) if e["kind"] in ("job", "schedule")]
-    out = ["# Çalışma zamanı, koddan türetilir (crew layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;",
+    out = ["# Çalışma zamanı, koddan türetilir (nightshift layout facts): süreçler, kuyruk, işler. Kanıtı olmayan alan boştur;",
            "# kuyruğun türü kanıtlardan okunur, karar değildir (değişiklik arch/decisions.yaml'a).",
            "processes:" if procs else "processes: {}"]
     seen = set()
@@ -404,7 +404,7 @@ def runtime_doc(p, am) -> str:
 
 def _deploymap():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("crew_deploymap_facts", Path(__file__).with_name("deploymap.py"))
+    spec = importlib.util.spec_from_file_location("nightshift_deploymap_facts", Path(__file__).with_name("deploymap.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -425,7 +425,7 @@ def libmap():
     global _LM
     if _LM is None:
         import importlib.util
-        spec = importlib.util.spec_from_file_location("crew_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
+        spec = importlib.util.spec_from_file_location("nightshift_libmap_" + __name__, Path(__file__).with_name("libmap.py"))
         _LM = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_LM)
     return _LM
@@ -649,7 +649,7 @@ def concepts_block(p, am, pkg: str) -> list[str]:
     cmap = am.concept_map(p.idx, pkg.split("/", 1)[1], am._max_lines(p.cfg))
     if not cmap:
         return []   # alt paketi olmayan (düz) feature: harita yok, kart değişmez
-    out = ["concepts:   # koddan (crew layout facts). levels: her seviye yalnız alttakileri import eder; lines: kod satırı",
+    out = ["concepts:   # koddan (nightshift layout facts). levels: her seviye yalnız alttakileri import eder; lines: kod satırı",
            f"  levels: {_flow(cmap['levels'])}",
            f"  cycles: {_flow(cmap['cycles'])}",
            "  items:"]
@@ -667,7 +667,7 @@ def lib_block(p, am, pkg: str) -> list[str]:
     consumers = sorted({am.pkg_key(m.path) for m in p.idx.mods.values() if not m.path.startswith("lib/") and am.pkg_key(m.path)
                         and any(idx_hit.startswith(pkg + "/") or idx_hit == pkg
                                 for idx_hit in (p.idx.resolve(t, n)[0] for t, n in m.imports.values()))})
-    out = ["lib:   # koddan (crew layout facts). lines: kod satırı; levels: her seviye yalnız alttakileri import eder",
+    out = ["lib:   # koddan (nightshift layout facts). lines: kod satırı; levels: her seviye yalnız alttakileri import eder",
            f"  surface: {_flow(surf)}",
            f"  purity: {_flow(lm.purity(p.idx, pkg))}"]
     for key, val in lm.stage_map(p.idx, am, pkg).items():
@@ -694,8 +694,8 @@ def package_card(p, am, pkg: str) -> str:
     files = test_files(p.cfg, am)
     review = old.get("review") if isinstance(old.get("review"), dict) else {}
     state = str(review.get("state") or "bekliyor")
-    out = [f"# {pkg}: paket kartı. operations, depends, ports koddan türetilir (crew layout facts); contracts ve notes insanındır,",
-           "# review onayla yazılır (crew layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.",
+    out = [f"# {pkg}: paket kartı. operations, depends, ports koddan türetilir (nightshift layout facts); contracts ve notes insanındır,",
+           "# review onayla yazılır (nightshift layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.",
            f"package: {pkg}",
            f"kind: {_kind(p, pkg, ports, externals)}",
            f"purpose: {q(p.purpose(pkg) or '')}",
@@ -774,7 +774,7 @@ def package_card(p, am, pkg: str) -> str:
         parts.append(f"code: {q(loc(p, mod.rel) + ':' + str(fn.lineno))}")
         out.append(f"  {q(name)}: {{{', '.join(parts)}}}")
     if len(rows) > OPS_CAP:
-        out.append(f"  # +{len(rows) - OPS_CAP} işlem daha: crew layout api {pkg}")
+        out.append(f"  # +{len(rows) - OPS_CAP} işlem daha: nightshift layout api {pkg}")
     out.append(f"types: [{', '.join(sorted(set(types))[:40])}]")
     return "\n".join(out) + "\n"
 
@@ -795,7 +795,7 @@ def review_states(p) -> list[tuple[str, str, str]]:
     return out
 
 
-# ── akış gözden geçirmeleri (/crew:health) ─────────────────────────────────────────────────────
+# ── akış gözden geçirmeleri (/nightshift:health) ─────────────────────────────────────────────────────
 REVIEWS = "arch/reviews.yaml"
 FLOW_STATES = ("doğru", "yanlış", "bilmiyorum")
 
@@ -815,7 +815,7 @@ def _behaviour_legacy(spec):
 
 def _behaviour(spec):
     """Akış tanımının davranışı belirleyen kısmı: açıklamalar (summary, adım do/note) ve dal test bağları çıkar
-    (audit --write-tests ve /crew:describe bayatlatmaz). Yalnız kendi yerlerindeki alanlar çıkar: 'summary' adlı bir dal kalır."""
+    (audit --write-tests ve /nightshift:describe bayatlatmaz). Yalnız kendi yerlerindeki alanlar çıkar: 'summary' adlı bir dal kalır."""
     if not isinstance(spec, dict):
         return spec
     out = {k: v for k, v in spec.items() if k not in DESCRIBE["flow"]}
@@ -998,7 +998,7 @@ def rehash_reviews(p, am, target: str | None = None) -> int:
 
 
 def _write_reviews(p, rows: dict) -> str:
-    lines = ["# Akış gözden geçirmeleri (/crew:health): kullanıcının cevabı. Elle düzenlenmez; crew layout review <akış> yazar.",
+    lines = ["# Akış gözden geçirmeleri (/nightshift:health): kullanıcının cevabı. Elle düzenlenmez; nightshift layout review <akış> yazar.",
              "# hash: o anki niyet ve kod özeti; biri değişirse akış bayat sayılır ve yeniden sorulur.", "flows:"]
     for k in sorted(rows):
         r = rows[k]
@@ -1095,16 +1095,16 @@ def drift(p, am) -> list[tuple[str, str, str]]:
     """Var olan türetilmiş dosyalar kodla uyuşuyor mu (verified bloğu hariç)."""
     if not any((p.cfg.project / rel).exists() for rel in FILES):
         return []
-    out = [("PK", card_path(pkg), f"{pkg} gözden geçirildikten sonra değişti (bayat): yeniden oku, crew layout review {pkg} (uyarı)")
+    out = [("PK", card_path(pkg), f"{pkg} gözden geçirildikten sonra değişti (bayat): yeniden oku, nightshift layout review {pkg} (uyarı)")
            for pkg, state, _ in review_states(p) if state == "bayat"]
     for rel, text in build(p, am).items():
         path = p.cfg.project / rel
         if not path.exists():
-            out.append(("AR", rel, "türetilmiş dosya yok: crew layout facts ile üret (uyarı)"))
+            out.append(("AR", rel, "türetilmiş dosya yok: nightshift layout facts ile üret (uyarı)"))
             continue
         have = _no_lines(split_verified(path.read_text(encoding="utf-8"))[0]).splitlines()
         want = _no_lines(split_verified(text)[0]).splitlines()
         if have != want:
             diff = len(set(have) ^ set(want))
-            out.append(("AR", rel, f"kodla uyuşmuyor ({diff} satır farklı): ana dalda crew layout facts ile yenile (uyarı)"))
+            out.append(("AR", rel, f"kodla uyuşmuyor ({diff} satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)"))
     return out

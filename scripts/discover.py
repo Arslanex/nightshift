@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""crew discover: var olan projenin mimarisini script'le çıkarır. LLM dosya okumaz; yalnız açık soruları cevaplar.
+"""nightshift discover: var olan projenin mimarisini script'le çıkarır. LLM dosya okumaz; yalnız açık soruları cevaplar.
 
 Aşamalar (her biri bir önceki aşamanın notunu okur, kodu yeniden okumaz):
   S0 kök      roots.json     manifestlerden uygulamalar, çatılar, kaynak/test/göç kökleri
@@ -8,7 +8,7 @@ Aşamalar (her biri bir önceki aşamanın notunu okur, kodu yeniden okumaz):
   S3 rol      files.jsonl    her dosyaya kanıtlı rol (giriş, servis, depo, model, istemci, şema, ...)
   S4 grup     groups.json    alanlar (dikey) ve bileşenler (yatay); çelişen sinyal tahmin edilmez, soru olur
   S5 mimari   asis.json      projenin kendi mimarisi: katmanlar, yön, döngüler, sızıntılar, veri sahipliği, akışlar
-  S6 eşleme   mapping.json   crew standardına göre fark ve taslak arch/architecture.yaml
+  S6 eşleme   mapping.json   nightshift standardına göre fark ve taslak arch/architecture.yaml
 
 Geçici: <proje>/.claude/discover/ (gitignore; finalize siler). Kalıcı (finalize, açık soru kalmayınca): arch/ altında
 architecture.yaml, flows/<feature>/<kavram>.yaml, decisions.yaml (cevaplar ve gerekçeleri), baseline.json ve koddan türetilen
@@ -32,7 +32,7 @@ WORK = Path(".claude") / "discover"
 PARSER = 2   # ayrıştırıcı değişince önbellek geçersiz
 SKIP = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".mypy_cache", ".ruff_cache",
         ".pytest_cache", ".tox", ".idea", ".vscode", "site-packages", ".next", "coverage", ".claude"}
-DATA_DIRS = {"repos", "models", "collections"}   # archmap.dep_key ile aynı: crew sahiplik anahtarı
+DATA_DIRS = {"repos", "models", "collections"}   # archmap.dep_key ile aynı: nightshift sahiplik anahtarı
 WEB = {"fastapi", "django", "flask", "starlette", "aiohttp", "litestar", "sanic", "tornado", "falcon", "quart"}
 PY_FRAMEWORKS = WEB | {"sqlalchemy", "alembic", "celery", "arq", "dramatiq", "rq", "typer", "click", "pydantic",
                        "asyncpg", "psycopg", "psycopg2", "redis", "pymongo", "motor", "beanie", "tortoise"}
@@ -80,7 +80,7 @@ def save(project: Path, name: str, data) -> None:
 def load(project: Path, name: str):
     path = project / WORK / name
     if not path.exists():
-        raise SystemExit(f"discover: {name} yok; önce önceki aşamayı koş (crew discover run)")
+        raise SystemExit(f"discover: {name} yok; önce önceki aşamayı koş (nightshift discover run)")
     text = path.read_text(encoding="utf-8")
     if name.endswith(".jsonl"):
         return [json.loads(line) for line in text.splitlines() if line.strip()]
@@ -157,7 +157,7 @@ def write_decisions(project: Path, answers: dict, today: str) -> Path:
             continue
         rows[subject] = (f"  - {{subject: {json.dumps(subject, ensure_ascii=False)}, choice: {json.dumps(a['choice'], ensure_ascii=False)}, "
                          f"why: {json.dumps(a['why'], ensure_ascii=False)}, date: \"{today}\", by: \"kullanıcı\", source: \"discover\"}}")
-    head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). crew discover yeniden koşunca",
+    head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). nightshift discover yeniden koşunca",
             "# bunları önceki cevap sayar; mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.",
             "decisions:" if rows else "decisions: []"]
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +222,7 @@ def stage_roots(project: Path) -> dict:
         cands = [c for c in cands if not (c["language"] == "python" and c["path"] in weak and covered(c["path"]))] + extra
     backends = [c for c in cands if c["kind"] == "backend"]
     try:
-        chosen = (load(project, "roots.json") or {}).get("selected")   # kullanıcının crew discover root seçimi korunur
+        chosen = (load(project, "roots.json") or {}).get("selected")   # kullanıcının nightshift discover root seçimi korunur
     except (OSError, ValueError, KeyError, SystemExit):
         chosen = None
     keep = chosen if any(c["path"] == chosen for c in cands) else None
@@ -434,7 +434,7 @@ def stage_inventory(project: Path) -> dict:
     roots = load(project, "roots.json")
     root = next((c for c in roots["candidates"] if c["path"] == roots.get("selected")), None)
     if root is None:
-        raise SystemExit("discover: kök seçilmedi (crew discover questions)")
+        raise SystemExit("discover: kök seçilmedi (nightshift discover questions)")
     if not root.get("source"):
         raise SystemExit(f"discover: {root['path']} altında uygulama paketi bulunamadı")
     src = root["source"]
@@ -850,7 +850,7 @@ def stage_groups(project: Path) -> dict:
             questions.append({"id": qid, "kind": "table-owner", "path": f"table:{t}", "role": "model",
                               "options": users[:3] + ["-"], "evidence": {u: "kullanıyor" for u in users[:3]}})
         owners[t] = {"owner": d, "users": users, "file": info["file"]}
-    # Veri modülleri: crew'un sahiplik anahtarı (infra/<x>/{models,repos,...}/<ad>) — aynı adlı model ve depo dosyası tek modüldür
+    # Veri modülleri: nightshift'in sahiplik anahtarı (infra/<x>/{models,repos,...}/<ad>) — aynı adlı model ve depo dosyası tek modüldür
     data_mods: dict[str, dict] = {}
     for r in srcs:
         p = rel(r["path"])
@@ -1149,11 +1149,11 @@ def _test_command(project: Path, src: str) -> str:
     return importlib.import_module("layout").test_command(project, src)
 
 
-def stage_mapping(project: Path, crew_root: Path) -> dict:
+def stage_mapping(project: Path, nightshift_root: Path) -> dict:
     groups = load(project, "groups.json")
     asis = load(project, "asis.json")
     inv = load(project, "inventory.json")
-    core = crew_root / "standards" / "backend" / "core.yaml"
+    core = nightshift_root / "standards" / "backend" / "core.yaml"
     layers = re.findall(r"(?m)^  (\w+):\s+\{imports:", core.read_text(encoding="utf-8")) if core.exists() else []
     rows = []
     for top in asis["order"]:
@@ -1214,12 +1214,12 @@ def stage_mapping(project: Path, crew_root: Path) -> dict:
                 rest -= set(free)
             inventory["features"] = order
         owns = defaultdict(list, {k: v for k, v in owns_m.items() if k == "shared" or k in inventory.get("features", [])})
-        layout_lines = ["layout: mapped        # standarda uymuyor: dosyalar yerinde, map onları crew katmanlarına bağlar",
+        layout_lines = ["layout: mapped        # standarda uymuyor: dosyalar yerinde, map onları nightshift katmanlarına bağlar",
                         "map:                  # '<gerçek yol> <mantıksal yer>'; ilk eşleşen kazanır; '-' yok say"]
         layout_lines += [f"  - {line}" for line in lines]
     else:
         layout_lines = ["layout: standard      # dosyalar standart yerlerinde"]
-    yaml = ["# crew discover: projenin bugünkü mimarisi. Gözden geçir, insan onayıyla commit'le", "version: 1", "standard: backend",
+    yaml = ["# nightshift discover: projenin bugünkü mimarisi. Gözden geçir, insan onayıyla commit'le", "version: 1", "standard: backend",
             f"profile: {profile}", f"root: {src}", *layout_lines, "inventory:"]
     yaml += [f"  {k}: [{', '.join(v)}]" for k, v in inventory.items()]
     yaml.append("owns:" if owns else "owns: {}")
@@ -1231,8 +1231,8 @@ def stage_mapping(project: Path, crew_root: Path) -> dict:
     return {"aynı_katmanlar": same, "eşlenmeyen": [r["from"] for r in rows if r["to"] is None]}
 
 
-def layout_check(project: Path, crew_root: Path) -> dict:
-    """Taslak architecture.yaml ile crew layout check'i geçici kopyada koşar; kural başına sayı ve örnek."""
+def layout_check(project: Path, nightshift_root: Path) -> dict:
+    """Taslak architecture.yaml ile nightshift layout check'i geçici kopyada koşar; kural başına sayı ve örnek."""
     mapping = load(project, "mapping.json")
     tmp = project / WORK / "check"
     if tmp.exists():
@@ -1248,7 +1248,7 @@ def layout_check(project: Path, crew_root: Path) -> dict:
     shutil.rmtree(tmp / "arch", ignore_errors=True)   # taslak tek başına denetlenir: eski arch/ dosyaları kopyalanmaz
     (tmp / "arch").mkdir()
     (tmp / "arch" / "architecture.yaml").write_text(yaml, encoding="utf-8")
-    sys.path.insert(0, str(crew_root / "scripts"))
+    sys.path.insert(0, str(nightshift_root / "scripts"))
     import importlib
     lay = importlib.import_module("layout")
     try:
@@ -1272,15 +1272,15 @@ def layout_check(project: Path, crew_root: Path) -> dict:
 
 
 def write_flows(lay, project: Path) -> tuple[list[str], int]:
-    """Her feature için arch/flows/<feature>/<kavram yolu>.yaml: girişten aşağı akışlar (crew layout draft).
+    """Her feature için arch/flows/<feature>/<kavram yolu>.yaml: girişten aşağı akışlar (nightshift layout draft).
     Dosya yolu feature'ın koddaki alt paket yolunu izler. Var olan dosyaya dokunmaz.
     Testi bulunamayan dal 'test: eksik' olur (uydurulmaz)."""
     cfg = lay.load(project)
     am = lay.archmap()
     proj = am.Project(cfg, lay.list_files(cfg))
     written, flows = [], 0
-    head = ["# Akışlar: crew discover koddan çıkardı (bugünkü davranış). 'test: eksik' = bu dalın testi bulunamadı.",
-            "# Niyet değişirse önce burası değişir (insan onayı); crew layout verify kod ve testle karşılaştırır."]
+    head = ["# Akışlar: nightshift discover koddan çıkardı (bugünkü davranış). 'test: eksik' = bu dalın testi bulunamadı.",
+            "# Niyet değişirse önce burası değişir (insan onayı); nightshift layout verify kod ve testle karşılaştırır."]
     for feat in cfg.inventory.get("features", []):
         for rel, text in am.draft_files(proj, feat).items():
             dest = project / rel
@@ -1297,7 +1297,7 @@ def write_flows(lay, project: Path) -> tuple[list[str], int]:
             aud = lay.archaudit()
             aud.write_tests(proj, aud.audit(proj, am, lay.archfacts(), ([], []), files=written))
         except Exception as exc:   # noqa: BLE001
-            print(f"uyarı: akış taslaklarına test bağlanamadı ({exc}); crew layout audit --details", file=sys.stderr)
+            print(f"uyarı: akış taslaklarına test bağlanamadı ({exc}); nightshift layout audit --details", file=sys.stderr)
     return written, flows
 
 
@@ -1413,10 +1413,10 @@ def stage_report(project: Path, out_dir: Path) -> list[str]:
     roles = Counter(r["role"] for r in srcs)
     lines += ["", "## Dosya rolleri", "", "| rol | dosya |", "|---|---|"] + [f"| {ROLE_TR.get(k, k)} | {n} |" for k, n in roles.most_common()]
     chk = mapping.get("check") or {}
-    lines += ["", "## crew standardına göre", "",
+    lines += ["", "## nightshift standardına göre", "",
               f"- Katman adları {'birebir aynı' if mapping['same_layers'] else 'farklı'}: bkz. [standart-farki.md](standart-farki.md)",
-              (f"- `crew layout check` koşulmadı: {chk['skipped']}" if chk.get("skipped") else
-               f"- Taslak `architecture.yaml` ile `crew layout check`: **{chk.get('errors', '?')} hata, {chk.get('warnings', '?')} uyarı**"
+              (f"- `nightshift layout check` koşulmadı: {chk['skipped']}" if chk.get("skipped") else
+               f"- Taslak `architecture.yaml` ile `nightshift layout check`: **{chk.get('errors', '?')} hata, {chk.get('warnings', '?')} uyarı**"
                + (" — " + ", ".join(f"{r} {v['count']}" for r, v in list((chk.get("by_rule") or {}).items())[:8]) if chk.get("by_rule") else "")),
               "", "## Dosyalar", "", "- [katmanlar.md](katmanlar.md) — üst klasörler, rol dağılımı, aralarındaki yön",
               "- [alanlar/](alanlar/) — alan başına kart: alt alanlar, katmanlara dağılım, uçlar, tablolar, bağımlılıklar",
@@ -1489,9 +1489,9 @@ def stage_report(project: Path, out_dir: Path) -> list[str]:
                      + f" | {', '.join(c['sdk']) or '-'} | {', '.join(f'{k} {n}' for k, n in c['users'].items()) or '-'} | {len(c['surface'])} |")
     write("bilesenler.md", lines)
     # standart farkı
-    lines = ["# crew standardına göre", "", "## Katman eşlemesi", "", "| proje | crew | nasıl |", "|---|---|---|"]
+    lines = ["# nightshift standardına göre", "", "## Katman eşlemesi", "", "| proje | nightshift | nasıl |", "|---|---|---|"]
     lines += [f"| `{r['from']}` | `{r['to'] or '?'}` | {r['how']} |" for r in mapping["rows"]]
-    lines += ["", "## Taslak architecture.yaml", "", "```yaml", mapping["architecture_yaml"].rstrip(), "```", "", "## `crew layout check` (taslakla, geçici kopyada)", ""]
+    lines += ["", "## Taslak architecture.yaml", "", "```yaml", mapping["architecture_yaml"].rstrip(), "```", "", "## `nightshift layout check` (taslakla, geçici kopyada)", ""]
     if chk.get("skipped"):
         lines.append(f"Koşulmadı: {chk['skipped']}.")
     elif chk.get("error"):
@@ -1504,7 +1504,7 @@ def stage_report(project: Path, out_dir: Path) -> list[str]:
             lines += ["", "### Uyarılar"] + [f"- {r}: {v['count']} (ör. {v['examples'][0]})" for r, v in chk["warn_rule"].items()]
     write("standart-farki.md", lines)
     # sorular
-    lines = ["# Açık sorular", "", "Script'in sinyalleri çelişti; tahmin etmedi. Cevap: `crew discover answer <Q> <seçenek> --why \"..\"` (`-` = alan dışı).", ""]
+    lines = ["# Açık sorular", "", "Script'in sinyalleri çelişti; tahmin etmedi. Cevap: `nightshift discover answer <Q> <seçenek> --why \"..\"` (`-` = alan dışı).", ""]
     for q in questions:
         ev = " · ".join(f"{k}: {v}" for k, v in q["evidence"].items())
         lines.append(f"- **{q['id']}** `{q['path']}` ({ROLE_TR.get(q['role'], q['role'])}) → {' / '.join(q['options'])}  — {ev}")
@@ -1518,10 +1518,10 @@ def stage_report(project: Path, out_dir: Path) -> list[str]:
 STAGES = ["S0", "S1", "S2", "S3", "S4", "S5", "S6"]
 
 
-def run(project: Path, crew_root: Path, upto: str | None, only: str | None) -> list[str]:
+def run(project: Path, nightshift_root: Path, upto: str | None, only: str | None) -> list[str]:
     steps = {"S0": lambda: stage_roots(project), "S1": lambda: stage_inventory(project), "S2": lambda: stage_graph(project),
              "S3": lambda: stage_roles(project), "S4": lambda: stage_groups(project), "S5": lambda: stage_asis(project),
-             "S6": lambda: {**stage_mapping(project, crew_root), **layout_check(project, crew_root)}}
+             "S6": lambda: {**stage_mapping(project, nightshift_root), **layout_check(project, nightshift_root)}}
     names = [only] if only else STAGES[: STAGES.index(upto) + 1] if upto else STAGES
     out = []
     for s in names:
@@ -1530,7 +1530,7 @@ def run(project: Path, crew_root: Path, upto: str | None, only: str | None) -> l
             res = {"aday": [f"{c['path'] or '.'} {c['kind']}" for c in res["candidates"]], "seçilen": res["selected"]}
             if res["seçilen"] is None:
                 cands = ", ".join(f"{c['path'] or '.'} ({c['kind']})" for c in (load(project, "roots.json") or {}).get("candidates", []))
-                out.append("S0 kök seçilemedi: " + (f"adaylar {cands}; birini seç: crew discover root <yol>, sonra crew discover run"
+                out.append("S0 kök seçilemedi: " + (f"adaylar {cands}; birini seç: nightshift discover root <yol>, sonra nightshift discover run"
                                                      if cands else "Python ya da TypeScript kodu bulunamadı"))
                 break
         elif s == "S1":
@@ -1542,7 +1542,7 @@ def run(project: Path, crew_root: Path, upto: str | None, only: str | None) -> l
 def status(project: Path) -> list[str]:
     d = project / WORK
     if not d.exists():
-        return ["discover: başlamadı (crew discover run)"]
+        return ["discover: başlamadı (nightshift discover run)"]
     out = []
     marks = {"S0": "roots.json", "S1": "inventory.json", "S2": "graph.json", "S3": "files.jsonl", "S4": "groups.json",
              "S5": "asis.json", "S6": "mapping.json"}
@@ -1554,7 +1554,7 @@ def status(project: Path) -> list[str]:
         open_q = [q for q in qs if q["path"] not in ans]
         out.append(f"sorular: {len(qs)}, açık {len(open_q)}")
     if stale_after_answers(project):
-        out.append("bayat: cevaplar son koşudan yeni; crew discover run")
+        out.append("bayat: cevaplar son koşudan yeni; nightshift discover run")
     return out
 
 
@@ -1566,7 +1566,7 @@ def stale_after_answers(project: Path) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="crew discover")
+    ap = argparse.ArgumentParser(prog="nightshift discover")
     ap.add_argument("--project", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
     sub = ap.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="aşamaları koş (varsayılan hepsi)")
@@ -1592,12 +1592,12 @@ def main(argv: list[str]) -> int:
     sub.add_parser("clean", help="geçici klasörü sil")
     args = ap.parse_args(argv)
     project = Path(args.project).resolve()
-    crew_root = Path(__file__).resolve().parent.parent
+    nightshift_root = Path(__file__).resolve().parent.parent
     if args.cmd is None:
         print("\n".join(status(project)))
         return 0
     if args.cmd == "run":
-        print("\n".join(run(project, crew_root, None if args.only else args.stage, args.stage if args.only else None)))
+        print("\n".join(run(project, nightshift_root, None if args.only else args.stage, args.stage if args.only else None)))
         return 0
     if args.cmd == "root":
         roots = load(project, "roots.json")
@@ -1606,9 +1606,9 @@ def main(argv: list[str]) -> int:
             print(f"discover: aday değil: {args.path} (adaylar: {names}; aday uygulama klasörüdür, kaynak kökü değil)", file=sys.stderr)
             return 2
         cand = next(c for c in roots["candidates"] if c["path"] == args.path)
-        if cand.get("kind") != "backend":   # keşif Python kaynağını okur; frontend için standart: crew layout init frontend
+        if cand.get("kind") != "backend":   # keşif Python kaynağını okur; frontend için standart: nightshift layout init frontend
             print(f"discover: {args.path} {cand.get('kind')} kökü; keşif yalnız Python (backend) kökünü okur. "
-                  f"Frontend için: crew layout init frontend --root <kaynak kökü>", file=sys.stderr)
+                  f"Frontend için: nightshift layout init frontend --root <kaynak kökü>", file=sys.stderr)
             return 2
         roots["selected"] = args.path
         save(project, "roots.json", roots)
@@ -1632,7 +1632,7 @@ def main(argv: list[str]) -> int:
         ans = load(project, "answers.json") if (project / WORK / "answers.json").exists() else {}
         ans[q["path"]] = {"choice": args.choice, "why": args.why}
         save(project, "answers.json", ans)
-        print(f"{args.qid} → {args.choice}; cevaplar bitince yeniden koş: crew discover run (önbellekli, birkaç saniye)")
+        print(f"{args.qid} → {args.choice}; cevaplar bitince yeniden koş: nightshift discover run (önbellekli, birkaç saniye)")
         return 0
     if args.cmd == "group":
         asis = load(project, "asis.json")
@@ -1675,7 +1675,7 @@ def main(argv: list[str]) -> int:
             print(f"discover: açık soru var: {', '.join(open_q[:10])}", file=sys.stderr)
             return 1
         if stale_after_answers(project):
-            print("discover: cevaplar son koşudan yeni; önce crew discover run (eşleme eski cevaplarla yazılmasın)", file=sys.stderr)
+            print("discover: cevaplar son koşudan yeni; önce nightshift discover run (eşleme eski cevaplarla yazılmasın)", file=sys.stderr)
             return 1
         mapping = load(project, "mapping.json")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1709,7 +1709,7 @@ def main(argv: list[str]) -> int:
                 print("risk alanları (taslak): " + "; ".join(lay.write_ownership(project)))
             except lay.LayoutError as exc:
                 print(f"discover: risk alanları taslağı yazılamadı: {exc}", file=sys.stderr)
-        print("gözden geçir, insan onayıyla commit'le. Sonra: crew layout anchor, crew layout verify")
+        print("gözden geçir, insan onayıyla commit'le. Sonra: nightshift layout anchor, nightshift layout verify")
         return 0
     if args.cmd == "clean":
         shutil.rmtree(project / WORK, ignore_errors=True)
