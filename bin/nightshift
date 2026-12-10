@@ -806,8 +806,9 @@ def cmd_rescope(project: Project, a) -> int:
         tid = rec.get("task")
         if not tid and a.file:   # plan dışı işe dosya: yazar kapsam dışı dosyaya takıldıysa iş iptal edilmeden sürer
             have = set(rec.get("files") or [])
-            added = [f for f in dict.fromkeys(clean_file(f) + ("/" if (project.root / clean_file(f)).is_dir() and not clean_file(f).endswith("/") else "")
-                                              for f in a.file) if f not in have]   # var olan klasör, open'daki gibi klasör olarak
+            asked = [clean_file(f) for f in a.file]
+            added = [f for f in dict.fromkeys(f + ("/" if (project.root / f).is_dir() and not f.endswith("/") else "") for f in asked)
+                     if f not in have]   # var olan klasör, open'daki gibi klasör olarak
             if not (a.why or "").strip():
                 raise Refuse("plan dışı işe dosya eklemek --why \"<neden>\" ister", 2)
             wrong = [] if a.new_dirs else missing_path_problems(project, added)
