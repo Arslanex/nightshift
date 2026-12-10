@@ -1396,10 +1396,16 @@ def cmd_area(project: Project, a) -> int:
     risk = strictest(project, risks)
     if unowned or (risks and len(risks) < len(matched)):
         risk = None  # sahipsiz ya da sınıfsız yol varsa etki hesaplanamaz
+    # akış sözleşmesi (arch/flows/) kodu yazan işte kalır, bölme sayılmaz: ayrı akış işinin flows kapısı kod işinin
+    # testleri olmadan geçemez, kod işi de akış dosyasına dokunamaz, iki iş birbirini bekler. Sınıf ve onay yine
+    # bütün alanlardan (en sıkı) gelir; plan kipi de akış klasörünü özellik görevinin dosyalarına koyar.
+    own_split = [n for n, ps in matched.items() if not all(p.startswith("arch/flows/") for p in ps)]
+    split = len(own_split if own_split else matched) > 1
     result = {
         "areas": {n: {"paths": ps, "rules": areas[n].get("rules"), "checks": areas[n].get("checks") or [], "risk": areas[n].get("risk")} for n, ps in matched.items()},
         "unowned": unowned, "risk": risk, "requires": requires_for(project, risk),
-        "split": len(matched) > 1,
+        "split": split,
+        **({"area": task_area(project, [p for ps in matched.values() for p in ps])} if len(matched) > 1 and not split and not unowned else {}),
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

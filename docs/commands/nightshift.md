@@ -1175,7 +1175,7 @@ $ nightshift area docs/notes.md src/app/features/identity/service.py
 }
 ```
 
-`split: true` birden çok alana düşüldüğünü söyler: yollar ayrık alt işlere bölünür, her alt iş tek alanın dosyalarını alır. Sahipsiz bir dosyada `risk` `null` olur:
+`split: true` birden çok alana düşüldüğünü söyler: yollar ayrık alt işlere bölünür, her alt iş tek alanın dosyalarını alır. Akış dosyası (`arch/flows/...`) bölme sayılmaz, onu teslim eden kodla aynı işte kalır; birden çok alan varken `split: false` ise çıktıdaki `area` en sıkı alandır ve `nightshift open --area`'ya verilir (sınıf ve onay bütün alanlardan gelir). Sahipsiz bir dosyada `risk` `null` olur:
 
 ```text
 $ nightshift area Makefile
