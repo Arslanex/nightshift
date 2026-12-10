@@ -640,7 +640,9 @@ def cmd_open(project: Project, a) -> int:
                          f"identity.password.request_reset; frontend widgets.<ad>)", 2)
     if flows and "flows" not in gates:
         gates = [*gates, "flows"]
-    locks = sorted(set((area_row or {}).get("locks") or []) | set(a.lock or []))
+    # kilitler, kapı komutları gibi dosyaların düştüğü bütün alanlardan: akış dosyası kod işinde kalınca --area en sıkı
+    # alanı (ör. arch) gösterir, kod alanının kilidi (ör. migration) yine işe geçmeli
+    locks = sorted(set((area_row or {}).get("locks") or []) | {l for n in hit for l in (all_areas[n].get("locks") or [])} | set(a.lock or []))
     with project.mutex():
         hits = active_overlap(project, files, locks=locks, shared=shared, task=getattr(a, "task", None))
         if hits:
@@ -848,9 +850,40 @@ def cmd_beat(project: Project, a) -> int:
     return 0
 
 
+def needless_round(project: Project, rec: dict) -> str | None:
+    """Güncel commit'te kapılar geçti ve inceleyici "uygun" dediyse düzeltme turu gereksizdir: should fix ve nice to have
+    kapanışı engellemez, tur yazar + tester + inceleyiciyi baştan koşturur. Hükümden sonra insan ret verdiyse tur gerekir."""
+    try:
+        head, dirty = head_and_dirty(project, rec)
+    except Refuse:
+        return None
+    if dirty:
+        return None
+    events = project.all_events(rec["id"])
+    tester, reviewer = latest_report(events, "tester"), latest_report(events, "reviewer")
+    if not tester or not reviewer or tester["data"].get("commit") != head or reviewer["data"].get("commit") != head:
+        return None
+    if tester["data"].get("dirty") or reviewer["data"].get("verdict") != "uygun":
+        return None
+    got = tester["data"].get("gates") or {}
+    if any((got.get(g) or {}).get("result") != "pass" for g in rec.get("gates") or []):
+        return None
+    if any(e.get("event") == "rejected" for e in events[events.index(reviewer) + 1:]):
+        return None
+    # kapanışı onay dışında bir eksik engelliyorsa (kapsam dışı dosya, kayıt, yerleşim, akış) yazar yeni commit atmalı: tur gerekir
+    if [p for p in close_problems(project, rec) if not p.startswith("insan onayı")]:
+        return None
+    return (f"commit {head[:10]} kapıları geçti ve inceleyici hükmü uygun: düzeltme turu gerekmez. should fix ve nice to have "
+            "bulgularını kullanıcıya özetle; kullanıcı yine de düzeltilmesini isterse onun sözüyle --why \"<kullanıcı sözü>\" ver")
+
+
 def cmd_round(project: Project, a) -> int:
     with project.mutex():
         rec = open_record(project, a.id)
+        asked = (a.why or "").strip()
+        needless = None if asked else needless_round(project, rec)
+        if needless:
+            raise Refuse(needless, 2)
         limit = int(rec.get("max_rounds") or project.setting("max_rounds"))
         count = int(rec.get("rounds") or 0) + 1
         if count > limit:
@@ -859,7 +892,8 @@ def cmd_round(project: Project, a) -> int:
         rec["rounds"], rec["status"] = count, "in_progress"
         rec.pop("block", None)   # düzeltme turu engeli kaldırır: eski soru durum ve digest'te kalmasın
         project.save(rec)
-        project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}"}, data={"kind": "round", "n": count})
+        project.event(a.who, a.id, "status", **{"to": "in_progress", "why": f"düzeltme turu {count}/{limit}" + (f": {asked}" if asked else "")},
+                      data={"kind": "round", "n": count, **({"asked": asked} if asked else {})})
     print(f"tur {count}/{limit}")
     return 0
 
@@ -1272,7 +1306,10 @@ def cmd_show(project: Project, a) -> int:
     for role in ("writer", "tester", "reviewer"):
         ev = latest_report(events, role)
         if ev:
-            print(f"  son {role} raporu ({ev.get('t')}): {(ev.get('why') or '')[:300]}")
+            d = ev.get("data") or {}
+            verdict = f" hüküm {d['verdict']}" if d.get("verdict") else ""
+            note = ev.get("why") or ""   # inceleyici notu kesilmez: "N bulgu daha, yazılmadı" sonda olur, yeniden inceleme ona bakar
+            print(f"  son {role} raporu ({ev.get('t')}) commit {str(d.get('commit') or '?')[:10]}{verdict}: {note if role == 'reviewer' else note[:300]}")
     return 0
 
 
@@ -1951,7 +1988,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--why")
     add("rescope", cmd_rescope, help="açık işi eşitle: plan görevinin bugünkü dosyaları ve akışları; her işte sahiplik dosyasındaki kapı komutu ve sınıf (ana oturum)")
     add("beat", cmd_beat)
-    add("round", cmd_round)
+    s = add("round", cmd_round)
+    s.add_argument("--why", help="hüküm uygunken yine de tur açmak için kullanıcının sözü")
     s = add("block", cmd_block)
     s.add_argument("state")
     s.add_argument("question")

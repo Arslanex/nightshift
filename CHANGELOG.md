@@ -1,5 +1,14 @@
 # Değişiklik günlüğü
 
+## Yayınlanmamış
+
+- Akış niyeti değişen plansız işte kilitlenme giderildi: akış dosyası (`arch/flows/`) onu teslim eden kodla aynı işte kalır, `nightshift area` onu bölme sebebi saymaz. Sınıf ve onay yine en sıkı alandan gelir.
+- Maliyet (190 bin satırlık projede ölçülen 1,65× farkın kaynakları):
+  - `nightshift round`, kapılar geçmiş, inceleyici hükmü `uygun` ve kapanışı onay dışında engelleyen bir eksik yokken tur açmaz; kullanıcı yine de isterse `--why` ile onun sözü verilir. Ölçümde bir iş "uygun" hükmünden sonra iki tur daha koşmuştu.
+  - Ana oturum kodu satır satır okumaz; dosya listesini çıkarır, baktığı bir şey varsa yazara "Bulgular" olarak geçirir. Yazar bulguları yeniden aramaz.
+  - `nightshift open` kaynak kilitlerini (`locks`) işin dosyalarının düştüğü bütün alanlardan alır; akış dosyası kod işinde kalınca kod alanının kilidi kaybolmaz.
+  - İnceleyici, insan onayı gerekmeyen ve mimari/akış dosyasına dokunmayan işte Sonnet ile çağrılır; onaylı, sınıfı bilinmeyen ya da akış niyeti değişebilen işte Opus kalır. Yeniden inceleme yalnız önceki inceleme commit'inden bu yana farkı ve kapatılacak must fix'leri doğrular.
+
 ## 1.1.0
 
 - Ad değişti: eklenti, komut ve depo artık `nightshift` (depo `Arslanex/nightshift`, katalog `nightshift`). Beceriler `/nightshift:` önekiyle, ajanlar `nightshift:writer` gibi adlarla çağrılır. Eski kurulumdan geçiş için [Başlangıç: Eski adla kurduysanız](docs/getting-started.md#eski-adla-crew-kurduysanız).

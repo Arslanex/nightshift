@@ -151,6 +151,16 @@ class OpenTests(Base):
         self.assertEqual(res.returncode, 5)
         self.assertIn("kaynak kilidi migration", res.stderr)
 
+    def test_resource_lock_carried_from_every_area_of_the_job(self):
+        own = self.r.root / ".claude" / "ownership.yaml"
+        own.write_text(OWNERSHIP.replace("    risk: C3\n", "    risk: C3\n    locks: [migration]\n", 1)
+                       .replace("risk:\n  C0", "  arch:\n    paths: [\"arch/**\"]\n    rules: .claude/rules/backend.md\n    risk: C3\nrisk:\n  C0"))
+        res = self.r.nightshift("open", "--title", "a", "--area", "arch", "--file", "arch/flows/x/x.yaml", "--file", "migrations/0001.py")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        res = self.r.nightshift("open", "--title", "b", "--area", "db", "--file", "migrations/0002.py")
+        self.assertEqual(res.returncode, 5, res.stdout + res.stderr)
+        self.assertIn("kaynak kilidi migration", res.stderr)
+
     def test_open_from_worktree_uses_main_records(self):
         self.r.open("src/a.py")
         res = self.r.nightshift("status", cwd=self.r.wt())
@@ -410,6 +420,67 @@ class RoundBlockTests(Base):
         res = self.r.nightshift("round", "W-0001")
         self.assertEqual(res.returncode, 3)
         self.assertIn("tur sınırı", res.stderr)
+
+    def test_round_refused_when_green_and_reviewer_uygun(self):
+        self.r.open("src/a.py")
+        self.full_pass()
+        res = self.r.nightshift("round", "W-0001")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("düzeltme turu gerekmez", res.stderr)
+        show = self.r.nightshift("show", "W-0001").stdout
+        head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt())
+        self.assertIn(f"son reviewer raporu", show)
+        self.assertIn(f"commit {head[:10]} hüküm uygun", show)   # yeniden inceleme verilen commit'i buradan doğrular
+        self.assertEqual(self.r.nightshift("round", "W-0001", "--why", "  ").returncode, 2)   # boş söz sayılmaz
+        ok = self.r.nightshift("round", "W-0001", "--why", "kullanıcı: should fix'i de düzelt")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        last = [e for e in self.r.events() if (e.get("data") or {}).get("kind") == "round"][-1]
+        self.assertEqual(last["data"]["asked"], "kullanıcı: should fix'i de düzelt")
+
+    def test_round_allowed_when_close_would_fail_for_other_reasons(self):
+        self.r.open("src/a.py")
+        (self.r.wt() / "src" / "b.py").write_text("y = 9\n")   # iş kaydı dışında dosya
+        self.r.commit_in_wt()
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertIn("src/b.py", self.r.nightshift("close", "W-0001").stderr)
+        res = self.r.nightshift("round", "W-0001")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_round_allowed_when_review_needs_fix_gate_red_stale_or_rejected(self):
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli")
+        self.assertEqual(self.r.nightshift("round", "W-0001").returncode, 0)   # must fix
+        self.r.commit_in_wt(text="x = 3\n")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail")
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        self.assertEqual(self.r.nightshift("round", "W-0001").returncode, 0)   # kapı kırmızı
+        r2 = Repo()
+        self.addCleanup(r2.cleanup)
+        r2.open("src/a.py")
+        r2.commit_in_wt()
+        r2.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        r2.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        r2.commit_in_wt(text="x = 4\n")
+        self.assertEqual(r2.nightshift("round", "W-0001").returncode, 0)   # rapor bayat
+        r3 = Repo()
+        self.addCleanup(r3.cleanup)
+        r3.open("src/a.py")
+        r3.commit_in_wt()
+        r3.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        r3.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        r3.nightshift("reject", "W-0001", "--why", "kullanıcı başka davranış istiyor")
+        self.assertEqual(r3.nightshift("round", "W-0001").returncode, 0)   # insan reddi
+        r4 = Repo()
+        self.addCleanup(r4.cleanup)
+        r4.open("src/a.py")
+        r4.commit_in_wt()
+        r4.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        r4.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
+        r4.nightshift("block", "W-0001", "eksik-baglam", "soru")
+        self.assertEqual(r4.nightshift("round", "W-0001").returncode, 0)   # engelli iş: tur engeli kaldırır
 
     def test_block_and_claim(self):
         self.r.open("src/a.py")

@@ -6,6 +6,8 @@ tools: Read, Grep, Glob, Bash
 ---
 Görev mesajında şunlar gelir: iş kimliği (W-xxxx), worktree yolu, kural dosyası, kontrol dosyaları, tester raporunun commit kimliği. Biri eksikse `nightshift block W-xxxx eksik-baglam "<eksik olan>"` çalıştır ve dur.
 
+**Yeniden inceleme.** Görev mesajında "önceki inceleme: <commit>" ve kapatılacak must fix listesi varsa iş daha önce incelenmiş olabilir. 1. ve 2. adımları her zaman yap (kanıt ve kapsam base'e göre). Sonra `nightshift show W-xxxx` çıktısındaki "son reviewer raporu" satırına bak; şu üçünden biri varsa tam inceleme yap: (a) verilen commit o satırdaki commit değil (satır ilk 10 karakteri basar; önekleri karşılaştır), (b) o rapor kanıt bayat ya da eksik bağlam yüzünden durmuş, (c) notu "N bulgu daha, yazılmadı" diyor. Hiçbiri yoksa yalnız `git -C <worktree> diff <önceki inceleme commit'i>` farkını oku: listedeki her must fix'in kapandığını satırla doğrula ve farkın yeni bir must fix getirmediğine bak (farkın dokunduğu akış varsa `nightshift layout verify` ve `layout check` yine koşar). Farkın dışında kalan, önceki turda incelenmiş kodu baştan okuma.
+
 Adımlar:
 1. `git -C <worktree> rev-parse HEAD` çıktısını tester raporunun commit kimliğiyle karşılaştır. Farklıysa incelemeye başlama: `nightshift report W-xxxx --role reviewer --verdict düzeltilmeli --note "must fix: kanıt bayat: rapor <a>, HEAD <b>; tester yeniden koşmalı"` çalıştır ve dur.
 2. `git -C <worktree> diff --name-only <base>` çıktısını iş kaydındaki dosyalarla karşılaştır. Dışarıda dosya varsa must fix bulgusu olarak yaz.

@@ -75,7 +75,7 @@ nightshift area src/app/lib/passwords/hashing.py README.md
 
 ## Düzeltme turu
 
-Reviewer ya da tester kırmızı bulursa iş writer'a geri döner. Her geri dönüş bir turdur (`nightshift round W-0001`). En çok 2 tur yapılır (`max_rounds`); üçüncü tur denenirse nightshift reddeder ve çıkış kodu 3 verir, iş sana sorulur.
+Reviewer ya da tester kırmızı bulursa iş writer'a geri döner. Her geri dönüş bir turdur (`nightshift round W-0001`). En çok 2 tur yapılır (`max_rounds`); üçüncü tur denenirse nightshift reddeder ve çıkış kodu 3 verir, iş sana sorulur. Kapılar geçmiş ve inceleyici `uygun` demişse (yalnız should fix ya da nice to have) tur açılmaz; bulgular sana özetlenir, yine de düzeltilsin istersen söylersin.
 
 ```text
 tur 2/2

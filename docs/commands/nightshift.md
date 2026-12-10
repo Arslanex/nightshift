@@ -155,7 +155,7 @@ Ayarlar `.claude/ownership.yaml` kökünde:
 |---|---|---|
 | 0 | Tamam | |
 | 1 | Ret ya da hata | kapanış eksikleri, kayıt yok, `nightshift scope` kapsam dışı dosya buldu, `nightshift unowned` sahipsiz dosya buldu, beklenmeyen hata |
-| 2 | Kullanım hatası | yanlış kimlik biçimi, bilinmeyen engel durumu, `--file` yok, `--risk` düşürme, argparse hatası |
+| 2 | Kullanım hatası | yanlış kimlik biçimi, bilinmeyen engel durumu, `--file` yok, `--risk` düşürme, hüküm uygunken `--why`'sız `round`, argparse hatası |
 | 3 | Tur sınırı aşıldı ya da kullanıcı kararı gerekir | `nightshift round` 3. tur; `nightshift plan advance` sıradaki faz onaysız |
 | 4 | Süre bütçesi aşıldı | `nightshift beat` |
 | 5 | Çakışma | yol kesişimi, bağımlılık dalı birleşmedi |
@@ -485,12 +485,14 @@ nightshift: süre bütçesi aşıldı (2026-12-09T21:25:55); dur ve nightshift b
 
 **Ne yapar.** Reviewer "düzeltilmeli" dediğinde (ya da tester kapısı kırmızı kaldığında) bir düzeltme turu açar: tur sayacını artırır ve durumu `in_progress` yapar. Sayaç `max_rounds` değerini aşarsa tur açmaz, `round_limit` notu yazar ve kullanıcıya sormanı ister.
 
+Güncel commit'te kapılar geçmiş ve inceleyici hükmü `uygun` ise tur açmaz (çıkış 2): should fix ve nice to have kapanışı engellemez, tur ise yazar, tester ve inceleyiciyi yeniden koşturur. Hükümden sonra insan reddi (`nightshift reject`) geldiyse ya da rapor bayatsa tur açılır. Kullanıcı bulguların yine de düzeltilmesini isterse onun sözüyle `--why` verilir; söz olaya yazılır.
+
 **Kim çalıştırır.** Ana oturum.
 
 **Söz dizimi.**
 
 ```bash
-nightshift round <W-xxxx>
+nightshift round <W-xxxx> [--why "<kullanıcı sözü>"]
 ```
 
 **Örnek.**
@@ -960,7 +962,7 @@ W-0002 [blocked] P2-L01 Sıfırlama kodu
   kapı lint: nightshift gate W-0002 lint  (nightshift layout check)
   kapı test: nightshift gate W-0002 test  (git diff --check HEAD~1)
   engel (eksik-baglam): Sıfırlama bağlantısı kaç dakika geçerli olsun?
-  son writer raporu (2026-12-09T21:34:36): kod yazıldı
+  son writer raporu (2026-12-09T21:34:36) commit 7c41d2e9a0: kod yazıldı
 ```
 
 Kapalı iş de gösterilir (durum köşeli parantezde; tester/reviewer/writer son raporları dahil); arşivdeki ve olmayan iş:
