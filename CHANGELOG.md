@@ -3,11 +3,13 @@
 ## Yayınlanmamış
 
 - Akış niyeti değişen plansız işte kilitlenme giderildi: akış dosyası (`arch/flows/`) onu teslim eden kodla aynı işte kalır, `nightshift area` onu bölme sebebi saymaz. Sınıf ve onay yine en sıkı alandan gelir.
+- `flows` kapısı (`layout verify --base --run`), etkilenen akışlarda base'de de olan eksikleri bu işin hatası saymaz; satır "önceden de böyleydi" ile `?` olur. Adı verilen (`--flow`) akışlar her zaman tam olmalı. Eski kırığı olan projede iş kapanamıyordu.
+- `nightshift open` var olmayan, iki ya da daha çok yeni klasör isteyen ve izlenen bir yola benzeyen yolu reddeder, o yolu önerir; yol gerçekten yeniyse `--new-dirs`.
 - Maliyet (190 bin satırlık projede ölçülen 1,65× farkın kaynakları):
-  - `nightshift round`, kapılar geçmiş, inceleyici hükmü `uygun` ve kapanışı onay dışında engelleyen bir eksik yokken tur açmaz; kullanıcı yine de isterse `--why` ile onun sözü verilir. Ölçümde bir iş "uygun" hükmünden sonra iki tur daha koşmuştu.
-  - Ana oturum kodu satır satır okumaz; dosya listesini çıkarır, baktığı bir şey varsa yazara "Bulgular" olarak geçirir. Yazar bulguları yeniden aramaz.
+  - `nightshift round`, inceleyici güncel commit'te `uygun` dediyse ve kapanışı insan onayı dışında bir eksik engellemiyorsa tur açmaz (çıkış 2, tur sayacı değişmez); kullanıcı yine de isterse onun sözü `--why` ile verilir.
+  - Ana oturum kodu satır satır okumaz; dosya listesini çıkarır, baktığı bir şey varsa yazara "Bulgular" olarak geçirir.
+  - İnceleyici, insan onayı gerekmeyen, `arch/` dosyası olmayan ve `--flow` ile açılmamış işte Sonnet ile çağrılır; diğerlerinde Opus kalır. Yeniden inceleme, önceki inceleme tamsa yalnız o commit'ten bu yana farkı ve kapatılacak must fix'leri doğrular; `nightshift show` raporun commit'ini ve hükmünü basar, inceleyici notunu kesmez.
   - `nightshift open` kaynak kilitlerini (`locks`) işin dosyalarının düştüğü bütün alanlardan alır; akış dosyası kod işinde kalınca kod alanının kilidi kaybolmaz.
-  - İnceleyici, insan onayı gerekmeyen ve mimari/akış dosyasına dokunmayan işte Sonnet ile çağrılır; onaylı, sınıfı bilinmeyen ya da akış niyeti değişebilen işte Opus kalır. Yeniden inceleme yalnız önceki inceleme commit'inden bu yana farkı ve kapatılacak must fix'leri doğrular.
 
 ## 1.1.0
 
