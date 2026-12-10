@@ -161,9 +161,18 @@ def read_stream(path: Path) -> list[dict]:
 def stream_metrics(messages: list[dict]) -> dict:
     inits = [m for m in messages if m.get("type") == "system" and m.get("subtype") == "init"]
     results = [m for m in messages if m.get("type") == "result"]
+    # Arka plan ajanı bitince oturum yeni bir result yazar; her result oturumun birikimli kullanımını taşır (çoğu kez
+    # ilk result'ınkini aynen). Toplamak maliyeti result sayısı kadar katlar: oturum başına sonuncusu sayılır.
+    # Aynı kullanımı tekrar eden result'lar sonraki turları kaydetmemiştir: usage_stale bunu bildirir, maliyet eksik kalır.
+    last = {}
+    for r in results:
+        last[r.get("session_id")] = r
+    stale = len(results) > len(last) and any(
+        sum(1 for r in results if r.get("session_id") == sid and r.get("modelUsage") == lr.get("modelUsage")) > 1
+        for sid, lr in last.items())
     tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     by_model = {}
-    for r in results:
+    for r in last.values():
         for model, u in (r.get("modelUsage") or {}).items():  # alt ajanlar dahil
             tokens["input"] += u.get("inputTokens", 0)
             tokens["output"] += u.get("outputTokens", 0)
@@ -172,7 +181,8 @@ def stream_metrics(messages: list[dict]) -> dict:
             by_model[model] = round(by_model.get(model, 0) + u.get("costUSD", 0), 4)
     return {
         "tokens": tokens,
-        "cost_usd": round(sum(r.get("total_cost_usd", 0) or 0 for r in results), 4),
+        "cost_usd": round(sum(r.get("total_cost_usd", 0) or 0 for r in last.values()), 4),
+        "usage_stale": stale,
         "cost_by_model": by_model,
         "api_duration_s": round(sum(r.get("duration_ms", 0) or 0 for r in results) / 1000, 1),
         "turns": sum(r.get("num_turns", 0) or 0 for r in results),
@@ -602,6 +612,10 @@ def selftest() -> int:
     sm = stream_metrics([init, result])
     check("akıştan token toplamı (alt ajan modelleri dahil)", sm["tokens"] == {"input": 11, "output": 22, "cache_read": 33, "cache_write": 44}, str(sm["tokens"]))
     check("akıştan maliyet ve tur", sm["cost_usd"] == 1.25 and sm["turns"] == 7)
+    sm2 = stream_metrics([init, {**result, "session_id": "s"}, {**result, "session_id": "s", "num_turns": 2}])
+    check("arka plan result'ları maliyeti katlamaz, eksik kullanım bildirilir",
+          sm2["cost_usd"] == 1.25 and sm2["tokens"]["output"] == 22 and sm2["turns"] == 9 and sm2["usage_stale"], str(sm2["cost_usd"]))
+    check("tek result'ta eksik kullanım yok", sm["usage_stale"] is False)
     check("kol B: nightshift yüklü init kanıtlanır", check_plugins(init, "B") == [])
     check("kol A: nightshift yüklü init reddedilir", bool(check_plugins(init, "A")))
     ARMS["X"] = ["nightshift", "extra"]  # yalnız sınama için sentetik kol
