@@ -34,6 +34,20 @@ Kurulumdan sonra `/crew:discover`, `/crew:shape`, `/crew:start`, `/crew:work`, `
 
 Proje bir git deposu olmalıdır. crew durumunu projenin kendi klasöründe tutar (`arch/`, `.claude/work/`, `.claude/plan/`); eklenti klasörüne bir şey yazılmaz.
 
+## Güncelleme
+
+Yeni sürüme geçmek için:
+
+```bash
+claude plugin marketplace update saas-crew
+```
+
+```bash
+claude plugin update crew@saas-crew
+```
+
+Sonra Claude Code'u yeniden başlatın. Terminaldeki `crew` komutu kurulu eklentinin `bin/` klasöründen gelir; eklenti güncellenmezse eski sürüm çalışmaya devam eder. Sürümü `claude plugin list` gösterir.
+
 ## Claude Code izin ayarı
 
 crew sürekli `crew`, `git` ve test komutları çalıştırır. Bunlar Claude Code'un izin listesinde değilse her biri onay penceresi açar ve akış, sen cevap verene kadar bekler. Gece bıraktığın bir plan için bu kabul edilemez, gündüz de can sıkar. İzni projenin `.claude/settings.json` dosyasında sen verirsin; crew izin modunu kendisi değiştirmez.

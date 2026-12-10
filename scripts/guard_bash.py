@@ -458,10 +458,11 @@ def env_guard(segments: list[str], cwd: str | None) -> None:
         leak = recursive_env_leak(expanded, None if moved else cwd)
         if leak:
             raise Deny(leak)
-        if core and os.path.basename(core[0]) in SHELLS:
-            text = shell_text(core)
-            if text is not None:
-                env_guard(split_segments(text), None if moved else cwd)
+        for head in command_heads(core) if core else []:   # timeout 5 bash -c, uv run sh -c, find -exec sh -c
+            if os.path.basename(head[0]) in SHELLS:
+                text = shell_text(head)
+                if text is not None:
+                    env_guard(split_segments(text), None if moved else cwd)
         moved = moved or (bool(core) and core[0] in ("cd", "pushd", "popd"))
 
 
@@ -757,6 +758,144 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
     raise Deny(f"izin listesinde olmayan komut: {cmd} (deployer okur ve doğrular; koşturmaz)")
 
 
+INLINE = {   # yorumlayıcı: (satır içi kod bayrakları, değer alan kısa harfler, değer alan uzun seçenekler)
+    "python": ("c", "WXQ", ()), "pypy": ("c", "WX", ()), "ipython": ("c", "", ()),
+    "node": ("ep", "rC", ("--require", "--import", "--loader", "--experimental-loader", "--input-type", "--title")),
+    "tsx": ("ep", "r", ("--require", "--import", "--tsconfig")), "ts-node": ("ep", "rP", ("--require", "--project")),
+    "deno": ("", "", ()), "bun": ("e", "r", ("--require", "--preload")), "perl": ("eE", "IMmlx", ()),
+    "ruby": ("e", "rICEx", ()), "php": ("r", "dcz", ()), "fish": ("c", "", ()), "osascript": ("e", "l", ()),
+    "pwsh": ("c", "", ()), "lua": ("e", "l", ()), "luajit": ("e", "l", ()), "Rscript": ("e", "", ()),
+    "R": ("e", "", ()), "julia": ("e", "LJ", ()),
+}
+INLINE_LONG = {"--eval", "--print", "--command", "-command"}
+CODE_MODULES = {"timeit", "pdb", "code", "cProfile", "profile", "trace", "runpy", "idlelib", "IPython", "asyncio"}
+INFO_FLAGS = {"--version", "-V", "-VV", "-v", "-h", "--help", "--test", "--check", "--watch", "--help-env", "--help-xoptions"}
+RUNNERS = {"uv": ("run",), "poetry": ("run",), "pipx": ("run",), "npx": (), "bunx": (), "pnpm": ("dlx", "exec"),
+           "npm": ("exec", "x"), "yarn": ("dlx", "exec"), "pdm": ("run",), "hatch": ("run",), "rye": ("run",)}
+RUNNER_VALUE = {"--with", "--from", "--python", "-p", "--package", "--env-file", "--directory", "--project", "--group",
+                "--extra", "-w", "--with-requirements", "--index", "--index-url"}
+AWKS = {"awk", "gawk", "nawk", "mawk"}
+GIT_C_SAFE = ("user.", "color.", "core.quotepath", "core.autocrlf", "core.safecrlf", "commit.gpgsign", "tag.gpgsign",
+              "init.defaultbranch", "advice.", "log.", "diff.renames", "diff.algorithm", "merge.conflictstyle",
+              "status.", "i18n.", "pull.rebase", "fetch.prune")
+EXEC_ENV = re.compile(r"(?!GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)=)(GIT_\w+|PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE)=(?!(true|:)$)")
+
+
+def _interp_key(name: str) -> str:
+    if re.fullmatch(r"python[\d.]*", name):
+        return "python"
+    if re.fullmatch(r"pypy[\d.]*", name):
+        return "pypy"
+    return name
+
+
+def command_heads(tokens: list[str]) -> list[list[str]]:
+    """Koşulan komutlar: baştaki, koşucuların (uv run, npx, timeout N, nice -n N) ardındaki ve find -exec içindekiler."""
+    out, t = [], list(tokens)
+    while t:
+        out.append(t)
+        name = os.path.basename(t[0])
+        nxt = None
+        if name in RUNNERS:
+            k, subs = 1, RUNNERS[name]
+            while k < len(t) and t[k].startswith("-") and t[k] != "-":
+                k += 2 if t[k] in RUNNER_VALUE else 1
+            if subs:
+                if k < len(t) and t[k] in subs:
+                    k += 1
+                    while k < len(t) and t[k].startswith("-") and t[k] != "-":
+                        k += 2 if t[k] in RUNNER_VALUE else 1
+                    nxt = t[k:]
+                elif name == "npx":
+                    nxt = t[k:]
+            else:
+                nxt = t[k:]
+            if any(a in ("-c", "--call") for a in t[1:k]):   # npx -c '…', npm exec -c '…': kabuk metni
+                raise Deny(f"{name} -c kabuk metni koşturur: komutu doğrudan yaz")
+        elif name in ("timeout", "gtimeout"):
+            k = 1
+            while k < len(t) and t[k].startswith("-"):
+                k += 2 if t[k] in ("-s", "--signal", "-k", "--kill-after") else 1
+            nxt = t[k + 1:]
+        elif name == "find":
+            for k, a in enumerate(t):
+                if a in ("-exec", "-execdir", "-ok", "-okdir"):
+                    end = next((m for m in range(k + 1, len(t)) if t[m] in (";", "+")), len(t))
+                    out.extend(command_heads(t[k + 1:end]))
+        if nxt and nxt[0] in ("-", "/dev/stdin"):
+            raise Deny(f"{name} - kodu stdin'den koşturur: komutu dosyadan koştur")
+        t = unwrap(nxt) if nxt else []
+    return out
+
+
+def inline_code(head: list[str]) -> str:
+    """Komut başındaki yorumlayıcı satır içi koda ya da stdin'den koda bakıyor mu; bakıyorsa açıklama (boş: sorun yok)."""
+    name = os.path.basename(head[0])
+    if name in AWKS:
+        prog = next((a for a in head[1:] if not a.startswith("-")), "")
+        if "-f" not in head and re.search(r"system|getline|\|", prog):
+            return f"{name} programı komut koşturur (system/getline/|)"
+        return ""
+    key = _interp_key(name)
+    if key not in INLINE:
+        return ""
+    inline, value_letters, value_long = INLINE[key]
+    if key == "deno":
+        return f"deno {head[1]}" if len(head) > 1 and head[1] in ("eval", "repl") else ""
+    k = 1
+    while k < len(head):
+        a = head[k]
+        if a == "--":
+            k += 1
+            break
+        if a == "-" or not a.startswith("-"):
+            break
+        if a.startswith("--"):
+            base = a.split("=", 1)[0]
+            if base in INLINE_LONG:
+                return f"{name} {base}"
+            k += 2 if base in value_long and "=" not in a else 1
+            continue
+        if a in INLINE_LONG:
+            return f"{name} {a}"
+        consumed = False
+        for n, ch in enumerate(a[1:], 1):
+            if ch in inline:
+                return f"{name} -{ch}"
+            if ch in value_letters:
+                consumed = n == len(a) - 1   # değer ayrı token'da
+                break
+            if key in ("python", "pypy") and ch == "m":
+                mod = a[n + 1:] or (head[k + 1] if k + 1 < len(head) else "")
+                return f"{name} -m {mod}" if mod.split(".")[0] in CODE_MODULES else ""
+        k += 2 if consumed else 1
+    rest = head[k:]
+    informational = any((a in INFO_FLAGS and not (key in ("python", "pypy") and a == "-v")) or a.startswith("--test")
+                        for a in head[1:k])   # --version, node --test; python -v ayrıntılı kiptir, stdin'i koşar
+    if (not rest and not informational) or (rest and rest[0] in ("-", "/dev/stdin", "/dev/fd/0")):
+        return f"{name} kodu stdin'den okur"
+    return ""
+
+
+def check_writer_git(t: list[str]) -> None:
+    """Yazarın git'i: komut koşturan ayarlar (alias, pager, external diff, hook yolu…) kapalı; -c yalnız güvenli anahtarlar."""
+    k = 1
+    while k < len(t) and t[k].startswith("-"):
+        opt = t[k]
+        if opt in ("-c", "--config-env") or opt.startswith(("-c", "--config-env=")):
+            val = opt.split("=", 1)[1] if opt.startswith("--config-env=") else (opt[2:] if opt.startswith("-c") and len(opt) > 2
+                                                                                 else (t[k + 1] if k + 1 < len(t) else ""))
+            if not val.lower().startswith(GIT_C_SAFE):
+                raise Deny(f"git -c {val.split('=')[0]} yazara kapalı (takma ad ve komut koşturan ayarlar); izinli: user.*, color.*, core.quotepath …")
+        k += 2 if opt in ("-c", "-C", "--config-env", "--git-dir", "--work-tree", "--namespace") else 1
+    if k < len(t) and t[k] == "config":
+        args = [a for a in t[k + 1:] if not a.startswith("-")]
+        reading = any(a in ("--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin") for a in t[k + 1:]) \
+            or (args[:1] == ["get"]) or (len(args) == 1 and args[0] not in ("set", "unset", "edit"))
+        if not reading:
+            raise Deny("git config yazmak yazara kapalı (takma ad, pager, hook yolu komut koşturabilir); okuma serbest")
+
+
 def check_segment(seg: str, extra: set[str], role: str) -> None:
     tokens = shlex.split(seg)
     if not tokens:
@@ -777,7 +916,36 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             for inner in split_segments(text):
                 check_segment(inner, extra, role)
             return
+        raw = shlex.split(seg)
+        if any(EXEC_ENV.match(a) for a in raw[:len(raw) - len(tokens)] + raw[:1]):
+            raise Deny("GIT_*, PAGER, EDITOR ataması yazara kapalı: komut koşturabilir")
+        if "xargs" in [os.path.basename(a) for a in raw] and os.path.basename(cmd) in ("git", "gh", "crew"):
+            raise Deny(f"xargs {os.path.basename(cmd)} yazara kapalı: alt komut stdin'den gelir, denetlenemez")
+        for head in command_heads(tokens)[1:]:   # koşucu ve find -exec ardındaki komutlar
+            check_segment(shlex.join(head), extra, role)
+        for m, a in enumerate(raw):   # env -S 'python3 -c …', xargs -I {} sh -c '…': metin ya da komut arada kalabilir
+            if a in ("-S", "--split-string") and m + 1 < len(raw) or a.startswith("--split-string="):
+                check_segment(a.split("=", 1)[1] if "=" in a else raw[m + 1], extra, role)
+            name = os.path.basename(a)
+            if m == 0 or ("/" in a and not a.startswith(("/", "./", "../"))):   # tests/python bir yoldur, komut değil
+                continue
+            if name in SHELLS and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", b) for b in raw[m + 1:]):
+                text = shell_text(raw[m:])
+                if text is not None:
+                    for inner in split_segments(text):
+                        check_segment(inner, extra, role)
+            elif _interp_key(name) in INLINE or name in AWKS:
+                why = inline_code(raw[m:])
+                if why and "stdin" not in why:
+                    raise Deny(f"satır içi kod yazara kapalı ({why}): kodu kapsamdaki bir dosyaya yaz ve koş")
+        why = inline_code(tokens)
+        if why:
+            raise Deny(f"satır içi kod yazara kapalı ({why}): kodu kapsamdaki bir dosyaya yaz ve koş (diff'te görünür, inceleyici okur)")
         if cmd == "git":
+            check_writer_git(tokens)
+            if "rebase" in tokens and any(a.startswith("--e") or (re.match(r"-[A-Za-z]", a) and "x" in a.split("=")[0])
+                                          for a in tokens[tokens.index("rebase") + 1:]):
+                raise Deny("git rebase --exec komut koşturur; yazara kapalı")
             rest = tokens[1:]
             while rest and rest[0].startswith("-"):   # genel seçenekler: -C <yol>, -c <ayar>, --git-dir=..., --work-tree ...
                 opt = rest[0]
@@ -1024,7 +1192,43 @@ def self_test() -> int:
         ("crew:writer", "git grep --unt K", False), ("crew:reviewer", "rg -ig '*' K .", False), ("crew:writer", "bash -eo pipefail -c 'git push'", False),
         ("crew:writer", "bash -euo pipefail -c 'cat .env'", False), ("crew:writer", "bash -co pipefail 'git push'", False),
         ("crew:writer", "bash -eO extglob -c 'git push'", False), ("crew:writer", "zsh --emulate sh -c 'git push'", False),
-        ("crew:writer", "bash -euo pipefail -c 'ls src'", True), ("crew:writer", "bash --norc -c 'ls src'", True),
+        ("crew:writer", "bash -euo pipefail -c 'ls src'", True),
+        ("crew:writer", "python3 -c 'import os'", False), ("crew:writer", "uv run python -c 'print(1)'", False),
+        ("crew:writer", "python3 -Ic 'x'", False), ("crew:writer", "node -e 'x'", False), ("crew:writer", "node --eval=x", False),
+        ("crew:writer", "perl -ne 'print' f", False), ("crew:writer", "ruby -e x", False), ("crew:writer", "deno eval x", False),
+        ("crew:writer", "fish -c 'git push'", False), ("crew:writer", "env python3 -c x", False),
+        ("crew:writer", "python3 -m pytest -c pytest.ini", True), ("crew:writer", "python3 scripts/gen.py -c x", True),
+        ("crew:writer", "uv run python -m app.cli", True), ("crew:writer", "node scripts/build.js -e x", True),
+        ("crew:writer", "git -c alias.x=push x", False), ("crew:writer", "git config alias.p push", False),
+        ("crew:writer", "python3 -W ignore -c x", False), ("crew:writer", "python3 -X dev -c x", False),
+        ("crew:writer", "node -r x -e 1", False), ("crew:writer", "node --require x -e 1", False), ("crew:writer", "perl -I lib -e 1", False),
+        ("crew:writer", "ruby -r json -e 1", False), ("crew:writer", "php -d a=b -r x", False), ("crew:writer", "echo x | python3 -", False),
+        ("crew:writer", "echo x | python3", False), ("crew:writer", "echo 1 | node", False), ("crew:writer", "python3 /dev/stdin", False),
+        ("crew:writer", "python3 -m timeit -s x pass", False), ("crew:writer", "python3 -m pdb -c x a.py", False),
+        ("crew:writer", "awk 'BEGIN{system(\"git push\")}'", False), ("crew:writer", "echo push | xargs git", False),
+        ("crew:writer", "npx tsx -e 1", False), ("crew:writer", "tsx -e 1", False), ("crew:writer", "npx ts-node -e 1", False),
+        ("crew:writer", "npx -c 'git push'", False), ("crew:writer", "npm exec -c 'git push'", False), ("crew:writer", "pypy3 -c 1", False),
+        ("crew:writer", "timeout 5 sh -c 'git push'", False), ("crew:writer", "find . -maxdepth 0 -exec sh -c 'git push' ';'", False),
+        ("crew:writer", "xargs -I {} sh -c 'git push'", False), ("crew:writer", "env -S 'python3 -c x'", False),
+        ("crew:writer", "git -c diff.external=x diff", False), ("crew:writer", "GIT_EXTERNAL_DIFF=x git diff", False),
+        ("crew:writer", "git -c core.pager=x log", False), ("crew:writer", "git config include.path /tmp/x", False),
+        ("crew:writer", "git commit -m 'alias support for x'", True), ("crew:writer", "git add aliases.py", True),
+        ("crew:writer", "ruby -Itest test/x_test.rb", True), ("crew:writer", "perl -MFile::Temp script.pl", True),
+        ("crew:writer", "pytest tests/python -c pytest.ini", True), ("crew:writer", "uv run pytest -q", True),
+        ("crew:writer", "uv run alembic upgrade head", True), ("crew:writer", "npx vitest run", True), ("crew:writer", "npm test", True),
+        ("crew:writer", "npx eslint src -c .eslintrc.json", True), ("crew:writer", "pip install -e .", True),
+        ("crew:writer", "uv pip install --python python3 -e .", True), ("crew:writer", "which python3", True),
+        ("crew:writer", "git -c core.quotepath=off status", True), ("crew:writer", "git config user.name", True),
+        ("crew:writer", "node --experimental-vm-modules node_modules/.bin/jest", True), ("crew:writer", "python3 -m pytest -q", True),
+        ("crew:writer", "awk '{print $1}' f", True), ("crew:writer", "python3 --version", True), ("crew:writer", "node -v", True),
+        ("crew:writer", "uv run python --version", True), ("crew:writer", "node --test", True), ("crew:writer", "node --test --require ./s.js", True),
+        ("crew:writer", "GIT_AUTHOR_NAME=t git commit -m x", True), ("crew:writer", "EDITOR=true git commit --amend --no-edit", True),
+        ("crew:writer", "EDITOR=vim git commit", False), ("crew:writer", "python3 -m asyncio", False),
+        ("crew:writer", "timeout 5 bash -c 'cat .e*'", False), ("crew:writer", "git rebase --exec 'make' HEAD~1", False),
+        ("crew:writer", "uv run -", False), ("crew:writer", "echo x | python3 -v", False),
+        ("crew:writer", "git rebase --exe x HEAD~1", False), ("crew:writer", "git rebase -ix x HEAD~1", False),
+        ("crew:writer", "git rebase -x=x HEAD~1", False), ("crew:writer", "git rebase main", True), ("crew:writer", "timeout 60 uv run pytest", True),
+        ("crew:writer", "git -c user.name=x commit -m y", True), ("crew:writer", "git config --get user.name", True), ("crew:writer", "bash --norc -c 'ls src'", True),
         ("crew:reviewer", "rg -Sg '*env*' K .", False), ("crew:reviewer", "rg -ig '*.py' K .", True),
         ("crew:reviewer", "rg --hidden -ig '!.env*' K .", True), ("crew:reviewer", "git diff --no-index src .", False),
         ("crew:tester", "git diff --no-ind src .", False), ("crew:reviewer", "grep --files-with-matches K src/a.py", True), ("crew:writer", "bash -ec 'git push'", False),

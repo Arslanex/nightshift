@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 1.0.2
+
+- Yazarda olağan satır içi kod yazımları reddedilir: `python3 -c` (`-W`/`-X` gibi değerli seçeneklerden sonra da), `uv run python -c`, `node -e`/`--eval`, `npx tsx -e`, `ts-node -e`, `perl -e`, `ruby -e`, `php -r`, `deno eval`, `fish -c`, `awk` içinde `system()`/`getline`, yorumlayıcıya stdin'den kod (`echo … | python3`, `python3 -`), `python3 -m timeit`/`pdb`/`code`, `npx -c`/`npm exec -c`. `timeout`, `find -exec`, `xargs`, `env -S` ardındaki kabuk ve yorumlayıcı metni de denetlenir. Bu bir ret listesidir, her aracı kapsamaz; amaç kodun diff'te görünen bir dosyadan koşulması.
+- Yazarda git'in komut koşturabilen ayarları kapalı: `-c` yalnız güvenli anahtarlarla (`user.*`, `color.*`, `core.quotepath` …), `git config` yazma (takma ad, pager, hook yolu, include), `GIT_*`/`PAGER`/`EDITOR` ataması ve `xargs git` reddedilir. Commit mesajında ya da dosya adında "alias" geçmesi serbesttir.
+- Kurulu eklenti eski sürümde kaldıysa PATH'teki `crew` de eski kalır: güncellemek için `claude plugin marketplace update saas-crew` ve `claude plugin update crew@saas-crew`, ardından Claude Code'u yeniden başlatın.
+
 ## 1.0.1
 
 - `.env` koruması klasör taramasını da kapsar ve beyaz listeyle çalışır: güvenli olduğu gösterilemeyen tarama reddedilir. Claude Code'un `grep`'i dizinleri `-r` olmadan da gizli dosyalarla taradığı için güvenli bayrak listesi dışındaki her bayrak ve dosya olmayan her yol (`.`, `src`, `*`, `cd` sonrası göreli yol) özyineleme sayılır; özyinelemeli `grep` bitişik `--exclude='.env*'` ya da yalnız `*.<kod uzantısı>` `--include` ister. `rg`'de `--hidden`/`-uu`, kod uzantısı dışı pozitif `-g`, `--iglob` ya da `--type-add` varsa son glob `-g '!.env*'` olmalı. `git grep --untracked`, `git diff`/`git grep --no-index` ve tırnak dışı parantez (zsh `*(D)`) reddedilir; `bash -c`/`sh -c` metni (`-ec`, `-lc`, `-c --` dahil) de denetlenir; kabuğa stdin'den betik vermek (`echo … | bash`, `bash -s`) reddedilir.
