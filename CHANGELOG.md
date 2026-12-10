@@ -1,8 +1,8 @@
 # Değişiklik günlüğü
 
-## Yayınlanmamış
+## 1.3.0
 
-- Plan dışı işe dosya eklenebilir: `nightshift rescope W-xxxx --file <yol> --why "<neden>"`. Yazar değişen fonksiyonun kapsam dışı kalmış eski testine takılınca iş iptal edilmeden sürer; çakışma ve yol denetlenir, sınıf gerekirse yükselir.
+- Plan dışı işe dosya eklenebilir: `nightshift rescope W-xxxx --file <yol> --why "<neden>"`. Yazar değişen fonksiyonun kapsam dışı kalmış eski testine takılınca iş iptal edilmeden sürer; yol, yol kesişimi ve kaynak kilidi `open`'daki gibi denetlenir, sınıf gerekirse yükselir. Yalnız ana oturum çalıştırır.
 - `nightshift gate W-xxxx flows` akış kapısını koşar (`layout verify <akışlar> --base <base> --run`, kapı süre sınırı olmadan); önceden reddediyordu ve tester iki ölçüm koşusunda buna takıldı.
 - `nightshift flag --backlog` plan başlatılmamış projede de çalışır; inceleyici yönergesi bunu istiyordu.
 - Ana oturum tester'a kapı dışı komut (ham pytest, ortam değişkeni, kapsam ölçümü) vermez; ek test dosyası `nightshift gate W-xxxx test -- <yol>` ile istenir. Ölçümde beş koşuda tester bu isteklere takılıp tur harcadı.
