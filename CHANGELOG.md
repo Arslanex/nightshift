@@ -1,9 +1,9 @@
 # Değişiklik günlüğü
 
-## Yayınlanmamış
+## 1.3.1
 
 - `nightshift open`, `rescope` ve `show` çıktısı `inceleyici: sonnet|opus|yok` satırını verir: inceleyici modeli kuralı beceriden komuta taşındı (onay, akış ya da `arch/` dosyası varsa opus, inceleme isteyen öbür işte sonnet).
-- `nightshift:start` becerisi bölündü: plan yürütme (`plan.md`), akış niyeti (`flows.md`) ve dağıtım (`deploy.md`) yalnız gerektiğinde okunur. Her işte okunan metin yaklaşık yarıya indi.
+- `nightshift:start` becerisi bölündü: plan yürütme (`plan.md`), akış niyeti (`flows.md`) ve dağıtım (`deploy.md`) yalnız gerektiğinde okunur. Her işte okunan metin yaklaşık yarıya indi (2538 → 1385 kelime); ölçümde iş başındaki bağlam 47k → 43k.
 
 ## 1.3.0
 
