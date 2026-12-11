@@ -13,6 +13,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import re
 import fnmatch
 import shlex
@@ -907,34 +908,63 @@ def inline_code(head: list[str]) -> str:
 LOCAL_REF = re.compile(r"(HEAD|@|ORIG_HEAD|HEAD@\{\d+\}|[0-9a-f]{7,40})([~^]\d*)*")
 
 
+_CWD: str | None = None   # decide() komutun klasörünü buraya koyar: argümanın yol mu dal mı olduğu git'e sorulur
+
+
 def _ref_like(a: str) -> bool:
-    """Yol değil de dal adı gibi görünen argüman: nokta, sonda / ya da joker yok (main, origin/main, nightshift/W-0002)."""
+    """git'e sorulamazsa (klasör depo değil): nokta, sonda / ya da joker olmayan argüman dal sayılır."""
     return bool(a) and not a.startswith("-") and "." not in a and not a.endswith("/") and not any(c in a for c in "*?[:")
+
+
+def _foreign(arg: str, surely_ref: bool) -> bool:
+    """Argüman başka bir dalı ya da etiketi gösteriyor mu? HEAD'e göre, ORIG_HEAD ve commit kimliği yereldir. Yol mu
+    dal mı belirsizse önce disk (var olan dosya ya da klasör yoldur), sonra git'in kendisi karar verir."""
+    if not arg or LOCAL_REF.fullmatch(arg):
+        return False
+    if surely_ref:
+        return True
+    if _CWD and os.path.exists(os.path.join(_CWD, arg)):
+        return False
+    try:
+        rc = subprocess.run(["git", "-C", _CWD or ".", "rev-parse", "--verify", "-q", "--end-of-options", f"{arg}^{{commit}}"],
+                            capture_output=True, timeout=5).returncode
+        inside = subprocess.run(["git", "-C", _CWD or ".", "rev-parse", "--git-dir"], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        rc, inside = 1, False
+    return rc == 0 if inside else _ref_like(arg)
+
+
+RESET_MODES = ("--hard", "--soft", "--mixed", "--keep", "--merge")
 
 
 def foreign_ref(rest: list[str]) -> str | None:
     """Başka dalın içeriğini iş dalına alan biçimler: checkout <ref> <yol>, restore --source <ref>, reset <ref>.
-    Ref HEAD'e göre ya da commit kimliği değilse (main, origin/x, nightshift/W-0002) onu döner. Bu bir ret listesidir:
-    olağan biçimleri durdurur; asıl güvence kapanışın kapsam ve türetilen dosya denetimidir."""
+    Ref HEAD'e göre ya da commit kimliği değilse (main, release-1.4.0, nightshift/W-0002) onu döner. Bu bir ret
+    listesidir: olağan biçimleri durdurur; asıl güvence kapanışın kapsam ve türetilen dosya denetimidir."""
     if not rest:
         return None
     sub, args = rest[0], rest[1:]
     head = args[:args.index("--")] if "--" in args else args
     pos = [a for a in head if not a.startswith("-")]
-    refs: list[str] = []
-    if sub == "checkout" and ("--" in args or len(pos) >= 2):
-        refs = pos[:1]
-    elif sub == "restore":
+    if sub == "checkout" and pos and ("--" in args or len(pos) >= 2):
+        return pos[0] if _foreign(pos[0], "--" in args) else None
+    if sub == "restore":
         for i, a in enumerate(args):
             key = a.split("=", 1)[0]
+            val = None
             if len(key) >= 4 and "--source".startswith(key):          # --sou, --source=…
-                refs.append(a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
-            elif re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", a):           # -s, -Ws: değer bitişik ya da sonraki argüman
-                tail = a[a.index("s") + 1:]
-                refs.append(tail if tail else (args[i + 1] if i + 1 < len(args) else ""))
-    elif sub == "reset":
-        refs = [a for a in pos[:1] if "--" in args or _ref_like(a)]
-    return next((r for r in refs if r and not LOCAL_REF.fullmatch(r)), None)
+                val = a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else "")
+            else:
+                m = re.fullmatch(r"-([A-Za-z]*?)s(.*)", a)           # -s main, -smain, -Ws main, -sorigin/main
+                if m and not a.startswith("--"):
+                    val = m.group(2) or (args[i + 1] if i + 1 < len(args) else "")
+            if val and _foreign(val, True):
+                return val
+        return None
+    if sub == "reset" and pos:
+        mode = any(len(a) >= 4 and any(m.startswith(a) for m in RESET_MODES) for a in head if a.startswith("--"))
+        return pos[0] if _foreign(pos[0], mode or "--" in args) else None
+    return None
 
 
 def check_writer_git(t: list[str]) -> None:
@@ -1039,7 +1069,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
             foreign = foreign_ref(rest)
             if foreign:
                 raise Deny(f"git {rest[0]} {foreign} yazara kapalı: başka dalın dosyası iş dalına alınmaz; yalnız HEAD'e göre "
-                           "ya da commit kimliğiyle (iş tabanı) geri alınır")
+                           "ya da commit kimliğiyle (iş tabanı) geri alınır. Yol kastedildiyse -- ile yaz: git "
+                           f"{rest[0]} -- {foreign}")
             if rest and rest[0] == "checkout" and any(x in ("-b", "-B", "--orphan") for x in rest[1:]):
                 raise Deny("git checkout -b yazara kapalı: dal kararı kullanıcının")
             if rest and rest[0] == "branch" and any(not x.startswith("-") or x in ("-m", "-M", "-d", "-D", "-c", "-C", "-f") for x in rest[1:]):
@@ -1181,6 +1212,8 @@ def decide(payload: dict, project_dir: str | None = None, extra: set[str] | None
     try:
         extra = extra if extra is not None else project_commands(project_dir)
         ctx = Ctx(str(payload.get("cwd") or os.getcwd()))
+        global _CWD
+        _CWD = ctx.cwd
         segments = split_segments(command)
         if role != "deployer":   # deployer yalnız worktree'yi okur (check_deployer)
             env_guard(segments, ctx.cwd)
@@ -1415,6 +1448,13 @@ def self_test() -> int:
         ("nightshift:writer", "git reset --hard HEAD@{1}", True), ("nightshift:writer", "git reset -- src/a.py", True),
         ("nightshift:writer", "git reset -q", True), ("nightshift:writer", "git checkout -b x", False),
         ("nightshift:writer", "git restore -W src/a.py", True), ("nightshift:writer", "git restore --staged src/a.py", True),
+        ("nightshift:writer", "git reset release-1.4.0", False), ("nightshift:writer", "git reset --hard release-1.4.0", False),
+        ("nightshift:writer", "git reset --hard origin/v1.2", False), ("nightshift:writer", "git reset v1.2", False),
+        ("nightshift:writer", "git reset nightshift/W-0002", False), ("nightshift:writer", "git checkout release-1.4.0 src/a.py", False),
+        ("nightshift:writer", "git restore -sorigin/main .", False), ("nightshift:writer", "git restore -srelease-1.4.0 .", False),
+        ("nightshift:writer", "git checkout a.py b.py", True), ("nightshift:writer", "git checkout src/a.py src/b.py", True),
+        ("nightshift:writer", "git reset Makefile", True), ("nightshift:writer", "git reset src", True),
+        ("nightshift:writer", "git reset unknown-path", True), ("nightshift:writer", "git restore --staged -W src/a.py", True),
         ("nightshift:writer", "git add bin/crew", True), ("nightshift:writer", "git commit -m crew", True),
         ("nightshift:tester", "crew plan -- advance", False), ("nightshift:reviewer", "crew plan -- init", False),
         ("nightshift:tester", "crew plan -- approve show --why x", False), ("nightshift:reviewer", "crew discover -- clean", False), ("nightshift:writer", "crew plan -- approve --why=x -- T-1", False), ("nightshift:writer", "nightshift discover -- run", False), ("nightshift:tester", "crew plan -- approve --why=x -- T-1", False), ("nightshift:tester", "nightshift discover -- run", False),
@@ -1525,9 +1565,13 @@ def self_test() -> int:
     ]
     import tempfile
     sandbox = tempfile.mkdtemp(prefix="guard-self-test-")   # grep'in dosya yolu kuralı için gerçek dosyalar
-    for rel in ("f", "a.py", "src/a.py", "tests/a.py", "x.py"):
+    for rel in ("f", "a.py", "b.py", "src/a.py", "src/b.py", "tests/a.py", "x.py", "Makefile"):
         Path(sandbox, rel).parent.mkdir(parents=True, exist_ok=True)
         Path(sandbox, rel).write_text("")
+    git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "i"], ["branch", "release-1.4.0"],
+                 ["branch", "nightshift/W-0002"], ["tag", "v1.2"]):   # yol mu dal mı: git'e sorulur
+        subprocess.run(["git", "-C", sandbox, *args], capture_output=True, env=git_env)
     failed = 0
     for agent, cmd, want in cases:
         cwd = "/p/dl-wt/W-0001" if agent == "nightshift:deployer" else sandbox
