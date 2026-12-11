@@ -109,62 +109,25 @@ class Base(unittest.TestCase):
 
 
 class OpenTests(Base):
-    def path_lines(self, res):
-        out = res.stdout
-        return re.search(r"yol: (\w+)", out).group(1), re.search(r"inceleyici: (\w+)", out).group(1)
+    def model(self, res):
+        return re.search(r"inceleyici: (\w+)", res.stdout).group(1)
 
-    def test_open_marks_small_low_risk_job_light_and_picks_reviewer_model(self):
-        for name in ("c.py", "d.py", "e.py"):
-            (self.r.root / "src" / name).write_text("z = 1\n")
-        (self.r.root / "tests").mkdir()
-        (self.r.root / "tests" / "test_a.py").write_text("")
-        self.r.git("add", "-A")
-        self.r.git("commit", "-qm", "dosyalar")
-        res = self.r.open("src/a.py", "tests/test_a.py")
-        self.assertEqual(self.path_lines(res), ("hafif", "sonnet"), res.stdout)   # C2, tek alan, bir kaynak dosyası
-        res = self.r.open("src/b.py", "src/c.py", "src/d.py", "src/e.py", title="büyük")
-        self.assertEqual(self.path_lines(res), ("tam", "sonnet"), res.stdout)      # dört kaynak dosyası
+    def test_open_picks_reviewer_model(self):
+        self.assertEqual(self.model(self.r.open("src/a.py")), "sonnet")                 # C2, onaysız
         res = self.r.nightshift("open", "--title", "göç", "--area", "db", "--file", "migrations/0001.py")
-        self.assertEqual(self.path_lines(res), ("tam", "opus"), res.stdout)        # onay isteyen sınıf
-
-    def test_open_path_full_when_files_span_areas_or_job_has_no_review(self):
-        own = self.r.root / ".claude" / "ownership.yaml"
-        own.write_text(OWNERSHIP
-                       .replace("risk:\n  C0", "  docs:\n    paths: [\"docs/**\"]\n    rules: .claude/rules/backend.md\n    risk: C0\nrisk:\n  C0"))
-        (self.r.root / "docs").mkdir()
-        (self.r.root / "docs" / "x.md").write_text("x\n")
-        self.r.git("add", "-A")
-        self.r.git("commit", "-qm", "belge")
-        res = self.r.nightshift("open", "--title", "belge", "--area", "docs", "--file", "docs/x.md")
-        self.assertEqual(self.path_lines(res), ("hafif", "yok"), res.stdout)       # incelemesiz sınıf
-        res = self.r.nightshift("open", "--title", "iki", "--area", "backend", "--file", "src/a.py", "--file", "docs/x.md")
-        self.assertEqual(res.returncode, 5, res.stdout + res.stderr)
-        self.r.nightshift("cancel", "W-0001", "x")
-        res = self.r.nightshift("open", "--title", "iki", "--area", "backend", "--file", "src/a.py", "--file", "docs/x.md")
-        self.assertEqual(self.path_lines(res), ("tam", "sonnet"), res.stdout)      # iki alan
-
-    def test_job_path_full_for_flow_arch_dir_deploy_and_plan_task(self):
+        self.assertEqual(self.model(res), "opus", res.stdout)                         # onay isteyen sınıf
         ns = load_nightshift()
-        base = {"requires": {"review": True, "approval": False}, "files": ["src/a.py", "tests/test_a.py"]}
-        self.assertEqual(ns.job_path(base, ["backend"]), (True, "sonnet"))
-        cases = {"akış": {"flows": ["x.y.z"]}, "arch": {"files": ["src/a.py", "arch/flows/x/x.yaml"]},
-                 "klasör": {"files": ["src/app/"]}, "dağıtım": {"files": ["deploy/compose.yml"]},
-                 "plan görevi": {"task": "P1-F01"}, "onay": {"requires": {"review": True, "approval": True}}}
-        for name, extra in cases.items():
-            with self.subTest(name):
-                self.assertFalse(ns.job_path({**base, **extra}, ["backend"])[0])
-        self.assertEqual(ns.job_path({**base, "flows": ["x.y.z"]}, ["backend"])[1], "opus")
-        self.assertEqual(ns.job_path({**base, "files": ["src/a.py", "arch/x.yaml"]}, ["backend"])[1], "opus")
-        self.assertTrue(all(ns.is_test_path(f) for f in ("tests/a.py", "backend/tests/unit/x.py", "src/test_x.py", "web/a.spec.ts", "pkg/x_test.go")))
-        self.assertFalse(any(ns.is_test_path(f) for f in ("src/testing.py", "src/a.py", "attest/a.py")))
+        base = {"requires": {"review": True, "approval": False}, "files": ["src/a.py"]}
+        self.assertEqual(ns.reviewer_model({**base, "flows": ["x.y.z"]}), "opus")
+        self.assertEqual(ns.reviewer_model({**base, "files": ["src/a.py", "arch/x.yaml"]}), "opus")
+        self.assertIsNone(ns.reviewer_model({**base, "requires": {"review": False, "approval": False}}))
 
-    def test_rescope_and_show_recompute_path(self):
+    def test_rescope_and_show_recompute_reviewer_model(self):
         self.r.open("src/a.py")
-        self.assertIn("yol: hafif", self.r.nightshift("show", "W-0001").stdout)
+        self.assertIn("inceleyici: sonnet", self.r.nightshift("show", "W-0001").stdout)
         res = self.r.nightshift("rescope", "W-0001", "--file", "migrations/0001.py", "--why", "göç")
-        self.assertIn("yol: tam", res.stdout)          # onay isteyen sınıfa çıktı: yazar ajanı, opus
-        self.assertIn("inceleyici: opus", res.stdout)
-        self.assertIn("yol: tam", self.r.nightshift("show", "W-0001").stdout)
+        self.assertIn("inceleyici: opus", res.stdout)          # onay isteyen sınıfa çıktı
+        self.assertIn("inceleyici: opus", self.r.nightshift("show", "W-0001").stdout)
 
     def test_start_skill_parts_it_points_to_exist(self):
         skill = (PKG / "skills" / "start" / "SKILL.md").read_text()

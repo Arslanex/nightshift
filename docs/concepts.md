@@ -12,7 +12,6 @@ W-0001 açıldı
   branch: nightshift/W-0001
   risk: C3 (inceleme: True, onay: True)
   kapılar: lint (nightshift layout check), test (python -m pytest -q tests)
-  yol: tam
   inceleyici: opus
 ```
 

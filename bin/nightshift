@@ -607,35 +607,13 @@ def missing_path_problems(project: Project, files: list[str]) -> list[str]:
     return problems
 
 
-LIGHT_MAX_SOURCE = 3   # hafif yol: en çok bu kadar test dışı dosya
-
-
-def is_test_path(f: str) -> bool:
-    name = f.rsplit("/", 1)[-1]
-    return "/tests/" in "/" + f or "/test/" in "/" + f or name.startswith("test_") or name.endswith(("_test.py", "_test.go")) \
-        or ".test." in name or ".spec." in name
-
-
-def job_path(rec: dict, areas_hit: list[str]) -> tuple[bool, str | None]:
-    """(hafif mi, inceleyici modeli). Hafif: onaysız, akışsız, arch/ ve dağıtım dosyası yok, tek alan, plan görevi değil,
-    klasör yok, en çok LIGHT_MAX_SOURCE test dışı dosya: kodu ana oturum yazar, tester ve inceleyici yine ayrı ajandır.
-    İnceleyici: onaysız, akışsız ve arch/ dosyası olmayan işte sonnet; onay, akış ya da mimari değişebilen işte opus."""
+def reviewer_model(rec: dict) -> str | None:
+    """İnceleyici modeli: onay, akış ya da arch/ dosyası olan işte opus, inceleme isteyen öbür işte sonnet; incelemesizde None."""
     req, files = rec.get("requires") or {}, rec.get("files") or []
+    if not (req.get("review") or req.get("approval")):
+        return None
     risky = bool(req.get("approval")) or bool(rec.get("flows")) or any(f.startswith("arch/") for f in files)
-    model = None if not (req.get("review") or req.get("approval")) else ("opus" if risky else "sonnet")
-    deploy = any(f.startswith(("deploy/", ".github/workflows/")) or f.rsplit("/", 1)[-1].startswith("Dockerfile")
-                 or f.rsplit("/", 1)[-1] in (".dockerignore", ".env.example") for f in files)
-    light = (not risky and not deploy and not rec.get("task") and len(areas_hit) <= 1 and not any(f.endswith("/") for f in files)
-             and sum(1 for f in files if not is_test_path(f)) <= LIGHT_MAX_SOURCE)
-    return light, model
-
-
-def path_lines(project: Project, rec: dict) -> str:
-    """open, rescope ve show'daki "yol:" ve "inceleyici:" satırları; iş kaydının bugünkü dosyalarından."""
-    areas = project.ownership().get("areas") or {}
-    hit = list(dict.fromkeys(n for f in rec.get("files") or [] for n in path_areas(areas, f))) if areas else []
-    light, model = job_path(rec, hit)
-    return f"  yol: {'hafif (kodu ana oturum yazar)' if light else 'tam'}\n  inceleyici: {model or 'yok'}"
+    return "opus" if risky else "sonnet"
 
 
 def cmd_open(project: Project, a) -> int:
@@ -720,9 +698,8 @@ def cmd_open(project: Project, a) -> int:
               "ağaçta o adla dosya kalır, kapanış reddedilir. .claude/ownership.yaml'daki komuttan çıkar, sonra nightshift rescope "
               f"{ident}", file=sys.stderr)
     shown = [f"{g} ({' && '.join(commands[g])})" if commands.get(g) else g for g in gates]
-    light, model = job_path(rec, hit)
     print(f"{ident} açıldı\n  worktree: {wt}\n  branch: {branch}\n  risk: {risk or '?'} (inceleme: {req['review']}, onay: {req['approval']})\n  kapılar: {', '.join(shown) or '-'}" + (f"\n  akışlar: {', '.join(flows)}" if flows else "")
-          + f"\n  yol: {'hafif (kodu ana oturum yazar)' if light else 'tam'}\n  inceleyici: {model or 'yok'}")
+          + f"\n  inceleyici: {reviewer_model(rec) or 'yok'}")
     return 0
 
 
@@ -831,7 +808,7 @@ def rescope_from_ownership(project: Project, rec: dict, a, quiet: bool = False) 
 
 def cmd_rescope(project: Project, a) -> int:
     rc = rescope(project, a)
-    print(path_lines(project, project.record(a.id)))   # kapsam değiştiyse yol ve inceleyici de değişebilir
+    print(f"  inceleyici: {reviewer_model(project.record(a.id)) or 'yok'}")   # kapsam ya da sınıf değiştiyse model de değişebilir
     return rc
 
 
@@ -1348,7 +1325,7 @@ def cmd_show(project: Project, a) -> int:
     print(f"{rec['id']} [{rec.get('status')}] {rec.get('title')}")
     print(f"  risk {rec.get('risk')} (inceleme: {bool(req.get('review'))}, onay: {bool(req.get('approval'))})  tur {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}"
           + (f"  görev {rec['task']}" if rec.get("task") else ""))
-    print(path_lines(project, rec))
+    print(f"  inceleyici: {reviewer_model(rec) or 'yok'}")
     print(f"  base {rec.get('base')}  dal {rec.get('branch')}")
     print(f"  worktree {rec.get('worktree')}")
     for key, label in (("files", "dosyalar"), ("flows", "akışlar")):
