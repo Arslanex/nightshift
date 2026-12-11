@@ -1,6 +1,6 @@
 # İşletme: sağlık uçları, loglama ve veritabanı göçleri
 
-Bu belge canlı bir backend'in işletme tarafını anlatır: `/health/live` ve `/health/ready` uçları ve 503 davranışı (`READY_TIMEOUT`, `Container.OPTIONAL`), düzgün kapanma ve eşzamanlılık, loglama kuralları ve veritabanı göçlerinin kuralları (MG uyarısı dahil). Servisi bir orkestratörün (Docker Compose, Kubernetes) arkasında çalıştıracak, log ve metrik kuracak ya da göç yazacak geliştirici okumalıdır. Dağıtım dosyaları için [../deploy.md](../deploy.md), kiracı ayrımı ve RLS göçleri için [tenancy.md](tenancy.md), kural kodları için [rules.md](rules.md) belgelerine bakın.
+Bu belge canlı bir backend'in işletme tarafını anlatır: `/health/live` ve `/health/ready` uçları ve 503 davranışı (`READY_TIMEOUT`, `Container.OPTIONAL`), düzgün kapanma ve eşzamanlılık, loglama kuralları ve veritabanı göçlerinin kuralları (MG uyarısı dahil). Servisi bir orkestratörün (Docker Compose, Kubernetes) arkasında çalıştıracak, log ve metrik kuracak ya da göç yazacak geliştirici okumalıdır. Dağıtım dosyaları için [../deploy/overview.md](../deploy/overview.md), kiracı ayrımı ve RLS göçleri için [tenancy.md](tenancy.md), kural kodları için [rules.md](rules.md) belgelerine bakın.
 
 ## Sağlık uçları
 
@@ -66,7 +66,7 @@ hata                   -> 503 {"ok":false,"checks":{"ready":false}}
 live                   -> 200 {"ok":true}
 ```
 
-Kullanım: konteyner sağlık denetimi `ready`'ye, yeniden başlatma kararı `live`'a bakar; Compose'da `healthcheck`, ters vekilin arkasında `depends_on: condition: service_healthy` (ayrıntı [../deploy.md](../deploy.md)).
+Kullanım: konteyner sağlık denetimi `ready`'ye, yeniden başlatma kararı `live`'a bakar; Compose'da `healthcheck`, ters vekilin arkasında `depends_on: condition: service_healthy` (ayrıntı [../deploy/overview.md](../deploy/overview.md)).
 
 ## Kapanma ve eşzamanlılık
 

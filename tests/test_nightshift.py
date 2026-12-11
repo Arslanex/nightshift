@@ -1061,9 +1061,9 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("MIT License", (root / "LICENSE").read_text())
         self.assertIn(manifest["version"], (root / "CHANGELOG.md").read_text())
         readme = (root / "README.md").read_text()
-        for must in ("/plugin install nightshift", "LICENSE", "PRIVACY.md", "docs/getting-started.md", "/nightshift:health"):
+        for must in ("/plugin install nightshift", "LICENSE", "PRIVACY.md", "docs/before-you-start.md", "/nightshift:health"):
             self.assertIn(must, readme, must)
-        for name in ("PRIVACY.md", "docs/getting-started.md", "THIRD_PARTY_NOTICES.md"):
+        for name in ("PRIVACY.md", "docs/before-you-start.md", "THIRD_PARTY_NOTICES.md"):
             self.assertTrue((root / name).exists(), name)
 
 

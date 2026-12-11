@@ -1,4 +1,4 @@
-# Senaryo: sıfırdan proje
+# Proje planlama: boş klasörden başlamak
 
 Bu belge boş bir klasörden çalışan ilk fazın bitişine kadar olan yolu adım adım anlatır: sen nerede karar verirsin, nightshift neyi kendisi yapar. Boş klasörde başlayan ve fikri ürüne çevirmek isteyen herkes için. Terimler için [../concepts.md](../concepts.md).
 
@@ -34,7 +34,7 @@ Boş klasörde (`git init` yapılmış):
 3. **Tur 2: özellikler.** Ürünün bütün özellikleri sayılır. Her biri için bir kart doldurulur: ne işe yarar, kim kullanır, hangi veriyi tutar, hangi dış servisi ister, hangi özelliğe bağlı. Kartın çoğunu nightshift senin anlattığından doldurur; yalnız boş kalanı sorar. İlk sürümde olmazsa olmaz tek işi ve bilerek sonraya bırakılanları **sen seçersin**.
 4. **Taslak onayı.** Kartlardan çıkan ortak altyapı, ortak kütüphane ve veri sahipliği düz dille gösterilir. Bu bir tahmindir. **Yalnız geri alınmaz olanı sorulur.**
 5. **Tur 3: ilk sürümün davranışı.** Yalnız ilk fazın akışı için: nasıl başlar, kullanıcı ne alır, boşken, hata olunca, sınır aşılınca ne olur. Giriş yöntemi, platform, hesap yapısı, roller ve gelir modeli soru olarak değil, sonucuyla anlatılan öneri olarak gelir. **Sen onaylar ya da değiştirirsin.**
-6. **Dağıtım senaryosu.** Canlıya çıkmadan önce deneme ortamı olup olmayacağı sorulur (bkz. [deploy.md](deploy.md)).
+6. **Dağıtım senaryosu.** Canlıya çıkmadan önce deneme ortamı olup olmayacağı sorulur (bkz. [../deploy/workflow.md](../deploy/workflow.md)).
 7. **Ürün belgesi.** `arch/product.md` bir sayfa, düz dille yazılır.
 8. **Taze göz.** `outsider` ajanı belgeyi tek başına okur ve boşlukları listeler. Yalnız geri alınması pahalı boşluklar (en çok 4) sana soru olarak döner.
 9. **Onay.** Ürün paragrafı, fazlar ve senin yerine verilen varsayımlar gösterilir. **Sen onaylarsın.** Onaydan önce belge ve karar kaydı dışında hiçbir dosya yazılmaz.
@@ -62,28 +62,13 @@ sen:   1
 
 Sonraki fazların paketleri haritada "planlı" olarak durur; kodu görevi gelince açılır. Planlı paket söz değil tahmindir. **Kural:** bir faz arşivlenmeden sonraki etkinleşmez. Sonraki fazlar önceden planlanıp onaylanabilir.
 
-## Yazım: görev başına `/nightshift:start`
+## Sonra: görevleri yürütmek
 
-```text
-/nightshift:start P0-I01
-```
-
-Her görev aynı döngüden geçer:
-
-1. **İş açılır** (`nightshift open`/`nightshift take`). Dosyalar kilitlenir, ayrı worktree açılır.
-2. **Writer yazar.** Görev kartını okur; yalnız iş kaydındaki dosyalara yazar.
-3. **Tester koşar.** Lint, testler ve akış doğrulaması.
-4. **Reviewer inceler** (risk gerektiriyorsa); en çok iki düzeltme turu.
-5. **Sen onaylarsın** (yalnız hassas sınıfta).
-6. **İş kapanır** (`nightshift close`). Eksik rapor ya da kırmızı kapı varsa kapanmaz.
-
-Görevler katman sırasıyla ilerler: altyapı ve kütüphane bitmeden özellik, özellik bitmeden giriş başlamaz. Aynı sıradaki farklı paketler paralel yürür. Ayrıntı: [new-feature.md](new-feature.md).
-
-İlk işten önce tek soru gelir: biten işler hangi dala birleşsin (şu anki dal mı, yeni bir dal mı). Cevabını **sen** verirsin.
+Plan onaylanınca görevler `/nightshift:start` ile yazılır. Her görev aynı döngüden geçer (iş açılır, yazar ajan yazar, tester koşar, gerekirse inceleyici inceler, gerekirse sen onaylarsın, iş kapanır) ve görevler katman sırasıyla, alttan üste ilerler. İlk işten önce tek soru gelir: işler hangi dalda toplansın. Ayrıntı: [../execution/feature-implementation.md](../execution/feature-implementation.md).
 
 ## Planı onaylayıp bırakmak
 
-Plan gösterilirken onay isteyen görevler (mimari, ödeme, kimlik, yetki, şema) ayrıca listelenir. Fazları `nightshift plan approve P<n>` ile onaylarsan `/nightshift:start planı yürüt` sana sormadan çalışır. Ayrıntı: [overnight.md](overnight.md).
+Plan gösterilirken onay isteyen görevler (mimari, ödeme, kimlik, yetki, şema) ayrıca listelenir. Fazları `nightshift plan approve P<n>` ile onaylarsan `/nightshift:start planı yürüt` sana sormadan çalışır. Ayrıntı: [overnight.md](../execution/overnight.md).
 
 ## Faz bitişi
 
@@ -99,4 +84,4 @@ Faz bitince çıkış ölçütünü çalışan sistemde doğrularsın. Onaylı p
 
 ## İlgili
 
-[existing-project.md](existing-project.md), [new-feature.md](new-feature.md), [../troubleshooting.md](../troubleshooting.md).
+[existing-project.md](existing-project.md), [../execution/feature-implementation.md](../execution/feature-implementation.md), [../troubleshooting.md](../troubleshooting.md).

@@ -23,7 +23,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
-Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](safety.md)).
+Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
 
 ---
 
@@ -69,7 +69,7 @@ confine: {}
 | `planned` | Tasarımda öngörülen ama kodu açılmamış paketler (`/nightshift:shape` yazar); kodsuz olması hata değildir, `nightshift layout scaffold` onu envantere taşır |
 | `lib: {external: [...]}` | lib katmanına izinli dış paketler; her satır `{module, why}` |
 | `context: [Tip]` | Servis metotlarının bağlam olarak alabileceği projeye özgü tipler |
-| `deploy:` | Dağıtım senaryosu ve ortamlar ([deploy.md](deploy.md)) |
+| `deploy:` | Dağıtım senaryosu ve ortamlar ([deploy/overview.md](deploy/overview.md)) |
 | `layout: mapped`, `map:` | Standarda uymayan projeyi taşımadan anlatır: gerçek dosyaları katman/paket yerlerine bağlar |
 
 Başka kaynak örnekleri `examples/architecture/` altındadır (`chatbot.yaml`, `downloader.yaml`, `frontend.yaml`, `messaging.yaml`): proje tiplerine göre yalnız envanteri gösteren kısa dosyalardır.
@@ -403,7 +403,7 @@ Olay günlüğü (`events.jsonl`, her satır JSON; kısaltılmış):
 {"t": "2026-12-09T21:10:46", "who": "main-session", "item": "W-0001", "event": "status", "from": "in_progress", "to": "done", "why": "tamam", "data": {"kind": "closed"}}
 ```
 
-Durumu okumak için `nightshift status`, `nightshift show W-xxxx`, `nightshift next`, `nightshift digest`. Rol ve iş akışı için [agents.md](agents.md) ve [concepts.md](concepts.md).
+Durumu okumak için `nightshift status`, `nightshift show W-xxxx`, `nightshift next`, `nightshift digest`. Rol ve iş akışı için [agents.md](architecture/agents.md) ve [concepts.md](concepts.md).
 
 ---
 
@@ -517,4 +517,4 @@ Bu şemaların `.claude/work/` içinde tuttuğunuz dosyalarla birebir aynı olma
 | `nightshift plan …` | `.claude/plan/*`, `.gitattributes` |
 | `nightshift open/report/approve/close…` | `.claude/work/*` |
 
-İlgili: [backend/overview.md](backend/overview.md), [backend/contracts.md](backend/contracts.md), [concepts.md](concepts.md), [internals.md](internals.md).
+İlgili: [backend/overview.md](backend/overview.md), [backend/contracts.md](backend/contracts.md), [concepts.md](concepts.md), [internals.md](architecture/internals.md).

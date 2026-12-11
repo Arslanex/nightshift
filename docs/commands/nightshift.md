@@ -36,7 +36,7 @@ Proje kökü `CLAUDE_PROJECT_DIR` değişkeninden, yoksa çalışma klasörünü
 | `<proje>-wt/W-0001/` | İşin worktree'si (proje klasörünün yanında) |
 | `nightshift/W-0001` | İşin dalı |
 
-Kayıt dosyalarını elle düzenleme. `.claude/work/` ve `.claude/plan/` yazarı yalnız `nightshift` komutlarıdır; guard bunu ajanlara kapatır ([../safety.md](../safety.md)).
+Kayıt dosyalarını elle düzenleme. `.claude/work/` ve `.claude/plan/` yazarı yalnız `nightshift` komutlarıdır; guard bunu ajanlara kapatır ([../architecture/safety.md](../architecture/safety.md)).
 
 Bir plan görevinden (`nightshift take`) açılmış gerçek bir iş kaydı:
 
@@ -190,7 +190,7 @@ Küme içerikleri guard'daki adlarla:
 - `LAYOUT_WRITER` = `LAYOUT_READ` + `scaffold`; `draft --sync` yalnız writer'ındır.
 - Deployer: `LAYOUT_READ` + `deploy`. `deploy-init` yalnız ana oturumun.
 
-Ayrıntılı rol açıklaması: [../agents.md](../agents.md). Guard'ın genel işleyişi: [../safety.md](../safety.md).
+Ayrıntılı rol açıklaması: [../architecture/agents.md](../architecture/agents.md). Guard'ın genel işleyişi: [../architecture/safety.md](../architecture/safety.md).
 
 ### Kapanış kapıları
 
@@ -343,7 +343,7 @@ nightshift: Makefile unowned listesinde: nightshift bu dosyada iş açmaz (elle 
 
 **Çıkış kodları.** 0 açıldı · 1 `--base` ref'i yok (`git rev-parse ... başarısız`) · 2 `--file` yok, yol depo dışında, `--risk` düşük, geçersiz `--flow` ya da `--id` kimliği, dosya `unowned:` listesinde · 5 yol ya da kaynak kilidi kesişimi.
 
-**İlgili.** [nightshift claim](#nightshift-claim), [nightshift close](#nightshift-close), [nightshift area](#nightshift-area), [../workflows/new-feature.md](../workflows/new-feature.md).
+**İlgili.** [nightshift claim](#nightshift-claim), [nightshift close](#nightshift-close), [nightshift area](#nightshift-area), [../execution/feature-implementation.md](../execution/feature-implementation.md).
 
 ### nightshift claim
 
@@ -639,7 +639,7 @@ rapor bağlandı: tester commit e92d8622ef (güncel), kirli dosya 0
 
 **Çıkış kodları.** 0 · 1 commit bulunamadı, iş yok ya da kapalı · 2 rol, hüküm ya da kapı biçimi yanlış; reviewer `--verdict` vermedi.
 
-**İlgili.** [nightshift gate](#nightshift-gate), [nightshift close](#nightshift-close), [../agents.md](../agents.md).
+**İlgili.** [nightshift gate](#nightshift-gate), [nightshift close](#nightshift-close), [../architecture/agents.md](../architecture/agents.md).
 
 ### nightshift approve
 
@@ -1071,7 +1071,7 @@ nightshift: W-0001 kaydında akış ya da base yok: flows kapısı yok
 
 **Çıkış kodları.** Komutun çıkış kodu · 124 süre sınırı aşıldı (rapora `--gate test=fail:süre aşıldı (20 dk)` yaz) · 1 kayıtta o kapı yok ya da worktree yok.
 
-**İlgili.** [nightshift report](#nightshift-report), [../agents.md](../agents.md).
+**İlgili.** [nightshift report](#nightshift-report), [../architecture/agents.md](../architecture/agents.md).
 
 ### nightshift scope
 
@@ -1366,7 +1366,7 @@ $ nightshift next --json
 
 **Çıkış kodları.** 0 · 1 plan yok.
 
-**İlgili.** [nightshift take](#nightshift-take), [nightshift claim](#nightshift-claim), [plan.md](plan.md), [../workflows/overnight.md](../workflows/overnight.md).
+**İlgili.** [nightshift take](#nightshift-take), [nightshift claim](#nightshift-claim), [plan.md](plan.md), [../execution/overnight.md](../execution/overnight.md).
 
 ### nightshift take
 
@@ -1534,7 +1534,7 @@ senden beklenen: yok
 
 **Çıkış kodları.** 0.
 
-**İlgili.** [../workflows/overnight.md](../workflows/overnight.md), [/nightshift:start](slash.md#nightshiftstart).
+**İlgili.** [../execution/overnight.md](../execution/overnight.md), [/nightshift:start](slash.md#nightshiftstart).
 
 ### nightshift archive
 

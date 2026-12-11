@@ -1186,7 +1186,7 @@ sonra: nightshift layout check, ardından nightshift layout baseline (eski ihlal
 
 Kaynak kökü `features/`, `infra/` ya da `interface/` taşıyan bir paket olarak bulunamazsa `--root <klasör>` istenir. Keşfin tam akışı (sorular, gruplama, rapor) için [nightshift discover](discover.md).
 
-**Çıkış kodları.** 0 · 2 profil yok, proje zaten bağlı, kaynak kökünde kod var, kaynak kökü bulunamadı. **İlgili.** [../workflows/new-project.md](../workflows/new-project.md), [../workflows/existing-project.md](../workflows/existing-project.md).
+**Çıkış kodları.** 0 · 2 profil yok, proje zaten bağlı, kaynak kökünde kod var, kaynak kökü bulunamadı. **İlgili.** [../planning/new-project.md](../planning/new-project.md), [../planning/existing-project.md](../planning/existing-project.md).
 
 ### nightshift layout deploy
 
@@ -1230,7 +1230,7 @@ deploy: bloğu yok. Senaryo kullanıcıyla seçilir (single | local-prod | stage
 
 Eksik dosyalar ve doldurulmamış iskeletler `nightshift layout check`'te `[P1]` (hata) ve `[P8]` (uyarı) olarak görünür; `deploy` komutunun kendisi yalnız raporlar ve eksik olsa da hep 0 ile çıkar.
 
-**Çıkış kodları.** 0 (eksik dosya olsa da) · 2 `deploy:` bloğu geçersiz. **İlgili.** [../workflows/deploy.md](../workflows/deploy.md).
+**Çıkış kodları.** 0 (eksik dosya olsa da) · 2 `deploy:` bloğu geçersiz. **İlgili.** [../deploy/workflow.md](../deploy/workflow.md).
 
 ### nightshift layout deploy-init
 

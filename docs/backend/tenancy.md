@@ -205,7 +205,7 @@ Bu yüzden iki rol vardır:
 | Göç rolü | `MIGRATION_DATABASE_URL` | Tabloların sahibidir; yalnız göç adımı kullanır. | Tabloların sahibi |
 | Uygulama rolü | `DATABASE_URL` | Süreçler (api, worker) bununla bağlanır. | Sahip değil, superuser değil, `BYPASSRLS` değil; yalnız gereken tablolarda `SELECT/INSERT/UPDATE/DELETE` |
 
-Rolleri ilk kurulum betiği ya da ilk göç kurur; parolalar `.env` dosyasındadır (dağıtım ayrıntısı için [../deploy.md](../deploy.md)). Örnek (kendi şema ve rol adlarınıza uyarlayın):
+Rolleri ilk kurulum betiği ya da ilk göç kurur; parolalar `.env` dosyasındadır (dağıtım ayrıntısı için [../deploy/overview.md](../deploy/overview.md)). Örnek (kendi şema ve rol adlarınıza uyarlayın):
 
 ```sql
 create role app_migrator login password '...' nosuperuser nobypassrls;

@@ -1,70 +1,104 @@
 # nightshift belgeleri
 
-Bu klasör nightshift'in bütün belgelerini toplar. nightshift, Claude Code için bir eklentidir: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir. Bu sayfa belgelerin haritasıdır; kim olduğuna göre hangi sırayla okuyacağını gösterir. Nereden başlayacağını bilmiyorsan [user-guide.md](user-guide.md) ile başla: gerçek projede kullanımı baştan sona anlatır.
+nightshift'i ilk kez kullanıyorsan sırayla **Başlamadan önce** ve **Kullanım rehberi**'ni oku; gerisi ihtiyaç duydukça.
 
-## Okuma yolları
+```text
+docs/
+├── before-you-start.md          Başlamadan önce: kurulum, izinler, veritabanı, .env
+├── user-guide.md                Kullanım rehberi: gerçek projede baştan sona
+├── concepts.md                  Sözlük: iş, kapı, risk sınıfı, faz, görev, akış
+├── troubleshooting.md           Sorun giderme: ret mesajları, çıkış kodları, takılan iş
+│
+├── planning/                    PLANLAMA (kod yazılmadan önce)
+│   ├── new-project.md           Proje planlama: boş klasörden ürün tanımı ve fazlar
+│   ├── existing-project.md      Var olan projeye bağlama: keşif ve arch/ haritası
+│   └── feature-planning.md      Özellik planlama: davranış soruları, akış, görevler
+│
+├── execution/                   UYGULAMA (kod yazılırken)
+│   ├── feature-implementation.md  Özellik uygulama: görev döngüsü, onay, kapanış
+│   ├── testing.md               Test ve tester: kapılar, süre sınırı, kırmızı kapı
+│   ├── overnight.md             Gece yürütme: onaylı planı bırakmak, sabah raporu
+│   └── health.md                Özelliklerin sağlığı
+│
+├── commands/                    KOMUTLAR
+│   ├── README.md                Komut listesi: hepsi tek sayfada, backend/frontend
+│   ├── slash.md                 /nightshift: komutları
+│   ├── nightshift.md            İş komutları
+│   ├── plan.md                  Plan komutları
+│   ├── layout.md                Mimari komutları
+│   └── discover.md, env.md, issue.md
+│
+├── backend/                     BACKEND STANDARDI
+│   └── overview.md …            katmanlar, kurallar, kiracı, sözleşme, olaylar
+├── frontend/overview.md         FRONTEND STANDARDI
+├── deploy/                      DAĞITIM
+│   ├── overview.md              Dağıtım standardı
+│   └── workflow.md              Dağıtım senaryosu, adım adım
+│
+├── architecture/                NIGHTSHIFT'İN İÇ YAPISI
+│   ├── skills.md                Beceri mimarisi: beceri, ajan, CLI, hook
+│   ├── agents.md                Ajanlar ve yetkileri
+│   ├── safety.md                Hook'lar, guard'lar, gizlilik
+│   └── internals.md             Durum dosyaları, testler, sürüm düzeni
+│
+└── arch-files.md                Projendeki arch/ dosyalarının biçimi
+```
 
-### Yeni kullanıcı (nightshift'i ilk kez kuruyorsun)
+## Başla
 
-1. [getting-started.md](getting-started.md): gereksinimler, kurulum, izin ayarı, veritabanı, `.env`.
-2. [user-guide.md](user-guide.md): gerçek projede kullanım rehberi; hazırlık, ilk iş, birleştirme, plan, gece, takıldığında.
-3. [concepts.md](concepts.md): iş, kilit, kapı, risk sınıfı, faz, görev gibi sözcükler.
-4. Durumuna göre bir senaryo: [sıfırdan proje](workflows/new-project.md), [var olan proje](workflows/existing-project.md), [yeni özellik](workflows/new-feature.md).
-5. [troubleshooting.md](troubleshooting.md): takıldığında.
-
-### Geceye iş bırakacak kişi
-
-1. [workflows/overnight.md](workflows/overnight.md): planı onaylayıp bırakmak, sabah ne bulacağın.
-2. [getting-started.md](getting-started.md#claude-code-izin-ayarı): kesintisiz yürümesi için izin ayarı ve ret kuralları.
-3. [safety.md](safety.md): ajanların neyi yapamadığı; push, PR ve dağıtım neden senin işin.
-4. [troubleshooting.md](troubleshooting.md): kenara alınan ve takılan iş.
-
-### Backend geliştiricisi
-
-1. [concepts.md](concepts.md), sonra [backend/overview.md](backend/overview.md).
-2. Katman katman: [core](backend/core.md), [lib](backend/lib.md), [infra](backend/infra.md), [features](backend/features.md), [interface](backend/interface.md); denetim kuralları [rules](backend/rules.md).
-3. SaaS konuları: [tenancy](backend/tenancy.md), [contracts](backend/contracts.md), [events](backend/events.md), [health-and-ops](backend/health-and-ops.md), [saas-patterns](backend/saas-patterns.md); uçtan uca örnek: [walkthrough](backend/walkthrough.md).
-4. `arch/` dosyaları: [arch-files.md](arch-files.md).
-5. Arayüz yazıyorsan [frontend.md](frontend.md), dağıtım yazıyorsan [deploy.md](deploy.md).
-
-### Katkı verecek kişi
-
-1. [internals.md](internals.md): iki parça, durum dosyaları, zorlama, klasör düzeni, testler, sürüm düzeni.
-2. [agents.md](agents.md) ve [safety.md](safety.md): roller ve korumalar.
-3. [commands/nightshift.md](commands/nightshift.md) ve [commands/layout.md](commands/layout.md): komut başvurusu.
-4. Standartlar: [`standards/backend/README.md`](../standards/backend/README.md), [`standards/frontend/README.md`](../standards/frontend/README.md), [`standards/deploy/README.md`](../standards/deploy/README.md).
-
-## Belge haritası
-
-| Konu | Dosya |
+| Belge | Ne anlatır |
 |---|---|
-| Kullanım rehberi (gerçek proje) | [user-guide.md](user-guide.md) |
-| Kurulum ve ilk adımlar | [getting-started.md](getting-started.md) |
-| Sözlük | [concepts.md](concepts.md) |
-| Senaryo: sıfırdan proje | [workflows/new-project.md](workflows/new-project.md) |
-| Senaryo: var olan projeyi bağlama | [workflows/existing-project.md](workflows/existing-project.md) |
-| Senaryo: yeni özellik | [workflows/new-feature.md](workflows/new-feature.md) |
-| Senaryo: gece yürütme | [workflows/overnight.md](workflows/overnight.md) |
-| Senaryo: özelliklerin sağlığı | [workflows/health.md](workflows/health.md) |
-| Senaryo: dağıtım | [workflows/deploy.md](workflows/deploy.md) |
-| Roller ve izinleri | [agents.md](agents.md) |
-| Hook'lar, guard'lar, gizlilik | [safety.md](safety.md) |
-| Hata, ret mesajı, takılan iş | [troubleshooting.md](troubleshooting.md) |
-| İç yapı, testler, sürüm düzeni | [internals.md](internals.md) |
-| Frontend standardı (özet) | [frontend.md](frontend.md) |
-| Dağıtım standardı (özet) | [deploy.md](deploy.md) |
-| Slash komutları | [commands/slash.md](commands/slash.md) |
-| `nightshift` komutu | [commands/nightshift.md](commands/nightshift.md) |
-| `nightshift layout` | [commands/layout.md](commands/layout.md) |
-| `nightshift plan`, `next`, `take`, `digest` | [commands/plan.md](commands/plan.md) |
-| `nightshift discover` | [commands/discover.md](commands/discover.md) |
-| `nightshift issue` | [commands/issue.md](commands/issue.md) |
-| `nightshift env` | [commands/env.md](commands/env.md) |
-| Backend: genel bakış | [backend/overview.md](backend/overview.md) |
-| Backend: katmanlar | [core](backend/core.md), [lib](backend/lib.md), [infra](backend/infra.md), [features](backend/features.md), [interface](backend/interface.md) |
-| Backend: kurallar (denetim kodları) | [backend/rules.md](backend/rules.md) |
-| Backend: kiracı, sözleşme, olay, işletme, SaaS kalıpları | [tenancy](backend/tenancy.md), [contracts](backend/contracts.md), [events](backend/events.md), [health-and-ops](backend/health-and-ops.md), [saas-patterns](backend/saas-patterns.md) |
-| Backend: uçtan uca örnek | [backend/walkthrough.md](backend/walkthrough.md) |
-| `arch/` dosyaları | [arch-files.md](arch-files.md) |
+| [before-you-start.md](before-you-start.md) | Gereksinimler, kurulum, güncelleme, izin ayarı, veritabanı, `.env`, elle bağlama |
+| [user-guide.md](user-guide.md) | Gerçek projede adım adım: hazırlık, bağlama, ilk iş, birleştirme, plan, gece, onay, takılınca |
+| [concepts.md](concepts.md) | Terimler sözlüğü |
+| [troubleshooting.md](troubleshooting.md) | Ret mesajları, çıkış kodları, kesik ve engelli iş |
+
+## Planlama
+
+| Belge | Ne anlatır |
+|---|---|
+| [planning/new-project.md](planning/new-project.md) | Proje planlama: boş klasörden `/nightshift:shape` ile ürün tanımı, fazlar, iskelet |
+| [planning/existing-project.md](planning/existing-project.md) | Var olan projeye bağlama: `/nightshift:discover`, sorular, harita, taban listesi |
+| [planning/feature-planning.md](planning/feature-planning.md) | Özellik planlama: riske göre süreç, davranış turu, "şu durumda şu olur", akış dosyası, görevler |
+
+## Uygulama
+
+| Belge | Ne anlatır |
+|---|---|
+| [execution/feature-implementation.md](execution/feature-implementation.md) | Özellik uygulama: görev döngüsü, sıra, onay, kapanış sonrası |
+| [execution/testing.md](execution/testing.md) | Test ve tester: kapılar, süre sınırı, düzeltme turu, akış testleri, projeni hazırlamak |
+| [execution/overnight.md](execution/overnight.md) | Gece yürütme: plan onayı, döngü, kenara alınan iş, sabah raporu |
+| [execution/health.md](execution/health.md) | Var olan özelliklerin sağlığını gözden geçirmek |
+
+## Komutlar
+
+| Belge | Ne anlatır |
+|---|---|
+| [commands/README.md](commands/README.md) | **Komut listesi**: bütün komutlar tek sayfada, kim çalıştırır, backend ve frontend'de hangisi var |
+| [commands/slash.md](commands/slash.md) | Slash komutları ayrıntılı |
+| [commands/nightshift.md](commands/nightshift.md) | İş komutları: open, close, approve, gate, status … |
+| [commands/plan.md](commands/plan.md) | Plan komutları: plan, next, take, digest … |
+| [commands/layout.md](commands/layout.md) | Mimari komutları: check, verify, anchor, impact … |
+| [commands/discover.md](commands/discover.md), [commands/env.md](commands/env.md), [commands/issue.md](commands/issue.md) | Keşif, `.env`, issue |
+
+## Standartlar
+
+| Belge | Ne anlatır |
+|---|---|
+| [backend/overview.md](backend/overview.md) | Backend mimarisi: katmanlar ([core](backend/core.md), [lib](backend/lib.md), [infra](backend/infra.md), [features](backend/features.md), [interface](backend/interface.md)), [kurallar](backend/rules.md) |
+| Backend SaaS konuları | [tenancy](backend/tenancy.md), [contracts](backend/contracts.md), [events](backend/events.md), [health-and-ops](backend/health-and-ops.md), [saas-patterns](backend/saas-patterns.md), uçtan uca örnek [walkthrough](backend/walkthrough.md) |
+| [frontend/overview.md](frontend/overview.md) | Frontend standardı (React, TypeScript, Vite) |
+| [deploy/overview.md](deploy/overview.md) | Dağıtım standardı (Docker Compose, nginx, Cloudflare Tunnel) |
+| [deploy/workflow.md](deploy/workflow.md) | Dağıtım senaryosu adım adım |
+| [arch-files.md](arch-files.md) | Projendeki `arch/` dosyalarının biçimi |
+
+## nightshift'in iç yapısı
+
+| Belge | Ne anlatır |
+|---|---|
+| [architecture/skills.md](architecture/skills.md) | **Beceri mimarisi**: beceri, ajan, CLI ve hook nasıl birlikte çalışır |
+| [architecture/agents.md](architecture/agents.md) | Ajanlar, modelleri, rol başına izin tablosu |
+| [architecture/safety.md](architecture/safety.md) | Guard'lar, ana oturumun izin tablosu, gizlilik |
+| [architecture/internals.md](architecture/internals.md) | Durum dosyaları, klasör düzeni, testler, sürüm düzeni; katkı verecekler için |
 
 Kökteki dosyalar: [README.md](../README.md) (tanıtım), [CHANGELOG.md](../CHANGELOG.md) (değişiklikler), [PRIVACY.md](../PRIVACY.md) (gizlilik).

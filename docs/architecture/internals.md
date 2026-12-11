@@ -1,6 +1,6 @@
 # İç yapı
 
-Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum dosyaları, zorlama noktaları, takılma önlemleri, ilkeler, mimari standardının motoru (`archmap`, `plan.py`, `discover`), klasör düzeni, testlerin koşulması ve sürüm düzeni. Kullanıcı olarak nightshift'i kullanıyorsan [getting-started.md](getting-started.md) ve [concepts.md](concepts.md) yeterlidir. Komutların başvurusu [commands/](commands/nightshift.md) ve `arch/` dosyalarının ayrıntısı [arch-files.md](arch-files.md) belgesindedir.
+Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum dosyaları, zorlama noktaları, takılma önlemleri, ilkeler, mimari standardının motoru (`archmap`, `plan.py`, `discover`), klasör düzeni, testlerin koşulması ve sürüm düzeni. Kullanıcı olarak nightshift'i kullanıyorsan [../before-you-start.md](../before-you-start.md) ve [concepts.md](../concepts.md) yeterlidir. Komutların başvurusu [../commands/nightshift.md](../commands/nightshift.md) ve `arch/` dosyalarının ayrıntısı [arch-files.md](../arch-files.md) belgesindedir.
 
 ## Klasör düzeni
 
@@ -228,7 +228,7 @@ claude plugin validate .                       # eklenti bildirimi
 
 CI (`.github/workflows/tests.yml`) Python 3.11 ve 3.13'te `python3 -m unittest discover tests` ile üç koruma öz-testini (`guard_bash.py`, `guard_scope.py`, `guard_read.py`) koşar.
 
-Ölçüm düzeneği (`benchmarks/`): aynı isteği nightshift'li ve nightshift'siz kollara verip sonucu gizli kabul testleriyle karşılaştırır. Ayrıntı ve görev listesi: [`benchmarks/tasks.md`](../benchmarks/tasks.md). Düzeneğin kendi sağlamlık testi: `python3 benchmarks/run.py --selftest`.
+Ölçüm düzeneği (`benchmarks/`): aynı isteği nightshift'li ve nightshift'siz kollara verip sonucu gizli kabul testleriyle karşılaştırır. Ayrıntı ve görev listesi: [`benchmarks/tasks.md`](../../benchmarks/tasks.md). Düzeneğin kendi sağlamlık testi: `python3 benchmarks/run.py --selftest`.
 
 Eklentiyi düzenledikten sonra açık Claude Code oturumunda `/reload-plugins` çalıştır.
 
@@ -239,7 +239,7 @@ Paket hiçbir projeye bağlı değildir. Depoda izlenen dosyalarda projeye özg�
 ## Sürüm ve CHANGELOG düzeni
 
 - Sürüm `.claude-plugin/plugin.json` içindeki `version` alanındadır; `nightshift --version` onu okur. Katalog `marketplace.json`'dadır.
-- [`CHANGELOG.md`](../CHANGELOG.md) en yeni sürüm üstte olacak biçimde tutulur. Sürüm yayımlanana kadar değişiklikler en üstteki "Yayımlanmadı" başlığında toplanır; sürüm çıkınca bu başlık sürüm numarasını alır.
+- [`CHANGELOG.md`](../../CHANGELOG.md) en yeni sürüm üstte olacak biçimde tutulur. Sürüm yayımlanana kadar değişiklikler en üstteki "Yayımlanmadı" başlığında toplanır; sürüm çıkınca bu başlık sürüm numarasını alır.
 - Her sürüm bir giriş paragrafıyla (neyin ürünü olduğu, neyin bilerek alınmadığı) başlar, sonra madde madde değişiklikler gelir. Kullanıcıyı etkileyen davranış değişikliği ve yükseltme notu açıkça yazılır.
 - Bir değişikliğin dayanağı (test, deney, saha koşusu) maddede belirtilir.
-- Değişiklik yapan herkes: davranış değiştiyse ilgili belgeyi ([docs/](README.md)) ve rol dosyasını ya da beceriyi aynı değişiklikte günceller; kural varsa onu zorlayan script ya da test de aynı değişiklikte gelir (bkz. ilkeler).
+- Değişiklik yapan herkes: davranış değiştiyse ilgili belgeyi ([../README.md](../README.md)) ve rol dosyasını ya da beceriyi aynı değişiklikte günceller; kural varsa onu zorlayan script ya da test de aynı değişiklikte gelir (bkz. ilkeler).

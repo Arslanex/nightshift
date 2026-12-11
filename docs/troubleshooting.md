@@ -27,7 +27,7 @@ nightshift: yol kesişimi, iş açılmadı:
   W-0001: src/app/infra/mail/ ↔ src/app/infra/mail/x.py              (çıkış 5)
 ```
 
-Guard'ların reddi (hook) çıkış koduyla ayrı çalışır: Claude Code aracı çalıştırmaz ve ajana gerekçeyi gösterir. Rol başına kuralların tamamı [agents.md](agents.md#rol-başına-izin-tablosu) ve [safety.md](safety.md) içindedir.
+Guard'ların reddi (hook) çıkış koduyla ayrı çalışır: Claude Code aracı çalıştırmaz ve ajana gerekçeyi gösterir. Rol başına kuralların tamamı [agents.md](architecture/agents.md#rol-başına-izin-tablosu) ve [safety.md](architecture/safety.md) içindedir.
 
 ## Sık ret mesajları
 
@@ -70,7 +70,7 @@ guard_bash: nightshift:tester: .env değeri okunmaz ve elle yazılmaz: anahtar a
 guard_read: nightshift:writer: .env değeri okunmaz; anahtar adları, dolu/boş ve eksikler için nightshift env keys | nightshift env check
 ```
 
-`.env` değeri writer, tester ve reviewer'a kapalıdır (deployer için `nightshift env` komutunun kendisi de kapalıdır: "nightshift env deployer'a kapalı"). Eksik değişkeni `nightshift env check` ile gör; değeri sen girersin ([getting-started.md](getting-started.md#env)).
+`.env` değeri writer, tester ve reviewer'a kapalıdır (deployer için `nightshift env` komutunun kendisi de kapalıdır: "nightshift env deployer'a kapalı"). Eksik değişkeni `nightshift env check` ile gör; değeri sen girersin ([before-you-start.md](before-you-start.md#env)).
 
 ```text
 guard_bash: nightshift:deployer: docker compose yalnız 'config --quiet' (doğrulama); container başlatmak, kurmak ve çekmek kullanıcının ya da tester'ın
@@ -78,7 +78,7 @@ guard_bash: nightshift:deployer: izin listesinde olmayan komut: ssh (deployer ok
 guard_bash: nightshift:deployer: /x/proj/.env: iş worktree'sinin (/x/proj-wt/W-0001) dışında
 ```
 
-Deployer yalnız dosya yazar ve statik doğrular; container, sunucu ve ağ senin işindir ([workflows/deploy.md](workflows/deploy.md)).
+Deployer yalnız dosya yazar ve statik doğrular; container, sunucu ve ağ senin işindir ([deploy/workflow.md](deploy/workflow.md)).
 
 ```text
 guard_bash: nightshift deposuna issue yalnız nightshift issue send ile açılır (metin temizlenir ve önce kullanıcıya gösterilir): nightshift issue draft → nightshift issue show → kullanıcı onayı → nightshift issue send
@@ -135,7 +135,7 @@ Her satır bir eksiktir; sırayla gider:
 | `nightshift: W-0001 kapalı (cancelled); yeni iş aç` | Kapalı iş değiştirilemez; devamı yeni iş |
 | `nightshift: P0 sürüyor; faz bitmeden geçilmez (nightshift next)` | Faz bitmeden `nightshift plan advance` çalışmaz; `nightshift next` ne beklendiğini söyler |
 | `nightshift: W-0002 bir plan görevine bağlı değil; nightshift block kullan` | `nightshift flag` yalnız plan görevindeki işte çalışır |
-| `ortam hazır değil: testler bağlanamadı` | Test kırmızı değil, koşulamadı; veritabanını/servisleri başlat ([getting-started.md](getting-started.md#veritabanı)) |
+| `ortam hazır değil: testler bağlanamadı` | Test kırmızı değil, koşulamadı; veritabanını/servisleri başlat ([before-you-start.md](before-you-start.md#veritabanı)) |
 | `nightshift env: projede .env dosyası yok` (çıkış 2) | `.env.example`'dan `.env` oluştur |
 | `[P4] .env: sır dosyası depoda` | `.env`'i `.gitignore`'a ekle; sır git geçmişindeyse değiştir (rotate) |
 | `envanterde yok` | Paketi `nightshift layout scaffold` ile aç; elle klasör açma |
@@ -178,7 +178,7 @@ Cevapladıktan sonra `nightshift claim W-0001` işi geri alır; tur sayacı sıf
 
 ### Tur sınırı
 
-İki düzeltme turundan sonra da kırmızıysa iş sana döner (çıkış 3). Hatanın nedenini oku: kural mı yanlış, görev mi belirsiz, test mi hatalı? Gerekirse görevi `nightshift plan edit` ile düzelt, ya da işi iptal edip yeniden aç. Onaylı planda iş kenara alınır ve sabah raporuna düşer ([workflows/overnight.md](workflows/overnight.md)).
+İki düzeltme turundan sonra da kırmızıysa iş sana döner (çıkış 3). Hatanın nedenini oku: kural mı yanlış, görev mi belirsiz, test mi hatalı? Gerekirse görevi `nightshift plan edit` ile düzelt, ya da işi iptal edip yeniden aç. Onaylı planda iş kenara alınır ve sabah raporuna düşer ([execution/overnight.md](execution/overnight.md)).
 
 ### Birleşmeyen iş
 
@@ -198,4 +198,4 @@ Cevapladıktan sonra `nightshift claim W-0001` işi geri alır; tur sayacı sıf
 
 ## İlgili
 
-[agents.md](agents.md), [safety.md](safety.md), [concepts.md](concepts.md), [commands/nightshift.md](commands/nightshift.md).
+[agents.md](architecture/agents.md), [safety.md](architecture/safety.md), [concepts.md](concepts.md), [commands/nightshift.md](commands/nightshift.md).

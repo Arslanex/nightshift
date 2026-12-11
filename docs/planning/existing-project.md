@@ -54,7 +54,7 @@ Sonra test komutu (`tests.run`) tek bir testle denenir, `nightshift layout check
 
 Üç uyarı:
 
-- **Akışlar taslaktır.** Koddan çıkarıldılar: kod ne yapıyorsa niyet diye yazıldı, koddaki hata da. Doğrulamanın yeşil olması davranışın doğru olduğunu göstermez; bunun için [health.md](health.md).
+- **Akışlar taslaktır.** Koddan çıkarıldılar: kod ne yapıyorsa niyet diye yazıldı, koddaki hata da. Doğrulamanın yeşil olması davranışın doğru olduğunu göstermez; bunun için [health.md](../execution/health.md).
 - **Risk alanları tahmindir.** Paket adlarından çıkarıldı; adı masum ama içeriği hassas bir paketi kaçırabilir.
 - **Dağıtım.** `deploy/` varsa `nightshift layout deploy` senaryo tahminini verir; senaryoyu keşif seçmez, `/nightshift:shape` sorar.
 
@@ -75,7 +75,7 @@ Dosyaları gözden geçirip commit'lemek **senin** işindir.
 5. **Eski kararlar.** Koddan görünen geri alınmaz kararlar tek tek sorulur: "Kod şunu yapıyor; bu bilinçli bir karar mı?" Yalnız onayladığın gerekçesiyle `arch/decisions.yaml`'a yazılır.
 6. **Onay.** Belgeyi ve risk alanlarını sen onaylarsın.
 
-Sonra isteğin normal şekillendirme akışından geçer: [new-feature.md](new-feature.md).
+Sonra isteğin normal şekillendirme akışından geçer: [../execution/feature-implementation.md](../execution/feature-implementation.md).
 
 ## Eski kod seni engellemez
 
@@ -83,4 +83,4 @@ Taban listesi sayesinde eski ihlaller dondurulmuştur. Yeni dosya yazan iş taba
 
 ## İlgili
 
-[health.md](health.md), [new-feature.md](new-feature.md), [../getting-started.md](../getting-started.md).
+[health.md](../execution/health.md), [../execution/feature-implementation.md](../execution/feature-implementation.md), [../before-you-start.md](../before-you-start.md).

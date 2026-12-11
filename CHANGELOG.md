@@ -26,7 +26,7 @@
 
 ## 1.1.0
 
-- Ad değişti: eklenti, komut ve depo artık `nightshift` (depo `Arslanex/nightshift`, katalog `nightshift`). Beceriler `/nightshift:` önekiyle, ajanlar `nightshift:writer` gibi adlarla çağrılır. Eski kurulumdan geçiş için [Başlangıç: Eski adla kurduysanız](docs/getting-started.md#eski-adla-crew-kurduysanız).
+- Ad değişti: eklenti, komut ve depo artık `nightshift` (depo `Arslanex/nightshift`, katalog `nightshift`). Beceriler `/nightshift:` önekiyle, ajanlar `nightshift:writer` gibi adlarla çağrılır. Eski kurulumdan geçiş için [Başlangıç: Eski adla kurduysanız](docs/before-you-start.md#eski-adla-crew-kurduysanız).
 - Geriye uyum: `crew` komutu `nightshift`'e geçer (uyarı yazarak), `CREW_WHO` ve `CREW_ISSUE_REPO` okunmaya devam eder, `.claude/crew/issues/` ilk kullanımda `.claude/nightshift/issues/` olur. Korumalar iki adı aynı komut sayar. Bunlar bir sonraki büyük sürümde kalkar.
 - Yazar koruması sıkılaştı (bir kısmı 1.0.2'de de açıktı):
   - Büyük harfli komut adları (`CREW`, `NightShift`, `NICE`, `Bash`) reddedilir; macOS dosya sistemi harfe duyarsız olduğu için aynı programı koşturuyorlardı.

@@ -857,7 +857,7 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 
 ### P0–P9: dağıtım
 
-`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok). Bu kodlar taban listesine girmez; ayrıntı [../deploy.md](../deploy.md)'de.
+`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok). Bu kodlar taban listesine girmez; ayrıntı [../deploy/overview.md](../deploy/overview.md)'de.
 
 ---
 

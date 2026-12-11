@@ -1,6 +1,6 @@
 # `nightshift env` komut başvurusu
 
-Bu belge `.env` dosyalarını **değer göstermeden** okuyan ve değiştiren `nightshift env` komutlarını anlatır. Uygulamanın ortam değişkenlerini yöneten geliştirici ve ajanların sırlara nasıl dokunduğunu merak eden herkes okuyabilir. Diğer komutlar [nightshift.md](nightshift.md)'de; güvenlik gerekçesi [../safety.md](../safety.md)'de.
+Bu belge `.env` dosyalarını **değer göstermeden** okuyan ve değiştiren `nightshift env` komutlarını anlatır. Uygulamanın ortam değişkenlerini yöneten geliştirici ve ajanların sırlara nasıl dokunduğunu merak eden herkes okuyabilir. Diğer komutlar [nightshift.md](nightshift.md)'de; güvenlik gerekçesi [../architecture/safety.md](../architecture/safety.md)'de.
 
 ## Genel bilgiler
 
@@ -126,4 +126,4 @@ $ nightshift env unset YOK
 .env: YOK yoktu
 ```
 
-**Çıkış kodları.** 0 · 2 `--file` ile verilen dosya yok (`dosya yok: yok.env`) ya da `hangi dosya?` (birden çok ya da hiç `.env`, `--file` yok). **İlgili.** [../safety.md](../safety.md).
+**Çıkış kodları.** 0 · 2 `--file` ile verilen dosya yok (`dosya yok: yok.env`) ya da `hangi dosya?` (birden çok ya da hiç `.env`, `--file` yok). **İlgili.** [../architecture/safety.md](../architecture/safety.md).

@@ -941,7 +941,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if os.path.basename(cmd) in SHELLS:
             text = shell_text(tokens)
             if text is None:
-                return  # betik dosyası koşmak: yazarın kendi worktree işi (içeriği guard görmez; bkz. docs/safety.md)
+                return  # betik dosyası koşmak: yazarın kendi worktree işi (içeriği guard görmez; bkz. docs/architecture/safety.md)
             for inner in split_segments(text):
                 check_segment(inner, extra, role)
             return

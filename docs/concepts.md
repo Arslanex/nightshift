@@ -1,6 +1,6 @@
 # Sözlük
 
-Bu belge nightshift'in kullandığı terimleri tek tek açıklar. Her terim bir paragraf ve bir örnektir. nightshift'i ilk kez kullanan herkes, diğer belgelerde takıldığı sözcüğü burada arar. Komutların tam başvurusu [commands/](commands/slash.md) altındadır.
+Bu belge nightshift'in kullandığı terimleri tek tek açıklar. Her terim bir paragraf ve bir örnektir. nightshift'i ilk kez kullanan herkes, diğer belgelerde takıldığı sözcüğü burada arar. Komutların tam başvurusu [commands/slash.md](commands/slash.md) altındadır.
 
 ## İş (W-xxxx)
 
@@ -72,7 +72,7 @@ nightshift area src/app/lib/passwords/hashing.py README.md
 
 ## İnceleme ve onay
 
-**İnceleme** reviewer'ın işi diff'e kural ve kontrol dosyalarına göre bakıp hüküm vermesidir (`uygun` ya da `düzeltilmeli`). **Onay** sensin: yalnız hassas sınıfta kapanıştan önce "bu değişikliği onaylıyor musun" diye sorulur. Onayı yalnız insan verir: `nightshift approve W-0001 --why "<senin sözün>"`; ret için `nightshift reject`. Onaydan sonra commit değişirse onay bayatlar ve yeniden istenir. Onaylı planda bu onay, planı onaylarken verdiğin onayla karşılanır (bkz. [workflows/overnight.md](workflows/overnight.md)).
+**İnceleme** reviewer'ın işi diff'e kural ve kontrol dosyalarına göre bakıp hüküm vermesidir (`uygun` ya da `düzeltilmeli`). **Onay** sensin: yalnız hassas sınıfta kapanıştan önce "bu değişikliği onaylıyor musun" diye sorulur. Onayı yalnız insan verir: `nightshift approve W-0001 --why "<senin sözün>"`; ret için `nightshift reject`. Onaydan sonra commit değişirse onay bayatlar ve yeniden istenir. Onaylı planda bu onay, planı onaylarken verdiğin onayla karşılanır (bkz. [execution/overnight.md](execution/overnight.md)).
 
 ## Düzeltme turu
 
@@ -164,8 +164,8 @@ senden beklenen:
 
 ## Issue taslağı
 
-nightshift'in kuralı ya da aracı işi yapmana izin vermezse ya da yanlış davranırsa, ajan bir issue taslağı yazar (`nightshift issue draft`). Taslak yalnız yerelde durur: `I-0001 taslak yazıldı (gönderilmedi)`. Ana oturum sana metni gösterir ve "nightshift deposunda issue olarak açayım mı" diye sorar; yalnız "evet" dersen temizlenmiş metin gönderilir. Projenin kendi hataları buraya girmez. Ayrıntı: [safety.md](safety.md#issue-temizleyicisi), [commands/issue.md](commands/issue.md).
+nightshift'in kuralı ya da aracı işi yapmana izin vermezse ya da yanlış davranırsa, ajan bir issue taslağı yazar (`nightshift issue draft`). Taslak yalnız yerelde durur: `I-0001 taslak yazıldı (gönderilmedi)`. Ana oturum sana metni gösterir ve "nightshift deposunda issue olarak açayım mı" diye sorar; yalnız "evet" dersen temizlenmiş metin gönderilir. Projenin kendi hataları buraya girmez. Ayrıntı: [safety.md](architecture/safety.md#issue-temizleyicisi), [commands/issue.md](commands/issue.md).
 
 ## İlgili
 
-[workflows/](workflows/new-project.md) senaryoları, [agents.md](agents.md) roller, [internals.md](internals.md) iç yapı.
+[planning/new-project.md](planning/new-project.md) senaryoları, [agents.md](architecture/agents.md) roller, [internals.md](architecture/internals.md) iç yapı.

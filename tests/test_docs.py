@@ -70,11 +70,11 @@ class Docs(unittest.TestCase):
             self.assertEqual(self.missing(choices(sub), f"nightshift {sub}", f"{sub}.md"), [], f"docs/commands/{sub}.md başlıklarında yok")
 
     def test_every_rule_code_is_documented(self):
-        text = "\n".join((DOCS / name).read_text(encoding="utf-8") for name in ("backend/rules.md", "frontend.md", "deploy.md"))
+        text = "\n".join((DOCS / name).read_text(encoding="utf-8") for name in ("backend/rules.md", "frontend/overview.md", "deploy/overview.md"))
         codes = rule_codes()
         self.assertTrue({"A1", "C2", "MG", "S3", "P3", "U10"} <= codes, "kural kodu taraması bozuldu")
         missing = sorted(c for c in codes if not re.search(rf"\b{c}\b", text))
-        self.assertEqual(missing, [], "docs/backend/rules.md, docs/frontend.md ya da docs/deploy.md'de anlatılmayan kural kodları")
+        self.assertEqual(missing, [], "docs/backend/rules.md, docs/frontend/overview.md ya da docs/deploy/overview.md'de anlatılmayan kural kodları")
 
     def test_relative_links_resolve(self):
         files = [ROOT / "README.md", *DOCS.rglob("*.md"), *(ROOT / "agents").glob("*.md"), *(ROOT / "skills").rglob("*.md")]
@@ -105,7 +105,7 @@ class Docs(unittest.TestCase):
         self.assertEqual(broken, [])
 
     def test_old_docs_are_gone(self):
-        for name in ("guide.md", "architecture.md", "backend-layers.md"):
+        for name in ("guide.md", "architecture.md", "backend-layers.md", "getting-started.md", "workflows", "agents.md", "safety.md", "internals.md"):
             self.assertFalse((DOCS / name).exists(), f"docs/{name} yeni belgelere dağıtılmalı")
 
 

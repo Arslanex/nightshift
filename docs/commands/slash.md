@@ -1,6 +1,6 @@
 # Slash komutları
 
-Bu belge nightshift eklentisinin Claude Code içinde yazdığın yedi slash komutunu anlatır: `/nightshift:start`, `/nightshift:shape`, `/nightshift:discover`, `/nightshift:describe`, `/nightshift:health`, `/nightshift:work` ve `/nightshift:issue`. Her komut için ne zaman kullanılacağı, ne sorduğu, ne ürettiği, hangi ajanları çağırdığı ve nerede durup sana sorduğu yazılıdır. Komutları kullanan herkes okumalı. Terminal komutları (`nightshift open`, `nightshift layout ...`) [nightshift.md](nightshift.md)'dedir; ajanların kim olduğu [../agents.md](../agents.md)'de.
+Bu belge nightshift eklentisinin Claude Code içinde yazdığın yedi slash komutunu anlatır: `/nightshift:start`, `/nightshift:shape`, `/nightshift:discover`, `/nightshift:describe`, `/nightshift:health`, `/nightshift:work` ve `/nightshift:issue`. Her komut için ne zaman kullanılacağı, ne sorduğu, ne ürettiği, hangi ajanları çağırdığı ve nerede durup sana sorduğu yazılıdır. Komutları kullanan herkes okumalı. Terminal komutları (`nightshift open`, `nightshift layout ...`) [nightshift.md](nightshift.md)'dedir; ajanların kim olduğu [../architecture/agents.md](../architecture/agents.md)'de.
 
 Genel bilgiler:
 
@@ -32,7 +32,7 @@ Genel bilgiler:
 7. Onay isteyen işte `nightshift approve` için senden söz bekler.
 8. `nightshift close <W-xxxx>` ile kapatır. Plansız işte birleştirme, push ve PR senin kararındır; komut kendiliğinden birleştirmez.
 
-**Plan varsa** (`.claude/plan/index.yaml`) komut döngüye girer ve onaylı planda işler `nightshift close <W-xxxx> --merge --remove-worktree` ile yerelde birleştirilip kapatılır: `nightshift next` ile aynı anda başlatılabilir görevleri bulur, `nightshift take` ile işe çevirir, kesik ya da bekleyen işleri `nightshift claim` ile devralır, biten fazı `nightshift plan advance` ile geçer ve sonunda `nightshift digest` ile sabah raporunu verir. Onaylı planda sormadan sonuna kadar yürür; ayrıntı [../workflows/overnight.md](../workflows/overnight.md).
+**Plan varsa** (`.claude/plan/index.yaml`) komut döngüye girer ve onaylı planda işler `nightshift close <W-xxxx> --merge --remove-worktree` ile yerelde birleştirilip kapatılır: `nightshift next` ile aynı anda başlatılabilir görevleri bulur, `nightshift take` ile işe çevirir, kesik ya da bekleyen işleri `nightshift claim` ile devralır, biten fazı `nightshift plan advance` ile geçer ve sonunda `nightshift digest` ile sabah raporunu verir. Onaylı planda sormadan sonuna kadar yürür; ayrıntı [../execution/overnight.md](../execution/overnight.md).
 
 **Ürettiği.** İş kayıtları, `nightshift/W-xxxx` dalları, commit'ler; onaylı plan döngüsünde yerelde birleşmiş değişiklikler (push yok) ve sabah raporu. Plansız işte dal birleştirilmez; birleştirme, push ve PR senin kararındır.
 
@@ -40,7 +40,7 @@ Genel bilgiler:
 
 **Nerede durup sorar.** Belirsiz istek; dal kararı; reviewer tur sınırı aşıldığında (`nightshift round` çıkış 3); `nightshift block` ile gelen her soru (soruyu aynen iletir); insan onayı gereken işte onay; planda onaysız faz ya da öneri; `nightshift cancel` hiç çalıştırılmaz.
 
-**İlgili.** [../workflows/new-feature.md](../workflows/new-feature.md), [nightshift.md](nightshift.md#bir-işin-yaşam-döngüsü).
+**İlgili.** [../execution/feature-implementation.md](../execution/feature-implementation.md), [nightshift.md](nightshift.md#bir-işin-yaşam-döngüsü).
 
 ## /nightshift:shape
 
@@ -67,7 +67,7 @@ Soru kuralları: her soru bir karardır, 2 ila 4 seçenek ve önerilen seçenek 
 
 **Nerede durup sorar.** Her karar sorusunda; sonunda planın onayında (`nightshift plan approve` ancak senin sözünle). Onaydan sonra `nightshift layout init`, `nightshift layout ownership --write` ve `nightshift plan init` komutlarını çalıştırır.
 
-**İlgili.** [../workflows/new-project.md](../workflows/new-project.md), [plan.md](plan.md).
+**İlgili.** [../planning/new-project.md](../planning/new-project.md), [plan.md](plan.md).
 
 ## /nightshift:discover
 
@@ -87,7 +87,7 @@ Soru kuralları: her soru bir karardır, 2 ila 4 seçenek ve önerilen seçenek 
 
 **Nerede durup sorar.** Her açık soruda; `finalize` yazmadan önce onayda; sonuç özetinden sonra commit kararı sana kalır.
 
-**İlgili.** [discover.md](discover.md), [../workflows/existing-project.md](../workflows/existing-project.md).
+**İlgili.** [discover.md](discover.md), [../planning/existing-project.md](../planning/existing-project.md).
 
 ## /nightshift:describe
 
@@ -127,7 +127,7 @@ Soru kuralları: her soru bir karardır, 2 ila 4 seçenek ve önerilen seçenek 
 
 **Nerede durup sorar.** Her ürün kararında; kod değişikliği gerekirse `/nightshift:start` önerir.
 
-**İlgili.** [layout.md](layout.md), [../workflows/health.md](../workflows/health.md).
+**İlgili.** [layout.md](layout.md), [../execution/health.md](../execution/health.md).
 
 ## /nightshift:work
 
@@ -161,4 +161,4 @@ Soru kuralları: her soru bir karardır, 2 ila 4 seçenek ve önerilen seçenek 
 
 **Çağırdığı ajanlar.** Yok. **Nerede durup sorar.** Gönderimden önce her zaman; "hayır" derse `nightshift issue drop`.
 
-**İlgili.** [issue.md](issue.md), [../safety.md](../safety.md).
+**İlgili.** [issue.md](issue.md), [../architecture/safety.md](../architecture/safety.md).

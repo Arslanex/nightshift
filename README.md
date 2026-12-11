@@ -60,7 +60,7 @@ claude plugin marketplace update nightshift
 claude plugin update nightshift@nightshift
 ```
 
-İzin ayarı, veritabanı ve `.env` hazırlığı: [docs/getting-started.md](docs/getting-started.md).
+İzin ayarı, veritabanı ve `.env` hazırlığı: [docs/before-you-start.md](docs/before-you-start.md).
 
 ## İlk kullanım
 
@@ -103,7 +103,7 @@ Adım adım gerçek proje rehberi: [docs/user-guide.md](docs/user-guide.md).
 | Bir özelliğin akışlarına düz dille açıklama yazmak | `/nightshift:describe <özellik>` |
 | nightshift'in kendi hatasını bildirmek | `/nightshift:issue` |
 
-Bütün komutlar ve terminal komutları (`nightshift status`, `nightshift digest`, `nightshift approve` …): [docs/user-guide.md](docs/user-guide.md#10-günlük-kullanılan-komutlar), [docs/commands/](docs/commands/).
+Bütün komutlar ve terminal komutları (`nightshift status`, `nightshift digest`, `nightshift approve` …): [docs/commands/README.md](docs/commands/README.md).
 
 ## Neyi sen, neyi nightshift yapar
 
@@ -132,16 +132,23 @@ Ayrıntı: [docs/arch-files.md](docs/arch-files.md), [docs/concepts.md](docs/con
 
 ## Belgeler
 
-| Okumak istediğin | Belge |
+| Konu | Belge |
 |---|---|
-| Gerçek projede adım adım kullanım | [docs/user-guide.md](docs/user-guide.md) |
-| Kurulum, izinler, veritabanı, `.env` | [docs/getting-started.md](docs/getting-started.md) |
-| Terimler: iş, kapı, risk sınıfı, faz, görev | [docs/concepts.md](docs/concepts.md) |
-| Senaryolar: yeni proje, var olan proje, özellik, gece, dağıtım | [docs/workflows/](docs/workflows/) |
-| Bütün komutlar ve örnek çıktılar | [docs/commands/](docs/commands/) |
-| Ajanlar, yetkiler, güvenlik | [docs/agents.md](docs/agents.md), [docs/safety.md](docs/safety.md) |
-| Bir şey ters gittiğinde | [docs/troubleshooting.md](docs/troubleshooting.md) |
-| Backend mimari standardı | [docs/backend/overview.md](docs/backend/overview.md) |
+| Başlamadan önce: kurulum, izinler, veritabanı, `.env` | [docs/before-you-start.md](docs/before-you-start.md) |
+| Kullanım rehberi: gerçek projede adım adım | [docs/user-guide.md](docs/user-guide.md) |
+| Proje planlama (boş klasör) | [docs/planning/new-project.md](docs/planning/new-project.md) |
+| Var olan projeye bağlama | [docs/planning/existing-project.md](docs/planning/existing-project.md) |
+| Özellik planlama | [docs/planning/feature-planning.md](docs/planning/feature-planning.md) |
+| Özellik uygulama | [docs/execution/feature-implementation.md](docs/execution/feature-implementation.md) |
+| Test ve tester | [docs/execution/testing.md](docs/execution/testing.md) |
+| Gece yürütme | [docs/execution/overnight.md](docs/execution/overnight.md) |
+| Özelliklerin sağlığı | [docs/execution/health.md](docs/execution/health.md) |
+| Komut listesi (backend ve frontend) | [docs/commands/README.md](docs/commands/README.md) |
+| Backend ve frontend standardı | [docs/backend/overview.md](docs/backend/overview.md), [docs/frontend/overview.md](docs/frontend/overview.md) |
+| Dağıtım | [docs/deploy/overview.md](docs/deploy/overview.md) |
+| Beceri mimarisi: beceri, ajan, CLI, hook | [docs/architecture/skills.md](docs/architecture/skills.md) |
+| Sorun giderme | [docs/troubleshooting.md](docs/troubleshooting.md) |
+| Terimler | [docs/concepts.md](docs/concepts.md) |
 | Bütün belgelerin haritası | [docs/README.md](docs/README.md) |
 
 Örnek projeler: [examples/projects/](examples/projects/). Değişiklikler: [CHANGELOG.md](CHANGELOG.md).

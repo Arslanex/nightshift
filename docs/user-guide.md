@@ -21,14 +21,14 @@ Bu rehber nightshift'i kendi projende ilk kez kullanacak kişi içindir. Hazırl
 
 nightshift'i gerçek projeye bağlamadan önce şunları bir kez yap:
 
-- [ ] **Eklentiyi kur** ve Claude Code'u yeniden başlat ([README](../README.md#kurulum)). Terminaldeki `nightshift` komutu eklentiyle gelir; Claude Code içinde çalışır. Kendi terminalinde "command not found" alırsan [getting-started.md](getting-started.md#güncelleme)'ye bak.
+- [ ] **Eklentiyi kur** ve Claude Code'u yeniden başlat ([README](../README.md#kurulum)). Terminaldeki `nightshift` komutu eklentiyle gelir; Claude Code içinde çalışır. Kendi terminalinde "command not found" alırsan [before-you-start.md](before-you-start.md#güncelleme)'ye bak.
 - [ ] **Proje bir git deposu olsun ve çalışma ağacı temiz olsun.** nightshift her işi ayrı bir worktree'de açar; commit'lenmemiş değişikliklerin bu işlere girmez, ama birleştirme sırasında karışıklık çıkarabilir.
 - [ ] **Testler bugün geçiyor olsun.** nightshift her işi test kapısıyla kapatır. Zaten kırmızı olan bir test, ilgisiz işleri de kırmızı gösterir.
 - [ ] **Veritabanı ve servisler ayakta olsun** (projen kullanıyorsa). Testler onlara bağlanır.
 - [ ] **`.env` dolu olsun.** Kontrol için `nightshift env check`: değerleri göstermeden eksik anahtarları söyler.
 - [ ] **İzin ayarını yap.** `nightshift`, `git` ve test komutları Claude Code'un izin listesinde değilse her biri onay penceresi açar. Push, PR ve sürüm komutlarını yasak listesine ekle.
 
-İzin dosyası örneği, veritabanı ve `.env` ayrıntısı: [getting-started.md](getting-started.md).
+İzin dosyası örneği, veritabanı ve `.env` ayrıntısı: [before-you-start.md](before-you-start.md).
 
 ## 2. Projeyi bağlamak
 
@@ -60,7 +60,7 @@ Bir klasörün sınıfı sana yanlış geliyorsa (örneğin ödeme kodu `C2` kal
 
 Keşif projenin büyüklüğüne göre birkaç dakika ile yarım saat sürer ve genelde birkaç tur soru sorar.
 
-Ayrıntı: [workflows/existing-project.md](workflows/existing-project.md). Boş klasörden başlıyorsan bu adım yerine [workflows/new-project.md](workflows/new-project.md).
+Ayrıntı: [planning/existing-project.md](planning/existing-project.md). Boş klasörden başlıyorsan bu adım yerine [planning/new-project.md](planning/new-project.md).
 
 ## 3. Bir işi yazdırmak
 
@@ -77,7 +77,7 @@ Küçük ama gerçek bir işle başla; nasıl çalıştığını görmenin en iy
 3. **Sana bir kez sorar:** işler hangi dalda toplansın, şu anki dalda mı, yeni bir dalda mı? Cevabın oturum boyunca geçerlidir. Plansız işte birleştirmeyi yine sen yaparsın (bölüm 5); bu karar onaylı plan yürütülürken kullanılır.
 4. İşi açar (`W-0001`): ayrı bir worktree, `nightshift/W-0001` dalı ve dosyalar için kilit.
 5. Yazar ajan (writer) kodu ve testleri yazar, commit'ler.
-6. Tester ajan lint ve test kapılarını koşar.
+6. Tester ajan lint ve test kapılarını koşar ([execution/testing.md](execution/testing.md)).
 7. Risk sınıfı gerektiriyorsa inceleyici ajan (reviewer) değişikliği kurallara göre inceler. "Düzeltilmeli" derse yazar düzeltir; en çok iki tur.
 8. **Risk sınıfı onay gerektiriyorsa durur ve sorar:** "W-0001: <özet>, risk C3, commit abc1234. Onaylıyor musun?"
 9. İşi kapatır. Kapanış, kayıt dışı dosya değişmişse, test kırmızıysa ya da inceleme eksikse reddeder.
@@ -154,7 +154,7 @@ Yeni bir ürün, birden çok ekranı ya da tabloyu etkileyen bir özellik ya da 
 
 Plan onaylanınca görevleri tek tek `/nightshift:start <görev>` ile ya da hepsini birden `/nightshift:start planı yürüt` ile yürütürsün.
 
-Ayrıntı: [workflows/new-feature.md](workflows/new-feature.md).
+Ayrıntı: [planning/feature-planning.md](planning/feature-planning.md) ve [execution/feature-implementation.md](execution/feature-implementation.md).
 
 ## 7. Planı gece yürütmek
 
@@ -193,7 +193,7 @@ nightshift digest
 
 Rapor üç şey söyler: ne bitti, ne kenara alındı (ve neden), senden hangi karar bekleniyor. Soruları cevaplayınca nightshift kenardaki işi geri alır ve döngüye döner.
 
-Ayrıntı: [workflows/overnight.md](workflows/overnight.md).
+Ayrıntı: [execution/overnight.md](execution/overnight.md).
 
 ## 8. Onay verirken neye bakmalı
 
@@ -248,7 +248,7 @@ Terminalde:
 | `nightshift cancel W-0001 "..."` | İşi iptal etmek (yalnız sen) |
 | `nightshift archive` | Kapanmış işleri ve birleşmiş dalları temizlemek |
 
-Bütün komutlar: [commands/](commands/).
+Bütün komutlar tek sayfada: [commands/README.md](commands/README.md).
 
 ## 11. Maliyeti düşük tutmak
 
@@ -271,6 +271,6 @@ nightshift her işte ayrı yazar, tester ve gerekiyorsa inceleyici ajanı çalı
 ## Sonraki adım
 
 - Terimler: [concepts.md](concepts.md)
-- Ajanlar ve neyi yapamadıkları: [agents.md](agents.md), [safety.md](safety.md)
-- Senaryolar: [workflows/](workflows/)
+- Ajanlar ve neyi yapamadıkları: [agents.md](architecture/agents.md), [safety.md](architecture/safety.md)
+- Senaryolar: [execution/](execution/)
 - Bütün belgeler: [README.md](README.md)

@@ -1,6 +1,6 @@
 # Dağıtım standardı
 
-Bu belge nightshift'in `deploy/` klasörü standardının insan için özetidir: senaryolar, dosya ağacı, komutlar ve denetim kodları. Projeyi sunucuya çıkaracak ve dağıtım dosyalarını nightshift'in deployer ajanıyla yazdıracak herkes için. Tam başvuru: [`standards/deploy/README.md`](../standards/deploy/README.md). Adım adım süreç: [workflows/deploy.md](workflows/deploy.md).
+Bu belge nightshift'in `deploy/` klasörü standardının insan için özetidir: senaryolar, dosya ağacı, komutlar ve denetim kodları. Projeyi sunucuya çıkaracak ve dağıtım dosyalarını nightshift'in deployer ajanıyla yazdıracak herkes için. Tam başvuru: [`standards/deploy/README.md`](../../standards/deploy/README.md). Adım adım süreç: [workflow.md](workflow.md).
 
 ## Temel fikir
 
@@ -56,9 +56,9 @@ Zorunlu dosyalar senaryodan türetilir; `nightshift layout deploy` hepsini ✓ (
 | `nightshift layout deploy-init <senaryo> [--env qa] [--edge nginx] [--edge cloudflare] [--monitoring] [--app X] [--dry-run]` | bloğu yazar, eksik zorunlu dosyaların iskeletini açar; var olan dosyaya dokunmaz | ana oturum, senin onayınla |
 | `nightshift layout check` | P kurallarını backend ve frontend kurallarıyla birlikte denetler | herkes |
 
-`deploy-init` yeniden koşulunca verilmeyen seçenekler eski bloktan gelir; verilen seçenek eski değerin yerini alır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`. Başvuru: [commands/layout.md](commands/layout.md).
+`deploy-init` yeniden koşulunca verilmeyen seçenekler eski bloktan gelir; verilen seçenek eski değerin yerini alır. Kenarı kaldırmak için `--edge none`, izlemeyi kaldırmak için `--no-monitoring`. Başvuru: [commands/layout.md](../commands/layout.md).
 
-İçeriği `nightshift:deployer` ajanı yazar ([agents.md](agents.md#deployer)): resmi dokümana göre yazar, dosyaları statik doğrular, sunucuya dokunmaz. Container başlatmak ve `nginx -t` senin işindir.
+İçeriği `nightshift:deployer` ajanı yazar ([agents.md](../architecture/agents.md#deployer)): resmi dokümana göre yazar, dosyaları statik doğrular, sunucuya dokunmaz. Container başlatmak ve `nginx -t` senin işindir.
 
 ## Denetim kodları (P)
 
@@ -87,4 +87,4 @@ Sunucudaki gerçek `.env`'i sen koyarsın (sunucuda ya da GitHub ortam sırları
 
 ## İlgili
 
-[workflows/deploy.md](workflows/deploy.md), [frontend.md](frontend.md), [backend/health-and-ops.md](backend/health-and-ops.md), [safety.md](safety.md).
+[workflow.md](workflow.md), [../frontend/overview.md](../frontend/overview.md), [backend/health-and-ops.md](../backend/health-and-ops.md), [safety.md](../architecture/safety.md).

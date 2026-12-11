@@ -5,8 +5,8 @@ Bu belge planı onaylayıp bilgisayarı başında olmadan işin yürümesini anl
 ## Ön koşullar (akşam, yatmadan önce)
 
 - Plan hazır ve fazlar planlanmış (`nightshift plan`, `nightshift plan check P<n>` hatasız).
-- **Claude Code izin ayarı** açık: `nightshift`, `git` ve test komutları izin listesinde, push/PR için `deny` kuralları yazılı ([../getting-started.md](../getting-started.md#claude-code-izin-ayarı)). İzin yoksa her komut onay penceresi açar ve döngü sabaha kadar bekler.
-- **Veritabanı ve servisler ayakta** ve `.env` dolu ([../getting-started.md](../getting-started.md#veritabanı)). `nightshift env check` temiz olsun.
+- **Claude Code izin ayarı** açık: `nightshift`, `git` ve test komutları izin listesinde, push/PR için `deny` kuralları yazılı ([../before-you-start.md](../before-you-start.md#claude-code-izin-ayarı)). İzin yoksa her komut onay penceresi açar ve döngü sabaha kadar bekler.
+- **Veritabanı ve servisler ayakta** ve `.env` dolu ([../before-you-start.md](../before-you-start.md#veritabanı)). `nightshift env check` temiz olsun.
 - Dal kararı verilmiş: biten işlerin birleşeceği dal seçilmiş. Karar verilmediyse nightshift şu anki dalda kalır ve bunu sabah raporuna yazar.
 - Makine uyumuyor.
 
@@ -100,4 +100,4 @@ Rapor biten işleri (birleşme durumu, onay türü), kenara alınanları ve soru
 
 ## İlgili
 
-[../safety.md](../safety.md), [../concepts.md](../concepts.md), [../agents.md](../agents.md).
+[../architecture/safety.md](../architecture/safety.md), [../concepts.md](../concepts.md), [../architecture/agents.md](../architecture/agents.md).

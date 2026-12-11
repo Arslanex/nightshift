@@ -32,7 +32,7 @@ Bu belge `/nightshift:health` ile var olan akışları gözden geçirmeyi anlat�
      …
    ```
 
-   Dalı sınayan test var ama kayıtta yazmıyorsa nightshift "eşleyeyim mi?" diye sorar; evet dersen `nightshift layout audit --write-tests` yazar. Testler bir veritabanına ya da servise bağlanamıyorsa dallar "koşulamadı" sayılır (kırmızı değil); servisleri başlatıp yeniden koşman söylenir ([../getting-started.md](../getting-started.md#veritabanı)).
+   Dalı sınayan test var ama kayıtta yazmıyorsa nightshift "eşleyeyim mi?" diye sorar; evet dersen `nightshift layout audit --write-tests` yazar. Testler bir veritabanına ya da servise bağlanamıyorsa dallar "koşulamadı" sayılır (kırmızı değil); servisleri başlatıp yeniden koşman söylenir ([../before-you-start.md](../before-you-start.md#veritabanı)).
 2. **Sıra.** Hedef verilmediyse en sorunlu özellikten başlamayı önerir; **sen seçersin**. Önce "bayat" olan (bakıldıktan sonra niyet ya da kod değişen) akışlar, sonra "bilmiyorum" denenler, sonra hiç bakılmayanlar gelir. "Doğru" kayıtlı ve bayat olmayan akış yeniden sorulmaz.
 3. **Akış senaryo olarak anlatılır.** Kod adı ve teknik terim yoktur; kullanıcının gözünden, numaralı adımlar ve tek tek dallar:
 
@@ -69,4 +69,4 @@ Test komutu `arch/architecture.yaml` içindeki `tests.run` alanından okunur. Pr
 
 ## İlgili
 
-[existing-project.md](existing-project.md), [../commands/layout.md](../commands/layout.md), [../concepts.md](../concepts.md#akış).
+[existing-project.md](../planning/existing-project.md), [../commands/layout.md](../commands/layout.md), [../concepts.md](../concepts.md#akış).

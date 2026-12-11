@@ -138,4 +138,4 @@ $ nightshift issue drop I-0001
 I-0001 bırakıldı (gönderilmeyecek)
 ```
 
-**Çıkış kodları.** 0 (bırakılmış taslağı yeniden bırakmak da 0) · 1 taslak yok ya da gönderilmiş (`gönderilmiş; bırakılamaz`). **İlgili.** [/nightshift:issue](slash.md#nightshiftissue), [../safety.md](../safety.md).
+**Çıkış kodları.** 0 (bırakılmış taslağı yeniden bırakmak da 0) · 1 taslak yok ya da gönderilmiş (`gönderilmiş; bırakılamaz`). **İlgili.** [/nightshift:issue](slash.md#nightshiftissue), [../architecture/safety.md](../architecture/safety.md).

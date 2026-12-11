@@ -98,8 +98,8 @@ Notlar:
 - Deployer'ın Bash'i yalnız worktree içini okur: her yol argümanı gerçek yola çözülür; `~`, `{}`, `$` taşıyan, worktree dışına çıkan ya da bağla dışarı çıkan yol reddedilir. Ortam atamalı komut ve sarmalayıcı kapalıdır.
 - `nightshift layout baseline --list` (yazmayan biçim) her rolde izinlidir.
 
-Ret mesajlarının gerçek örnekleri ve ne yapılacağı: [troubleshooting.md](troubleshooting.md#sık-ret-mesajları). Hook yapısı: [safety.md](safety.md).
+Ret mesajlarının gerçek örnekleri ve ne yapılacağı: [troubleshooting.md](../troubleshooting.md#sık-ret-mesajları). Hook yapısı: [safety.md](safety.md).
 
 ## İlgili
 
-[concepts.md](concepts.md), [internals.md](internals.md), [workflows/new-feature.md](workflows/new-feature.md).
+[concepts.md](../concepts.md), [internals.md](internals.md), [../execution/feature-implementation.md](../execution/feature-implementation.md).

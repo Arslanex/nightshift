@@ -11,7 +11,7 @@ $ nightshift layout check
 layout: 0 hata, 0 uyarı
 ```
 
-Temiz başlamak önemlidir: sonradan çıkan her hata sizin değişikliğinizindir. Gerçek bir projede bu işi bir iş kaydı (`nightshift open`) yürütür; yazar ajan işin worktree'sinde çalışır ([../workflows/new-feature.md](../workflows/new-feature.md)). Bu belge yalnız yazma sırasını gösterir, o yüzden doğrudan bir kopyada çalışıyoruz.
+Temiz başlamak önemlidir: sonradan çıkan her hata sizin değişikliğinizindir. Gerçek bir projede bu işi bir iş kaydı (`nightshift open`) yürütür; yazar ajan işin worktree'sinde çalışır ([../execution/feature-implementation.md](../execution/feature-implementation.md)). Bu belge yalnız yazma sırasını gösterir, o yüzden doğrudan bir kopyada çalışıyoruz.
 
 ## 1. Niyeti yaz: akış dosyası
 
@@ -321,5 +321,5 @@ Hatırlanacak üç kural: önce niyet, sonra kod (alttan üste); türetilen dosy
 
 - [contracts.md](contracts.md): akış dosyası biçimi, komutlar, API sözleşmesi
 - [features.md](features.md), [interface.md](interface.md), [infra.md](infra.md): her katmanın yazım kuralları
-- [../workflows/new-feature.md](../workflows/new-feature.md): aynı iş nightshift'in iş akışında (görev, worktree, tester, reviewer)
+- [../execution/feature-implementation.md](../execution/feature-implementation.md): aynı iş nightshift'in iş akışında (görev, worktree, tester, reviewer)
 - [../arch-files.md](../arch-files.md): `arch/` klasörü

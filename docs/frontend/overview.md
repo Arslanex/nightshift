@@ -1,6 +1,6 @@
 # Frontend standardı
 
-Bu belge nightshift'in frontend standardının (React, TypeScript, Vite) insan için özetidir: sayfa, widget ve şablon nasıl ayrılır, ne nereden gelir, hangi denetimler çalışır ve yeni bir widget'ı nasıl açarsın. Arayüz yazacak ya da arayüzü nightshift ile geliştirecek herkes için. Tam başvuru: [`standards/frontend/README.md`](../standards/frontend/README.md).
+Bu belge nightshift'in frontend standardının (React, TypeScript, Vite) insan için özetidir: sayfa, widget ve şablon nasıl ayrılır, ne nereden gelir, hangi denetimler çalışır ve yeni bir widget'ı nasıl açarsın. Arayüz yazacak ya da arayüzü nightshift ile geliştirecek herkes için. Tam başvuru: [`standards/frontend/README.md`](../../standards/frontend/README.md).
 
 ## Temel fikir
 
@@ -81,8 +81,8 @@ Uçlar ve hata kodları backend'in akış dosyalarından (`arch/flows/`) gelir; 
 4. Teslimden önce `nightshift layout check` ve `nightshift layout verify widgets.<ad> --run` (her hâl ve kod için ✓ ya da ✗).
 5. İş kapısı: `nightshift open --flow widgets.<ad>`; kapanışta sözleşme tam olmalıdır. `states.yaml` değişirse ya da test silinirse insan onayı gerekir.
 
-Frontend görevi plana `--touch side/frontend` ile eklenir; sırası `--after` ile verilir (ekran görevi API görevinden sonra). Örnek proje: [`examples/projects/player`](../examples/projects/player).
+Frontend görevi plana `--touch side/frontend` ile eklenir; sırası `--after` ile verilir (ekran görevi API görevinden sonra). Örnek proje: [`examples/projects/player`](../../examples/projects/player).
 
 ## İlgili
 
-[deploy.md](deploy.md), [concepts.md](concepts.md), [agents.md](agents.md).
+[../deploy/overview.md](../deploy/overview.md), [concepts.md](../concepts.md), [agents.md](../architecture/agents.md).

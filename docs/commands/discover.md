@@ -1,6 +1,6 @@
 # `nightshift discover` komut başvurusu
 
-Bu belge kodu olan ama `arch/` klasörü olmayan bir projeyi nightshift'e bağlayan keşif komutlarını anlatır. Var olan projeyi bağlayacak geliştirici ve keşfi yürüten ana oturum okumalı. Adım adım akış: [../workflows/existing-project.md](../workflows/existing-project.md). Diğer komutlar [nightshift.md](nightshift.md)'de.
+Bu belge kodu olan ama `arch/` klasörü olmayan bir projeyi nightshift'e bağlayan keşif komutlarını anlatır. Var olan projeyi bağlayacak geliştirici ve keşfi yürüten ana oturum okumalı. Adım adım akış: [../planning/existing-project.md](../planning/existing-project.md). Diğer komutlar [nightshift.md](nightshift.md)'de.
 
 ## Genel bilgiler
 

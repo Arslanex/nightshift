@@ -95,7 +95,7 @@ SessionStart hook'u, `arch/architecture.yaml` olan bir projede ana oturuma izin 
 
 ## Push, PR ve dağıtım insan işidir
 
-Hiçbir ajan şunları yapamaz: `git push`, PR açmak (`gh pr`), sürüm yayımlamak (`gh release`), workflow tetiklemek, sunucuya bağlanmak, container başlatmak, production'a dokunmak. Writer ve deployer için guard bunları engeller. Ana oturum için üç şey birlikte çalışır: izin tablosu (push her zaman sana sorulur), senin `.claude/settings.json` `deny` kuralların ([getting-started.md](getting-started.md#claude-code-izin-ayarı)) ve nightshift'in hiçbir komutunun push yapmaması. `nightshift close --merge` yalnız yerelde birleştirir. Sebep: bunlar geri alınamaz ve dış dünyayı etkiler. Gece yürütmede de değişmez ([workflows/overnight.md](workflows/overnight.md)). `nightshift cancel` yalnız insan içindir; guard writer, tester ve reviewer için engeller.
+Hiçbir ajan şunları yapamaz: `git push`, PR açmak (`gh pr`), sürüm yayımlamak (`gh release`), workflow tetiklemek, sunucuya bağlanmak, container başlatmak, production'a dokunmak. Writer ve deployer için guard bunları engeller. Ana oturum için üç şey birlikte çalışır: izin tablosu (push her zaman sana sorulur), senin `.claude/settings.json` `deny` kuralların ([../before-you-start.md](../before-you-start.md#claude-code-izin-ayarı)) ve nightshift'in hiçbir komutunun push yapmaması. `nightshift close --merge` yalnız yerelde birleştirir. Sebep: bunlar geri alınamaz ve dış dünyayı etkiler. Gece yürütmede de değişmez ([../execution/overnight.md](../execution/overnight.md)). `nightshift cancel` yalnız insan içindir; guard writer, tester ve reviewer için engeller.
 
 ## Ana oturumun izin tablosu
 
@@ -121,7 +121,7 @@ Ana oturum da aynı çizgide durur. nightshift projesinde her oturumun başında
 
 ### Onaylı plan istisnası
 
-Onaylı plan tek istisnadır: planı (onay isteyen görevleri ayrıca listelenmiş hâliyle) `nightshift plan approve` ile onayladıysan `/nightshift:start planı yürüt` sana sormadan yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve sıradaki onaylı faza geçer. Takılan işi kenara alıp bağımsız işlere devam eder; sabah `nightshift digest` raporu kararlarını tek listede toplar. **Push, PR, deploy, plan değişikliği, mimari karar ve dışa açık işlemler yine sana sorulur** (tam liste: [workflows/overnight.md](workflows/overnight.md#ajanın-kendi-yaptıkları-ve-sabaha-bıraktıkları)). Plan onayı reviewer incelemesinin yerine geçmez.
+Onaylı plan tek istisnadır: planı (onay isteyen görevleri ayrıca listelenmiş hâliyle) `nightshift plan approve` ile onayladıysan `/nightshift:start planı yürüt` sana sormadan yazar, test eder, inceletir, kapatır, yerel dala birleştirir ve sıradaki onaylı faza geçer. Takılan işi kenara alıp bağımsız işlere devam eder; sabah `nightshift digest` raporu kararlarını tek listede toplar. **Push, PR, deploy, plan değişikliği, mimari karar ve dışa açık işlemler yine sana sorulur** (tam liste: [../execution/overnight.md](../execution/overnight.md#ajanın-kendi-yaptıkları-ve-sabaha-bıraktıkları)). Plan onayı reviewer incelemesinin yerine geçmez.
 
 ## Kapanış kapıları
 
@@ -137,11 +137,11 @@ Gönderilmeden önce temizleyici metinden şunları çıkarır: proje yolu ve ad
 guard_bash: nightshift deposuna issue yalnız nightshift issue send ile açılır (metin temizlenir ve önce kullanıcıya gösterilir): nightshift issue draft → nightshift issue show → kullanıcı onayı → nightshift issue send
 ```
 
-Başvuru: [commands/issue.md](commands/issue.md).
+Başvuru: [commands/issue.md](../commands/issue.md).
 
 ## Gizlilik
 
-Özet (tam metin: [`PRIVACY.md`](../PRIVACY.md)):
+Özet (tam metin: [`PRIVACY.md`](../../PRIVACY.md)):
 
 - nightshift bir Claude Code eklentisidir ve senin makinende çalışır. Kendi sunucusu yoktur; kullanım verisi ya da telemetri toplamaz ve kendiliğinden hata raporu göndermez.
 - Bütün durum projenin klasöründe, düz dosyalarda durur (`arch/`, `.claude/ownership.yaml`, `.claude/rules/`, `.claude/work/`, `.claude/plan/`, `.claude/discover/`, `.claude/nightshift/issues/`). Bunları depoya ekleyip eklememek senin kararındır.
@@ -150,4 +150,4 @@ Başvuru: [commands/issue.md](commands/issue.md).
 
 ## İlgili
 
-[agents.md](agents.md), [troubleshooting.md](troubleshooting.md), [internals.md](internals.md).
+[agents.md](agents.md), [troubleshooting.md](../troubleshooting.md), [internals.md](internals.md).

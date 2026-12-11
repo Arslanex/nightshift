@@ -30,7 +30,7 @@ Yerel kopyadan denemek için:
 claude --plugin-dir /path/to/nightshift
 ```
 
-Kurulumdan sonra `/nightshift:discover`, `/nightshift:shape`, `/nightshift:start`, `/nightshift:work`, `/nightshift:health`, `/nightshift:describe` ve `/nightshift:issue` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez. Dışarı giden iki yol vardır: Context7 ve yalnız senin onayınla açılan nightshift issue'ları (ayrıntı ve kapatma: [safety.md](safety.md#gizlilik)).
+Kurulumdan sonra `/nightshift:discover`, `/nightshift:shape`, `/nightshift:start`, `/nightshift:work`, `/nightshift:health`, `/nightshift:describe` ve `/nightshift:issue` komutları görünür. Doküman sunucusu (Context7) eklentiyle gelir; ayrıca kurulum ya da anahtar gerekmez. Dışarı giden iki yol vardır: Context7 ve yalnız senin onayınla açılan nightshift issue'ları (ayrıntı ve kapatma: [safety.md](architecture/safety.md#gizlilik)).
 
 Proje bir git deposu olmalıdır. nightshift durumunu projenin kendi klasöründe tutar (`arch/`, `.claude/work/`, `.claude/plan/`); eklenti klasörüne bir şey yazılmaz.
 
@@ -93,7 +93,7 @@ nightshift sürekli `nightshift`, `git` ve test komutları çalıştırır. Bunl
 
 Test komutunu kendi projenin komutuyla değiştir (`uv run pytest`, `npm test` gibi; hangisi olduğunu `arch/architecture.yaml` içindeki `tests.run` alanında ve `.claude/ownership.yaml` içindeki `test` satırında görürsün). Dağıtım araçları kullanıyorsan (`docker`, `ssh`, `kubectl` gibi) onları da `deny` listesine ekle.
 
-**Geniş `git` izni `git push`'u da kapsar.** `Bash(git *)` yazdığında push de izinli olur. Bu yüzden `deny` kuralları şarttır: push, PR açmak ve sürüm yayımlamak senin kararındır. Deny kuralları komutun yazılışına bakar; `git -C . push` gibi başka yazılış eşleşmez. Asıl güvence ana oturumun izin tablosudur ([safety.md](safety.md#ana-oturumun-izin-tablosu)); alt ajanlarda ayrıca guard push'u engeller.
+**Geniş `git` izni `git push`'u da kapsar.** `Bash(git *)` yazdığında push de izinli olur. Bu yüzden `deny` kuralları şarttır: push, PR açmak ve sürüm yayımlamak senin kararındır. Deny kuralları komutun yazılışına bakar; `git -C . push` gibi başka yazılış eşleşmez. Asıl güvence ana oturumun izin tablosudur ([safety.md](architecture/safety.md#ana-oturumun-izin-tablosu)); alt ajanlarda ayrıca guard push'u engeller.
 
 ## Veritabanı
 
@@ -106,7 +106,7 @@ ortam hazır değil: testler bağlanamadı; bu dallar ne geçti ne kaldı, servi
 `nightshift gate test` böyle ayırmaz: kapı komutunun çıkış koduna bakar, servis kapalıysa test komutu hata verir ve kapı kırmızı olur. Bu yüzden akşam bir plan bırakacaksan veritabanını önceden ayağa kaldır ve çalıştığını doğrula. Gece yarısı kapanan bir Docker Desktop ya da başlamamış bir servis, bütün test kapılarını bir anda düşürür.
 
 1. Docker'ı başlat (daemon çalışmalı; "Cannot connect to the Docker daemon" ortam hatası sayılır).
-2. Servisleri başlat. Dağıtım standardını kullanan projede bunun betiği `deploy/scripts/dev/start-services.sh`'dir ([deploy.md](deploy.md)); sende başka bir yöntem varsa onu kullan. Bu betiği ve `docker compose` komutlarını ajanlar koşamaz, sen koşarsın.
+2. Servisleri başlat. Dağıtım standardını kullanan projede bunun betiği `deploy/scripts/dev/start-services.sh`'dir ([deploy/overview.md](deploy/overview.md)); sende başka bir yöntem varsa onu kullan. Bu betiği ve `docker compose` komutlarını ajanlar koşamaz, sen koşarsın.
 3. `.env` içindeki bağlantı değişkenlerinin (`DATABASE_URL` gibi) doğru olduğunu `nightshift env check` ile gör (aşağıda).
 4. Bir test komutunu elle bir kez koş; geçtiğini gör.
 5. Gece bırakıyorsan makinenin uyumadığından emin ol.
@@ -157,7 +157,7 @@ nightshift'i iki durumda kullanırsın: boş klasörde sıfırdan, ya da kodu ol
 4. `/nightshift:start <ilk görev>` yaz. Ajanlar yazar, test eder, gerekirse inceler; onay gereken yerde sana sorulur.
 5. `/nightshift:work` açık işleri ve bekleyen onayları gösterir.
 
-Ayrıntı: [workflows/new-project.md](workflows/new-project.md).
+Ayrıntı: [planning/new-project.md](planning/new-project.md).
 
 ### Kodu olan proje
 
@@ -165,7 +165,7 @@ Ayrıntı: [workflows/new-project.md](workflows/new-project.md).
 2. Dosyaları gözden geçir ve commit'le (commit senin işindir).
 3. `/nightshift:shape <ilk istek>` yaz. İlk kullanımda risk alanları, özellik haritası ve ürün belgesi seninle bir kez doğrulanır.
 
-Ayrıntı: [workflows/existing-project.md](workflows/existing-project.md).
+Ayrıntı: [planning/existing-project.md](planning/existing-project.md).
 
 Küçük ve düşük riskli işte (metin, küçük düzeltme) şekillendirme atlanır; doğrudan `/nightshift:start` kullanılır.
 
@@ -185,5 +185,5 @@ Risk sınıfları ve kapılar için [concepts.md](concepts.md#risk-sınıfı) b�
 
 - Sözlük: [concepts.md](concepts.md)
 - Sorun çıkarsa: [troubleshooting.md](troubleshooting.md)
-- Gece bırakmak istiyorsan: [workflows/overnight.md](workflows/overnight.md)
+- Gece bırakmak istiyorsan: [execution/overnight.md](execution/overnight.md)
 - Gerçek projede adım adım kullanım: [user-guide.md](user-guide.md)

@@ -1,6 +1,6 @@
 # `nightshift plan` komut başvurusu
 
-Bu belge fazlı planı yöneten `nightshift plan` alt komutlarını anlatır: plan kurma, faz ve görev ekleme, onay, faz geçişi. Plan, birden çok işi sırayla ve paralel yürütmek isteyen, gece ya da gözetimsiz çalıştırmayı düşünen kişiler içindir. Görevleri işe çeviren `nightshift next`, `nightshift take`, `nightshift flag` ve `nightshift digest` [nightshift.md](nightshift.md)'de anlatılır. Akışın bütününü [../workflows/overnight.md](../workflows/overnight.md) gösterir.
+Bu belge fazlı planı yöneten `nightshift plan` alt komutlarını anlatır: plan kurma, faz ve görev ekleme, onay, faz geçişi. Plan, birden çok işi sırayla ve paralel yürütmek isteyen, gece ya da gözetimsiz çalıştırmayı düşünen kişiler içindir. Görevleri işe çeviren `nightshift next`, `nightshift take`, `nightshift flag` ve `nightshift digest` [nightshift.md](nightshift.md)'de anlatılır. Akışın bütününü [../execution/overnight.md](../execution/overnight.md) gösterir.
 
 ## Genel bilgiler
 
@@ -54,7 +54,7 @@ P2   planned  Parola sıfırlama — Kişi unuttuğu parolayı yeniler
      görev yok
 ```
 
-**Çıkış kodları.** 0. **İlgili.** [nightshift plan tasks](#nightshift-plan-tasks), [../workflows/overnight.md](../workflows/overnight.md).
+**Çıkış kodları.** 0. **İlgili.** [nightshift plan tasks](#nightshift-plan-tasks), [../execution/overnight.md](../execution/overnight.md).
 
 ### nightshift plan tasks
 

@@ -214,7 +214,7 @@ browse:
 ```
 
 Taslak tahmindir: "ok" dalında birden çok aday kalırsa biri büyük olasılıkla sessiz daldır; `do` cümlelerini ve `writes`'ı siz ekleyin. Taslağı dosyaya kendiniz kaydedip insan onayından geçirirsiniz.
-**İlgili** · [../workflows/existing-project.md](../workflows/existing-project.md)
+**İlgili** · [../planning/existing-project.md](../planning/existing-project.md)
 
 ### nightshift layout draft --sync
 
@@ -289,7 +289,7 @@ flow-diff: niyet değişikliği var (dal, hata kodu, giriş, test ya da paket; o
 - API sözleşmesi kırıldı (aşağıda).
 - `arch/architecture.yaml` ya da `arch/decisions.yaml` değişti.
 
-Yüksek riskli iş sınıfında (onay isteyen alan) her akış dosyası değişikliği "akış sözleşmesi değişti" diye gerekçede görünür. Onaylı bir planın görevi olan işte insan onayının yerini plan onayı alabilir (`bin/nightshift` `plan_approval`; [../workflows/overnight.md](../workflows/overnight.md)): `arch` türündeki görev kendi akış ve mimari değişikliğiyle kapsanır; `test` türündeki görev yalnız kendi akışlarının testini değiştirdiyse ya da bağını çevirdiyse (silmediyse) kapsanır. Başka akışın testi, bir testin silinmesi ve niyet değişikliği yine insana gider. Yalnız açıklama ve adımları koda eşitleme değişiklikleri onay istemez; onay anında inceleyici bunu `verify`'ın `sıra` satırından ayrıca doğrular.
+Yüksek riskli iş sınıfında (onay isteyen alan) her akış dosyası değişikliği "akış sözleşmesi değişti" diye gerekçede görünür. Onaylı bir planın görevi olan işte insan onayının yerini plan onayı alabilir (`bin/nightshift` `plan_approval`; [../execution/overnight.md](../execution/overnight.md)): `arch` türündeki görev kendi akış ve mimari değişikliğiyle kapsanır; `test` türündeki görev yalnız kendi akışlarının testini değiştirdiyse ya da bağını çevirdiyse (silmediyse) kapsanır. Başka akışın testi, bir testin silinmesi ve niyet değişikliği yine insana gider. Yalnız açıklama ve adımları koda eşitleme değişiklikleri onay istemez; onay anında inceleyici bunu `verify`'ın `sıra` satırından ayrıca doğrular.
 
 ## API sözleşmesi
 
