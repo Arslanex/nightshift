@@ -1540,6 +1540,32 @@ class LiveRunRegressions(unittest.TestCase):
         self.assertEqual(main.returncode, 0, main.stderr)
 
 
+class WorktreeDerived(unittest.TestCase):
+    """issue #8, #5 yorumu: türetilen dosyalar iş worktree'sinde yazılmaz ve bayatlıkları orada uyarı değildir;
+    kapanış ana dalda yeniler. Worktree'de yazılan türetilen dosya kapanışı kapsam dışı diye düşürüyordu."""
+
+    def test_facts_does_not_write_in_a_work_worktree_and_drift_is_silent_there(self):
+        p = Identity()
+        wt = p.root.parent / "wt"
+        p.git("worktree", "add", "-q", "-b", "job", str(wt))
+        svc = wt / SERVICE
+        svc.write_text(svc.read_text() + "\n\ndef extra():\n    return 1\n")
+        (wt / "src/app/interface/api/routes/identity.py").write_text(
+            (wt / "src/app/interface/api/routes/identity.py").read_text() + '\n\n@router.get("/ping")\nasync def ping():\n    return {}\n')
+        env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
+        before = (wt / "arch/entries.yaml").read_text()
+        res = subprocess.run([*NIGHTSHIFT, "layout", "facts"], cwd=wt, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("worktree", res.stdout)
+        self.assertIn("arch/entries.yaml", res.stdout)               # neyin değişeceğini söyler
+        self.assertEqual((wt / "arch/entries.yaml").read_text(), before)
+        check = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
+        self.assertNotIn("[AR]", check.stdout)
+        main = subprocess.run([*NIGHTSHIFT, "layout", "facts"], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(main.returncode, 0, main.stderr)
+        self.assertNotIn("worktree", main.stdout)                      # ana checkout'ta yazar (orada kod değişmedi: güncel)
+
+
 class Surfaces(unittest.TestCase):
     """Giriş yüzeyleri: http çekirdek + ayrı yüzey paketleri; birim şekli, kayıt listeleri, ince işleyici, durum tablosu."""
 

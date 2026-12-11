@@ -1047,6 +1047,16 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
         problems.append(str(exc))
         stray = []
     stray = [f for f in stray if not from_merged(wt_of(project, rec), rec, f)]
+    derived = [f for f in stray if any(f == d or f.startswith(d + "/") for d in DERIVED)]
+    stray = [f for f in stray if f not in derived]
+    if derived:   # kapanış ana dalda yeniler; iş dalında kalırsa birleşmede çakışır
+        wt, base = wt_of(project, rec), rec.get("base")
+        old = [f for f in derived if git(["cat-file", "-e", f"{base}:{f}"], wt)[0] == 0]
+        new = [f for f in derived if f not in old]
+        how = [*([f"git -C {wt} checkout {base} -- {' '.join(old)}"] if old else []),
+               *([f"git -C {wt} rm -q -- {' '.join(new)}"] if new else [])]
+        problems.append(f"türetilen dosya iş dalında: {', '.join(derived)}; kapanışta ana dalda yenilenir, iş dalından "
+                        f"geri al: {' ; '.join(how)} ve commit'le")
     if stray:
         problems.append("iş kaydı dışında değişiklik: " + ", ".join(stray))
     problems += registry_problems(project, rec)

@@ -1093,7 +1093,10 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
             for path in am.service_cycles(proj.idx, feat):
                 short = " → ".join(r[len(f"features/{feat}/"):] for r in path)
                 w2.append(("CY", path[0], f"servis döngüsü: {short}; bağımlılık tek yönde olmalı (uyarı)"))
-        w2 = w2 + archfacts().drift(proj, am)   # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır)
+        # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır). İş worktree'sinde bayatlık (AR) uyarı
+        # değildir: kapanış ana dalda yeniler; her test raporunda aynı satırı tekrarlamak gerçek uyarıları gölgeler.
+        in_wt = main_checkout(cfg) is not None
+        w2 = w2 + [w for w in archfacts().drift(proj, am) if not (in_wt and w[0] == "AR")]
     return cfg, errors, warns + w2
 
 
@@ -2571,6 +2574,12 @@ def main(argv: list[str], project: Path) -> int:
             cfg = load(project)
             am, af = archmap(), archfacts()
             proj = am.Project(cfg, list_files(cfg))
+            if main_checkout(cfg) is not None:   # iş worktree'si: yazılırsa dal kapsam dışı dosya taşır, kapanış reddeder
+                stale = [rel for rel, text in af.build(proj, am).items()
+                         if not (project / rel).exists() or (project / rel).read_text(encoding="utf-8") != text]
+                print("facts: iş worktree'sinde türetilen dosyalar yazılmaz; kapanışta ana dalda yenilenir"
+                      + (f". Değişecekler: {', '.join(stale)}" if stale else ". Değişecek dosya yok"))
+                return 0
             if args.run is not None:
                 root = am.tests_root(cfg)
                 kinds = args.run or sorted(d.name for d in root.iterdir() if d.is_dir() and any(d.rglob("test_*.py")))

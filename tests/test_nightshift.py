@@ -524,6 +524,17 @@ class RoundBlockTests(Base):
         self.assertIn("insan onayı", self.r.nightshift("close", "W-0001").stderr)
         self.assert_round_refused()
 
+    def test_derived_file_on_the_work_branch_gets_a_way_out(self):
+        """issue #8: türetilen dosya iş dalına girince kapanış nasıl çıkılacağını söyler (kapanış ana dalda yeniler)."""
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        (self.r.wt() / "arch").mkdir(exist_ok=True)
+        self.r.commit_in_wt(name="arch/entries.yaml", text="http: {}\n")
+        err = self.r.nightshift("close", "W-0001").stderr
+        self.assertIn("türetilen dosya iş dalında: arch/entries.yaml", err)
+        self.assertIn("rm -q -- arch/entries.yaml", err)              # tabanda yoktu: silinir
+        self.assertNotIn("iş kaydı dışında değişiklik: arch/entries.yaml", err)
+
     def test_round_allowed_when_close_would_fail_for_other_reasons(self):
         self.r.open("src/a.py")
         (self.r.wt() / "src" / "b.py").write_text("y = 9\n")   # iş kaydı dışında dosya

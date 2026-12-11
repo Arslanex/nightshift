@@ -120,6 +120,7 @@ Her satır bir eksiktir; sırayla gider:
 | `reviewer raporu yok` / `bayat` / `reviewer hükmü: düzeltilmeli` | Reviewer'ı çağır ya da bulguları düzelt (tur aç) |
 | `insan onayı yok` | Risk sınıfı onay istiyor: `nightshift approve W-xxxx --why "..."` (yalnız sen) |
 | `insan onayı bayat (onaydan sonra commit değişti)` | Yeniden onay ver |
+| `türetilen dosya iş dalında: ...` | Türetilen `arch/` dosyası iş dalına girmiş; mesajdaki `git checkout`/`git rm` komutuyla geri al ve commit'le. Kapanış onları ana dalda yeniler |
 | `iş kaydı dışında değişiklik: ...` | O dosyaları geri al; plan görevindeki işte kapsam görevden daraldıysa `nightshift rescope`; plan dışı işte dosya gerçekten gerekliyse `nightshift rescope W-xxxx --file <yol> --why "<neden>"` |
 | `mimari [X] ...` | `nightshift layout check` hatası; kural kodunun anlamı [backend/rules.md](backend/rules.md) |
 | `iş engelli: ...` | Önce engeli çöz (aşağıda) |

@@ -46,7 +46,7 @@ Teslimden önce:
    `git -C <worktree> commit -m "<tür>(<katman/paket>): <kısa özet> [W-xxxx]" -m "<gövde>"`
    - **Başlık** tek satır, en çok 72 karakter. `<tür>`: `feat` yeni davranış · `fix` hata düzeltme · `refactor` davranışı değiştirmeyen düzen · `test` yalnız test · `docs` yalnız belge · `perf` hız · `chore` araç ve yapılandırma. Birden çok tür varsa ana olanı yaz.
    - **Gövde** değişiklik günlüğü gibidir: her değişen dosya için bir satır, modüle göre sıralı, `- <dosya>: <ne değişti> — <neden>`. Gerekirse sonra `Akışlar: <kimlikler>` ve `Doğrulanmadı: <...>` satırları. Kod parçası, gizli değer ya da kişisel veri yazma.
-   - Dal açmak, dal değiştirmek, `git tag`, push ve PR senin değil: commit iş dalında (`nightshift/W-xxxx`) kalır.
+   - Dal açmak, dal değiştirmek, başka dalı birleştirmek (`git merge`, `git rebase`), `git tag`, push ve PR senin değil: commit iş dalında (`nightshift/W-xxxx`) kalır.
 10. `nightshift report W-xxxx --role writer --note "<değişen dosyalar, atladığın şey, doğrulayamadığın şey>"` çalıştır.
 
 nightshift'in kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil nightshift'in sorunuysa: `nightshift issue draft --kind <eksik|çelişki|hata|öneri> --by writer --title "<kısa>" --where "<nightshift'te nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "nightshift issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `nightshift block` ile dur.

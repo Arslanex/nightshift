@@ -997,6 +997,9 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny(f"git {rest[0]} yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının")
             if rest and rest[0] in ("tag", "switch", "fetch", "pull", "clone", "submodule", "worktree"):
                 raise Deny(f"git {rest[0]} yazara kapalı: dal, etiket ve uzak depo kararı kullanıcının; commit iş dalında kalır")
+            if rest and rest[0] in ("merge", "rebase") and not any(x in ("--abort", "--quit", "--continue") for x in rest[1:]):
+                raise Deny(f"git {rest[0]} yazara kapalı: başka dalın işi iş dalına girmez (kapanış kapsam dışı dosya diye "
+                           "reddeder); bağımlı olunan işin dalı nightshift claim ile birleşir, ana dal kapanışta birleşir")
             if rest and rest[0] == "checkout" and any(x in ("-b", "-B", "--orphan") for x in rest[1:]):
                 raise Deny("git checkout -b yazara kapalı: dal kararı kullanıcının")
             if rest and rest[0] == "branch" and any(not x.startswith("-") or x in ("-m", "-M", "-d", "-D", "-c", "-C", "-f") for x in rest[1:]):
@@ -1273,7 +1276,7 @@ def self_test() -> int:
         ("nightshift:writer", "timeout 5 bash -c 'cat .e*'", False), ("nightshift:writer", "git rebase --exec 'make' HEAD~1", False),
         ("nightshift:writer", "uv run -", False), ("nightshift:writer", "echo x | python3 -v", False),
         ("nightshift:writer", "git rebase --exe x HEAD~1", False), ("nightshift:writer", "git rebase -ix x HEAD~1", False),
-        ("nightshift:writer", "git rebase -x=x HEAD~1", False), ("nightshift:writer", "git rebase main", True), ("nightshift:writer", "timeout 60 uv run pytest", True),
+        ("nightshift:writer", "git rebase -x=x HEAD~1", False), ("nightshift:writer", "git rebase --continue", True), ("nightshift:writer", "timeout 60 uv run pytest", True),
         ("nightshift:writer", "git -c user.name=x commit -m y", True), ("nightshift:writer", "git config --get user.name", True), ("nightshift:writer", "bash --norc -c 'ls src'", True),
         ("nightshift:reviewer", "rg -Sg '*env*' K .", False), ("nightshift:reviewer", "rg -ig '*.py' K .", True),
         ("nightshift:reviewer", "rg --hidden -ig '!.env*' K .", True), ("nightshift:reviewer", "git diff --no-index src .", False),
@@ -1352,6 +1355,9 @@ def self_test() -> int:
         ("nightshift:writer", "git grep --open-files-in-pager=x foo", False), ("nightshift:writer", "git grep -n foo src/a.py", True), ("nightshift:writer", "git bisect run crew approve W-0001", False),
         ("nightshift:writer", "git difftool -x 'crew approve W-0001' HEAD", False), ("nightshift:writer", "git filter-branch --tree-filter x", False),
         ("nightshift:writer", "git mergetool --tool-cmd x", False), ("nightshift:writer", "git bisect start", True),
+        ("nightshift:writer", "git merge main", False), ("nightshift:writer", "git -C /p-wt/W-0001 merge --no-edit main", False),
+        ("nightshift:writer", "git rebase main", False), ("nightshift:writer", "git merge --abort", True),
+        ("nightshift:deployer", "git merge main", False),
         ("nightshift:writer", "git add bin/crew", True), ("nightshift:writer", "git commit -m crew", True),
         ("nightshift:tester", "crew plan -- advance", False), ("nightshift:reviewer", "crew plan -- init", False),
         ("nightshift:tester", "crew plan -- approve show --why x", False), ("nightshift:reviewer", "crew discover -- clean", False), ("nightshift:writer", "crew plan -- approve --why=x -- T-1", False), ("nightshift:writer", "nightshift discover -- run", False), ("nightshift:tester", "crew plan -- approve --why=x -- T-1", False), ("nightshift:tester", "nightshift discover -- run", False),
