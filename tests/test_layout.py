@@ -653,6 +653,32 @@ class TenantRules(unittest.TestCase):
                       '    op.execute("CREATE POLICY p ON notes USING (true)")\n')
         self.assertTrue(any("politikası yok: audit.notes" in m for m in got), got)   # başka şemadaki aynı ad
 
+    def test_rls_outside_upgrade_loop_names_and_hash_order(self):
+        """İkinci inceleme turu: modül sabitindeki ya da yardımcıdaki SQL de okunur (yalnız downgrade okunmaz); döngüde
+        p_{t} adlı politika "politikası yok" dedirtmez; alembic'in onaltılık dosya adlarında DISABLE sırası önemsizdir."""
+        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        vdir.mkdir(parents=True, exist_ok=True)
+        down = "\n\n\ndef downgrade():\n    raise NotImplementedError('veri')\n"
+
+        def mg(**files):
+            for f in vdir.glob("*.py"):
+                f.unlink()
+            for name, text in files.items():
+                (vdir / f"{name}.py").write_text(text + down)
+            return [m for r, _, m in self.p.check()[1] if r == "MG"]
+
+        got = mg(a1='SQL = "ALTER TABLE notes ENABLE ROW LEVEL SECURITY"\n\n\ndef upgrade():\n    op.execute(SQL)\n')
+        self.assertTrue(any("politikası yok: notes" in m for m in got), got)
+        got = mg(a1='def _rls(t):\n    op.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")\n\n\n'
+                    'def upgrade():\n    for t in T:\n        _rls(t)\n')
+        self.assertTrue(any("FORCE" in m for m in got), got)
+        got = mg(a1='def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY")\n'
+                    '    for t in T:\n        op.execute(f"CREATE POLICY p_{t} ON {t} USING (true)")\n')
+        self.assertEqual(got, [])
+        got = mg(f3a_enable='def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n',
+                 a1b_disable='def upgrade():\n    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n')
+        self.assertEqual(got, [])
+
     def test_rls_guard_finds_policyless_tables(self):
         """Sorgu postgres:16'da denendi (politikasız a bulunur; politikalı b ve auth şemasındaki tablo bulunmaz)."""
         text = (self.p.root / "src/app/infra/database/rls.py").read_text()
