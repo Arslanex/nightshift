@@ -236,10 +236,10 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
 |---|---|---|
 | 1 | Bağlanan rol `rolsuper` ya da `rolbypassrls` mi | "bağlanan rol superuser ya da BYPASSRLS: RLS hiç uygulanmaz …" |
 | 2 | `relrowsecurity` açık ama `relforcerowsecurity` kapalı bir tablonun sahibi (ya da sahip rolün üyesi) bağlanan rol mü | "bağlanan rol bu RLS tablolarının sahibi ve FORCE yok: sahip RLS'yi aşar: <tablolar>" |
-| 3 | RLS'si açık ama hiç politikası (`pg_policy`) olmayan tablo var mı | "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden): <tablolar>" |
+| 3 | Arama yolundaki şemalarda (`current_schemas`) RLS'si açık ama hiç politikası (`pg_policy`) olmayan tablo var mı | "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden): <tablolar>" |
 | 4 | `tenant_id` sütunu olan ama RLS'si kapalı tablo var mı (`pg_catalog` ve `information_schema` hariç) | "kiracı sütunu var ama RLS kapalı: <tablolar>" |
 
-İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
+İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = ()) -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. Bilerek böyle bırakılan tabloları (yalnız sahibinin yazdığı, politikasız bir kilit tablosu gibi) `ignore` ile verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
 
 ```
 >>> rls_problems(conn)

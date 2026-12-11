@@ -617,16 +617,60 @@ class TenantRules(unittest.TestCase):
         got = [m for r, _, m in self.p.check()[1] if r == "MG"]
         self.assertFalse(any("politikası yok" in m for m in got), got)
 
+    def mg(self, *files):
+        """Göç sürümlerini yazar, MG iletilerini döner (önceki sürümler silinir)."""
+        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        vdir.mkdir(parents=True, exist_ok=True)
+        for f in vdir.glob("0*.py"):
+            f.unlink()
+        for i, up in enumerate(files, 1):
+            down = "\n\n\ndef downgrade():\n    raise NotImplementedError('veri')\n"
+            (vdir / f"000{i}_x.py").write_text("def upgrade():\n" + up + down)
+        return [m for r, _, m in self.p.check()[1] if r == "MG"]
+
+    def test_rls_statement_forms_from_reviews(self):
+        """İnceleyicilerin denediği biçimler: tek deyimde virgüllü FORCE, tırnaklı ve boşluklu politika adı, kaçışlı
+        tırnaklı şema, f-string döngüsü, sonraki göçte DISABLE, yorumda ve downgrade'de geçen ENABLE."""
+        pol = '    op.execute(\'CREATE POLICY "tenant isolation" ON public.notes USING (true)\')\n'
+        self.assertEqual(self.mg('    op.execute("""ALTER TABLE notes\n ENABLE ROW LEVEL SECURITY,\n FORCE ROW LEVEL SECURITY""")\n' + pol), [])
+        self.assertEqual(self.mg('    op.execute("ALTER TABLE \\"public\\".\\"notes\\" ENABLE ROW LEVEL SECURITY")\n'
+                                 '    op.execute("ALTER TABLE notes FORCE ROW LEVEL SECURITY")\n' + pol), [])
+        got = self.mg('    op.execute("ALTER TABLE \\"public\\".\\"notes\\" ENABLE ROW LEVEL SECURITY")\n' + pol)
+        self.assertTrue(any("FORCE" in m and "notes" in m for m in got), got)
+        got = self.mg('    for t in T:\n        op.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")\n')
+        self.assertTrue(any("FORCE" in m for m in got), got)                  # eski sayım kuralının yakaladığı
+        got = self.mg('    op.execute("ALTER TABLE a ENABLE ROW LEVEL SECURITY; ALTER TABLE a FORCE ROW LEVEL SECURITY")\n'
+                      '    for t in T:\n        op.execute(f"CREATE POLICY p ON {t} USING (true)")\n')
+        self.assertFalse(any("politikası yok" in m for m in got), got)        # politika koddan gelen adla: bilinmez
+        self.assertEqual(self.mg('    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n',
+                                 '    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n'), [])   # issue #12
+        self.assertEqual(self.mg('    # ALTER TABLE notes ENABLE ROW LEVEL SECURITY\n    pass\n'), [])
+        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        (vdir / "0001_x.py").write_text('def upgrade():\n    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n\n\n'
+                                        'def downgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n')
+        self.assertEqual([m for r, _, m in self.p.check()[1] if r == "MG"], [])
+        got = self.mg('    op.execute("ALTER TABLE audit.notes ENABLE ROW LEVEL SECURITY")\n'
+                      '    op.execute("CREATE POLICY p ON notes USING (true)")\n')
+        self.assertTrue(any("politikası yok: audit.notes" in m for m in got), got)   # başka şemadaki aynı ad
+
     def test_rls_guard_finds_policyless_tables(self):
-        self.assertIn("pg_policy", (self.p.root / "src/app/infra/database/rls.py").read_text())
+        """Sorgu postgres:16'da denendi (politikasız a bulunur; politikalı b ve auth şemasındaki tablo bulunmaz)."""
+        text = (self.p.root / "src/app/infra/database/rls.py").read_text()
+        self.assertIn("pg_policy", text)
+        self.assertIn("current_schemas(false)", text)                  # Supabase auth.* gibi başka şemalar sayılmaz
+        self.assertIn("ignore: tuple[str, ...] = ()", text)           # bilerek politikasız bırakılan tablo
 
     def test_engine_skeleton_hides_parameters_and_bare_engine_warns(self):
         """issue #12: hata metnine ve kayda SQL parametresi (e-posta gibi kişisel veri) yazılmaz."""
         engine = self.p.root / "src/app/infra/database/engine.py"
         self.assertIn("hide_parameters=True", engine.read_text())
         self.assertFalse(any(r == "DB" for r, _, _ in self.p.check()[1]))
-        engine.write_text("from sqlalchemy import create_engine\n\n\ndef make_engine(url):\n    return create_engine(url)\n")
-        self.assertTrue(any(r == "DB" and "hide_parameters" in m for r, _, m in self.p.check()[1]))
+        for call in ("create_engine(url)", "create_engine(url, hide_parameters=False)", "create_engine(url, hide_parameters=DEBUG)",
+                     "engine_from_config(cfg, prefix='sqlalchemy.')"):
+            engine.write_text(f"from sqlalchemy import create_engine\n\n\ndef make_engine(url, cfg):\n    return {call}\n")
+            self.assertTrue(any(r == "DB" and "hide_parameters" in m for r, _, m in self.p.check()[1]), call)
+        engine.write_text("from sqlalchemy import create_engine\n\n\ndef make_engine(url, **kw):\n    return create_engine(url, **kw)\n")
+        self.assertFalse(any(r == "DB" for r, _, _ in self.p.check()[1]))
 
     def test_tenant_header_is_refused_in_interface_only(self):
         rel = "src/app/interface/http/deps.py"

@@ -10,7 +10,8 @@ _CHECKS = {
         "select c.relname from pg_class c where c.relrowsecurity and not c.relforcerowsecurity"
         " and pg_has_role(current_user, c.relowner, 'MEMBER')",
     "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden)":
-        "select c.relname from pg_class c where c.relrowsecurity"
+        "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relrowsecurity"
+        " and n.nspname = any(current_schemas(false))"
         " and not exists (select 1 from pg_policy p where p.polrelid = c.oid)",
     "kiracı sütunu var ama RLS kapalı":
         "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
@@ -19,10 +20,11 @@ _CHECKS = {
 }
 
 
-def rls_problems(conn: Connection, tenant_column: str = "tenant_id") -> list[str]:
+def rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = ()) -> list[str]:
+    """ignore: bilerek böyle bırakılan tablolar (ör. yalnız sahibinin yazdığı, politikasız kilit tablosu)."""
     out = []
     for why, sql in _CHECKS.items():
-        names = sorted(r[0] for r in conn.execute(text(sql), {"col": tenant_column}))
+        names = sorted(r[0] for r in conn.execute(text(sql), {"col": tenant_column}) if r[0] not in ignore)
         if names:
             out.append(f"{why}: {', '.join(names)}")
     return out

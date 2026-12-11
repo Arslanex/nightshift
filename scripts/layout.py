@@ -682,25 +682,83 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
     return errors, warns
 
 
-RLS_TABLE = r"(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w.\"]+)"
+_NAME = r'(?:"[^"]+"|\{[^}]*\}|\w+)'
+_TABLE = rf"((?:{_NAME}\.)?{_NAME})"
+ALTER_RLS = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TABLE}([^;\"']*)", re.I)
+POLICY_ON = re.compile(rf"\bCREATE\s+POLICY\s+{_NAME}\s+ON\s+{_TABLE}", re.I)
 
 
-def _rls_tables(pattern: str, text: str) -> set[str]:
-    return {m.group(1).replace('"', "").rpartition(".")[2].lower() for m in re.finditer(pattern, text, re.I)}
+def _table_key(name: str) -> str:
+    """'"public"."Notes"' -> 'notes'; 'audit.notes' -> 'audit.notes' (public şeması düşer, başka şema kalır)."""
+    schema, _, table = name.replace('"', "").lower().rpartition(".")
+    return table if schema in ("", "public") else f"{schema}.{table}"
+
+
+def _upgrade_sql(text: str) -> str:
+    """Göçün upgrade() gövdesi; yorum ve docstring'siz, Python kaçışlı tırnağı (\\") düz. downgrade'deki ENABLE sayılmaz."""
+    code = code_only(text)
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code.replace('\\"', '"')
+    fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "upgrade"), None)
+    return (ast.get_source_segment(code, fn) or "" if fn else code).replace('\\"', '"')
 
 
 def migration_warnings(files: dict[str, str]) -> list[Violation]:
     """MG: göç sürümünde geri alma (downgrade) yok ya da boş. Sütun silme gibi tek yönlü göç bile gerekçesini
     downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz).
-    RLS: tablo bütün göçlerde birlikte okunur. Politikası olan RLS tablosu FORCE ister (yoksa sahip aşar);
-    politikası hiç olmayan RLS tablosunu sahibi olmayan uygulama rolü hiç göremez: hata vermeden boş sonuç
-    (Postgres'te denendi). Bu durumda FORCE önerilmez, sahibi de kilitler."""
+    RLS: göçlerin upgrade() gövdeleri sırayla okunur; sonunda RLS'si açık kalan tablo değerlendirilir. Politikası olan
+    RLS tablosu FORCE ister (yoksa sahip aşar); politikası hiç olmayan RLS tablosunu sahibi olmayan uygulama rolü hiç
+    göremez: hata vermeden boş sonuç (Postgres'te denendi). Bu durumda FORCE önerilmez, sahibi de kilitler. Tablo adı
+    koddan gelirse ({t}) ad bilinmez: politika denetlenmez, FORCE sayıyla denetlenir."""
     out: list[Violation] = []
-    versions = {rel: text for rel, text in files.items()
+    versions = {rel: text for rel, text in sorted(files.items())
                 if glob_match("infra/*/migrations/versions/*.py", rel) and not rel.endswith("__init__.py")}
-    every = "\n".join(versions.values())
-    policies = _rls_tables(r"\bCREATE\s+POLICY\s+[\w\"]+\s+ON\s+" + RLS_TABLE, every)
-    forced = _rls_tables(r"\bALTER\s+TABLE\s+" + RLS_TABLE + r"\s+FORCE\s+ROW\s+LEVEL\s+SECURITY", every)
+    enabled: dict[str, str] = {}      # tablo -> RLS'yi açan göç
+    forced: set[str] = set()
+    policies: set[str] = set()
+    dynamic = {"enable": [], "force": 0, "policy": 0}
+    for rel, text in versions.items():
+        sql = _upgrade_sql(text)
+        for m in ALTER_RLS.finditer(sql):
+            key, clause = _table_key(m.group(1)), m.group(2).upper()
+            if "{" in key:
+                if re.search(r"\bENABLE\s+ROW\s+LEVEL", clause):
+                    dynamic["enable"].append(rel)
+                if re.search(r"(?<!NO )\bFORCE\s+ROW\s+LEVEL", clause):
+                    dynamic["force"] += 1
+                continue
+            if re.search(r"\bDISABLE\s+ROW\s+LEVEL", clause):
+                enabled.pop(key, None)
+            if re.search(r"\bENABLE\s+ROW\s+LEVEL", clause):
+                enabled[key] = rel
+            if re.search(r"\bNO\s+FORCE\s+ROW\s+LEVEL", clause):
+                forced.discard(key)
+            elif re.search(r"\bFORCE\s+ROW\s+LEVEL", clause):
+                forced.add(key)
+        for m in POLICY_ON.finditer(sql):
+            key = _table_key(m.group(1))
+            if "{" in key:
+                dynamic["policy"] += 1
+            else:
+                policies.add(key)
+    by_file: dict[str, list[str]] = {}
+    for t, rel in enabled.items():
+        by_file.setdefault(rel, []).append(t)
+    for rel, tables in sorted(by_file.items()):
+        bare = sorted(t for t in tables if t not in policies) if not dynamic["policy"] else []
+        if bare:
+            out.append(("MG", rel, f"RLS açılıyor ama politikası yok: {', '.join(bare)}. Sahibi olmayan uygulama rolü bu tabloda "
+                                   "hiçbir satır görmez (hata vermeden). Uygulama rolüne politika yaz ya da RLS'yi açma; "
+                                   "tek kiracılı projede koruma rol yetkileriyledir (uyarı)"))
+        unforced = sorted(t for t in tables if t in policies and t not in forced)
+        if unforced:
+            out.append(("MG", rel, f"RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: {', '.join(unforced)}. "
+                                   "FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)"))
+    if len(dynamic["enable"]) > dynamic["force"]:
+        out.append(("MG", dynamic["enable"][0], "RLS koddan gelen tablo adıyla açılıyor ({...}) ama aynı biçimde FORCE ROW LEVEL "
+                                                "SECURITY yok: politikalı tabloda tablo sahibi RLS'yi aşar (uyarı)"))
     for rel, text in versions.items():
         try:
             tree = ast.parse(text)
@@ -708,24 +766,13 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
             continue
         fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "downgrade"), None)
         body = [b for b in (fn.body if fn else []) if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
-        enabled = _rls_tables(r"\bALTER\s+TABLE\s+" + RLS_TABLE + r"\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY", text)
-        named = {t for t in enabled if "{" not in t}
-        bare = sorted(t for t in named if t not in policies)
-        if bare:
-            out.append(("MG", rel, f"RLS açılıyor ama politikası yok: {', '.join(bare)}. Sahibi olmayan uygulama rolü bu tabloda "
-                                   "hiçbir satır görmez (hata vermeden). Uygulama rolüne politika yaz ya da RLS'yi açma; "
-                                   "tek kiracılı projede koruma rol yetkileriyledir (uyarı)"))
-        unforced = sorted(t for t in named if t in policies and t not in forced)
-        if unforced:
-            out.append(("MG", rel, f"RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: {', '.join(unforced)}. "
-                                   "FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)"))
         if fn is None or all(isinstance(b, ast.Pass) for b in body):
             out.append(("MG", rel, "downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini "
                                    "raise NotImplementedError(\"...\") ile yaz (uyarı)"))
     return out
 
 
-ENGINE_CALLS = ("create_engine", "create_async_engine")
+ENGINE_CALLS = ("create_engine", "create_async_engine", "engine_from_config", "async_engine_from_config")
 
 
 def engine_warnings(files: dict[str, str]) -> list[Violation]:
@@ -749,7 +796,7 @@ def engine_warnings(files: dict[str, str]) -> list[Violation]:
             hidden = kw.get("hide_parameters")
             if isinstance(hidden, ast.Constant) and hidden.value is True:
                 continue
-            if "hide_parameters" not in kw and None not in kw:   # **seçenekler: içeriği bilinmez, uyarılmaz
+            if hidden is not None or None not in kw:   # **seçenekler (açık anahtar yoksa): içeriği bilinmez, uyarılmaz
                 out.append(("DB", rel, f"{name} hide_parameters=True olmadan: hata ve kayıt SQL parametrelerini (kişisel veri) "
                                        f"taşır, satır {n.lineno} (uyarı)"))
     return out

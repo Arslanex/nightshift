@@ -829,7 +829,7 @@ uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: nightshift layout base
 
 ### MG: göç
 
-**Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, bütün göçler birlikte okunarak: politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor.
+**Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, göçlerin `upgrade()` gövdeleri sırayla okunarak (sonraki göçte `DISABLE` edilen tablo sayılmaz; yorum ve `downgrade()` okunmaz; `ENABLE …, FORCE …` tek deyimde yazılabilir): politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor. Tablo adı koddan geliyorsa (`f"ALTER TABLE {t} …"`) ad bilinmez: politika denetlenmez, FORCE sayıyla denetlenir.
 
 **Neden.** Göç geri alınabilmelidir. FORCE olmadan tablo sahibi RLS'yi aşar. Politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez: sorgu hata vermez, boş döner. Bu durumda FORCE önerilmez (sahibi de kilitler): ya uygulama rolüne politika yazılır ya da RLS açılmaz. Tek kiracılı projede koruma rol yetkileriyledir (bkz. [tenancy.md](tenancy.md)).
 
@@ -856,7 +856,7 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 
 ### DB: veritabanı motoru
 
-**Ne denetler.** `infra/` altında `create_engine` ya da `create_async_engine` çağrısı `hide_parameters=True` olmadan yapılıyor (`**seçenekler` ile verilen çağrı denetlenmez).
+**Ne denetler.** `infra/` altında `create_engine`, `create_async_engine`, `engine_from_config` ya da `async_engine_from_config` çağrısı sabit `hide_parameters=True` olmadan yapılıyor (`hide_parameters=False` ya da bir değişken de uyarılır; açık anahtar olmadan `**seçenekler` ile verilen çağrı denetlenmez).
 
 **Neden.** SQLAlchemy hata metnine ve INFO kaydına SQL parametrelerini yazar. Tekil anahtar çakışması gibi sıradan bir hata, e-posta gibi kişisel veriyi kayda taşır. SQL iskeletinin `infra/database/engine.py` dosyası bunu ve `pool_pre_ping=True`'yu varsayılan açar.
 
