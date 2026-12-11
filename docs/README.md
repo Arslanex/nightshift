@@ -1,15 +1,16 @@
 # nightshift belgeleri
 
-Bu klasör nightshift 1.0'ın bütün belgelerini toplar. nightshift, Claude Code için bir eklentidir: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir. Bu sayfa belgelerin haritasıdır; kim olduğuna göre hangi sırayla okuyacağını gösterir. Her okuyucu için yazılmıştır.
+Bu klasör nightshift'in bütün belgelerini toplar. nightshift, Claude Code için bir eklentidir: bir fikri ya da var olan bir projeyi, konuşarak tasarlanan, fazlara bölünen ve denetimli yazılan bir sürece çevirir. Bu sayfa belgelerin haritasıdır; kim olduğuna göre hangi sırayla okuyacağını gösterir. Nereden başlayacağını bilmiyorsan [user-guide.md](user-guide.md) ile başla: gerçek projede kullanımı baştan sona anlatır.
 
 ## Okuma yolları
 
 ### Yeni kullanıcı (nightshift'i ilk kez kuruyorsun)
 
-1. [getting-started.md](getting-started.md): gereksinimler, kurulum, izin ayarı, veritabanı, `.env`, ilk proje.
-2. [concepts.md](concepts.md): iş, kilit, kapı, risk sınıfı, faz, görev gibi sözcükler.
-3. Durumuna göre bir senaryo: [sıfırdan proje](workflows/new-project.md), [var olan proje](workflows/existing-project.md), [yeni özellik](workflows/new-feature.md).
-4. [troubleshooting.md](troubleshooting.md): takıldığında.
+1. [getting-started.md](getting-started.md): gereksinimler, kurulum, izin ayarı, veritabanı, `.env`.
+2. [user-guide.md](user-guide.md): gerçek projede kullanım rehberi; hazırlık, ilk iş, birleştirme, plan, gece, takıldığında.
+3. [concepts.md](concepts.md): iş, kilit, kapı, risk sınıfı, faz, görev gibi sözcükler.
+4. Durumuna göre bir senaryo: [sıfırdan proje](workflows/new-project.md), [var olan proje](workflows/existing-project.md), [yeni özellik](workflows/new-feature.md).
+5. [troubleshooting.md](troubleshooting.md): takıldığında.
 
 ### Geceye iş bırakacak kişi
 
@@ -37,6 +38,7 @@ Bu klasör nightshift 1.0'ın bütün belgelerini toplar. nightshift, Claude Cod
 
 | Konu | Dosya |
 |---|---|
+| Kullanım rehberi (gerçek proje) | [user-guide.md](user-guide.md) |
 | Kurulum ve ilk adımlar | [getting-started.md](getting-started.md) |
 | Sözlük | [concepts.md](concepts.md) |
 | Senaryo: sıfırdan proje | [workflows/new-project.md](workflows/new-project.md) |

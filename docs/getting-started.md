@@ -186,3 +186,4 @@ Risk sınıfları ve kapılar için [concepts.md](concepts.md#risk-sınıfı) b�
 - Sözlük: [concepts.md](concepts.md)
 - Sorun çıkarsa: [troubleshooting.md](troubleshooting.md)
 - Gece bırakmak istiyorsan: [workflows/overnight.md](workflows/overnight.md)
+- Gerçek projede adım adım kullanım: [user-guide.md](user-guide.md)
