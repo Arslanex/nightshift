@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 1.3.2
+
+- Düşürülen göreve ertelenmiş eksik faz onayını kilitlemez ([#3](https://github.com/Arslanex/nightshift/issues/3)). Bir görevin kapanışta ertelediği giriş ya da dal eksiğini teslim edecek görev düşürülünce, aynı akışı taşıyan başka görev eksiği devralır. Bitmiş görev yalnız iş kaydı varsa ve aynı eksiği kendisi ertelemediyse devralır; test görevi girişi devralmaz. Hata mesajı uygulanamayan "ya da geri al" yerine çalıştırılacak `nightshift plan add` komutunu verir.
+- `nightshift plan edit <görev> --drop-after <görev>`: bekleme bağı görevi düşürmeden kaldırılır; gereksizleşen alt görevi düşürmek için bekleyenleri düşürmek gerekmez.
+- Webhook, realtime ve mcp yüzeyinin giriş dosyasına elle eklenen HTTP uçları giriş ve kimlik kaydında yüzeyin önekiyle görünür ([#16](https://github.com/Arslanex/nightshift/issues/16)); önceden sessizce atlanıyordu. Şablonun `HANDLERS`'tan seçen genel dağıtıcısı uç sayılmaz; girişleri yine sağlayıcı tablosundan gelir.
+
 ## 1.3.1
 
 - `nightshift open`, `rescope` ve `show` çıktısı `inceleyici: sonnet|opus|yok` satırını verir: inceleyici modeli kuralı beceriden komuta taşındı (onay, akış ya da `arch/` dosyası varsa opus, inceleme isteyen öbür işte sonnet).
