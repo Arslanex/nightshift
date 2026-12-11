@@ -1597,11 +1597,14 @@ class Surfaces(unittest.TestCase):
         p = Downloader()
         self.surface(p, "webhooks")
         p.edit("src/app/interface/webhooks/app.py", "surface = Surface(",
-               '@router.post("/billing")\nasync def billing(request: Request):\n    return {"ok": True}\n\n\nsurface = Surface(')
+               '@router.post("/billing")\nasync def billing(request: Request):\n    return {"ok": True}\n\n\n'
+               '@router.post("/{account}")\nasync def sync(account: str):\n    return {"ok": True}\n\n\nsurface = Surface(')
         p.cli("facts")
         entries = (p.root / "arch/entries.yaml").read_text()
         self.assertIn('at: "POST /webhooks/billing", code: "src/app/interface/webhooks/app.py:', entries)
-        self.assertNotIn("{provider}", entries)
+        self.assertIn('at: "POST /webhooks/{account}"', entries)     # yol parametreli elle yazılmış uç da
+        self.assertNotIn("{provider}", entries)                            # HANDLERS'tan seçen dağıtıcı değil
+        self.assertIn("/webhooks/billing", (p.root / "arch/auth.yaml").read_text())   # kimlik denetimi de görür
 
     def test_handlers_stay_thin(self):
         p = Downloader()

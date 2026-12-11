@@ -749,8 +749,8 @@ def module_const(idx: Index, path: str, name: str):
 
 def routes(idx: Index, units: dict | None = None) -> list[dict]:
     """HTTP uçları: kind: http yüzeyler (api, admin), birim tanımı olmayan eski düzen ve öbür yüzeylerin (webhooks,
-    realtime, mcp) giriş dosyasında elle tanımlanmış uçlar. O yüzeylerin genel dağıtıcısı (POST /{provider}, GET /)
-    bir uç değildir, girişleri kendi tablosundadır (EVENTS, CHANNELS, TOOLS)."""
+    realtime, mcp) giriş dosyasında elle tanımlanmış HTTP uçları. O yüzeylerin genel dağıtıcısı (HANDLERS'tan seçen
+    POST /{provider}, GET /) bir uç değildir, girişleri kendi tablosundadır (EVENTS, CHANNELS, TOOLS)."""
     out = []
     for mod in idx.mods.values():
         if not mod.path.startswith("interface/"):
@@ -783,8 +783,8 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 if not dec.args or not isinstance(dec.args[0], ast.Constant):
                     continue
                 router = dec.func.value.id if isinstance(dec.func.value, ast.Name) else ""
-                if other and re.fullmatch(r"/(\{\w+\})?", str(dec.args[0].value)):
-                    continue   # genel dağıtıcı: girişleri yüzeyin tablosunda
+                if other and any(isinstance(n, ast.Name) and n.id == "HANDLERS" for n in ast.walk(fn)):
+                    continue   # genel dağıtıcı (HANDLERS'tan seçer): girişleri yüzeyin tablosunda
                 calls = {c.func.attr for stmt in fn.body for c in ast.walk(stmt)  # süsleyici (router.get) sayılmaz
                          if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
                 ol = Outline(idx, "")
@@ -792,7 +792,7 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 ol.walk_function(mod, fn, None)
                 if not ol.targets:   # gövde servis çağırmıyor: işi parametredeki Depends(f) yapıyor (ör. /me -> caller)
                     _follow_depends(idx, mod, fn, ol)
-                out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router, base or None),
+                out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router, (base or None) if entry_file else None),
                             "file": mod.rel, "line": fn.lineno, "calls": calls})
     return out
 
