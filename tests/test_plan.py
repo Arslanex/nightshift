@@ -386,6 +386,27 @@ class Plan(unittest.TestCase):
         self.assertNotIn("P1   done", r.out("plan"))               # ertelenen eksik sahipsiz kaldı
         res = r.nightshift("plan", "check", ok=False)
         self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
+        self.assertIn("nightshift plan add P1 --title … --touch … --flow downloads.downloads.cancel", res.stdout)   # öneri uygulanabilir bir komut
+        # issue #3: aynı akışı (ve dalı) taşıyan yeni görevler eklenince ertelenen eksik onlara geçer, faz kilitlenmez
+        r.out("plan", "add", "P1", "--title", "Uç 2", "--touch", "interface/api", "--flow", "downloads.downloads.cancel")
+        r.out("plan", "add", "P1", "--kind", "test", "--title", "Worker dalı 2", "--touch", "features/downloads",
+              "--flow", "downloads.downloads.run#cancelled")
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertNotIn("ertelenmişti", res.stdout + res.stderr)
+
+    def test_drop_after_removes_dependency(self):
+        """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "A", "--activate")
+        r.out("plan", "add", "P1", "--title", "Alt", "--touch", "features/downloads")
+        r.out("plan", "add", "P1", "--title", "Üst", "--touch", "interface/api", "--after", "P1-F01")
+        self.assertIn("onu bekliyor", r.nightshift("plan", "drop", "P1-F01", "--why", "gereksiz", ok=False).stderr)
+        self.assertIn("bu görevi beklemiyor", r.nightshift("plan", "edit", "P1-E01", "--drop-after", "P1-X09", ok=False).stderr)
+        r.out("plan", "edit", "P1-E01", "--drop-after", "P1-F01")
+        self.assertNotIn("sonra", r.out("plan", "show", "P1-E01"))
+        r.out("plan", "drop", "P1-F01", "--why", "gereksiz")
 
 
 class AuditFixes(unittest.TestCase):

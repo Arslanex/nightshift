@@ -230,14 +230,14 @@ nightshift: faz yok: P9
 
 ### nightshift plan edit
 
-**Ne yapar.** Görevin başlığını, akışlarını, dokunduğu paketleri ya da `after` bağını değiştirir (`--drop-flow` akış çıkarır). Görevin açık işi varsa söyler: `nightshift rescope <iş>` ile iş kaydı yeni hâline getirilir. Onaydan çıkma yalnız riskli görevde olur (görevin riski değişmişse ya da kapsamı genişlemiş ve hâlâ riskliyse); riskli olmayan görevin kapsamı genişleyince onay etkilenmez.
+**Ne yapar.** Görevin başlığını, akışlarını, dokunduğu paketleri ya da `after` bağını değiştirir (`--drop-flow` akış çıkarır, `--drop-after` bekleme bağını kaldırır: beklenen görev gereksizleşince onu düşürebilmek için). Görevin açık işi varsa söyler: `nightshift rescope <iş>` ile iş kaydı yeni hâline getirilir. Onaydan çıkma yalnız riskli görevde olur (görevin riski değişmişse ya da kapsamı genişlemiş ve hâlâ riskliyse); riskli olmayan görevin kapsamı genişleyince onay etkilenmez.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
 
 ```bash
-nightshift plan edit <P1-F01> [--title "<başlık>"] [--flow <akış> ...] [--drop-flow <akış> ...] [--touch <paket> ...] [--after <görev> ...]
+nightshift plan edit <P1-F01> [--title "<başlık>"] [--flow <akış> ...] [--drop-flow <akış> ...] [--touch <paket> ...] [--after <görev> ...] [--drop-after <görev> ...]
 ```
 
 **Örnek.**

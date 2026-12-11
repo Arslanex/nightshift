@@ -345,7 +345,8 @@ class Plan:
         return tid
 
     def edit(self, tid: str, title: str | None, flows: list[str], after: list[str],
-             touches: list[str] | None = None, drop_flows: list[str] | None = None) -> list[str]:
+             touches: list[str] | None = None, drop_flows: list[str] | None = None,
+             drop_after: list[str] | None = None) -> list[str]:
         """Bitmemiş görevin akışını, paketini, after'ını ya da başlığını değiştirir (akış dosyası görevden sonra yazıldı,
         akış yanlış göreve bağlandı, alt katman işi üst paketten tek satır istiyor). Onaylı fazda görevin onay
         gerekçesi (riski) değişirse görev onaydan çıkar: kullanıcı yeniden onaylar ya da kapanışta işi onaylar.
@@ -353,12 +354,15 @@ class Plan:
         pid, ph, t = self.find(tid)
         if t.get("status") in FINISHED:
             raise self.c.Refuse(f"{tid} bitti ya da düşürüldü (durum {t.get('status')}): düzenlenemez")
-        touches, drop_flows = touches or [], drop_flows or []
+        touches, drop_flows, drop_after = touches or [], drop_flows or [], drop_after or []
         for x in touches:
             self.validate_touch(x)
         unknown = [f for f in drop_flows if f not in (t.get("flows") or [])]
         if unknown:
             raise self.c.Refuse(f"{tid} bu akışı taşımıyor: {unknown[0]} (akışları: {', '.join(t.get('flows') or []) or 'yok'})", 2)
+        stray = [x for x in drop_after if x not in (t.get("after") or [])]
+        if stray:
+            raise self.c.Refuse(f"{tid} bu görevi beklemiyor: {stray[0]} (after: {', '.join(t.get('after') or []) or 'yok'})", 2)
         for a in after:
             if self.status_of(a) is None:
                 raise self.c.Refuse(f"after: görev yok: {a}", 2)
@@ -368,7 +372,7 @@ class Plan:
         widened = [x for x in touches if x not in (t.get("touches") or [])]
         self.set_task(tid, title=title or t.get("title"),
                       flows=[f for f in dict.fromkeys([*(t.get("flows") or []), *flows]) if f not in drop_flows],
-                      after=list(dict.fromkeys([*(t.get("after") or []), *after])),
+                      after=[x for x in dict.fromkeys([*(t.get("after") or []), *after]) if x not in drop_after],
                       touches=list(dict.fromkeys([*(t.get("touches") or []), *touches])))
         pid, ph, t = self.find(tid)
         notes = []
@@ -452,14 +456,23 @@ class Plan:
         return all(flow_id(f) in verified for f in ph.get("exit") or [])
 
     def orphaned(self, ph: dict) -> list[str]:
-        """Kapanışta ertelenen eksiklerden teslim edecek görevi düşürülmüş olanlar: faz bunlarla bitmiş sayılmaz."""
+        """Kapanışta ertelenen eksiklerden teslim edecek görevi düşürülmüş olanlar: faz bunlarla bitmiş sayılmaz.
+        Düşürülen görevin yerine aynı akışı (dal ertelemesinde aynı dalı ya da akışın tamamını) taşıyan, düşürülmemiş
+        başka bir görev varsa eksik ona geçer: o görevin kapanışı akışı tam ister (issue #3)."""
         recs = {r.get("id"): r for r in self.project.records()}
         out = []
         for tid, t in ph["tasks"].items():
             for owner, _, key in (row.partition(" ") for row in (recs.get(t.get("work")) or {}).get("deferred") or []):
                 st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
-                if st in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
-                    out.append(f"{tid}: {key} ertelenmişti, {owner} {st}")
+                if st not in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
+                    continue
+                flow = key.partition(":")[2]
+                wanted = {flow, flow.partition("#")[0]}
+                if any(oid != tid and o.get("status") != "dropped" and wanted & set(o.get("flows") or [])
+                       for oid, o in ph["tasks"].items()):
+                    continue
+                out.append(f"{tid}: {key} ertelenmişti, {owner} {st} "
+                           f"(aynı akışı taşıyan görev ekle: nightshift plan add {tid.partition('-')[0]} --title … --touch … --flow {flow})")
         return out
 
     # ── plan onayı ──
@@ -765,7 +778,7 @@ class Plan:
             for f in ph.get("exit") or []:
                 if flow_id(f) not in covered:
                     errors.append(f"{pid}: çıkış akışı {f} hiçbir görevde yok")
-            errors += [f"{pid}: {o} (yeni görev ekle ya da geri al)" for o in self.orphaned(ph)]
+            errors += [f"{pid}: {o}" for o in self.orphaned(ph)]
             for tid, t in live.items():
                 for p in t.get("touches") or []:
                     layer, _, name = p.partition("/")
@@ -783,7 +796,7 @@ class Plan:
                     if a not in all_ids:
                         errors.append(f"{tid}: after {a} yok")
                     elif all_ids[a][1].get("status") == "dropped" and t.get("status") not in FINISHED:
-                        errors.append(f"{tid}: after {a} düşürülmüş; görev sonsuza kadar bekler (after'ı kaldır ya da görevi düşür)")
+                        errors.append(f"{tid}: after {a} düşürülmüş; görev sonsuza kadar bekler (after'ı kaldır: nightshift plan edit {tid} --drop-after {a}; ya da görevi düşür)")
                     elif self.tiers(all_ids[a][1])[0] > self.tiers(t)[1] and not self.side_only(all_ids[a][1]) and not self.side_only(t):
                         warnings.append(f"{tid}: after {a} üst katmanda (katman sırası ters)")
                 for f in t.get("flows") or []:
@@ -850,6 +863,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--drop-flow", action="append", default=[], help="görevden çıkarılacak akış (yanlış göreve bağlandıysa)")
     s.add_argument("--touch", action="append", default=[], help="eklenecek paket (alt katman işi üst paketten tek satır istiyorsa)")
     s.add_argument("--after", action="append", default=[])
+    s.add_argument("--drop-after", action="append", default=[], help="kaldırılacak after bağı (beklenen görev gereksizleşti)")
     s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
     s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
     s.add_argument("--why", required=True)
@@ -937,9 +951,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             print(pl.task_line(tid, pl.find(tid)[2]))
             return 0
         if a.cmd == "edit":
-            notes = pl.edit(a.task, a.title, a.flow, a.after, a.touch, a.drop_flow)
+            notes = pl.edit(a.task, a.title, a.flow, a.after, a.touch, a.drop_flow, a.drop_after)
             what = [*(f"+akış {f}" for f in a.flow), *(f"-akış {f}" for f in a.drop_flow), *(f"+paket {x}" for x in a.touch),
-                    *(f"+after {x}" for x in a.after)]
+                    *(f"+after {x}" for x in a.after), *(f"-after {x}" for x in a.drop_after)]
             project.event(who, a.task, "plan", why="görev düzenlendi" + (f": {', '.join(what)}" if what else ""))
             print(pl.task_line(a.task, pl.find(a.task)[2]))
             for n in notes:
@@ -980,7 +994,7 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             waiting = [uid for ph in pl.live().values() for uid, u in ph["tasks"].items()
                        if a.task in (u.get("after") or []) and u.get("status") not in FINISHED]
             if waiting:
-                raise c.Refuse(f"{a.task} düşürülemez: {', '.join(waiting)} onu bekliyor (after); önce onları düşür ya da after'ı kaldır")
+                raise c.Refuse(f"{a.task} düşürülemez: {', '.join(waiting)} onu bekliyor (after); önce onları düşür ya da after'ı kaldır: nightshift plan edit <görev> --drop-after " + a.task)
             pl.set_task(a.task, status="dropped", note=a.why)
             project.event(who, a.task, "plan", why=f"düşürüldü: {a.why}")
             pl.sync()
