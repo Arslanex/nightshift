@@ -682,27 +682,76 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
     return errors, warns
 
 
+RLS_TABLE = r"(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([\w.\"]+)"
+
+
+def _rls_tables(pattern: str, text: str) -> set[str]:
+    return {m.group(1).replace('"', "").rpartition(".")[2].lower() for m in re.finditer(pattern, text, re.I)}
+
+
 def migration_warnings(files: dict[str, str]) -> list[Violation]:
     """MG: göç sürümünde geri alma (downgrade) yok ya da boş. Sütun silme gibi tek yönlü göç bile gerekçesini
-    downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz)."""
+    downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz).
+    RLS: tablo bütün göçlerde birlikte okunur. Politikası olan RLS tablosu FORCE ister (yoksa sahip aşar);
+    politikası hiç olmayan RLS tablosunu sahibi olmayan uygulama rolü hiç göremez: hata vermeden boş sonuç
+    (Postgres'te denendi). Bu durumda FORCE önerilmez, sahibi de kilitler."""
     out: list[Violation] = []
-    for rel, text in files.items():
-        if not glob_match("infra/*/migrations/versions/*.py", rel) or rel.endswith("__init__.py"):
-            continue
+    versions = {rel: text for rel, text in files.items()
+                if glob_match("infra/*/migrations/versions/*.py", rel) and not rel.endswith("__init__.py")}
+    every = "\n".join(versions.values())
+    policies = _rls_tables(r"\bCREATE\s+POLICY\s+[\w\"]+\s+ON\s+" + RLS_TABLE, every)
+    forced = _rls_tables(r"\bALTER\s+TABLE\s+" + RLS_TABLE + r"\s+FORCE\s+ROW\s+LEVEL\s+SECURITY", every)
+    for rel, text in versions.items():
         try:
             tree = ast.parse(text)
         except SyntaxError:
             continue
         fn = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "downgrade"), None)
         body = [b for b in (fn.body if fn else []) if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
-        enabled = len(re.findall(r"(?i)\bENABLE\s+ROW\s+LEVEL\s+SECURITY", text))
-        forced = len(re.findall(r"(?i)\bFORCE\s+ROW\s+LEVEL\s+SECURITY", text))
-        if enabled > forced:
-            out.append(("MG", rel, f"{enabled} tabloda RLS açılıyor, {forced} tanesinde FORCE ROW LEVEL SECURITY var: "
+        enabled = _rls_tables(r"\bALTER\s+TABLE\s+" + RLS_TABLE + r"\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY", text)
+        named = {t for t in enabled if "{" not in t}
+        bare = sorted(t for t in named if t not in policies)
+        if bare:
+            out.append(("MG", rel, f"RLS açılıyor ama politikası yok: {', '.join(bare)}. Sahibi olmayan uygulama rolü bu tabloda "
+                                   "hiçbir satır görmez (hata vermeden). Uygulama rolüne politika yaz ya da RLS'yi açma; "
+                                   "tek kiracılı projede koruma rol yetkileriyledir (uyarı)"))
+        unforced = sorted(t for t in named if t in policies and t not in forced)
+        if unforced:
+            out.append(("MG", rel, f"RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: {', '.join(unforced)}. "
                                    "FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)"))
         if fn is None or all(isinstance(b, ast.Pass) for b in body):
             out.append(("MG", rel, "downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini "
                                    "raise NotImplementedError(\"...\") ile yaz (uyarı)"))
+    return out
+
+
+ENGINE_CALLS = ("create_engine", "create_async_engine")
+
+
+def engine_warnings(files: dict[str, str]) -> list[Violation]:
+    """DB: infra'da veritabanı motoru hide_parameters=True olmadan kuruluyor. SQLAlchemy hata metnine ve INFO kaydına
+    SQL parametrelerini yazar: tekil anahtar çakışması e-posta gibi kişisel veriyi kayda taşır."""
+    out: list[Violation] = []
+    for rel, text in files.items():
+        if not rel.startswith("infra/") or not rel.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call):
+                continue
+            name = n.func.attr if isinstance(n.func, ast.Attribute) else n.func.id if isinstance(n.func, ast.Name) else ""
+            if name not in ENGINE_CALLS:
+                continue
+            kw = {k.arg: k.value for k in n.keywords}
+            hidden = kw.get("hide_parameters")
+            if isinstance(hidden, ast.Constant) and hidden.value is True:
+                continue
+            if "hide_parameters" not in kw and None not in kw:   # **seçenekler: içeriği bilinmez, uyarılmaz
+                out.append(("DB", rel, f"{name} hide_parameters=True olmadan: hata ve kayıt SQL parametrelerini (kişisel veri) "
+                                       f"taşır, satır {n.lineno} (uyarı)"))
     return out
 
 
@@ -1031,7 +1080,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
         ce, cw = contract_violations(cfg, files)
         errors += ce
-        w2 = w2 + cw + migration_warnings(files)
+        w2 = w2 + cw + migration_warnings(files) + engine_warnings(files)
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
@@ -1112,7 +1161,7 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     """Taban listesindeki (bilinen, eski) ihlaller düşülür; yenileri hata."""
     check.hidden = 0   # taban listesinin gizlediği, hâlâ duran eski hata sayısı (özet satırı için)
     cfg, errors, warns = raw_check(project)
-    d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"))  # taban listesine girmez: blok bir tercihtir
+    d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"), str(cfg.manifest.get("profile") or "") == "sql")  # taban listesine girmez: blok bir tercihtir
     check.deploy_codes = {r for r, _, _ in d_errors}
     if cfg.ts:
         return errors + d_errors, warns + d_warns
@@ -1270,7 +1319,12 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str) -> dict[str, str]:
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
                 "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine", "rls_problems"]\n',
                 "rls.py": RLS_TEMPLATE,
-                "engine.py": "def make_engine(url: str):\n    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\"\"\"\n    raise NotImplementedError\n",
+                "engine.py": ("from sqlalchemy import Engine, create_engine\n\n\ndef make_engine(url: str, **options) -> Engine:\n"
+                              "    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\n"
+                              "    hide_parameters: SQL parametreleri (e-posta gibi kişisel veri) hata metnine ve kayda yazılmaz.\n"
+                              "    pool_pre_ping: kopmuş bağlantı havuzdan verilmeden önce yenilenir.\n"
+                              "    Sürücüye özgü bağlantı zaman aşımı options ile verilir (psycopg: connect_args={\"connect_timeout\": 5}).\"\"\"\n"
+                              "    return create_engine(url, hide_parameters=True, pool_pre_ping=True, **options)\n"),
                 "uow.py": ("from typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
                            "    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
@@ -2269,6 +2323,15 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
             out.append(f"iskelet açılmadı: {rel} (var olan {', '.join(v.name for v in variants)} tek Dockerfile'a çevrilir; P7)")
             continue
         missing.append(rel)
+    if str(read_yaml(path).get("profile") or "") == "sql" and not (project / dm.ROLES).exists() \
+            and not any("CREATE ROLE" in dm._read(project / r) for r in dm.files(project) if r.startswith(f"{dm.ROOT}/data/")):
+        out.append(f"veritabanı rolleri{' (yazılacak)' if dry else ''}: {dm.ROLES} (göç rolü ve uygulama rolü; .env'e "
+                   "MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD ve MIGRATION_DATABASE_URL ekle)")
+        if not dry:
+            target = project / dm.ROLES
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(dm.ROLES_SCRIPT, encoding="utf-8")
+            target.chmod(0o755)
     for rel in missing:
         out.append(f"iskelet{' (yazılacak)' if dry else ''}: {rel}")
         if not dry:

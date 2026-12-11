@@ -294,6 +294,26 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(warns and all(w[0] == "P8" for w in warns))
         self.assertTrue(os.access(p.root / "deploy/scripts/dev/start-services.sh", os.X_OK))
 
+    def test_sql_project_gets_two_db_roles_and_migration_url_is_checked(self):
+        """#10 yorumu: uygulama superuser ve tablo sahibi olarak bağlanıyordu. deploy-init iki rolü kuran betiği yazar;
+        check betik yoksa, örnek ortamda göç adresi yoksa ve göç adımı göç adresini kullanmıyorsa uyarır."""
+        p = Proj("deploy:\n  scenario: single\n  apps: [backend]\n")
+        (p.root / "backend").mkdir(exist_ok=True)
+        self.assertTrue(any(w[0] == "P10" and "rol" in w[2] for w in p.deploy_rows()[1]))
+        self.assertEqual(p.cli("deploy-init", "single", "--app", "backend").returncode, 0)
+        roles = (p.root / dm.ROLES).read_text()
+        for word in ("NOBYPASSRLS", "ALTER DEFAULT PRIVILEGES", "MIGRATION_DB_USER", "APP_DB_USER"):
+            self.assertIn(word, roles)
+        self.assertNotIn(dm.TODO, roles)
+        self.assertFalse(any(w[0] == "P10" for w in p.deploy_rows()[1]))
+        p.write(".env.example", "DATABASE_URL=postgresql+psycopg://app:x@db/app\n")
+        self.assertTrue(any(w[0] == "P10" and "MIGRATION_DATABASE_URL" in w[2] for w in p.deploy_rows()[1]))
+        p.write(".env.example", "DATABASE_URL=postgresql+psycopg://app:x@db/app\nMIGRATION_DATABASE_URL=postgresql+psycopg://owner:x@db/app\n")
+        p.write("deploy/scripts/server/deploy-release.sh", "#!/usr/bin/env bash\nDATABASE_URL=$DATABASE_URL alembic upgrade head\n")
+        self.assertTrue(any(w[0] == "P10" and w[1] == "deploy/scripts/server/deploy-release.sh" for w in p.deploy_rows()[1]))
+        p.write("deploy/scripts/server/deploy-release.sh", "#!/usr/bin/env bash\nDATABASE_URL=$MIGRATION_DATABASE_URL alembic upgrade head\n")
+        self.assertFalse(any(w[0] == "P10" for w in p.deploy_rows()[1]))
+
     def test_invalid_block_is_one_error_and_not_a_crash(self):
         p = Proj("deploy:\n  scenario: huge\n")
         errors, _ = p.deploy_rows()

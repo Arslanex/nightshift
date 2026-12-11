@@ -55,6 +55,57 @@ PURPOSE = {
     "{app}/Dockerfile": "{app} imajının tarifi (ortam farkı build target ile)",
 }
 
+# SQL projesinde iki veritabanı rolü (standards/deploy "Veritabanı rolleri"): konteynerin ilk açılışında bir kez koşar.
+ROLES = f"{ROOT}/data/postgres/initdb/01-roles.sh"
+ROLES_SCRIPT = """#!/usr/bin/env bash
+# İki veritabanı rolü. Göç rolü tabloların sahibidir; yalnız göç adımı kullanır (MIGRATION_DATABASE_URL).
+# Uygulama rolü yalnız veri yetkisi alır (DATABASE_URL): sahip, superuser ya da BYPASSRLS değildir.
+# Postgres konteyneri ilk açılışta bir kez koşar: compose'da bu klasörü /docker-entrypoint-initdb.d'ye bağla.
+# Ad ve parolalar .env'den gelir: MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD.
+# Sonraki göçlerin açtığı tablolar da uygulama rolüne varsayılan yetkiyle açılır (ALTER DEFAULT PRIVILEGES).
+set -euo pipefail
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \\
+  -v db="$POSTGRES_DB" \\
+  -v owner="$MIGRATION_DB_USER" -v owner_pw="$MIGRATION_DB_PASSWORD" \\
+  -v app="$APP_DB_USER" -v app_pw="$APP_DB_PASSWORD" <<'SQL'
+CREATE ROLE :"owner" LOGIN PASSWORD :'owner_pw' NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE :"app" LOGIN PASSWORD :'app_pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT CONNECT ON DATABASE :"db" TO :"owner", :"app";
+ALTER SCHEMA public OWNER TO :"owner";
+GRANT USAGE ON SCHEMA public TO :"app";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO :"app";
+SQL
+"""
+MIGRATE = re.compile(r"\balembic\b[^\n]*\b(upgrade|downgrade)\b")
+
+
+def db_warnings(project: Path, present: list[str]) -> list[tuple[str, str, str]]:
+    """P10 (SQL projesi): iki rol kurulmuyor, örnek ortamda göç adresi yok ya da göç adımı göç adresini kullanmıyor."""
+    out = []
+    if not any(rel.startswith(f"{ROOT}/data/") and "CREATE ROLE" in _read(project / rel) for rel in present):
+        out.append(("P10", ROLES, "veritabanı rolleri kurulmuyor: uygulama kurulum kullanıcısıyla (superuser, tablo sahibi) "
+                                  "bağlanır ve RLS hiç uygulanmaz; iskelet: nightshift layout deploy-init (uyarı)"))
+    for rel in sorted(project.rglob(".env.example")):
+        text = _read(rel)
+        if re.search(r"(?m)^\s*DATABASE_URL\s*=", text) and not re.search(r"(?m)^\s*MIGRATION_DATABASE_URL\s*=", text):
+            out.append(("P10", rel.relative_to(project).as_posix(),
+                        "DATABASE_URL var, MIGRATION_DATABASE_URL yok: göç uygulamanın adresiyle koşar (uyarı)"))
+    for rel in present:
+        text = _read(project / rel)
+        if MIGRATE.search(text) and "MIGRATION_DATABASE_URL" not in text:
+            out.append(("P10", rel, "göç adımı MIGRATION_DATABASE_URL kullanmıyor: tablolar uygulama rolüyle açılır, "
+                                    "uygulama sahip olur (uyarı)"))
+    return out
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 # Bilinen eski yerler -> standarttaki yeri (deploy/ köküne göre; '../' proje kökü)
 MOVES = [
     ("nginx/", "edge/nginx/"),
@@ -405,8 +456,9 @@ def secret_files(project: Path) -> list[str]:
 P4_TEXT = "sır dosyası depoda: gerçek .env sunucuda ya da CI sırlarında durur; depoda yalnız .env.example (.gitignore'a ekle)"
 
 
-def check(project: Path, block) -> tuple[list, list]:
-    """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı ve P4 hatası."""
+def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
+    """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı ve P4 hatası.
+    sql: projenin profili sql; blok varsa veritabanı rolleri de denetlenir (P10)."""
     kept = tracked(project)
     errors, warns = [("P4", r, p4_text(r, kept)) for r in secret_files(project)], []
     present = files(project)
@@ -436,6 +488,8 @@ def check(project: Path, block) -> tuple[list, list]:
     for app in spec.apps:
         for p in sorted((project / app).glob("Dockerfile.*")) if (project / app).is_dir() else []:
             warns.append(("P7", p.relative_to(project).as_posix(), "tek Dockerfile kullan; ortam farkı build target ile (uyarı)"))
+    if sql:
+        warns += db_warnings(project, present)
     return sorted(set(errors)), sorted(set(warns))
 
 

@@ -48,9 +48,10 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
-| [MG](#mg-göç) | göç | uyarı | `downgrade` yok ya da RLS'te `FORCE` yok |
+| [MG](#mg-göç) | göç | uyarı | `downgrade` yok; politikalı RLS'te `FORCE` yok; politikasız RLS |
+| [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
-| [P0–P9](#p0p9-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
+| [P0–P10](#p0p10-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
 
 Kuralların bir kısmı makine tarafından yakalanmaz; "inceleme" etiketli kuralları reviewer diff'te arar. Bu belgede yalnız `nightshift layout check`'in ürettiği kodlar vardır; inceleme kuralları katman belgelerinde anlatılır.
 
@@ -828,14 +829,14 @@ uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: nightshift layout base
 
 ### MG: göç
 
-**Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring), (2) `ENABLE ROW LEVEL SECURITY` sayısı `FORCE ROW LEVEL SECURITY` sayısından fazla.
+**Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, bütün göçler birlikte okunarak: politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor.
 
-**Neden.** Göç geri alınabilmelidir; FORCE olmadan tablo sahibi RLS'yi aşar (bkz. [tenancy.md](tenancy.md)).
+**Neden.** Göç geri alınabilmelidir. FORCE olmadan tablo sahibi RLS'yi aşar. Politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez: sorgu hata vermez, boş döner. Bu durumda FORCE önerilmez (sahibi de kilitler): ya uygulama rolüne politika yazılır ya da RLS açılmaz. Tek kiracılı projede koruma rol yetkileriyledir (bkz. [tenancy.md](tenancy.md)).
 
 ✗
 
 ```text
-uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: 1 tabloda RLS açılıyor, 0 tanesinde FORCE ROW LEVEL SECURITY var: FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
+uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: orders. FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
 uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini raise NotImplementedError("...") ile yaz (uyarı)
 ```
 
@@ -844,20 +845,32 @@ uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: down
 ```python
 def upgrade():
     op.execute("ALTER TABLE orders ENABLE ROW LEVEL SECURITY; ALTER TABLE orders FORCE ROW LEVEL SECURITY")
+    op.execute("CREATE POLICY orders_tenant ON orders USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)")
 
 def downgrade():
+    op.execute("DROP POLICY orders_tenant ON orders")
     op.execute("ALTER TABLE orders NO FORCE ROW LEVEL SECURITY; ALTER TABLE orders DISABLE ROW LEVEL SECURITY")
 ```
 
 Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir")` boş sayılmaz.
 
+### DB: veritabanı motoru
+
+**Ne denetler.** `infra/` altında `create_engine` ya da `create_async_engine` çağrısı `hide_parameters=True` olmadan yapılıyor (`**seçenekler` ile verilen çağrı denetlenmez).
+
+**Neden.** SQLAlchemy hata metnine ve INFO kaydına SQL parametrelerini yazar. Tekil anahtar çakışması gibi sıradan bir hata, e-posta gibi kişisel veriyi kayda taşır. SQL iskeletinin `infra/database/engine.py` dosyası bunu ve `pool_pre_ping=True`'yu varsayılan açar.
+
+```text
+uyarı  [DB] src/app/infra/database/engine.py: create_engine hide_parameters=True olmadan: hata ve kayıt SQL parametrelerini (kişisel veri) taşır, satır 5 (uyarı)
+```
+
 ### UY: eşlemeli yerleşim
 
 **Ne denetler.** Standart yerleşimde olmayan bir projede (`layout: mapped` ve `map:` satırları) kaç dosya standart dışı konumda, kaç dosya eşlenmemiş; ayrıca eşleme çakışmaları. Uyum sayısıdır, hata değildir. Biçim: `eşlemeli yerleşim: N dosya standart dışı konumda, M dosya eşlenmemiş (uyarı)`. Eşlemeli yerleşimde paket şekli kuralları (zorunlu `__init__`, paket kökünden import, kayıt listeleri) çalışmaz; bağımlılık ve sahiplik kuralları çalışır. Eşleme için bkz. [arch-files.md](../arch-files.md).
 
-### P0–P9: dağıtım
+### P0–P10: dağıtım
 
-`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok). Bu kodlar taban listesine girmez; ayrıntı [../deploy/overview.md](../deploy/overview.md)'de.
+`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok, P10 SQL projesinde iki veritabanı rolü ve göç adresi). Bu kodlar taban listesine girmez; ayrıntı [../deploy/overview.md](../deploy/overview.md)'de.
 
 ---
 

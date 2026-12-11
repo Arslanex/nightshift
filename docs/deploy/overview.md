@@ -74,6 +74,7 @@ Zorunlu dosyalar senaryodan türetilir; `nightshift layout deploy` hepsini ✓ (
 | P7 | `Dockerfile.<x>`: tek Dockerfile ve build target (uyarı) |
 | P8 | iskelet doldurulmamış: `nightshift:todo` işareti duruyor (uyarı) |
 | P9 | `deploy:` bloğu geçersiz |
+| P10 | SQL projesinde: iki veritabanı rolünü kuran betik yok; `.env.example`'da `DATABASE_URL` var ama `MIGRATION_DATABASE_URL` yok; `alembic upgrade`/`downgrade` koşan dosya `MIGRATION_DATABASE_URL` kullanmıyor (uyarı) |
 
 Uyarı yazanlar dışındakiler hatadır. Dağıtım hataları taban listesine girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede blok yazılınca yerinde olmayan dosya P2 hatasıdır; bu yüzden taşımalar ilk deployer görevidir.
 
@@ -82,6 +83,7 @@ Uyarı yazanlar dışındakiler hatadır. Dağıtım hataları taban listesine g
 - Backend iskeleti iki uç açar: `/health/live` (süreç ayakta) ve `/health/ready` (bağımlılıklar hazır; değilse 503). Konteyner sağlık denetimi `ready`'ye, yeniden başlatma `live`'a bakar.
 - Durdurma SIGTERM ile yapılır ve compose `stop_grace_period` süresine izin verilir; süre, en uzun işin süresinden kısa olmamalıdır.
 - Konteynerin kurulum kullanıcısı (`POSTGRES_USER`) superuser'dır ve RLS'yi (satır düzeyi güvenlik) her zaman aşar: uygulama onunla bağlanmaz. İki rol kullanılır: göç rolü (tabloların sahibi; `MIGRATION_DATABASE_URL`) ve uygulama rolü (`DATABASE_URL`; sahip, superuser ya da `BYPASSRLS` değil).
+- SQL projesinde `nightshift layout deploy-init` iki rolü kuran betiği yazar: `deploy/data/postgres/initdb/01-roles.sh`. Compose'da bu klasör Postgres konteynerinin `/docker-entrypoint-initdb.d` klasörüne bağlanır; betik ilk açılışta bir kez koşar. Ad ve parolalar `.env`'den gelir (`MIGRATION_DB_USER`, `MIGRATION_DB_PASSWORD`, `APP_DB_USER`, `APP_DB_PASSWORD`). Sonraki göçlerin açtığı tablolar da uygulama rolüne varsayılan yetkiyle açılır. Göç adımı `MIGRATION_DATABASE_URL` ile koşar.
 
 Sunucudaki gerçek `.env`'i sen koyarsın (sunucuda ya da GitHub ortam sırlarında); nightshift ve ajanları ona dokunmaz.
 

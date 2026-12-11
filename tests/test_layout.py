@@ -595,11 +595,38 @@ class TenantRules(unittest.TestCase):
         self.assertEqual([e for e in self.p.check()[0]], [])
         rel = "src/app/infra/database/migrations/versions/0002_rls.py"
         body = "\n\ndef downgrade():\n    op.execute('drop policy t on notes')\n"
-        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + body)
+        policy = "CREATE POLICY t ON notes USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)"
+        self.p.write(rel, f'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n    op.execute("{policy}")' + body)
         self.assertTrue(any(r == "MG" and "FORCE" in m for r, _, m in self.p.check()[1]))
         self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY; '
-                          'ALTER TABLE notes FORCE ROW LEVEL SECURITY")' + body)
+                          f'ALTER TABLE notes FORCE ROW LEVEL SECURITY")\n    op.execute("{policy}")' + body)
         self.assertFalse(any(r == "MG" for r, _, m in self.p.check()[1]))
+
+    def test_rls_without_policy_warns_lockout_not_force(self):
+        """issue #12: politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez (Postgres'te denendi: 0 satır,
+        hata yok). FORCE önerilmez (sahibi de kilitler); politika sonraki göçte yazılırsa uyarı kalkar."""
+        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        body = "\n\ndef downgrade():\n    op.execute('alter table notes disable row level security')\n"
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + body)
+        got = [m for r, _, m in self.p.check()[1] if r == "MG"]
+        self.assertTrue(any("politika" in m and "notes" in m for m in got), got)
+        self.assertFalse(any("FORCE" in m for m in got), got)
+        self.p.write("src/app/infra/database/migrations/versions/0003_policy.py",
+                     'def upgrade():\n    op.execute("CREATE POLICY app_all ON notes TO app USING (true)")'
+                     '\n\n\ndef downgrade():\n    op.execute("DROP POLICY app_all ON notes")\n')
+        got = [m for r, _, m in self.p.check()[1] if r == "MG"]
+        self.assertFalse(any("politikası yok" in m for m in got), got)
+
+    def test_rls_guard_finds_policyless_tables(self):
+        self.assertIn("pg_policy", (self.p.root / "src/app/infra/database/rls.py").read_text())
+
+    def test_engine_skeleton_hides_parameters_and_bare_engine_warns(self):
+        """issue #12: hata metnine ve kayda SQL parametresi (e-posta gibi kişisel veri) yazılmaz."""
+        engine = self.p.root / "src/app/infra/database/engine.py"
+        self.assertIn("hide_parameters=True", engine.read_text())
+        self.assertFalse(any(r == "DB" for r, _, _ in self.p.check()[1]))
+        engine.write_text("from sqlalchemy import create_engine\n\n\ndef make_engine(url):\n    return create_engine(url)\n")
+        self.assertTrue(any(r == "DB" and "hide_parameters" in m for r, _, m in self.p.check()[1]))
 
     def test_tenant_header_is_refused_in_interface_only(self):
         rel = "src/app/interface/http/deps.py"

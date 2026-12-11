@@ -8,7 +8,7 @@ Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tut
 
 | Karar | Sonuç |
 |---|---|
-| Tek kiracılı | `Actor.tenant_id` her zaman `None`. Hiçbir tabloda kiracı sütunu açılmaz. Bu belgenin geri kalanı gerekmez. |
+| Tek kiracılı | `Actor.tenant_id` her zaman `None`. Hiçbir tabloda kiracı sütunu açılmaz; RLS açılmaz, koruma iki veritabanı rolüyledir (aşağıdaki iki veritabanı rolü bölümü yine geçerlidir). Bu belgenin geri kalanı gerekmez. |
 | Çok kiracılı | Her kiracılı tabloda `tenant_id` sütunu, veri katmanında zorlanan ayrım ve aşağıdaki bütün kurallar. |
 
 Karar ilk gün verilir. Sonradan tek kiracılıdan çok kiracılıya geçmek bir göç fazıdır (bütün tablolara sütun, politika, depolara kiracı bağlamı); bu yüzden belirsizse erken sorulur (`/nightshift:shape` kullanıcıya "aynı şirketten birkaç kişi aynı veriyi görecek mi?" gibi, şuna benzer bir soruyla sorar).
@@ -194,7 +194,7 @@ RLS'nin ön koşulları Postgres'te denendi (CHANGELOG 0.9.2) ve çoğu yeni ba�
 | Tablonun sahibi, `FORCE` var | Evet. |
 | Sahip olmayan, superuser olmayan, `BYPASSRLS` olmayan rol | Evet. |
 
-Sonuç: uygulamanın bağlandığı rol sahip, superuser ya da `BYPASSRLS` olmamalı, ve her RLS tablosu `ENABLE` ile birlikte `FORCE` almalı. Docker imajlarındaki kurulum kullanıcısı (`POSTGRES_USER`) superuser'dır; uygulama onunla bağlanırsa RLS hiç çalışmaz ve hata vermez.
+Sonuç: uygulamanın bağlandığı rol sahip, superuser ya da `BYPASSRLS` olmamalı, ve her RLS tablosu `ENABLE` ve politikayla birlikte `FORCE` almalı. Politikası olmayan RLS tablosunu sahip olmayan rol hiç göremez: sorgu hata vermez, boş döner (`nightshift layout check` MG ile uyarır). Docker imajlarındaki kurulum kullanıcısı (`POSTGRES_USER`) superuser'dır; uygulama onunla bağlanırsa RLS hiç çalışmaz ve hata vermez.
 
 ### İki veritabanı rolü
 
@@ -230,15 +230,16 @@ Bu SQL bir Postgres'te koşulmadı (bu ortamda Postgres yok); kendi sürümünü
 
 ## rls_problems(): ön koşulları denetler
 
-SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonunu taşır (kaynağı `standards/backend/profiles/sql/rls.py`). Bağlı rolün veritabanında üç şeye katalogdan bakar ve bulduğu her sorunu bir cümleyle döner; liste boşsa ön koşullar sağlanmıştır:
+SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonunu taşır (kaynağı `standards/backend/profiles/sql/rls.py`). Bağlı rolün veritabanında dört şeye katalogdan bakar ve bulduğu her sorunu bir cümleyle döner; liste boşsa ön koşullar sağlanmıştır:
 
 | # | Neye bakar | Bulursa ne söyler |
 |---|---|---|
 | 1 | Bağlanan rol `rolsuper` ya da `rolbypassrls` mi | "bağlanan rol superuser ya da BYPASSRLS: RLS hiç uygulanmaz …" |
 | 2 | `relrowsecurity` açık ama `relforcerowsecurity` kapalı bir tablonun sahibi (ya da sahip rolün üyesi) bağlanan rol mü | "bağlanan rol bu RLS tablolarının sahibi ve FORCE yok: sahip RLS'yi aşar: <tablolar>" |
-| 3 | `tenant_id` sütunu olan ama RLS'si kapalı tablo var mı (`pg_catalog` ve `information_schema` hariç) | "kiracı sütunu var ama RLS kapalı: <tablolar>" |
+| 3 | RLS'si açık ama hiç politikası (`pg_policy`) olmayan tablo var mı | "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden): <tablolar>" |
+| 4 | `tenant_id` sütunu olan ama RLS'si kapalı tablo var mı (`pg_catalog` ve `information_schema` hariç) | "kiracı sütunu var ama RLS kapalı: <tablolar>" |
 
-İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. Çıktı biçimi (üç denetimin de bir şey bulduğu duruma göre):
+İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
 
 ```
 >>> rls_problems(conn)
@@ -247,7 +248,7 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
  "kiracı sütunu var ama RLS kapalı: audit_log"]
 ```
 
-Denetlemediği şeyler: politikanın ifadesinin doğruluğu (yanlış sütunu karşılaştıran bir politika boş liste döner), politikanın hiç var olup olmadığı (yalnız `ENABLE` edilmiş ama politikasız tablo hiçbir satır göstermez; sızıntı değil kilit olur), `WITH CHECK` ve rol yetkileri. Bunların kanıtı izolasyon testidir (aşağıda).
+Denetlemediği şeyler: politikanın ifadesinin doğruluğu (yanlış sütunu karşılaştıran bir politika boş liste döner), `WITH CHECK` ve rol yetkileri. Bunların kanıtı izolasyon testidir (aşağıda).
 
 Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağlantıyla; boş liste beklenir. İsterseniz süreç açılışında da çağırıp liste doluysa başlamayı reddedebilirsiniz (proje kararı).
 

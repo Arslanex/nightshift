@@ -1,5 +1,6 @@
-"""Kiracı izolasyonunun ön koşulları (Postgres RLS). Testte ve açılışta çağrılır: boş liste dönmeli.
-Superuser ve BYPASSRLS rolü RLS'yi her zaman aşar; tablo sahibi FORCE ROW LEVEL SECURITY yoksa aşar."""
+"""RLS'nin ön koşulları (Postgres). Uygulama rolüyle bağlanan bütünleşik testte ve açılışta çağrılır: boş liste dönmeli.
+Superuser ve BYPASSRLS rolü RLS'yi her zaman aşar; tablo sahibi FORCE ROW LEVEL SECURITY yoksa aşar.
+Politikası olmayan RLS tablosunu sahibi olmayan rol hiç göremez: hata vermeden boş sonuç."""
 from sqlalchemy import Connection, text
 
 _CHECKS = {
@@ -8,6 +9,9 @@ _CHECKS = {
     "bağlanan rol bu RLS tablolarının sahibi ve FORCE yok: sahip RLS'yi aşar":
         "select c.relname from pg_class c where c.relrowsecurity and not c.relforcerowsecurity"
         " and pg_has_role(current_user, c.relowner, 'MEMBER')",
+    "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden)":
+        "select c.relname from pg_class c where c.relrowsecurity"
+        " and not exists (select 1 from pg_policy p where p.polrelid = c.oid)",
     "kiracı sütunu var ama RLS kapalı":
         "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace"
         " join pg_attribute a on a.attrelid = c.oid and a.attname = :col and not a.attisdropped"
