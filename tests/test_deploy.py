@@ -344,6 +344,10 @@ class CheckTests(unittest.TestCase):
                 'import os\nfrom os import environ, getenv\n"""os.environ["IN_DOCSTRING"]"""\n# os.environ["IN_COMMENT"]\n'
                 'os.environ["WRITTEN"] = "1"\nA = getenv("FROM_IMPORT")\nB = "FLAG" in os.environ\nC = environ["PLAIN"]\n'
                 'D = os.environ.get("HOME")\nE = os.getenv("CI")\n')
+        p.write("backend/src/app/interface/http/wsgi.py",
+                'def ip(request, environ, config):\n    return request.environ.get("REMOTE_ADDR"), request.environ["HTTP_HOST"], '
+                'environ["REQUEST_METHOD"], config.getenv("CONFIG_ONLY")\n')
+        p.write("backend/src/app/config/extra.py", 'import os\nT = os.environ.pop("POPPED", None)\n')
         p.write("backend/src/app/conftest.py", 'import os\nX = os.environ["CONFTEST_ONLY"]\n')
         p.write("backend/src/app/features/test_inline.py", 'import os\nX = os.environ["INLINE_TEST"]\n')
         p.write("node_modules/pkg/.env.example", "DATABASE_URL=x\n")
@@ -351,17 +355,20 @@ class CheckTests(unittest.TestCase):
         drift = [w for w in p.deploy_rows()[1] if w[0] == "P11"]
         self.assertEqual(len(drift), 1, drift)
         self.assertEqual(drift[0][1], "deploy/.env.example")            # deploy/ altındaki örnek dosya da okunur
-        self.assertIn("FLAG, FROM_IMPORT", drift[0][2])
-        for name in ("IN_DOCSTRING", "IN_COMMENT", "WRITTEN", "CONFTEST_ONLY", "INLINE_TEST", "PLAIN", "HOME", "CI"):
+        self.assertIn("FLAG, FROM_IMPORT, POPPED", drift[0][2])
+        for name in ("REMOTE_ADDR", "HTTP_HOST", "REQUEST_METHOD", "CONFIG_ONLY", "IN_DOCSTRING", "IN_COMMENT", "WRITTEN", "CONFTEST_ONLY", "INLINE_TEST", "PLAIN", "HOME", "CI"):
             self.assertNotIn(name, drift[0][2])
-        p.write("deploy/.env.example", "PLAIN=\nFLAG=\nFROM_IMPORT=\n")
+        p.write("deploy/.env.example", "PLAIN=\nFLAG=\nFROM_IMPORT=\nPOPPED=\n")
         p.write("arch/runtime.yaml", 'jobs:\n  - {name: "x", runs: "X.y"}\nschedules: []\n')
         for compose in ("services:\n  api:\n    command: gunicorn --worker-class uvicorn.workers.UvicornWorker app\n",
                         "services:\n  api:  # worker sonra\n    command: python -m app.main http\n"):
             p.write("deploy/docker/compose.yaml", compose)
             self.assertTrue([w for w in p.deploy_rows()[1] if w[0] == "P11"], compose)
-        p.write("deploy/docker/compose.yaml", "services:\n  jobs:\n    command: [python, -m, app.main, worker]\n")
-        self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P11"])
+        for compose in ("services:\n  jobs:\n    command: [python, -m, app.main, worker]\n",
+                        "services:\n  jobs:\n    command: python -m app.worker\n",
+                        "services:\n  celery-worker:\n    command: arq app.tasks.Settings\n"):
+            p.write("deploy/docker/compose.yaml", compose)
+            self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P11"], compose)
 
     def test_db_roles_check_follows_the_real_wiring(self):
         """P10: rol betiği compose'daki postgres servisine bağlanmalı; göç adresini env.py okuyorsa göç komutu tek başına
@@ -371,9 +378,10 @@ class CheckTests(unittest.TestCase):
         p.cli("deploy-init", "single", "--app", "backend")
         p.write("node_modules/pkg/.env.example", "DATABASE_URL=x\n")
         self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P10"])
-        p.write("deploy/docker/compose.yaml", "services:\n  db:\n    image: postgres:16\n")
-        rows = [w for w in p.deploy_rows()[1] if w[0] == "P10"]
-        self.assertTrue(any("docker-entrypoint-initdb.d" in w[2] for w in rows), rows)
+        for image in ("postgres:16", "postgis/postgis:16-3.4", "pgvector/pgvector:pg16"):
+            p.write("deploy/docker/compose.yaml", f"services:\n  db:\n    image: {image}\n")
+            rows = [w for w in p.deploy_rows()[1] if w[0] == "P10"]
+            self.assertTrue(any("docker-entrypoint-initdb.d" in w[2] for w in rows), image)
         p.write("deploy/docker/compose.yaml", "services:\n  db:\n    image: postgres:16\n    volumes:\n"
                 "      - ../data/postgres/initdb:/docker-entrypoint-initdb.d:ro\n")
         self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P10"])
@@ -389,7 +397,8 @@ class CheckTests(unittest.TestCase):
         """Betik postgres:16'da iki kez koşturularak denendi (ikinci koşu hata vermez, var olan tablolar da yetki alır)."""
         res = subprocess.run(["bash", "-n"], input=dm.ROLES_SCRIPT, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
-        for word in ("\\gexec", "WHERE NOT EXISTS", "ON ALL TABLES", "REVOKE CREATE ON SCHEMA public FROM PUBLIC"):
+        for word in ("\\gexec", "WHERE NOT EXISTS", "ON ALL TABLES", "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+                     "OWNER TO %I", "GRANT CREATE ON DATABASE"):   # var olan tablolar göç rolüne geçer
             self.assertIn(word, dm.ROLES_SCRIPT)
 
     def test_invalid_block_is_one_error_and_not_a_crash(self):

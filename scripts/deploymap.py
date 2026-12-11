@@ -63,7 +63,8 @@ ROLES_SCRIPT = """#!/usr/bin/env bash
 # İki veritabanı rolü. Göç rolü tabloların sahibidir; yalnız göç adımı kullanır (MIGRATION_DATABASE_URL).
 # Uygulama rolü yalnız veri yetkisi alır (DATABASE_URL): sahip, superuser ya da BYPASSRLS değildir.
 # Postgres konteyneri ilk açılışta (boş veri klasöründe) bir kez koşar: compose'da bu klasörü /docker-entrypoint-initdb.d'ye
-# bağla. Yeniden koşturulabilir: var olan veritabanında bir kez elle koş (docker compose exec db bash /docker-entrypoint-initdb.d/01-roles.sh).
+# bağla. Yeniden koşturulabilir: var olan veritabanında bir kez elle koş (docker compose exec db bash /docker-entrypoint-initdb.d/01-roles.sh);
+# public'teki var olan tablolar göç rolüne geçer (alembic_version dahil), uygulama rolü onlarda da veri yetkisi alır.
 # Ad ve parolalar .env'den gelir: MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD.
 # Sonraki göçlerin açtığı tablolar da uygulama rolüne varsayılan yetkiyle açılır (ALTER DEFAULT PRIVILEGES).
 set -euo pipefail
@@ -77,7 +78,10 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATE
   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app') \\gexec
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"db" TO :"owner", :"app";
+GRANT CREATE ON DATABASE :"db" TO :"owner";
 ALTER SCHEMA public OWNER TO :"owner";
+SELECT format('ALTER TABLE %I.%I OWNER TO %I', schemaname, tablename, :'owner') FROM pg_tables
+  WHERE schemaname = 'public' AND tableowner <> :'owner' \\gexec
 GRANT USAGE ON SCHEMA public TO :"app";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app";
@@ -127,7 +131,7 @@ def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] |
         out.append(("P10", ROLES, "veritabanı rolleri kurulmuyor: uygulama kurulum kullanıcısıyla (superuser, tablo sahibi) "
                                   "bağlanır ve RLS hiç uygulanmaz; iskelet: nightshift layout deploy-init (uyarı)"))
     composes = [rel for rel in present if re.search(r"(^|/)compose[\w.-]*\.ya?ml$", rel)]
-    pg = [rel for rel in composes if any(sv["image"].startswith("postgres") for sv in services_in(_read(project / rel)))]
+    pg = [rel for rel in composes if any(re.search(r"postgres|postgis|pgvector", sv["image"]) for sv in services_in(_read(project / rel)))]
     if scripts and pg and not any("docker-entrypoint-initdb.d" in _read(project / rel) for rel in composes):
         out.append(("P10", pg[0], f"rol betiği ({scripts[0].relative_to(project).as_posix()}) postgres servisine bağlanmamış: "
                                   "klasörü /docker-entrypoint-initdb.d'ye bağla ve MIGRATION_DB_*/APP_DB_* değişkenlerini "
@@ -156,8 +160,14 @@ def env_reads(text: str) -> set[str]:
     except SyntaxError:
         return set()
 
+    from_os = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "os" for a in n.names}
+
+    def os_attr(n, attr: str) -> bool:   # os.environ / os.getenv ya da `from os import environ` (request.environ değil)
+        return (isinstance(n, ast.Attribute) and n.attr == attr and isinstance(n.value, ast.Name) and n.value.id == "os") or \
+               (isinstance(n, ast.Name) and n.id == attr and attr in from_os)
+
     def env_obj(n) -> bool:
-        return (isinstance(n, ast.Attribute) and n.attr == "environ") or (isinstance(n, ast.Name) and n.id == "environ")
+        return os_attr(n, "environ")
 
     def name(n) -> str | None:
         return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", n.value) else None
@@ -168,15 +178,14 @@ def env_reads(text: str) -> set[str]:
             out.add(name(n.slice))
         elif isinstance(n, ast.Call) and n.args:
             f = n.func
-            if (isinstance(f, ast.Attribute) and f.attr == "get" and env_obj(f.value)) or \
-               (isinstance(f, ast.Attribute) and f.attr == "getenv") or (isinstance(f, ast.Name) and f.id == "getenv"):
+            if (isinstance(f, ast.Attribute) and f.attr in ("get", "pop") and env_obj(f.value)) or os_attr(f, "getenv"):
                 out.add(name(n.args[0]))
         elif isinstance(n, ast.Compare) and len(n.ops) == 1 and isinstance(n.ops[0], (ast.In, ast.NotIn)) and env_obj(n.comparators[0]):
             out.add(name(n.left))
     return {x for x in out if x and x not in PLATFORM_ENV and not x.startswith(PLATFORM_PREFIX)}
 
 
-WORKER = re.compile(r"(?<![-\w.])worker(?![-\w.])")
+WORKER = re.compile(r"(?<![-\w])worker(?![-\w])")   # app.main worker, app.worker; --worker-class değil
 
 
 def drift_warnings(project: Path, walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:
@@ -197,7 +206,8 @@ def drift_warnings(project: Path, walk: dict[str, list[Path]] | None = None) -> 
     has_jobs = any(re.search(r"(?m)^(jobs|schedules):\s*\n\s+- ", _read(p)) for p in walk["runtime"])
     compose = [p for p in sorted((project / ROOT / "docker").glob("compose*.y*ml")) if "development" not in p.name] \
         if (project / ROOT / "docker").is_dir() else []
-    if has_jobs and compose and not any(WORKER.search("\n".join(_nocomment(ln) for ln in _read(p).splitlines())) for p in compose):
+    if has_jobs and compose and not any(WORKER.search("\n".join(_nocomment(ln) for ln in _read(p).splitlines()))
+                                        or any("worker" in sv["name"] for sv in services_in(_read(p))) for p in compose):
         out.append(("P11", compose[0].relative_to(project).as_posix(),
                     "kodda iş ya da zamanlanmış iş var (arch/runtime.yaml) ama dağıtımda worker süreci yok: canlıda "
                     "koşmazlar; compose'a worker servisi ekle (uyarı)"))
