@@ -725,22 +725,31 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
     forced: set[str] = set()
     policies: set[str] = set()
     dynamic = {"enable": [], "force": 0, "policy": 0}
+    unforced_later: set[str] = set()
     for rel, text in versions.items():
         sql = _upgrade_sql(text)
+        state: dict[str, str] = {}   # dosya içinde sıra bilinir: tablonun son ENABLE/DISABLE'ı
+        force: dict[str, bool] = {}  # ve son FORCE/NO FORCE'u
         for m in ALTER_RLS.finditer(sql):
             key, clause = _table_key(m.group(1)), m.group(2).upper()
-            if "{" in key:
-                if re.search(r"\bENABLE\s+ROW\s+LEVEL", clause):
-                    dynamic["enable"].append(rel)
-                if re.search(r"(?<!NO )\bFORCE\s+ROW\s+LEVEL", clause):
-                    dynamic["force"] += 1
-                continue
-            if re.search(r"\bDISABLE\s+ROW\s+LEVEL", clause):
+            for act in re.finditer(r"\b(ENABLE|DISABLE|(NO\s+)?FORCE)\s+ROW\s+LEVEL", clause):
+                word = act.group(1).split()[0]
+                if "{" in key:
+                    if word == "ENABLE":
+                        dynamic["enable"].append(rel)
+                    elif word == "FORCE":
+                        dynamic["force"] += 1
+                elif word in ("ENABLE", "DISABLE"):
+                    state[key] = word
+                else:
+                    force[key] = word == "FORCE"
+        for key, word in state.items():   # dosyalar arası sıra bilinmez (alembic adları): son durumu DISABLE olan sayılmaz
+            if word == "DISABLE":
                 disabled.add(key)
-            if re.search(r"\bENABLE\s+ROW\s+LEVEL", clause):
+            else:
                 enabled[key] = rel
-            if re.search(r"(?<!NO )\bFORCE\s+ROW\s+LEVEL", clause):
-                forced.add(key)
+        for key, on in force.items():
+            (forced if on else unforced_later).add(key)
         for m in POLICY_ON.finditer(sql):
             key = _table_key(m.group(1))
             if "{" in key:
@@ -748,6 +757,7 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
             else:
                 policies.add(key)
     by_file: dict[str, list[str]] = {}
+    forced -= unforced_later   # bir göçte NO FORCE ile biten tablo FORCE'suz sayılır
     for t, rel in enabled.items():
         if t in disabled:
             continue

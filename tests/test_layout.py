@@ -675,6 +675,13 @@ class TenantRules(unittest.TestCase):
         got = mg(a1='def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY")\n'
                     '    for t in T:\n        op.execute(f"CREATE POLICY p_{t} ON {t} USING (true)")\n')
         self.assertEqual(got, [])
+        pol = '    op.execute("CREATE POLICY p ON notes USING (true)")\n'
+        got = mg(a1='def upgrade():\n    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n    op.execute("UPDATE notes SET x = 1")\n'
+                    '    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n' + pol)
+        self.assertTrue(any("FORCE" in m and "notes" in m for m in got), got)   # aynı dosyada son durum ENABLE
+        got = mg(a1='def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY")\n' + pol,
+                 b2='def upgrade():\n    op.execute("ALTER TABLE notes NO\n FORCE ROW LEVEL SECURITY")\n')
+        self.assertTrue(any("FORCE" in m and "notes" in m for m in got), got)   # sonraki göçte NO FORCE
         got = mg(f3a_enable='def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n',
                  a1b_disable='def upgrade():\n    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n')
         self.assertEqual(got, [])
