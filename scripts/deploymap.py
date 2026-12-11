@@ -11,6 +11,7 @@ Dosya adları her senaryoda aynıdır; senaryo yalnız hangilerinin var olacağ�
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -61,7 +62,8 @@ ROLES = f"{ROOT}/data/postgres/initdb/01-roles.sh"
 ROLES_SCRIPT = """#!/usr/bin/env bash
 # İki veritabanı rolü. Göç rolü tabloların sahibidir; yalnız göç adımı kullanır (MIGRATION_DATABASE_URL).
 # Uygulama rolü yalnız veri yetkisi alır (DATABASE_URL): sahip, superuser ya da BYPASSRLS değildir.
-# Postgres konteyneri ilk açılışta bir kez koşar: compose'da bu klasörü /docker-entrypoint-initdb.d'ye bağla.
+# Postgres konteyneri ilk açılışta (boş veri klasöründe) bir kez koşar: compose'da bu klasörü /docker-entrypoint-initdb.d'ye
+# bağla. Yeniden koşturulabilir: var olan veritabanında bir kez elle koş (docker compose exec db bash /docker-entrypoint-initdb.d/01-roles.sh).
 # Ad ve parolalar .env'den gelir: MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD.
 # Sonraki göçlerin açtığı tablolar da uygulama rolüne varsayılan yetkiyle açılır (ALTER DEFAULT PRIVILEGES).
 set -euo pipefail
@@ -69,11 +71,16 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \\
   -v db="$POSTGRES_DB" \\
   -v owner="$MIGRATION_DB_USER" -v owner_pw="$MIGRATION_DB_PASSWORD" \\
   -v app="$APP_DB_USER" -v app_pw="$APP_DB_PASSWORD" <<'SQL'
-CREATE ROLE :"owner" LOGIN PASSWORD :'owner_pw' NOSUPERUSER NOBYPASSRLS;
-CREATE ROLE :"app" LOGIN PASSWORD :'app_pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS', :'owner', :'owner_pw')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'owner') \\gexec
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE', :'app', :'app_pw')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app') \\gexec
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"db" TO :"owner", :"app";
 ALTER SCHEMA public OWNER TO :"owner";
 GRANT USAGE ON SCHEMA public TO :"app";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"app";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO :"app";
 SQL
@@ -81,18 +88,59 @@ SQL
 MIGRATE = re.compile(r"\balembic\b[^\n]*\b(upgrade|downgrade)\b")
 
 
-def db_warnings(project: Path, present: list[str]) -> list[tuple[str, str, str]]:
-    """P10 (SQL projesi): iki rol kurulmuyor, örnek ortamda göç adresi yok ya da göç adımı göç adresini kullanmıyor."""
+DEP_SKIP = {".venv", "venv", "node_modules", "site-packages", ".git", "__pycache__", "build", "dist", ".tox"}
+PLATFORM_ENV = {"HOME", "PATH", "USER", "PWD", "SHELL", "TERM", "LANG", "TZ", "TMPDIR", "HOSTNAME", "CI", "DEBUG",
+                "VIRTUAL_ENV", "PYTHONPATH", "PYTHONUNBUFFERED"}
+PLATFORM_PREFIX = ("PYTEST_", "GITHUB_", "RUNNER_", "XDG_", "LC_")
+
+
+def _walk(project: Path) -> dict[str, list[Path]]:
+    """Projenin dosyaları, bağımlılık ve yapı klasörlerine inmeden: kod (.py; testler ve kökteki deploy/ hariç),
+    örnek ortam dosyaları (deploy/ dahil), arch/runtime.yaml ve göç dosyaları."""
+    out: dict[str, list[Path]] = {"code": [], "env": [], "runtime": [], "migrations": []}
+    for d, dirs, names in os.walk(project):
+        dirs[:] = sorted(x for x in dirs if x not in DEP_SKIP and not (x.startswith(".") and x != ".github"))
+        rel = Path(d).relative_to(project).parts
+        test_dir = "tests" in rel
+        for n in sorted(names):
+            path = Path(d) / n
+            if n == ".env.example":
+                out["env"].append(path)
+            elif n == "runtime.yaml" and rel[-1:] == ("arch",):
+                out["runtime"].append(path)
+            elif n.endswith(".py"):
+                if "migrations" in rel:
+                    out["migrations"].append(path)
+                if not (test_dir or rel[:1] == (ROOT,) or n == "conftest.py" or n.startswith("test_") or n.endswith("_test.py")):
+                    out["code"].append(path)
+    return out
+
+
+def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:
+    """P10 (SQL projesi): iki rol kurulmuyor ya da betik postgres servisine bağlanmamış, örnek ortamda göç adresi yok,
+    göç adımı göç adresini kullanmıyor."""
+    walk = walk or _walk(project)
     out = []
-    if not any(rel.startswith(f"{ROOT}/data/") and "CREATE ROLE" in _read(project / rel) for rel in present):
+    data = project / ROOT / "data"
+    scripts = [p for p in sorted(data.rglob("*")) if p.is_file() and "CREATE ROLE" in _read(p)] if data.is_dir() else []
+    if not scripts and not any("CREATE ROLE" in _read(p).upper() for p in walk["migrations"]):
         out.append(("P10", ROLES, "veritabanı rolleri kurulmuyor: uygulama kurulum kullanıcısıyla (superuser, tablo sahibi) "
                                   "bağlanır ve RLS hiç uygulanmaz; iskelet: nightshift layout deploy-init (uyarı)"))
-    for rel in sorted(project.rglob(".env.example")):
-        text = _read(rel)
+    composes = [rel for rel in present if re.search(r"(^|/)compose[\w.-]*\.ya?ml$", rel)]
+    pg = [rel for rel in composes if any(sv["image"].startswith("postgres") for sv in services_in(_read(project / rel)))]
+    if scripts and pg and not any("docker-entrypoint-initdb.d" in _read(project / rel) for rel in composes):
+        out.append(("P10", pg[0], f"rol betiği ({scripts[0].relative_to(project).as_posix()}) postgres servisine bağlanmamış: "
+                                  "klasörü /docker-entrypoint-initdb.d'ye bağla ve MIGRATION_DB_*/APP_DB_* değişkenlerini "
+                                  "servise ver (uyarı)"))
+    for path in walk["env"]:
+        text = _read(path)
         if re.search(r"(?m)^\s*DATABASE_URL\s*=", text) and not re.search(r"(?m)^\s*MIGRATION_DATABASE_URL\s*=", text):
-            out.append(("P10", rel.relative_to(project).as_posix(),
+            out.append(("P10", path.relative_to(project).as_posix(),
                         "DATABASE_URL var, MIGRATION_DATABASE_URL yok: göç uygulamanın adresiyle koşar (uyarı)"))
-    for rel in present:
+    env_py = any(p.name == "env.py" and "MIGRATION_DATABASE_URL" in _read(p) for p in walk["migrations"])
+    dockerfiles = sorted(p.relative_to(project).as_posix() for p in [*project.glob("Dockerfile*"), *project.glob("*/Dockerfile*")]
+                         if p.is_file())
+    for rel in [*present, *dockerfiles] if not env_py else []:   # göçün env.py'si göç adresini kendisi okuyorsa komut serbest
         text = _read(project / rel)
         if MIGRATE.search(text) and "MIGRATION_DATABASE_URL" not in text:
             out.append(("P10", rel, "göç adımı MIGRATION_DATABASE_URL kullanmıyor: tablolar uygulama rolüyle açılır, "
@@ -100,34 +148,56 @@ def db_warnings(project: Path, present: list[str]) -> list[tuple[str, str, str]]
     return out
 
 
-ENV_READ = re.compile(r"""\b(?:os\.environ\s*\[\s*|os\.environ\.get\(\s*|os\.getenv\(\s*)["']([A-Z][A-Z0-9_]*)["']""")
-CODE_SKIP = {"tests", "test", ROOT, ".venv", "venv", "node_modules", "site-packages", ".git", "__pycache__"}
+def env_reads(text: str) -> set[str]:
+    """Kodun okuduğu ortam değişkeni adları: os.environ["X"] (atama değil), environ.get / getenv("X"), "X" in os.environ.
+    Yorum ve docstring sayılmaz (AST)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+
+    def env_obj(n) -> bool:
+        return (isinstance(n, ast.Attribute) and n.attr == "environ") or (isinstance(n, ast.Name) and n.id == "environ")
+
+    def name(n) -> str | None:
+        return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", n.value) else None
+
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and env_obj(n.value):
+            out.add(name(n.slice))
+        elif isinstance(n, ast.Call) and n.args:
+            f = n.func
+            if (isinstance(f, ast.Attribute) and f.attr == "get" and env_obj(f.value)) or \
+               (isinstance(f, ast.Attribute) and f.attr == "getenv") or (isinstance(f, ast.Name) and f.id == "getenv"):
+                out.add(name(n.args[0]))
+        elif isinstance(n, ast.Compare) and len(n.ops) == 1 and isinstance(n.ops[0], (ast.In, ast.NotIn)) and env_obj(n.comparators[0]):
+            out.add(name(n.left))
+    return {x for x in out if x and x not in PLATFORM_ENV and not x.startswith(PLATFORM_PREFIX)}
 
 
-def drift_warnings(project: Path) -> list[tuple[str, str, str]]:
+WORKER = re.compile(r"(?<![-\w.])worker(?![-\w.])")
+
+
+def drift_warnings(project: Path, walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:
     """P11: kodda okunan ortam değişkeni hiçbir .env.example'da yok; kodda iş ya da zamanlanmış iş var (arch/runtime.yaml)
     ama dağıtımın compose dosyalarında worker süreci yok. Kod görevleri bunları ekler, dağıtım geride kalır."""
+    walk = walk or _walk(project)
     out = []
     read: dict[str, str] = {}
-    found: list[Path] = []
-    for d, dirs, names in os.walk(project):   # bağımlılık ve test klasörlerine hiç inilmez
-        dirs[:] = sorted(x for x in dirs if x not in CODE_SKIP and not (x.startswith(".") and x != ".github"))
-        found += [Path(d) / n for n in sorted(names) if n.endswith(".py") or n in (".env.example", "runtime.yaml")]
-    for path in (p for p in found if p.suffix == ".py"):
-        for name in ENV_READ.findall(_read(path)):
-            read.setdefault(name, path.relative_to(project).as_posix())
-    examples = [p for p in found if p.name == ".env.example"]
-    known = {m for p in examples for m in re.findall(r"(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", _read(p))}
+    for path in walk["code"]:
+        for n in sorted(env_reads(_read(path))):
+            read.setdefault(n, path.relative_to(project).as_posix())
+    known = {m for p in walk["env"] for m in re.findall(r"(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", _read(p))}
     missing = sorted(set(read) - known)
     if missing:
-        where = examples[0].relative_to(project).as_posix() if examples else ".env.example"
+        where = walk["env"][0].relative_to(project).as_posix() if walk["env"] else ".env.example (yok)"
         out.append(("P11", where, f"kodun okuduğu ortam değişkeni örnek ortam dosyasında yok: {', '.join(missing)} "
                                   f"(ilki {read[missing[0]]}); dağıtım bu değeri vermez (uyarı)"))
-    runtime = [p for p in found if p.name == "runtime.yaml" and p.parent.name == "arch"]
-    has_jobs = any(re.search(r"(?m)^(jobs|schedules):\s*\n\s+- ", _read(p)) for p in runtime)
+    has_jobs = any(re.search(r"(?m)^(jobs|schedules):\s*\n\s+- ", _read(p)) for p in walk["runtime"])
     compose = [p for p in sorted((project / ROOT / "docker").glob("compose*.y*ml")) if "development" not in p.name] \
         if (project / ROOT / "docker").is_dir() else []
-    if has_jobs and compose and not any(re.search(r"\bworker\b", _read(p)) for p in compose):
+    if has_jobs and compose and not any(WORKER.search("\n".join(_nocomment(ln) for ln in _read(p).splitlines())) for p in compose):
         out.append(("P11", compose[0].relative_to(project).as_posix(),
                     "kodda iş ya da zamanlanmış iş var (arch/runtime.yaml) ama dağıtımda worker süreci yok: canlıda "
                     "koşmazlar; compose'a worker servisi ekle (uyarı)"))
@@ -523,9 +593,10 @@ def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
     for app in spec.apps:
         for p in sorted((project / app).glob("Dockerfile.*")) if (project / app).is_dir() else []:
             warns.append(("P7", p.relative_to(project).as_posix(), "tek Dockerfile kullan; ortam farkı build target ile (uyarı)"))
+    walk = _walk(project)
     if sql:
-        warns += db_warnings(project, present)
-    warns += drift_warnings(project)
+        warns += db_warnings(project, present, walk)
+    warns += drift_warnings(project, walk)
     return sorted(set(errors)), sorted(set(warns))
 
 
