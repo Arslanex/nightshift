@@ -535,6 +535,19 @@ class RoundBlockTests(Base):
         self.assertIn("rm -q -- arch/entries.yaml", err)              # tabanda yoktu: silinir
         self.assertNotIn("iş kaydı dışında değişiklik: arch/entries.yaml", err)
 
+    def test_derived_file_already_in_base_is_checked_out_from_base(self):
+        (self.r.root / "arch").mkdir(exist_ok=True)
+        (self.r.root / "arch" / "auth.yaml").write_text("auth: {}\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "auth")
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        self.r.commit_in_wt(name="arch/auth.yaml", text="auth: {x: 1}\n")
+        err = self.r.nightshift("close", "W-0001").stderr
+        self.assertIn("checkout", err)
+        self.assertIn("-- arch/auth.yaml", err)
+        self.assertNotIn("rm -q", err)
+
     def test_round_allowed_when_close_would_fail_for_other_reasons(self):
         self.r.open("src/a.py")
         (self.r.wt() / "src" / "b.py").write_text("y = 9\n")   # iş kaydı dışında dosya

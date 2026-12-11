@@ -737,7 +737,7 @@ paketler: 3 · onaylandı 0 · kalan 3 (okuma sırası: infra, lib, feature'lar)
 
 ### nightshift layout facts
 
-**Ne yapar.** Türetilmiş dosyaları (`arch/entries.yaml`, `auth.yaml`, `tests.yaml`, `runtime.yaml`, `arch/packages/*.yaml`) koddan yeniler; yenilediği her dosyayı yazar. Her şey güncelse `facts: hepsi güncel` der. `--run [<tür> ...]` ayrıca verilen test türlerini (ör. `unit`; boşsa hepsini) koşar ve sonucu `arch/tests.yaml` içindeki `verified` kaydına yazar. `nightshift close --merge` birleşmeden sonra bunu kendisi çalıştırır.
+**Ne yapar.** Türetilmiş dosyaları (`arch/entries.yaml`, `auth.yaml`, `tests.yaml`, `runtime.yaml`, `arch/packages/*.yaml`) koddan yeniler; yenilediği her dosyayı yazar. Her şey güncelse `facts: hepsi güncel` der. `--run [<tür> ...]` ayrıca verilen test türlerini (ör. `unit`; boşsa hepsini) koşar ve sonucu `arch/tests.yaml` içindeki `verified` kaydına yazar. `nightshift close --merge` birleşmeden sonra bunu kendisi çalıştırır. İş worktree'sinde (`<proje>-wt/W-xxxx`) hiçbir dosya yazmaz, yalnız neyin değişeceğini söyler; `--run` ile orada testler koşulmaz ve çıkış 1'dir. Kullanıcının kendi worktree'si ya da submodule iş worktree'si sayılmaz.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 

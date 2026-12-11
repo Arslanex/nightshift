@@ -1095,7 +1095,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
                 w2.append(("CY", path[0], f"servis döngüsü: {short}; bağımlılık tek yönde olmalı (uyarı)"))
         # uyarı: türetilmiş dosyalar görev dallarında yazılmaz (birleşmede çakışır). İş worktree'sinde bayatlık (AR) uyarı
         # değildir: kapanış ana dalda yeniler; her test raporunda aynı satırı tekrarlamak gerçek uyarıları gölgeler.
-        in_wt = main_checkout(cfg) is not None
+        in_wt = work_worktree(cfg)
         w2 = w2 + [w for w in archfacts().drift(proj, am) if not (in_wt and w[0] == "AR")]
     return cfg, errors, warns + w2
 
@@ -1126,6 +1126,14 @@ def main_checkout(cfg: Cfg) -> Path | None:
     if main.resolve() == here.resolve():
         return None
     return main / cfg.project.resolve().relative_to(here.resolve())
+
+
+def work_worktree(cfg: Cfg) -> bool:
+    """nightshift'in iş worktree'si mi (<proje>-wt/W-xxxx)? Kullanıcının kendi worktree'si, submodule ya da ayrı git
+    dizinli klon değildir: oralarda türetilen dosyalar yazılır ve bayatlık uyarılır."""
+    proc = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel"],
+                          cwd=cfg.project, capture_output=True, text=True)
+    return proc.returncode == 0 and re.search(r"-wt/W-\d{4}$", proc.stdout.strip()) is not None and main_checkout(cfg) is not None
 
 
 def main_tests_run(cfg: Cfg) -> str | None:
@@ -2574,11 +2582,14 @@ def main(argv: list[str], project: Path) -> int:
             cfg = load(project)
             am, af = archmap(), archfacts()
             proj = am.Project(cfg, list_files(cfg))
-            if main_checkout(cfg) is not None:   # iş worktree'si: yazılırsa dal kapsam dışı dosya taşır, kapanış reddeder
+            if work_worktree(cfg):   # iş worktree'si: yazılırsa dal kapsam dışı dosya taşır, kapanış reddeder
                 stale = [rel for rel, text in af.build(proj, am).items()
                          if not (project / rel).exists() or (project / rel).read_text(encoding="utf-8") != text]
                 print("facts: iş worktree'sinde türetilen dosyalar yazılmaz; kapanışta ana dalda yenilenir"
                       + (f". Değişecekler: {', '.join(stale)}" if stale else ". Değişecek dosya yok"))
+                if args.run is not None:
+                    print("facts --run: testler koşulmadı (doğrulanmış test sayıları ana dalda yazılır)", file=sys.stderr)
+                    return 1
                 return 0
             if args.run is not None:
                 root = am.tests_root(cfg)

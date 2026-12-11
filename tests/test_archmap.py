@@ -1546,8 +1546,8 @@ class WorktreeDerived(unittest.TestCase):
 
     def test_facts_does_not_write_in_a_work_worktree_and_drift_is_silent_there(self):
         p = Identity()
-        wt = p.root.parent / "wt"
-        p.git("worktree", "add", "-q", "-b", "job", str(wt))
+        wt = p.root.parent / "proj-wt" / "W-0001"
+        p.git("worktree", "add", "-q", "-b", "nightshift/W-0001", str(wt))
         svc = wt / SERVICE
         svc.write_text(svc.read_text() + "\n\ndef extra():\n    return 1\n")
         (wt / "src/app/interface/api/routes/identity.py").write_text(
@@ -1559,8 +1559,20 @@ class WorktreeDerived(unittest.TestCase):
         self.assertIn("worktree", res.stdout)
         self.assertIn("arch/entries.yaml", res.stdout)               # neyin değişeceğini söyler
         self.assertEqual((wt / "arch/entries.yaml").read_text(), before)
+        run = subprocess.run([*NIGHTSHIFT, "layout", "facts", "--run"], cwd=wt, env=env, capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)                          # testler koşulmadı: başarı sayılmaz
+        self.assertIn("koşulmadı", run.stdout + run.stderr)
         check = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
         self.assertNotIn("[AR]", check.stdout)
+        own = p.root.parent / "feature"                                 # kullanıcının kendi worktree'si iş worktree'si değil
+        p.git("worktree", "add", "-q", "-b", "feature", str(own))
+        for rel in (SERVICE, "src/app/interface/api/routes/identity.py"):
+            (own / rel).write_text((wt / rel).read_text())
+        check = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=own, env=env, capture_output=True, text=True)
+        self.assertIn("[AR]", check.stdout)                             # aynı bayatlık başka yerde görünür (kontrol)
+        res = subprocess.run([*NIGHTSHIFT, "layout", "facts"], cwd=own, env=env, capture_output=True, text=True)
+        self.assertIn("yenilendi", res.stdout)
+        self.assertNotEqual((own / "arch/entries.yaml").read_text(), before)
         main = subprocess.run([*NIGHTSHIFT, "layout", "facts"], cwd=p.root, env=env, capture_output=True, text=True)
         self.assertEqual(main.returncode, 0, main.stderr)
         self.assertNotIn("worktree", main.stdout)                      # ana checkout'ta yazar (orada kod değişmedi: güncel)

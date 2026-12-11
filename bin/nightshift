@@ -1053,8 +1053,8 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
         wt, base = wt_of(project, rec), rec.get("base")
         old = [f for f in derived if git(["cat-file", "-e", f"{base}:{f}"], wt)[0] == 0]
         new = [f for f in derived if f not in old]
-        how = [*([f"git -C {wt} checkout {base} -- {' '.join(old)}"] if old else []),
-               *([f"git -C {wt} rm -q -- {' '.join(new)}"] if new else [])]
+        how = [*([f"git -C {shlex.quote(str(wt))} checkout {base} -- {shlex.join(old)}"] if old else []),
+               *([f"git -C {shlex.quote(str(wt))} rm -q -- {shlex.join(new)}"] if new else [])]
         problems.append(f"türetilen dosya iş dalında: {', '.join(derived)}; kapanışta ana dalda yenilenir, iş dalından "
                         f"geri al: {' ; '.join(how)} ve commit'le")
     if stray:
