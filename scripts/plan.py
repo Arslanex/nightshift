@@ -466,14 +466,27 @@ class Plan:
                 st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
                 if st not in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
                     continue
-                flow = key.partition(":")[2]
-                wanted = {flow, flow.partition("#")[0]}
-                if any(oid != tid and o.get("status") != "dropped" and wanted & set(o.get("flows") or [])
-                       for oid, o in ph["tasks"].items()):
+                kind, _, flow = key.partition(":")
+                if any(self.inherits(oid, o, tid, kind, flow, recs) for oid, o in ph["tasks"].items()):
                     continue
-                out.append(f"{tid}: {key} ertelenmişti, {owner} {st} "
-                           f"(aynı akışı taşıyan görev ekle: nightshift plan add {tid.partition('-')[0]} --title … --touch … --flow {flow})")
+                where = "girişin paketi (üst katman)" if kind == "giriş" else "dalın paketi"
+                out.append(f"{tid}: {key} ertelenmişti, {owner} {st} (aynı akışı taşıyan görev ekle: nightshift plan add "
+                           f"{tid.partition('-')[0]} --title … --touch <{where}> --flow {flow})")
         return out
+
+    @staticmethod
+    def inherits(oid: str, o: dict, tid: str, kind: str, flow: str, recs: dict) -> bool:
+        """o görevi, tid'in ertelediği eksiği (giriş ya da dal) teslim eder mi: aynı akışı (dal için aynı dalı ya da
+        akışın tamamını) taşır, düşürülmemiştir; bitmişse iş kaydı vardır ve kapanışta aynı eksiği kendisi de ertelememiştir.
+        Test görevi giriş yazmaz, girişi devralmaz."""
+        if oid == tid or o.get("status") == "dropped" or (kind == "giriş" and o.get("kind") == "test"):
+            return False
+        if not {flow, flow.partition("#")[0]} & set(o.get("flows") or []):
+            return False
+        if o.get("status") == "done":   # teslimin kanıtı iş kaydıdır: kaydı yoksa ya da aynı eksiği ertelediyse teslim etmemiştir
+            rec = recs.get(o.get("work"))
+            return rec is not None and not any(row.partition(" ")[2] == f"{kind}:{flow}" for row in rec.get("deferred") or [])
+        return True
 
     # ── plan onayı ──
     def risky(self, tid: str, t: dict) -> str | None:
@@ -994,7 +1007,8 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             waiting = [uid for ph in pl.live().values() for uid, u in ph["tasks"].items()
                        if a.task in (u.get("after") or []) and u.get("status") not in FINISHED]
             if waiting:
-                raise c.Refuse(f"{a.task} düşürülemez: {', '.join(waiting)} onu bekliyor (after); önce onları düşür ya da after'ı kaldır: nightshift plan edit <görev> --drop-after " + a.task)
+                raise c.Refuse(f"{a.task} düşürülemez: {', '.join(waiting)} onu bekliyor (after); önce onları düşür ya da after'ı kaldır: "
+                           + "; ".join(f"nightshift plan edit {w} --drop-after {a.task}" for w in waiting))
             pl.set_task(a.task, status="dropped", note=a.why)
             project.event(who, a.task, "plan", why=f"düşürüldü: {a.why}")
             pl.sync()

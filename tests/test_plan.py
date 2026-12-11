@@ -386,7 +386,21 @@ class Plan(unittest.TestCase):
         self.assertNotIn("P1   done", r.out("plan"))               # ertelenen eksik sahipsiz kaldı
         res = r.nightshift("plan", "check", ok=False)
         self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
-        self.assertIn("nightshift plan add P1 --title … --touch … --flow downloads.downloads.cancel", res.stdout)   # öneri uygulanabilir bir komut
+        self.assertIn("nightshift plan add P1 --title … --touch <girişin paketi (üst katman)> --flow downloads.downloads.cancel", res.stdout)   # öneri uygulanabilir bir komut
+        # kapanmış kardeş görev eksiği devralmaz (girişi o da yazmadı); test görevi girişi yazmaz, devralmaz
+        r.out("plan", "add", "P1", "--title", "Servis 2", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
+        r.out("plan", "add", "P1", "--kind", "test", "--title", "Test", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
+        plan = r.root / ".claude/plan/P1.yaml"
+        plan.write_text("\n".join(line.replace("status: todo", "status: done") if "Servis 2" in line else line
+                                  for line in plan.read_text().splitlines()) + "\n")
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
+        # iş kaydı olan ama aynı girişi kendisi de ertelemiş bitmiş görev de devralmaz (iki kapanmış erteleyen birbirini susturmaz)
+        plan.write_text("\n".join(line.replace("status: done", "status: done, work: W-0001") if "Servis 2" in line else line
+                                  for line in plan.read_text().splitlines()) + "\n")
+        self.assertIn("work: W-0001", plan.read_text())
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertIn("giriş:downloads.downloads.cancel ertelenmişti, P1-E01 dropped", res.stdout)
         # issue #3: aynı akışı (ve dalı) taşıyan yeni görevler eklenince ertelenen eksik onlara geçer, faz kilitlenmez
         r.out("plan", "add", "P1", "--title", "Uç 2", "--touch", "interface/api", "--flow", "downloads.downloads.cancel")
         r.out("plan", "add", "P1", "--kind", "test", "--title", "Worker dalı 2", "--touch", "features/downloads",
