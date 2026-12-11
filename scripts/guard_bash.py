@@ -904,6 +904,31 @@ def inline_code(head: list[str]) -> str:
     return ""
 
 
+LOCAL_REF = re.compile(r"(HEAD|@|[0-9a-f]{7,40})([~^]\d*)*")
+
+
+def foreign_ref(rest: list[str]) -> str | None:
+    """git checkout <ref> -- <yol>, restore --source <ref>, reset --hard <ref>: ref HEAD'e göre ya da commit kimliği değilse
+    (main, origin/x, nightshift/W-0002) onu döner. Dal adı başka işin dosyalarını iş dalına taşır."""
+    if not rest:
+        return None
+    sub, args = rest[0], rest[1:]
+    refs: list[str] = []
+    if sub == "checkout" and "--" in args:
+        refs = [a for a in args[:args.index("--")] if not a.startswith("-")]
+    elif sub == "restore":
+        for i, a in enumerate(args):
+            if a in ("--source", "-s") and i + 1 < len(args):
+                refs.append(args[i + 1])
+            elif a.startswith("--source="):
+                refs.append(a.split("=", 1)[1])
+            elif a.startswith("-s") and len(a) > 2:
+                refs.append(a[2:])
+    elif sub == "reset" and any(a in ("--hard", "--soft", "--mixed", "--keep", "--merge") for a in args):
+        refs = [a for a in args if not a.startswith("-")][:1]
+    return next((r for r in refs if not LOCAL_REF.fullmatch(r)), None)
+
+
 def check_writer_git(t: list[str]) -> None:
     """Yazarın git'i: komut koşturan ayarlar (alias, pager, external diff, hook yolu…) kapalı; -c yalnız güvenli anahtarlar."""
     k = 1
@@ -935,6 +960,8 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         tokens = unwrap(tokens)
         if not tokens:
             return
+        if os.path.basename(tokens[0]) == "git":   # /usr/bin/git, ./git: kurallar adla değil komutla eşleşir
+            tokens = ["git", *tokens[1:]]
         cmd = tokens[0]
         if cmd.startswith("$") or cmd == "eval":
             raise Deny(f"{cmd.split()[0]} yazara kapalı: koşacak komut değişkenden ya da metinden gelir, denetlenemez")
@@ -997,9 +1024,14 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny(f"git {rest[0]} yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının")
             if rest and rest[0] in ("tag", "switch", "fetch", "pull", "clone", "submodule", "worktree"):
                 raise Deny(f"git {rest[0]} yazara kapalı: dal, etiket ve uzak depo kararı kullanıcının; commit iş dalında kalır")
-            if rest and rest[0] in ("merge", "rebase") and not any(x in ("--abort", "--quit", "--continue") for x in rest[1:]):
+            if rest and (rest[0] in ("cherry-pick", "am", "read-tree") or (rest[0] in ("merge", "rebase") and rest[1:] not in
+                                                                            (["--abort"], ["--quit"], ["--continue"], ["--skip"]))):
                 raise Deny(f"git {rest[0]} yazara kapalı: başka dalın işi iş dalına girmez (kapanış kapsam dışı dosya diye "
                            "reddeder); bağımlı olunan işin dalı nightshift claim ile birleşir, ana dal kapanışta birleşir")
+            foreign = foreign_ref(rest)
+            if foreign:
+                raise Deny(f"git {rest[0]} {foreign} yazara kapalı: başka dalın dosyası iş dalına alınmaz; yalnız HEAD'e göre "
+                           "ya da commit kimliğiyle (iş tabanı) geri alınır")
             if rest and rest[0] == "checkout" and any(x in ("-b", "-B", "--orphan") for x in rest[1:]):
                 raise Deny("git checkout -b yazara kapalı: dal kararı kullanıcının")
             if rest and rest[0] == "branch" and any(not x.startswith("-") or x in ("-m", "-M", "-d", "-D", "-c", "-C", "-f") for x in rest[1:]):
@@ -1357,7 +1389,15 @@ def self_test() -> int:
         ("nightshift:writer", "git mergetool --tool-cmd x", False), ("nightshift:writer", "git bisect start", True),
         ("nightshift:writer", "git merge main", False), ("nightshift:writer", "git -C /p-wt/W-0001 merge --no-edit main", False),
         ("nightshift:writer", "git rebase main", False), ("nightshift:writer", "git merge --abort", True),
-        ("nightshift:deployer", "git merge main", False),
+        ("nightshift:writer", "git merge main -m --abort", False), ("nightshift:writer", "git merge --into-name --continue main", False),
+        ("nightshift:writer", "/usr/bin/git merge main", False), ("nightshift:writer", "./git push origin main", False),
+        ("nightshift:writer", "git cherry-pick main~3..main", False), ("nightshift:writer", "git am x.patch", False),
+        ("nightshift:writer", "git read-tree -m -u main", False), ("nightshift:writer", "git reset --hard main", False),
+        ("nightshift:writer", "git checkout main -- arch/", False), ("nightshift:writer", "git restore --source main -- .", False),
+        ("nightshift:writer", "git restore --source=origin/main src/a.py", False), ("nightshift:writer", "git rebase --skip", True),
+        ("nightshift:writer", "git checkout 1a2b3c4d -- arch/entries.yaml", True), ("nightshift:writer", "git checkout -- src/a.py", True),
+        ("nightshift:writer", "git reset --hard HEAD~1", True), ("nightshift:writer", "git restore --source HEAD~2 src/a.py", True),
+        ("nightshift:writer", "git reset src/a.py", True), ("nightshift:writer", "/usr/bin/git status", True),
         ("nightshift:writer", "git add bin/crew", True), ("nightshift:writer", "git commit -m crew", True),
         ("nightshift:tester", "crew plan -- advance", False), ("nightshift:reviewer", "crew plan -- init", False),
         ("nightshift:tester", "crew plan -- approve show --why x", False), ("nightshift:reviewer", "crew discover -- clean", False), ("nightshift:writer", "crew plan -- approve --why=x -- T-1", False), ("nightshift:writer", "nightshift discover -- run", False), ("nightshift:tester", "crew plan -- approve --why=x -- T-1", False), ("nightshift:tester", "nightshift discover -- run", False),
