@@ -904,29 +904,37 @@ def inline_code(head: list[str]) -> str:
     return ""
 
 
-LOCAL_REF = re.compile(r"(HEAD|@|[0-9a-f]{7,40})([~^]\d*)*")
+LOCAL_REF = re.compile(r"(HEAD|@|ORIG_HEAD|HEAD@\{\d+\}|[0-9a-f]{7,40})([~^]\d*)*")
+
+
+def _ref_like(a: str) -> bool:
+    """Yol değil de dal adı gibi görünen argüman: nokta, sonda / ya da joker yok (main, origin/main, nightshift/W-0002)."""
+    return bool(a) and not a.startswith("-") and "." not in a and not a.endswith("/") and not any(c in a for c in "*?[:")
 
 
 def foreign_ref(rest: list[str]) -> str | None:
-    """git checkout <ref> -- <yol>, restore --source <ref>, reset --hard <ref>: ref HEAD'e göre ya da commit kimliği değilse
-    (main, origin/x, nightshift/W-0002) onu döner. Dal adı başka işin dosyalarını iş dalına taşır."""
+    """Başka dalın içeriğini iş dalına alan biçimler: checkout <ref> <yol>, restore --source <ref>, reset <ref>.
+    Ref HEAD'e göre ya da commit kimliği değilse (main, origin/x, nightshift/W-0002) onu döner. Bu bir ret listesidir:
+    olağan biçimleri durdurur; asıl güvence kapanışın kapsam ve türetilen dosya denetimidir."""
     if not rest:
         return None
     sub, args = rest[0], rest[1:]
+    head = args[:args.index("--")] if "--" in args else args
+    pos = [a for a in head if not a.startswith("-")]
     refs: list[str] = []
-    if sub == "checkout" and "--" in args:
-        refs = [a for a in args[:args.index("--")] if not a.startswith("-")]
+    if sub == "checkout" and ("--" in args or len(pos) >= 2):
+        refs = pos[:1]
     elif sub == "restore":
         for i, a in enumerate(args):
-            if a in ("--source", "-s") and i + 1 < len(args):
-                refs.append(args[i + 1])
-            elif a.startswith("--source="):
-                refs.append(a.split("=", 1)[1])
-            elif a.startswith("-s") and len(a) > 2:
-                refs.append(a[2:])
-    elif sub == "reset" and any(a in ("--hard", "--soft", "--mixed", "--keep", "--merge") for a in args):
-        refs = [a for a in args if not a.startswith("-")][:1]
-    return next((r for r in refs if not LOCAL_REF.fullmatch(r)), None)
+            key = a.split("=", 1)[0]
+            if len(key) >= 4 and "--source".startswith(key):          # --sou, --source=…
+                refs.append(a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
+            elif re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", a):           # -s, -Ws: değer bitişik ya da sonraki argüman
+                tail = a[a.index("s") + 1:]
+                refs.append(tail if tail else (args[i + 1] if i + 1 < len(args) else ""))
+    elif sub == "reset":
+        refs = [a for a in pos[:1] if "--" in args or _ref_like(a)]
+    return next((r for r in refs if r and not LOCAL_REF.fullmatch(r)), None)
 
 
 def check_writer_git(t: list[str]) -> None:
@@ -1024,7 +1032,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny(f"git {rest[0]} yazara kapalı; dışa açık işlem ana oturumun ve kullanıcının")
             if rest and rest[0] in ("tag", "switch", "fetch", "pull", "clone", "submodule", "worktree"):
                 raise Deny(f"git {rest[0]} yazara kapalı: dal, etiket ve uzak depo kararı kullanıcının; commit iş dalında kalır")
-            if rest and (rest[0] in ("cherry-pick", "am", "read-tree") or (rest[0] in ("merge", "rebase") and rest[1:] not in
+            if rest and (rest[0] in ("cherry-pick", "am", "read-tree", "update-ref", "commit-tree") or (rest[0] in ("merge", "rebase") and rest[1:] not in
                                                                             (["--abort"], ["--quit"], ["--continue"], ["--skip"]))):
                 raise Deny(f"git {rest[0]} yazara kapalı: başka dalın işi iş dalına girmez (kapanış kapsam dışı dosya diye "
                            "reddeder); bağımlı olunan işin dalı nightshift claim ile birleşir, ana dal kapanışta birleşir")
@@ -1398,6 +1406,15 @@ def self_test() -> int:
         ("nightshift:writer", "git checkout 1a2b3c4d -- arch/entries.yaml", True), ("nightshift:writer", "git checkout -- src/a.py", True),
         ("nightshift:writer", "git reset --hard HEAD~1", True), ("nightshift:writer", "git restore --source HEAD~2 src/a.py", True),
         ("nightshift:writer", "git reset src/a.py", True), ("nightshift:writer", "/usr/bin/git status", True),
+        ("nightshift:writer", "git reset main", False), ("nightshift:writer", "git reset -q main", False),
+        ("nightshift:writer", "git reset --har main", False), ("nightshift:writer", "git reset main -- arch/", False),
+        ("nightshift:writer", "git checkout main .", False), ("nightshift:writer", "git checkout main arch/entries.yaml", False),
+        ("nightshift:writer", "git restore --sou main -- .", False), ("nightshift:writer", "git restore --sou=main .", False),
+        ("nightshift:writer", "git restore -Ws main .", False), ("nightshift:writer", "git update-ref HEAD main", False),
+        ("nightshift:writer", "git commit-tree main^{tree} -m x", False), ("nightshift:writer", "git reset --hard ORIG_HEAD", True),
+        ("nightshift:writer", "git reset --hard HEAD@{1}", True), ("nightshift:writer", "git reset -- src/a.py", True),
+        ("nightshift:writer", "git reset -q", True), ("nightshift:writer", "git checkout -b x", False),
+        ("nightshift:writer", "git restore -W src/a.py", True), ("nightshift:writer", "git restore --staged src/a.py", True),
         ("nightshift:writer", "git add bin/crew", True), ("nightshift:writer", "git commit -m crew", True),
         ("nightshift:tester", "crew plan -- advance", False), ("nightshift:reviewer", "crew plan -- init", False),
         ("nightshift:tester", "crew plan -- approve show --why x", False), ("nightshift:reviewer", "crew discover -- clean", False), ("nightshift:writer", "crew plan -- approve --why=x -- T-1", False), ("nightshift:writer", "nightshift discover -- run", False), ("nightshift:tester", "crew plan -- approve --why=x -- T-1", False), ("nightshift:tester", "nightshift discover -- run", False),
