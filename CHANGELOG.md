@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 1.4.0
+
+- RLS göç uyarısı (MG) tablonun politikasına bakar ([#12](https://github.com/Arslanex/nightshift/issues/12)). Politikalı RLS tablosunda FORCE yoksa eski uyarı; politikası hiç olmayan tabloda yeni uyarı: sahibi olmayan uygulama rolü bu tabloda hiçbir satır görmez (hata vermeden). Tek kiracılı projede yanlış "FORCE eksik" uyarısı kalkar. Göçler `downgrade()` dışında bütünüyle okunur; virgüllü `ENABLE …, FORCE …`, tırnaklı adlar, döngüyle (`f"… {t} …"`) yazılan SQL ve sonraki göçte `DISABLE` edilen tablo tanınır.
+- `rls_problems()` politikası olmayan RLS tablosunu da bulur (arama yolundaki şemalarda); bilerek böyle bırakılan tablolar `ignore` ile verilir.
+- SQL iskeletinin veritabanı motoru SQL parametrelerini hata metnine ve kayda yazmaz (`hide_parameters=True`, `pool_pre_ping=True`). Yeni DB uyarısı: `infra/` altında motor bu ayar olmadan kuruluyor.
+- İki veritabanı rolü kurulur ([#10](https://github.com/Arslanex/nightshift/issues/10) yorumu). SQL projesinde `nightshift layout deploy-init` rol betiğini yazar: `deploy/data/postgres/initdb/01-roles.sh`. Göç rolü tabloların sahibidir, uygulama rolü yalnız veri yetkisi alır (superuser ya da BYPASSRLS değil). Betik yeniden koşturulabilir; var olan veritabanında bir kez elle koşulur, var olan tablolar, görünümler, diziler ve enum tipleri göç rolüne geçer. Yeni P10 uyarısı: betik yok ya da postgres servisine bağlanmamış, `.env.example`'da `MIGRATION_DATABASE_URL` yok, göç adımı göç adresini kullanmıyor.
+- Dağıtım kodla uyumu denetler ([#10](https://github.com/Arslanex/nightshift/issues/10)). Yeni P11 uyarısı: kodun okuduğu ortam değişkeni hiçbir `.env.example`'da yok; kodda iş ya da zamanlanmış iş var ama compose'da worker süreci yok (işler canlıda koşmazdı).
+- İş dalına başka dalın işi girmez ([#8](https://github.com/Arslanex/nightshift/issues/8)). Yazar `git merge`, `rebase`, `cherry-pick`, başka dalı gösteren `reset`, `checkout <dal> <yol>`, `restore --source <dal>` koşamaz; yol mu dal mı olduğu git'e sorulur. `/usr/bin/git` gibi yolla çağrılan git de artık kurallara tabidir (push dahil). Guard bir ret listesidir; asıl güvence kapanışın kapsam denetimidir.
+- Türetilen dosyalar iş worktree'sinde yazılmaz ([#5](https://github.com/Arslanex/nightshift/issues/5), [#8](https://github.com/Arslanex/nightshift/issues/8)). `nightshift layout facts` orada yalnız neyin değişeceğini söyler (`--run` çıkış 1), bayatlık (AR) uyarı sayılmaz; kapanış ana dalda yeniler. Türetilen dosya iş dalına girmişse kapanış ayrı satırla söyler ve geri alma komutunu verir. Kullanıcının kendi worktree'si iş worktree'si sayılmaz.
+- Bilinen sınırlar: P11 yalnız Python'da okunan değişkenlere bakar; rol betiği fonksiyon ve domain tiplerini devretmez; `git -C` ile depo dışından verilen ref ad biçiminden tahmin edilir.
+
 ## 1.3.2
 
 - Düşürülen göreve ertelenmiş eksik faz onayını kilitlemez ([#3](https://github.com/Arslanex/nightshift/issues/3)). Bir görevin kapanışta ertelediği giriş ya da dal eksiğini teslim edecek görev düşürülünce, aynı akışı taşıyan başka görev eksiği devralır. Bitmiş görev yalnız iş kaydı varsa ve aynı eksiği kendisi ertelemediyse devralır; test görevi girişi devralmaz. Hata mesajı uygulanamayan "ya da geri al" yerine çalıştırılacak `nightshift plan add` komutunu verir.
