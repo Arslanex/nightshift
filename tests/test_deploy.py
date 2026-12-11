@@ -348,6 +348,8 @@ class CheckTests(unittest.TestCase):
                 'def ip(request, environ, config):\n    return request.environ.get("REMOTE_ADDR"), request.environ["HTTP_HOST"], '
                 'environ["REQUEST_METHOD"], config.getenv("CONFIG_ONLY")\n')
         p.write("backend/src/app/config/extra.py", 'import os\nT = os.environ.pop("POPPED", None)\n')
+        p.write("backend/src/app/config/alias.py", 'import os as _os\nfrom os import environ as env, getenv as ge\n'
+                'A = _os.environ["ALIAS_MOD"]\nB = env["ALIAS_ENV"]\nC = ge("ALIAS_GETENV")\n')
         p.write("backend/src/app/conftest.py", 'import os\nX = os.environ["CONFTEST_ONLY"]\n')
         p.write("backend/src/app/features/test_inline.py", 'import os\nX = os.environ["INLINE_TEST"]\n')
         p.write("node_modules/pkg/.env.example", "DATABASE_URL=x\n")
@@ -355,10 +357,10 @@ class CheckTests(unittest.TestCase):
         drift = [w for w in p.deploy_rows()[1] if w[0] == "P11"]
         self.assertEqual(len(drift), 1, drift)
         self.assertEqual(drift[0][1], "deploy/.env.example")            # deploy/ altındaki örnek dosya da okunur
-        self.assertIn("FLAG, FROM_IMPORT, POPPED", drift[0][2])
+        self.assertIn("ALIAS_ENV, ALIAS_GETENV, ALIAS_MOD, FLAG, FROM_IMPORT, POPPED", drift[0][2])
         for name in ("REMOTE_ADDR", "HTTP_HOST", "REQUEST_METHOD", "CONFIG_ONLY", "IN_DOCSTRING", "IN_COMMENT", "WRITTEN", "CONFTEST_ONLY", "INLINE_TEST", "PLAIN", "HOME", "CI"):
             self.assertNotIn(name, drift[0][2])
-        p.write("deploy/.env.example", "PLAIN=\nFLAG=\nFROM_IMPORT=\nPOPPED=\n")
+        p.write("deploy/.env.example", "PLAIN=\nFLAG=\nFROM_IMPORT=\nPOPPED=\nALIAS_ENV=\nALIAS_GETENV=\nALIAS_MOD=\n")
         p.write("arch/runtime.yaml", 'jobs:\n  - {name: "x", runs: "X.y"}\nschedules: []\n')
         for compose in ("services:\n  api:\n    command: gunicorn --worker-class uvicorn.workers.UvicornWorker app\n",
                         "services:\n  api:  # worker sonra\n    command: python -m app.main http\n"):
@@ -398,7 +400,7 @@ class CheckTests(unittest.TestCase):
         res = subprocess.run(["bash", "-n"], input=dm.ROLES_SCRIPT, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
         for word in ("\\gexec", "WHERE NOT EXISTS", "ON ALL TABLES", "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
-                     "OWNER TO %I", "GRANT CREATE ON DATABASE"):   # var olan tablolar göç rolüne geçer
+                     "OWNER TO %I", "GRANT CREATE ON DATABASE", "MATERIALIZED VIEW", "typtype = 'e'"):   # var olan nesneler göç rolüne geçer
             self.assertIn(word, dm.ROLES_SCRIPT)
 
     def test_invalid_block_is_one_error_and_not_a_crash(self):

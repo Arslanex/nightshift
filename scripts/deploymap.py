@@ -64,7 +64,8 @@ ROLES_SCRIPT = """#!/usr/bin/env bash
 # Uygulama rolü yalnız veri yetkisi alır (DATABASE_URL): sahip, superuser ya da BYPASSRLS değildir.
 # Postgres konteyneri ilk açılışta (boş veri klasöründe) bir kez koşar: compose'da bu klasörü /docker-entrypoint-initdb.d'ye
 # bağla. Yeniden koşturulabilir: var olan veritabanında bir kez elle koş (docker compose exec db bash /docker-entrypoint-initdb.d/01-roles.sh);
-# public'teki var olan tablolar göç rolüne geçer (alembic_version dahil), uygulama rolü onlarda da veri yetkisi alır.
+# public'teki var olan tablolar, görünümler, bağımsız diziler ve enum tipleri göç rolüne geçer (alembic_version dahil);
+# uygulama rolü tablolarda da veri yetkisi alır.
 # Ad ve parolalar .env'den gelir: MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD.
 # Sonraki göçlerin açtığı tablolar da uygulama rolüne varsayılan yetkiyle açılır (ALTER DEFAULT PRIVILEGES).
 set -euo pipefail
@@ -80,8 +81,14 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"db" TO :"owner", :"app";
 GRANT CREATE ON DATABASE :"db" TO :"owner";
 ALTER SCHEMA public OWNER TO :"owner";
-SELECT format('ALTER TABLE %I.%I OWNER TO %I', schemaname, tablename, :'owner') FROM pg_tables
-  WHERE schemaname = 'public' AND tableowner <> :'owner' \\gexec
+SELECT format('ALTER %s %I.%I OWNER TO %I', CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+    WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, n.nspname, c.relname, :'owner')
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND pg_get_userbyid(c.relowner) <> :'owner'
+    AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i'))) \\gexec
+SELECT format('ALTER TYPE %I.%I OWNER TO %I', n.nspname, t.typname, :'owner')
+  FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+  WHERE n.nspname = 'public' AND t.typtype = 'e' AND pg_get_userbyid(t.typowner) <> :'owner' \\gexec
 GRANT USAGE ON SCHEMA public TO :"app";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app";
@@ -160,11 +167,14 @@ def env_reads(text: str) -> set[str]:
     except SyntaxError:
         return set()
 
-    from_os = {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "os" for a in n.names}
+    from_os = {a.asname or a.name: a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "os"
+               for a in n.names}   # yerel ad -> os'taki ad (from os import environ as env)
+    os_names = {"os"} | {a.asname for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names
+                         if a.name == "os" and a.asname}
 
-    def os_attr(n, attr: str) -> bool:   # os.environ / os.getenv ya da `from os import environ` (request.environ değil)
-        return (isinstance(n, ast.Attribute) and n.attr == attr and isinstance(n.value, ast.Name) and n.value.id == "os") or \
-               (isinstance(n, ast.Name) and n.id == attr and attr in from_os)
+    def os_attr(n, attr: str) -> bool:   # os.environ / os.getenv ya da os'tan içe aktarılan ad (request.environ değil)
+        return (isinstance(n, ast.Attribute) and n.attr == attr and isinstance(n.value, ast.Name) and n.value.id in os_names) or \
+               (isinstance(n, ast.Name) and from_os.get(n.id) == attr)
 
     def env_obj(n) -> bool:
         return os_attr(n, "environ")
