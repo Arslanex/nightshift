@@ -11,6 +11,7 @@ Dosya adları her senaryoda aynıdır; senaryo yalnız hangilerinin var olacağ�
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -96,6 +97,40 @@ def db_warnings(project: Path, present: list[str]) -> list[tuple[str, str, str]]
         if MIGRATE.search(text) and "MIGRATION_DATABASE_URL" not in text:
             out.append(("P10", rel, "göç adımı MIGRATION_DATABASE_URL kullanmıyor: tablolar uygulama rolüyle açılır, "
                                     "uygulama sahip olur (uyarı)"))
+    return out
+
+
+ENV_READ = re.compile(r"""\b(?:os\.environ\s*\[\s*|os\.environ\.get\(\s*|os\.getenv\(\s*)["']([A-Z][A-Z0-9_]*)["']""")
+CODE_SKIP = {"tests", "test", ROOT, ".venv", "venv", "node_modules", "site-packages", ".git", "__pycache__"}
+
+
+def drift_warnings(project: Path) -> list[tuple[str, str, str]]:
+    """P11: kodda okunan ortam değişkeni hiçbir .env.example'da yok; kodda iş ya da zamanlanmış iş var (arch/runtime.yaml)
+    ama dağıtımın compose dosyalarında worker süreci yok. Kod görevleri bunları ekler, dağıtım geride kalır."""
+    out = []
+    read: dict[str, str] = {}
+    found: list[Path] = []
+    for d, dirs, names in os.walk(project):   # bağımlılık ve test klasörlerine hiç inilmez
+        dirs[:] = sorted(x for x in dirs if x not in CODE_SKIP and not (x.startswith(".") and x != ".github"))
+        found += [Path(d) / n for n in sorted(names) if n.endswith(".py") or n in (".env.example", "runtime.yaml")]
+    for path in (p for p in found if p.suffix == ".py"):
+        for name in ENV_READ.findall(_read(path)):
+            read.setdefault(name, path.relative_to(project).as_posix())
+    examples = [p for p in found if p.name == ".env.example"]
+    known = {m for p in examples for m in re.findall(r"(?m)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", _read(p))}
+    missing = sorted(set(read) - known)
+    if missing:
+        where = examples[0].relative_to(project).as_posix() if examples else ".env.example"
+        out.append(("P11", where, f"kodun okuduğu ortam değişkeni örnek ortam dosyasında yok: {', '.join(missing)} "
+                                  f"(ilki {read[missing[0]]}); dağıtım bu değeri vermez (uyarı)"))
+    runtime = [p for p in found if p.name == "runtime.yaml" and p.parent.name == "arch"]
+    has_jobs = any(re.search(r"(?m)^(jobs|schedules):\s*\n\s+- ", _read(p)) for p in runtime)
+    compose = [p for p in sorted((project / ROOT / "docker").glob("compose*.y*ml")) if "development" not in p.name] \
+        if (project / ROOT / "docker").is_dir() else []
+    if has_jobs and compose and not any(re.search(r"\bworker\b", _read(p)) for p in compose):
+        out.append(("P11", compose[0].relative_to(project).as_posix(),
+                    "kodda iş ya da zamanlanmış iş var (arch/runtime.yaml) ama dağıtımda worker süreci yok: canlıda "
+                    "koşmazlar; compose'a worker servisi ekle (uyarı)"))
     return out
 
 
@@ -458,7 +493,7 @@ P4_TEXT = "sır dosyası depoda: gerçek .env sunucuda ya da CI sırlarında dur
 
 def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
     """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı ve P4 hatası.
-    sql: projenin profili sql; blok varsa veritabanı rolleri de denetlenir (P10)."""
+    sql: projenin profili sql; blok varsa veritabanı rolleri de denetlenir (P10). Blok varsa kodla uyum da (P11)."""
     kept = tracked(project)
     errors, warns = [("P4", r, p4_text(r, kept)) for r in secret_files(project)], []
     present = files(project)
@@ -490,6 +525,7 @@ def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
             warns.append(("P7", p.relative_to(project).as_posix(), "tek Dockerfile kullan; ortam farkı build target ile (uyarı)"))
     if sql:
         warns += db_warnings(project, present)
+    warns += drift_warnings(project)
     return sorted(set(errors)), sorted(set(warns))
 
 

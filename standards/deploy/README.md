@@ -29,7 +29,7 @@ Test ayrı bir ortam değildir: testler development servislerini (`scripts/dev/s
 
 ```
 <uygulama>/Dockerfile            tek dosya; geliştirme ve canlı farkı build target ile
-.env.example                     değişken adları (gerçek .env depoda durmaz)
+.env.example                     değişken adları; kodun okuduğu her değişken burada (P11; gerçek .env depoda durmaz)
 seed/                            ürün verisi (deploy/ altında değil)
 .github/workflows/
   test.yml                       her push'ta lint ve testler                  (her senaryo)

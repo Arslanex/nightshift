@@ -51,7 +51,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [MG](#mg-göç) | göç | uyarı | `downgrade` yok; politikalı RLS'te `FORCE` yok; politikasız RLS |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
-| [P0–P10](#p0p10-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
+| [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
 
 Kuralların bir kısmı makine tarafından yakalanmaz; "inceleme" etiketli kuralları reviewer diff'te arar. Bu belgede yalnız `nightshift layout check`'in ürettiği kodlar vardır; inceleme kuralları katman belgelerinde anlatılır.
 
@@ -868,9 +868,9 @@ uyarı  [DB] src/app/infra/database/engine.py: create_engine hide_parameters=Tru
 
 **Ne denetler.** Standart yerleşimde olmayan bir projede (`layout: mapped` ve `map:` satırları) kaç dosya standart dışı konumda, kaç dosya eşlenmemiş; ayrıca eşleme çakışmaları. Uyum sayısıdır, hata değildir. Biçim: `eşlemeli yerleşim: N dosya standart dışı konumda, M dosya eşlenmemiş (uyarı)`. Eşlemeli yerleşimde paket şekli kuralları (zorunlu `__init__`, paket kökünden import, kayıt listeleri) çalışmaz; bağımlılık ve sahiplik kuralları çalışır. Eşleme için bkz. [arch-files.md](../arch-files.md).
 
-### P0–P10: dağıtım
+### P0–P11: dağıtım
 
-`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok, P10 SQL projesinde iki veritabanı rolü ve göç adresi). Bu kodlar taban listesine girmez; ayrıntı [../deploy/overview.md](../deploy/overview.md)'de.
+`nightshift layout check` `deploy/` klasörünü de denetler (P0 senaryo bloğu yok, P1 zorunlu dosya yok, P2 yer, P3 bildirilmemiş ortam, P4 depoda sır dosyası, P5 seed, P6 betik adı, P7 `Dockerfile.<x>`, P8 doldurulmamış iskelet, P9 geçersiz blok, P10 SQL projesinde iki veritabanı rolü ve göç adresi, P11 kodla uyum: kodun okuduğu ortam değişkeni `.env.example`'da yok ya da kodda iş/zamanlanmış iş var ama compose'da worker süreci yok). Bu kodlar taban listesine girmez; ayrıntı [../deploy/overview.md](../deploy/overview.md)'de.
 
 ---
 

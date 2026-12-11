@@ -195,7 +195,7 @@ Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `
 
 ## Dağıtım standardı
 
-`deploy/` kapalı yerleşimdir ve senaryosu `arch/architecture.yaml` içindeki `deploy:` bloğundadır (`single`, `local-prod`, `staged`; ortamlar, kenar: nginx/cloudflare, izleme, uygulamalar). Dosya adları her senaryoda aynıdır; senaryo hangilerinin zorunlu olduğunu söyler. `scripts/deploymap.py` zorunlu dosyaları, izinli yerleri, taşıma önerilerini ve doğrulama komutlarını türetir; `nightshift layout check` P0–P10 kodlarıyla denetler (taban listesine girmez), `nightshift layout deploy` haritayı basar, `nightshift layout deploy-init` bloğu ve eksik iskeletleri yazar (var olan ve taşınınca gelecek dosyaya dokunmaz). Senaryo bir mimari karardır: `/nightshift:shape` sorar, `arch/decisions.yaml`'a yazılır. Ayrıntı: `standards/deploy/README.md`.
+`deploy/` kapalı yerleşimdir ve senaryosu `arch/architecture.yaml` içindeki `deploy:` bloğundadır (`single`, `local-prod`, `staged`; ortamlar, kenar: nginx/cloudflare, izleme, uygulamalar). Dosya adları her senaryoda aynıdır; senaryo hangilerinin zorunlu olduğunu söyler. `scripts/deploymap.py` zorunlu dosyaları, izinli yerleri, taşıma önerilerini ve doğrulama komutlarını türetir; `nightshift layout check` P0–P11 kodlarıyla denetler (taban listesine girmez), `nightshift layout deploy` haritayı basar, `nightshift layout deploy-init` bloğu ve eksik iskeletleri yazar (var olan ve taşınınca gelecek dosyaya dokunmaz). Senaryo bir mimari karardır: `/nightshift:shape` sorar, `arch/decisions.yaml`'a yazılır. Ayrıntı: `standards/deploy/README.md`.
 
 ## Testler
 

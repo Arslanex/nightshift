@@ -75,6 +75,7 @@ Zorunlu dosyalar senaryodan türetilir; `nightshift layout deploy` hepsini ✓ (
 | P8 | iskelet doldurulmamış: `nightshift:todo` işareti duruyor (uyarı) |
 | P9 | `deploy:` bloğu geçersiz |
 | P10 | SQL projesinde: iki veritabanı rolünü kuran betik yok; `.env.example`'da `DATABASE_URL` var ama `MIGRATION_DATABASE_URL` yok; `alembic upgrade`/`downgrade` koşan dosya `MIGRATION_DATABASE_URL` kullanmıyor (uyarı) |
+| P11 | Kodla uyum: kodun okuduğu ortam değişkeni (`os.environ[...]`, `os.environ.get`, `os.getenv`; testler hariç) hiçbir `.env.example`'da yok; `arch/runtime.yaml`'da iş ya da zamanlanmış iş var ama `deploy/docker` compose dosyalarında (development hariç) worker süreci yok (uyarı) |
 
 Uyarı yazanlar dışındakiler hatadır. Dağıtım hataları taban listesine girmez: blok bir tercihtir, seçildiğinde kurallar tam uygulanır. Var olan projede blok yazılınca yerinde olmayan dosya P2 hatasıdır; bu yüzden taşımalar ilk deployer görevidir.
 

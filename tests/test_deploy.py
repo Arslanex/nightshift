@@ -314,6 +314,29 @@ class CheckTests(unittest.TestCase):
         p.write("deploy/scripts/server/deploy-release.sh", "#!/usr/bin/env bash\nDATABASE_URL=$MIGRATION_DATABASE_URL alembic upgrade head\n")
         self.assertFalse(any(w[0] == "P10" for w in p.deploy_rows()[1]))
 
+    def test_code_env_and_worker_drift_from_deploy_files_warns(self):
+        """#10: kodda okunan ortam değişkeni .env.example'da yok ya da kodda iş/zamanlanmış iş var ama dağıtımda worker
+        süreci yok; hiçbir denetim uyarmıyordu (zamanlanmış işler canlıda koşmayacaktı)."""
+        p = Proj("deploy:\n  scenario: single\n  apps: [backend]\n")
+        p.write("backend/src/app/config/settings.py",
+                'import os\nKEY = os.environ["STRIPE_KEY"]\nURL = os.environ.get("DATABASE_URL")\nX = os.getenv("REDIS_URL", "")\n')
+        p.write("backend/tests/test_x.py", 'import os\nT = os.environ.get("TEST_ONLY")\n')
+        p.write(".env.example", "DATABASE_URL=x\n")
+        drift = [w for w in p.deploy_rows()[1] if w[0] == "P11"]
+        self.assertEqual(len(drift), 1, drift)
+        self.assertIn("REDIS_URL, STRIPE_KEY", drift[0][2])
+        self.assertNotIn("TEST_ONLY", drift[0][2])                     # testin okuduğu değişken dağıtımın değil
+        p.write(".env.example", "DATABASE_URL=x\nSTRIPE_KEY=\nREDIS_URL=\n")
+        self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P11"])
+        p.write("backend/arch/runtime.yaml", 'processes: {}\njobs: []\nschedules:\n  - {name: "nightly", runs: "X.y"}\n')
+        p.write("deploy/docker/compose.production.yaml", "services:\n  api:\n    command: python -m app.main http\n")
+        drift = [w for w in p.deploy_rows()[1] if w[0] == "P11"]
+        self.assertEqual([w[1] for w in drift], ["deploy/docker/compose.production.yaml"], drift)
+        self.assertIn("worker", drift[0][2])
+        p.write("deploy/docker/compose.production.yaml", "services:\n  api:\n    command: python -m app.main http\n"
+                "  worker:\n    command: python -m app.main worker\n")
+        self.assertFalse([w for w in p.deploy_rows()[1] if w[0] == "P11"])
+
     def test_invalid_block_is_one_error_and_not_a_crash(self):
         p = Proj("deploy:\n  scenario: huge\n")
         errors, _ = p.deploy_rows()
