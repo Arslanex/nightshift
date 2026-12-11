@@ -748,19 +748,24 @@ def module_const(idx: Index, path: str, name: str):
 
 
 def routes(idx: Index, units: dict | None = None) -> list[dict]:
-    """HTTP uçları. Yalnız kind: http yüzeyler (api, admin) ve birim tanımı olmayan eski düzen sayılır; webhooks/realtime/mcp
-    yüzeyinin genel dağıtıcısı (POST /{provider}) bir uç değildir, girişleri kendi tablosundadır (EVENTS, CHANNELS, TOOLS)."""
+    """HTTP uçları: kind: http yüzeyler (api, admin), birim tanımı olmayan eski düzen ve öbür yüzeylerin (webhooks,
+    realtime, mcp) giriş dosyasında elle tanımlanmış uçlar. O yüzeylerin genel dağıtıcısı (POST /{provider}, GET /)
+    bir uç değildir, girişleri kendi tablosundadır (EVENTS, CHANNELS, TOOLS)."""
     out = []
     for mod in idx.mods.values():
         if not mod.path.startswith("interface/"):
             continue
         parts = mod.path.split("/")
         unit = (units or {}).get("/".join(parts[:2]))
-        if unit is not None and unit.get("kind") not in (None, "http"):
+        entry_file = unit is not None and len(parts) == 3 and parts[2] == str(unit.get("entry") or "app.py").removesuffix(".py")
+        other = unit is not None and unit.get("kind") not in (None, "http")
+        if other and not entry_file:   # işleyici klasörü (providers/, channels/ …) tablodan okunur
             continue
         base = ""
         if len(parts) >= 3 and parts[2] == "routes":  # yüzey (interface/<yüzey>/app.py PREFIX) altına bağlanır
             base = str(module_const(idx, f"interface/{parts[1]}/app", "PREFIX") or "")
+        elif entry_file:   # yüzeyin kendi dosyasındaki yönlendirici yüzeyin önekiyle bağlanır
+            base = str(module_const(idx, mod.path, "PREFIX") or "")
         prefixes: dict[str, str] = {}
         for n in mod.tree.body:
             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
@@ -778,6 +783,8 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 if not dec.args or not isinstance(dec.args[0], ast.Constant):
                     continue
                 router = dec.func.value.id if isinstance(dec.func.value, ast.Name) else ""
+                if other and re.fullmatch(r"/(\{\w+\})?", str(dec.args[0].value)):
+                    continue   # genel dağıtıcı: girişleri yüzeyin tablosunda
                 calls = {c.func.attr for stmt in fn.body for c in ast.walk(stmt)  # süsleyici (router.get) sayılmaz
                          if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
                 ol = Outline(idx, "")
@@ -785,7 +792,7 @@ def routes(idx: Index, units: dict | None = None) -> list[dict]:
                 ol.walk_function(mod, fn, None)
                 if not ol.targets:   # gövde servis çağırmıyor: işi parametredeki Depends(f) yapıyor (ör. /me -> caller)
                     _follow_depends(idx, mod, fn, ol)
-                out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router),
+                out.append({"targets": ol.targets, "where": ol.where, "func": fn.name, "guards": _guards(idx, mod, fn, dec), "targets_known": bool(ol.targets), "method": dec.func.attr.upper(), "path": str(dec.args[0].value), "prefix": prefixes.get(router, base or None),
                             "file": mod.rel, "line": fn.lineno, "calls": calls})
     return out
 

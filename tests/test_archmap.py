@@ -1591,6 +1591,18 @@ class Surfaces(unittest.TestCase):
         p.edit("src/app/interface/http/server.py", "from . import errors", "from . import errors\nfrom app.interface import api")
         self.assertIn("B2", p.rules())
 
+    def test_routes_defined_on_a_non_http_surface_are_entries(self):
+        """issue #16: webhook yüzeyinin kendi dosyasındaki uç giriş kaydında öneki ile görünür; şablonun genel
+        dağıtıcısı (POST /{provider}) uç sayılmaz, girişleri sağlayıcı tablosundan (EVENTS) gelir."""
+        p = Downloader()
+        self.surface(p, "webhooks")
+        p.edit("src/app/interface/webhooks/app.py", "surface = Surface(",
+               '@router.post("/billing")\nasync def billing(request: Request):\n    return {"ok": True}\n\n\nsurface = Surface(')
+        p.cli("facts")
+        entries = (p.root / "arch/entries.yaml").read_text()
+        self.assertIn('at: "POST /webhooks/billing", code: "src/app/interface/webhooks/app.py:', entries)
+        self.assertNotIn("{provider}", entries)
+
     def test_handlers_stay_thin(self):
         p = Downloader()
         p.edit("src/app/interface/api/routes/library.py", "from fastapi import", "try:\n    import os\nexcept ImportError:\n    pass\nfrom fastapi import")

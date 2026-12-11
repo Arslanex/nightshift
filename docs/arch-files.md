@@ -190,6 +190,8 @@ http:
     - {at: "POST /v1/auth/register", code: "src/app/interface/api/routes/identity.py:11", auth: "public", flow: "identity.identity.register", tests: {}}
 ```
 
+Webhook, realtime ve mcp yüzeylerinin girişleri sağlayıcı ya da kanal tablosundan (`EVENTS`, `CHANNELS`, `TOOLS`) okunur; yüzeyin kendi dosyasına elle eklenen uç (ör. `POST /webhooks/billing`) da `http` altında, yüzeyin önekiyle listelenir. Şablonun genel dağıtıcısı (`POST /webhooks/{provider}`) uç sayılmaz.
+
 `flow` boşsa giriş akışsızdır (F4 hatası). `tests` HTTP için yol eşleşmesiyle, CLI için komutla, iş için iş adıyla hesaplanır.
 
 ### arch/auth.yaml
