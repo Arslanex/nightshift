@@ -709,7 +709,44 @@ def _upgrade_sql(text: str) -> str:
     return code.replace('\\"', '"')
 
 
-def migration_warnings(files: dict[str, str]) -> list[Violation]:
+def migration_root(cfg: Cfg) -> str | None:
+    """Kaynak kökü dışındaki göç kökü (proje kökündeki alembic.ini script_location; ör. migrations). Göç kökü
+    çalışma zamanı paketinin dışında olabilir: göç tablo sahibi rolle dağıtım adımında koşar, uygulama göçü içe almaz."""
+    import configparser
+    ini = cfg.project / "alembic.ini"
+    if not ini.is_file():
+        return None
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(ini, encoding="utf-8")
+        loc = parser.get("alembic", "script_location", fallback="").strip()
+    except (configparser.Error, UnicodeDecodeError):
+        return None
+    loc = re.sub(r"^%\(here\)s[/\\]?", "", loc).strip("/")
+    if not loc or ":" in loc:   # paket kaynağı (paket:yol) kaynak kökünün içindedir
+        return None
+    path = (cfg.project / loc).resolve()
+    try:
+        path.relative_to(cfg.src.resolve())
+        return None   # kaynak kökünün içinde: varsayılan yer
+    except ValueError:
+        pass
+    try:
+        return path.relative_to(cfg.project.resolve()).as_posix() if path.is_dir() else None
+    except ValueError:
+        return None
+
+
+def outside_migrations(cfg: Cfg) -> dict[str, str]:
+    """Kaynak kökü dışındaki göç kökünün sürüm dosyaları (proje köküne göre yol)."""
+    root = migration_root(cfg)
+    if not root:
+        return {}
+    return {f"{root}/versions/{p.name}": p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted((cfg.project / root / "versions").glob("*.py")) if p.name != "__init__.py"}
+
+
+def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = None) -> list[Violation]:
     """MG: göç sürümünde geri alma (downgrade) yok ya da boş. Sütun silme gibi tek yönlü göç bile gerekçesini
     downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz).
     RLS: göçler downgrade() gövdesi olmadan okunur; bir göçte DISABLE edilen tablo sayılmaz (alembic dosya adları
@@ -720,6 +757,7 @@ def migration_warnings(files: dict[str, str]) -> list[Violation]:
     out: list[Violation] = []
     versions = {rel: text for rel, text in sorted(files.items())
                 if glob_match("infra/*/migrations/versions/*.py", rel) and not rel.endswith("__init__.py")}
+    versions.update(outside or {})   # paket dışı göç kökü (alembic.ini script_location)
     enabled: dict[str, str] = {}      # tablo -> RLS'yi açan göç
     disabled: set[str] = set()
     forced: set[str] = set()
@@ -1143,7 +1181,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
         ce, cw = contract_violations(cfg, files)
         errors += ce
-        w2 = w2 + cw + migration_warnings(files) + engine_warnings(files)
+        w2 = w2 + cw + migration_warnings(files, outside_migrations(cfg)) + engine_warnings(files)
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)

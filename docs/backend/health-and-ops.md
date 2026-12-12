@@ -125,7 +125,7 @@ Göçler (şema değişiklikleri, `alembic`) yalnız SQL profilinde vardır. NoS
 
 ### Yer ve ad
 
-- Yalnız `infra/database/migrations/versions/` altında. Dosya adı `<sıra>_<feature>_<ne>.py`: `0007_orders_add_status.py`. Alembic `env.py` ve `versions/` birlikte `infra/database/migrations/` içindedir; proje kökündeki `alembic.ini` oraya işaret eder.
+- Varsayılan yer `infra/database/migrations/versions/`. Göç kökü paket dışında da olabilir: kökteki `alembic.ini` `script_location = migrations` derse `migrations/env.py` ve `migrations/versions/` kullanılır, MG kuralı orayı okur. Dosya adı `<sıra>_<feature>_<ne>.py`: `0007_orders_add_status.py`. Alembic `env.py` ve `versions/` birlikte göç kökündedir; proje kökündeki `alembic.ini` oraya işaret eder.
 - Göç, modeli değiştiren görevin içinde yazılır.
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `arch/architecture.yaml` `owns` alanındadır). İki feature'ı etkileyen değişiklik iki göçtür. Bu kural bir tariftir: `check` denetlemez, inceleyici arar.
 - Göç dosyaları `infra/database` içinde yalnız `migrations/*.py` ve `migrations/versions/*.py` kalıplarına uyan yollarda durabilir; başka yerde göç dosyası tutulmaz.

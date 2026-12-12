@@ -602,6 +602,22 @@ class TenantRules(unittest.TestCase):
                           f'ALTER TABLE notes FORCE ROW LEVEL SECURITY")\n    op.execute("{policy}")' + body)
         self.assertFalse(any(r == "MG" for r, _, m in self.p.check()[1]))
 
+    def test_migration_root_outside_the_package(self):
+        """issue #6: göç kökü paket dışında (kökte alembic.ini + migrations/): MG o kökü okur, yerleşim hata vermez.
+        alembic.ini paket içini gösterirse ya da paket kaynağı (paket:yol) yazarsa varsayılan yer geçerli kalır."""
+        self.p.write("alembic.ini", "[alembic]\nscript_location = %(here)s/migrations\nsqlalchemy.url = driver://\n")
+        self.p.write("migrations/env.py", "from alembic import context\n")
+        self.p.write("migrations/versions/0001_notes.py",
+                     'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n')
+        errors, warns = self.p.check()
+        self.assertEqual(errors, [])
+        got = [(path, m) for r, path, m in warns if r == "MG"]
+        self.assertTrue(any(path == "migrations/versions/0001_notes.py" and "downgrade" in m for path, m in got), got)
+        self.assertTrue(any("politikası yok: notes" in m for _, m in got), got)
+        for loc in ("src/app/infra/database/migrations", "app.infra.database:migrations"):
+            self.p.write("alembic.ini", f"[alembic]\nscript_location = {loc}\n")
+            self.assertFalse(any(path.startswith("migrations/") for r, path, _ in self.p.check()[1] if r == "MG"), loc)
+
     def test_rls_without_policy_warns_lockout_not_force(self):
         """issue #12: politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez (Postgres'te denendi: 0 satır,
         hata yok). FORCE önerilmez (sahibi de kilitler); politika sonraki göçte yazılırsa uyarı kalkar."""

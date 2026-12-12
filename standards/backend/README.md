@@ -311,7 +311,7 @@ worker/kinds.py            "orders.on_payment_paid" -> features/orders runner'ı
 
 ### Veritabanı göçü
 
-- Göçler yalnız `infra/database/migrations/versions/`'tadır; dosya adı `<sıra>_<feature>_<ne>.py` (ör. `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
+- Göçler varsayılan olarak `infra/database/migrations/versions/`'tadır. Göç kökü paketin dışında da olabilir: proje kökündeki `alembic.ini` `script_location`'ı kaynak kökü dışındaki bir klasörü gösterirse (ör. `migrations/`, içinde `env.py` ve `versions/`) MG kuralı o kökü okur. Paket dışı kök, göçü çalışma zamanı imajından ve uygulama rolünden ayırır; `alembic upgrade head` ve `downgrade` kökte yapılandırmasız çalışır. Dosya adı `<sıra>_<feature>_<ne>.py` (ör. `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `architecture.yaml` `owns`). İki feature'ı etkileyen değişiklik iki göçtür.
 - Her göçün geri alması (`downgrade`) yazılır; yoksa ya da boşsa `nightshift layout check` MG uyarısı verir. Geri alınamayan göç nedenini `raise NotImplementedError("...")` ile yazar. Sütun silmek ya da yeniden adlandırmak iki adımdır: önce kod eski ve yeni ile çalışır, sonraki sürümde eski kaldırılır (kesintisiz dağıtım).
 - Veri göçü (satırları dönüştürmek) şema göçünden ayrıdır; büyük tabloda worker işiyle parça parça yapılır.
