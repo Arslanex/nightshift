@@ -942,4 +942,4 @@ Satır içi istisna (örneğin `# noqa` ya da `# nightshift:ignore` yorumu) **yo
 
 ## Kırıcı API değişikliği
 
-`nightshift close` ayrıca kırıcı API değişikliğini onaya bağlar (`*Out`'tan alan çıkması ya da tip değişmesi; `*In`'e varsayılansız alan eklenmesi, `*In`'den alan çıkması, varsayılanın kalkması, tipin daralması). Bu `nightshift layout check`'in bir kodu değildir; ayrıntı [contracts.md](contracts.md)'de.
+`nightshift close` ayrıca kırıcı API değişikliğini onaya bağlar (`*Out`'tan alan çıkması ya da tip değişmesi; `*In`'e varsayılansız alan eklenmesi, `*In`'den alan çıkması, varsayılanın kalkması, tipin daralması). Tabanda kendi tanımı dışında kaynakta hiç geçmeyen sınıf (scaffold yer tutucusu) yayınlanmamıştır, sayılmaz. Bu `nightshift layout check`'in bir kodu değildir; ayrıntı [contracts.md](contracts.md)'de.

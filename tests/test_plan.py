@@ -418,16 +418,28 @@ class Plan(unittest.TestCase):
         """issue #7: akış servis görevinde, uç görevi akışı taşımıyor: girişi kimin yazacağı belirsiz. plan check
         bunu söyler ve akışı uç görevine bağlayan komutu verir; bağlanınca servis görevi girişi ona erteler."""
         r = Repo()
+        route = r.root / "src/app/interface/api/routes/downloads.py"
+        route.write_text(route.read_text().split('\n\n@router.post("/{download_id}/cancel"')[0] + "\n")
+        r.commit("iptal ucu yok")
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "İptal", "--activate")
         r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
         r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--after", "P1-F01")
         r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")       # girişin paketine dokunmayan görev susar
+        r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library", "--flow", "library.library.browse")  # girişi kodda
+        r.out("plan", "add", "P1", "--title", "Ara katman", "--touch", "interface", "--after", "P1-F01")   # katmanın tamamı
+        r.out("plan", "add", "P1", "--title", "Uç dalı", "--touch", "interface/api", "--flow", "downloads.downloads.cancel#not_found")
         res = r.nightshift("plan", "check", ok=False)
         self.assertIn("P1-F01: downloads.downloads.cancel girişini kendisi yazar; aynı fazdaki P1-E01", res.stdout)
         self.assertIn("nightshift plan edit P1-E01 --flow downloads.downloads.cancel", res.stdout)
+        self.assertIn("aynı fazdaki P1-E02", res.stdout)
+        self.assertIn("aynı fazdaki P1-E03", res.stdout)                    # yalnız dalı taşımak girişi taşımak değildir
         self.assertNotIn("P1-I01", res.stdout)
+        self.assertNotIn("P1-F02:", res.stdout)                            # girişi zaten kodda olan akış
+        r.out("plan", "drop", "P1-E02", "--why", "x")
+        r.out("plan", "drop", "P1-E03", "--why", "x")
+        self.assertIn("uyarı P1-F01: downloads.downloads.cancel girişini kendisi yazar", r.out("plan", "approve", "P1", "--why", "evet"))
         r.out("plan", "edit", "P1-E01", "--flow", "downloads.downloads.cancel")
         self.assertNotIn("girişini kendisi yazar", r.out("plan", "check"))
         self.assertIn("ertelenen: P1-E01 giriş", r.out("plan", "show", "P1-F01"))
@@ -437,22 +449,50 @@ class Plan(unittest.TestCase):
         göreve açması gereken adı söyler, kapanış ad __all__'da değilse işi kapatmaz."""
         r = Repo()
         init = r.root / "src/app/features/library/__init__.py"
-        init.write_text(init.read_text().replace('"LibraryService"', ""))
-        r.commit("kitaplık servisi açmıyor")
+        init.write_text(init.read_text().replace('"MediaIn", "LibraryService"', ""))
+        r.commit("kitaplık servisi ve giriş şeması açmıyor")
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "x", "--activate")
         r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library")
         r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.run", "--after", "P1-F01")
         r.out("take", "P1-F01")
-        self.assertIn("açmalı  features/library LibraryService (paket kökünden, __all__; P1-F02 kullanacak)", r.out("plan", "show", "P1-F01"))
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("açmalı  features/library LibraryService (paket kökünden, __all__; P1-F02 kullanacak)", card)
+        self.assertIn("açmalı  features/library MediaIn", card)            # LibraryService.add(MediaIn): kullanan kurar
+        self.assertNotIn("MediaOut", card)                                  # dönüş tipini kullanan import etmez
         self.assertNotIn("açmalı", r.out("plan", "show", "P1-F02"))
         wt_init = r.wt("W-0001") / "src/app/features/library/__init__.py"
         wt_init.write_text(wt_init.read_text() + "\n")
         res = r.finish("W-0001")
         self.assertEqual(res.returncode, 1)
         self.assertIn("yüzey: features/library LibraryService adını paket kökünden açmıyor", res.stdout + res.stderr)
-        wt_init.write_text(wt_init.read_text().replace('"MediaIn", ]', '"MediaIn", "LibraryService"]'))
+        wt_init.write_text(wt_init.read_text().replace("__all__ = []", '__all__ = ["MediaIn", "LibraryService"]'))
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_name_falls_to_the_task_that_writes_it(self):
+        """Pakete iki görev dokunuyor: henüz yazılmamış adı ilk kapanan açmaz, sonuncusu açar. Kısa metot adı
+        (call: add) bir ad istemez: paket kökünden açılacak bir şey değildir."""
+        r = Repo()
+        flows = r.root / "arch/flows/downloads/downloads.yaml"
+        text = flows.read_text()
+        step = next(line for line in text.splitlines() if "LibraryService.add" in line)
+        flows.write_text(text.replace(step, step + "\n" + step.replace("LibraryService.add", "ArchiveService.put")
+                                      + "\n" + step.replace("LibraryService.add", "add"), 1))
+        r.commit("arşiv adımı")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Listeleme", "--touch", "features/library")
+        r.out("plan", "add", "P1", "--title", "Arşiv", "--touch", "features/library", "--after", "P1-F01")
+        r.out("plan", "add", "P1", "--kind", "test", "--title", "Test", "--touch", "features/library")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.run", "--after", "P1-F02")
+        self.assertNotIn("açmalı", r.out("plan", "show", "P1-F01"))
+        self.assertIn("açmalı  features/library ArchiveService (paket kökünden, __all__; P1-F04 kullanacak)", r.out("plan", "show", "P1-F02"))
+        self.assertNotIn("açmalı", r.out("plan", "show", "P1-F03"))      # test görevi ad açmaz
+        self.assertNotIn("library add", r.out("plan", "show", "P1-F02"))
+        r.out("take", "P1-F01")
         res = r.finish("W-0001")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 

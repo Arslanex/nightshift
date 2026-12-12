@@ -905,6 +905,13 @@ class NightshiftIntegration(unittest.TestCase):
         p.commit("gerçek sınıf")
         _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
         self.assertEqual([r.split("schema.py ")[1] for r in reasons if "API" in r], ["UserOut.email kaldırıldı"])
+        p.edit(schema, "@dataclass\nclass UserOut:\n", "@dataclass\nclass ProfileOut:\n    bio: str\n\n\n@dataclass\nclass UserOut:\n    profile: ProfileOut\n")
+        p.commit("iç içe çıktı")
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit(schema, "class ProfileOut:\n    bio: str\n", "class ProfileOut:\n    pass\n")
+        p.commit("iç içe çıktıdan alan çıktı")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)   # yayınlanmış UserOut'un içinde: istemci kırılır
+        self.assertEqual([r.split("schema.py ")[1] for r in reasons if "API" in r], ["ProfileOut.bio kaldırıldı"])
 
     def test_schema_breaks_reads_pydantic_field_defaults(self):
         old = "class AIn:\n    a: str\n"

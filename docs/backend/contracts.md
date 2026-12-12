@@ -297,7 +297,7 @@ Dış sözleşme feature'ın `schema.py` dosyasındaki `*In` ve `*Out` sınıfla
 
 ### Kırıcı değişiklik tespiti
 
-`nightshift close`, `features/**/schema.py` dosyasının tabandaki hâliyle bugünkü hâlini sözdizim ağacı üzerinden karşılaştırır (`scripts/archmap.py` `schema_breaks`). `Out` ile biten sınıf yanıtı, `In` ile biten sınıf isteği anlatır. Karşılaştırma yalnız `*In`/`*Out` sınıflarına bakar. Tabanda kendi dosyası dışında kaynağın hiçbir yerinde geçmeyen sınıf (scaffold'un yer tutucusu, henüz hiçbir servisin döndürmediği çıktı) hiçbir yanıtta yoktur: silinmesi ya da değişmesi onay istemez.
+`nightshift close`, `features/**/schema.py` dosyasının tabandaki hâliyle bugünkü hâlini sözdizim ağacı üzerinden karşılaştırır (`scripts/archmap.py` `schema_breaks`). `Out` ile biten sınıf yanıtı, `In` ile biten sınıf isteği anlatır. Karşılaştırma yalnız `*In`/`*Out` sınıflarına bakar. Tabanda kendi tanımı dışında kaynağın hiçbir yerinde geçmeyen sınıf (scaffold'un yer tutucusu, henüz hiçbir servisin döndürmediği çıktı) hiçbir yanıtta yoktur: silinmesi ya da değişmesi onay istemez. Aynı dosyada başka bir sınıfın alanı ya da tabanı olarak geçen sınıf (iç içe çıktı) yayınlanmıştır.
 
 | Değişiklik | Sınıf | Kırıcı mı | Neden |
 |---|---|---|---|

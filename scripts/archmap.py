@@ -3286,13 +3286,19 @@ def _schema_fields(text: str) -> dict[str, dict[str, tuple[list[str], bool]]]:
 
 
 def published(cfg, base: str, schema: str, cls: str) -> bool:
-    """Şema sınıfı base'de kendi dosyası dışında kaynakta geçiyor mu. Hiçbir yerde kullanılmayan sınıf (scaffold'un yer
-    tutucusu, henüz bağlanmamış çıktı) hiçbir yanıtta yoktur; değişmesi istemciyi kırmaz (issue #7)."""
+    """Şema sınıfı base'de kendi tanımı dışında kaynakta geçiyor mu (başka dosyada ya da aynı dosyada başka sınıfın alanı
+    veya tabanı olarak). Hiçbir yerde geçmeyen sınıf (scaffold'un yer tutucusu, henüz bağlanmamış çıktı) hiçbir yanıtta
+    yoktur; değişmesi istemciyi kırmaz (issue #7)."""
     src = cfg.src.relative_to(cfg.project).as_posix()
-    hit = subprocess.run(["git", "grep", "-l", "-w", "-F", "-e", cls, base, "--", src], cwd=cfg.project, capture_output=True, text=True)
+    hit = subprocess.run(["git", "grep", "-n", "-w", "-F", "-e", cls, base, "--", src], cwd=cfg.project, capture_output=True, text=True)
     if hit.returncode > 1:   # okunamadı: yayınlanmış say
         return True
-    return any(line.partition(":")[2] != schema for line in hit.stdout.splitlines())
+    own = re.compile(rf"^\s*class\s+{re.escape(cls)}\b")
+    for line in hit.stdout.splitlines():
+        _, path, rest = line.split(":", 2)
+        if path != schema or not own.match(rest.partition(":")[2]):
+            return True
+    return False
 
 
 def schema_breaks(old_text: str, new_text: str) -> list[str]:

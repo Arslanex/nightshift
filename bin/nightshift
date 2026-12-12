@@ -1088,7 +1088,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
                                                    strict=bool(requires_for(project, rec.get("risk"))["approval"]))   # onaylı sınıfta her akış değişikliği gerekçede görünür
             problems += flow_problems
             reasons += contract
-            problems += plan_exports(project, rec, wt)
+            problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi: {exc}")
         if reasons:
@@ -1715,24 +1715,19 @@ def plan_sync(project: Project) -> None:
         plan_module().Plan(sys.modules[__name__], project).sync()
 
 
-def plan_exports(project: Project, rec: dict, wt: Path) -> list[str]:
-    """Plan görevi kapanırken: aynı fazdaki kullanan görevlerin isteyeceği adlar paket kökünden açılmış mı."""
+def plan_task(project: Project, rec: dict, ask, empty):
+    """İşin plan görevine sorulan soru; iş plan görevine bağlı değilse ya da plan yoksa boş."""
     if not rec.get("task") or not (project.root / ".claude" / "plan" / "index.yaml").exists():
-        return []
+        return empty
     try:
-        return the_plan(project).missing_exports(rec["task"], wt)
+        return ask(the_plan(project), rec["task"])
     except Refuse:
-        return []
+        return empty
 
 
 def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
     """Plan görevi kapanırken, aynı fazda onu teslim edecek açık görevi olan eksikler (giriş, HTTP durumu, dal testi)."""
-    if not rec.get("task") or not (project.root / ".claude" / "plan" / "index.yaml").exists():
-        return {}
-    try:
-        return the_plan(project).deferred(rec["task"])
-    except Refuse:
-        return {}
+    return plan_task(project, rec, lambda pl, tid: pl.deferred(tid), {})
 
 
 def deferred_flow(path: str, defer: dict[str, str]) -> bool:
