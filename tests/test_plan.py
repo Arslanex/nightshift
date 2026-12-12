@@ -592,6 +592,8 @@ class Plan(unittest.TestCase):
         res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)   # bozuk kayıt kapıyı açmaz
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("arch/decisions.yaml okunamadı", res.stderr)
+        dec.write_text("---\ndecisions:\n")                                     # değersiz anahtar: karar yok, kilit yok
+        self.assertNotIn("okunamadı", r.nightshift("plan", "check", ok=False).stdout)
         dec.write_text(good)
         r.out("plan", "add", "P1", "--title", "Temizlik: İndirici", "--touch", "features/downloads")
         check = r.nightshift("plan", "check", ok=False).stdout
@@ -607,6 +609,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(res.returncode, 3)
         self.assertIn("P2 etkinleşmedi", res.stderr)
         self.assertIn("Kimlik sağlayıcı: yerel (açık)", res.stderr)
+        shutil.rmtree(r.root / "src/app/features/downloads")                     # temizlik bitti: uyarı susar
+        self.assertNotIn("İndirici", r.nightshift("plan", "check", ok=False).stdout)
 
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
@@ -945,7 +949,7 @@ class AutonomousPlan(unittest.TestCase):
         r = Repo()
         stub_tests(r)
         arch = r.root / "arch/architecture.yaml"
-        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up; sleep 2 & echo kalktı', migrate: 'python3 tests/mig.py', "
+        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up; sleep 2 & echo kalktı # servis', migrate: 'python3 tests/mig.py', "
                                "run: 'GATE_DB=up python3 tests/stub.py {ids}', down: 'touch env_down'}",
                                arch.read_text(), count=1))
         (r.root / "tests/mig.py").write_text("import sys, os; print('downgrade -1 kırıldı'); sys.exit(0 if os.path.exists('mig_ok') else 1)\n")
@@ -969,7 +973,7 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("faz çıkış testleri: GATE_DB=up", out)                     # testler kapının adresleriyle koşar
         self.assertIn("faz çıkış testleri geçti", out)
         self.assertTrue((r.root / "env_down").exists())
-        arch.write_text(arch.read_text().replace("up: 'touch env_up; sleep 2 & echo kalktı', ", ""))
+        arch.write_text(arch.read_text().replace("up: 'touch env_up; sleep 2 & echo kalktı # servis', ", ""))
         self.assertIn("tests.env", r.nightshift("layout", "check", ok=False).stderr + r.nightshift("layout", "check", ok=False).stdout)   # up zorunlu
 
     def test_advance_refuses_when_the_suite_fails(self):

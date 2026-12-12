@@ -300,7 +300,7 @@ P1-I01 todo
 - `run`: test takımını kapının servis adresleriyle koşan komut (`{ids}` ister; yoksa `tests.run`). Adresi test komutuna bu verir; `up` ayrı kabukta koşar, ortam değişkeni geçmez.
 - `down`: her durumda en sonda koşar (hata, süre aşımı, Ctrl+C ya da SIGTERM ile durdurulma dahil).
 
-Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kendi ortamını kullanmalıdır (ör. ayrı compose proje adı `-p <ad>-gate` ve ayrı port): `down` geliştirme servislerine dokunmamalı. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3); çıktıları `.claude/work/env-gate-<adım>.log` dosyasına gider (arka plana bırakılan süreç kapıyı tutmaz). Her adım ayrı `gate_timeout_minutes` alır. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa `plan check` ve faz çıkışı uyarır, kapı tutmaz.
+Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kendi ortamını kullanmalıdır (ör. ayrı compose proje adı `-p <ad>-gate` ve ayrı port): `down` geliştirme servislerine dokunmamalı. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3); çıktıları git dışındaki `.claude/work/locks/env-gate-<adım>.log` dosyasına gider (arka plana bırakılan süreç kapıyı tutmaz). Her adım ayrı `gate_timeout_minutes` alır. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa `plan check` ve faz çıkışı uyarır, kapı tutmaz.
 
 **Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3).
 

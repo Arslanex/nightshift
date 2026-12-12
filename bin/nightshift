@@ -1339,14 +1339,15 @@ def read_decisions(project: Project) -> tuple[list[dict], str | None]:
     if not path.exists():
         return [], None
     try:
-        data = parse_yaml(path.read_text(encoding="utf-8")) or {}
+        text = re.sub(r"\A(\s*#[^\n]*\n)*\s*---[ \t]*\n", "", path.read_text(encoding="utf-8"))   # belge işareti
+        data = parse_yaml(text) or {}
     except Exception as exc:  # noqa: BLE001
         return [], str(exc)
-    rows = data.get("decisions") if isinstance(data, dict) else None
-    if rows is None and isinstance(data, dict) and not data:
+    rows = data.get("decisions") if isinstance(data, dict) else "?"
+    if rows is None:   # anahtar yok ya da değersiz: karar yok
         return [], None
     if not isinstance(rows, list):
-        return [], "üst düzeyde decisions: listesi yok"
+        return [], "decisions bir liste olmalı (boşsa decisions: [])"
     return [d for d in rows if isinstance(d, dict)], None
 
 

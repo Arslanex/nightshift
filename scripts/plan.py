@@ -31,7 +31,7 @@ UNKNOWN_TIER = 9
 
 
 # ── Yazım: görev başına tek satır ────────────────────────────────────────────────────────────
-YES, NO = {"true", "yes", "on", "1", "evet"}, {"false", "no", "off", "0", "hayır"}
+YES, NO = {"true", "yes"}, {"false", "no"}
 
 
 def word(v) -> str:
@@ -582,6 +582,9 @@ class Plan:
                 and (word(d.get("assumption")) in YES or word(d.get("status")) == "open")]
 
     def unsettled_refusal(self, what: str) -> None:
+        bad = self.c.read_decisions(self.project)[1]
+        if bad:   # okunamayan kayıt kapıyı açmaz; kullanıcıya sorulur
+            raise self.c.Refuse(f"{what}: arch/decisions.yaml okunamadı ({bad}); kaydı düzelt ya da kullanıcıya göster", self.c.EXIT_LIMIT)
         open_ = self.unsettled()
         if open_:
             raise self.c.Refuse(f"{what}: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml). "
@@ -603,14 +606,16 @@ class Plan:
                 continue
             raw = d.get("packages")
             pkgs = [raw] if isinstance(raw, str) else [x for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
-            known = []
+            known, shaped = [], False
             for x in pkgs:
                 x = x.strip("/")
                 x = x[len(root):] if x.startswith(root) else x
                 parts = x.split("/")
-                if len(parts) >= 2 and (cfg.src / parts[0] / parts[1]).is_dir():
-                    known.append(f"{parts[0]}/{parts[1]}")
-            if raw not in (None, [], "") and not known:
+                if len(parts) >= 2 and parts[0] in (cfg.inventory or {}):
+                    shaped = True   # biçim doğru; klasör yoksa temizlik bitmiştir
+                    if (cfg.src / parts[0] / parts[1]).is_dir():
+                        known.append(f"{parts[0]}/{parts[1]}")
+            if raw not in (None, [], "") and not shaped:
                 out.append(f"karar yerine geçti: {d.get('subject')}; packages alanı kaynakta bir paket göstermiyor ({raw}): "
                            "temizlik önerilemedi (biçim: packages: [\"features/<ad>\"])")
             for pkg in dict.fromkeys(known):
@@ -973,8 +978,8 @@ class Plan:
             except Exception:  # noqa: BLE001
                 flows_known = None
         bad = self.c.read_decisions(self.project)[1]
-        if bad:
-            errors.append(f"arch/decisions.yaml okunamadı: {bad} (karar kapısı ve temizlik önerisi bu kayda bakar)")
+        if bad:   # hata değil: onaylı planı kilitlemez; faz onayı ve geçişi okunana kadar durur
+            warnings.append(f"arch/decisions.yaml okunamadı: {bad} (faz onayı ve geçişi kayıt düzelene kadar durur)")
         warnings += [f"karar onay bekliyor (geri dönüşü zor): {d.get('subject')}: {d.get('choice') or '?'}; faz onayı ve geçişi bunu ister"
                      for d in self.unsettled()] + self.superseded_leftovers()
         if cfg is not None and gate_missing(cfg):
@@ -1340,11 +1345,11 @@ def gate_missing(cfg) -> bool:
 
 def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | None, str]:
     """Ortam kapısı adımı: çıktı boruya değil dosyaya gider (arka plana bırakılan servis boruyu tutup kapıyı kilitlemesin)."""
-    log = project.work / f"env-gate-{name}.log"
+    log = project.locks / f"env-gate-{name}.log"   # git dışı (çıktıda adres ya da parola olabilir)
     log.parent.mkdir(parents=True, exist_ok=True)
     print(f"ortam kapısı ({name}): {line}", flush=True)
     import shlex
-    rc, _ = c.run_limited(f"( {line} ) > {shlex.quote(str(log))} 2>&1", project.root, seconds)
+    rc, _ = c.run_limited(f"(\n{line}\n) > {shlex.quote(str(log))} 2>&1", project.root, seconds)   # satır sonu: komuttaki # yorumu kapatır
     tail = "\n  ".join([ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()][-15:]) if log.exists() else ""
     return rc, tail
 
@@ -1386,7 +1391,7 @@ def exit_tests(c, pl: Plan, project) -> str | None:
                 drc, dtail = gate_step(c, project, "down", env["down"], limit * 60)
                 if drc != 0:
                     print("uyarı: ortam kapısı (down) " + ("süre sınırını aştı" if drc is None else f"başarısız (çıkış {drc})")
-                          + f"; servisler açık kalmış olabilir:\n  {dtail}", flush=True)
+                          + "; servisler açık kalmış olabilir" + (f":\n  {dtail}" if dtail else ""), flush=True)
         finally:
             for s, h in old.items():
                 signal.signal(s, h)
