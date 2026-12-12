@@ -31,6 +31,14 @@ UNKNOWN_TIER = 9
 
 
 # ── Yazım: görev başına tek satır ────────────────────────────────────────────────────────────
+YES, NO = {"true", "yes", "on", "1", "evet"}, {"false", "no", "off", "0", "hayır"}
+
+
+def word(v) -> str:
+    """YAML değeri küçük harfli düz söz: True/"True"/yes -> "true"/"yes"; karşılaştırma YES/NO kümeleriyle."""
+    return str(v).strip().lower() if v is not None else ""
+
+
 def emit(c, v) -> str:
     if isinstance(v, list):
         return "[" + ", ".join(emit(c, x) for x in v) + "]"
@@ -566,33 +574,47 @@ class Plan:
         return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and tid not in covered)
 
     def decisions(self) -> list[dict]:
-        path = self.project.root / "arch/decisions.yaml"
-        try:
-            rows = (self.c.parse_yaml(path.read_text(encoding="utf-8")) or {}).get("decisions") or [] if path.exists() else []
-        except Exception:  # noqa: BLE001  (okunamayan kayıt plan check'te mimari hatası olarak zaten görünür)
-            return []
-        return [d for d in rows if isinstance(d, dict)]
+        return self.c.read_decisions(self.project)[0]
 
     def unsettled(self) -> list[dict]:
         """Geri dönüşü zor ama kullanıcının onaylamadığı kararlar: varsayım ya da açık soru (issue #10)."""
-        return [d for d in self.decisions() if d.get("reversible") in (False, "false") and d.get("status") != "superseded"
-                and (d.get("assumption") in (True, "true") or d.get("status") == "open")]
+        return [d for d in self.decisions() if word(d.get("reversible")) in NO and word(d.get("status")) != "superseded"
+                and (word(d.get("assumption")) in YES or word(d.get("status")) == "open")]
+
+    def unsettled_refusal(self, what: str) -> None:
+        open_ = self.unsettled()
+        if open_:
+            raise self.c.Refuse(f"{what}: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml). "
+                                "Kullanıcıya sor; onaylarsa kaydın assumption alanını kaldır ya da status: open yerine seçimi yaz\n  "
+                                + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
+                                              + (" (varsayım)" if word(d.get("assumption")) in YES else " (açık)") for d in open_), self.c.EXIT_LIMIT)
 
     def superseded_leftovers(self) -> list[str]:
-        """Yerine geçen kararın bağlı paketleri kodda duruyor ve onlara dokunan açık görev yok: temizlik önerisi."""
+        """Yerine geçen kararın bağlı paketi kaynakta duruyor ve ona dokunan açık görev yok: temizlik önerisi."""
         _, cfg, _ = self.std()
         if cfg is None:
             return []
+        root = cfg.src.relative_to(cfg.project).as_posix().strip("/") + "/"
         busy = [p for ph in self.live().values() for t in ph["tasks"].values() if t.get("status") not in FINISHED
                 for p in t.get("touches") or []]
         out = []
         for d in self.decisions():
-            if d.get("status") != "superseded":
+            if word(d.get("status")) != "superseded":
                 continue
-            pkgs = [d["packages"]] if isinstance(d.get("packages"), str) else list(d.get("packages") or [])
-            for pkg in (str(x).strip("/") for x in pkgs):
-                layer, _, name = pkg.partition("/")
-                if name not in (cfg.inventory.get(layer) or ()) or any(p == pkg or p.startswith(pkg + "/") or pkg.startswith(p + "/") for p in busy):
+            raw = d.get("packages")
+            pkgs = [raw] if isinstance(raw, str) else [x for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
+            known = []
+            for x in pkgs:
+                x = x.strip("/")
+                x = x[len(root):] if x.startswith(root) else x
+                parts = x.split("/")
+                if len(parts) >= 2 and (cfg.src / parts[0] / parts[1]).is_dir():
+                    known.append(f"{parts[0]}/{parts[1]}")
+            if raw not in (None, [], "") and not known:
+                out.append(f"karar yerine geçti: {d.get('subject')}; packages alanı kaynakta bir paket göstermiyor ({raw}): "
+                           "temizlik önerilemedi (biçim: packages: [\"features/<ad>\"])")
+            for pkg in dict.fromkeys(known):
+                if any(p == pkg or p.startswith(pkg + "/") or pkg.startswith(p + "/") for p in busy):
                     continue
                 out.append(f"karar yerine geçti: {d.get('subject')}" + (f" → {d['superseded_by']}" if d.get("superseded_by") else "")
                            + f"; bağlı paket hâlâ var: {pkg}. Temizlik: nightshift plan add <faz> --title \"Temizlik: {d.get('subject')}\" "
@@ -603,13 +625,7 @@ class Plan:
         errors, warnings = self.check(pid)
         if errors:
             raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(nightshift plan check {pid})")
-        open_ = self.unsettled()
-        if open_:
-            raise self.c.Refuse(f"{pid} onaylanamaz: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml); "
-                                "plan bunların üstüne kurulur. Kullanıcıya sor; onaylarsa kaydın assumption alanını kaldır ya da status: open "
-                                "yerine kararı yaz, değiştirirse eskisini status: superseded yap ve yenisini ekle\n  "
-                                + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
-                                              + (" (varsayım)" if d.get("assumption") in (True, "true") else " (açık)") for d in open_), self.c.EXIT_LIMIT)
+        self.unsettled_refusal(f"{pid} onaylanamaz (plan bu kararların üstüne kurulur)")
         ph = self.load(pid)
         if ph.get("status") == "done":
             raise self.c.Refuse(f"{pid} zaten bitti")
@@ -956,8 +972,13 @@ class Plan:
                 flow_specs = {f["id"]: f["spec"] for f in ap.flows if isinstance(f["spec"], dict)}
             except Exception:  # noqa: BLE001
                 flows_known = None
-        warnings += [f"karar onay bekliyor (geri dönüşü zor): {d.get('subject')}: {d.get('choice') or '?'}; faz onayı bunu ister"
+        bad = self.c.read_decisions(self.project)[1]
+        if bad:
+            errors.append(f"arch/decisions.yaml okunamadı: {bad} (karar kapısı ve temizlik önerisi bu kayda bakar)")
+        warnings += [f"karar onay bekliyor (geri dönüşü zor): {d.get('subject')}: {d.get('choice') or '?'}; faz onayı ve geçişi bunu ister"
                      for d in self.unsettled()] + self.superseded_leftovers()
+        if cfg is not None and gate_missing(cfg):
+            warnings.append(GATE_MISSING)
         all_ids = {tid: (pid, t) for pid, ph in self.live().items() for tid, t in ph["tasks"].items()}
         for pid, ph in self.live().items():
             if only and pid != only:
@@ -1307,9 +1328,32 @@ def exit_command(run: str, root: str) -> str:
     return line
 
 
+GATE_MISSING = ("ortam kapısı tanımlı değil (architecture.yaml tests.env): faz çıkış testleri servisler kalkmadan koşar; veritabanı "
+                "isteyen testler atlanır ya da sahte veritabanıyla geçer, göçler hiç koşmaz")
+
+
+def gate_missing(cfg) -> bool:
+    """Servisleri olan (dağıtım betiği ya da veritabanı paketi) ama ortam kapısı tanımlamamış proje."""
+    return not (cfg.manifest.get("tests") or {}).get("env") and \
+        ((cfg.project / "deploy/scripts/dev/start-services.sh").exists() or (cfg.src / "infra/database").exists())
+
+
+def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | None, str]:
+    """Ortam kapısı adımı: çıktı boruya değil dosyaya gider (arka plana bırakılan servis boruyu tutup kapıyı kilitlemesin)."""
+    log = project.work / f"env-gate-{name}.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    print(f"ortam kapısı ({name}): {line}", flush=True)
+    import shlex
+    rc, _ = c.run_limited(f"( {line} ) > {shlex.quote(str(log))} 2>&1", project.root, seconds)
+    tail = "\n  ".join([ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()][-15:]) if log.exists() else ""
+    return rc, tail
+
+
 def exit_tests(c, pl: Plan, project) -> str | None:
     """Faz çıkışı: bütün test takımını ana dalda bir kez koşar. Kalan test ya da kabul edilmemiş atlanan test hatadır
-    (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.run yoksa koşmaz, nedenini döner."""
+    (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.env varsa önce ortamı kaldırır ve göçleri koşar,
+    testleri env.run ile (servis adresleriyle) koşar, en sonda her durumda ortamı kapatır. tests.run yoksa koşmaz."""
+    import signal
     _, cfg, _ = pl.std()
     bad = pl.manifest_error()
     if bad:   # bozuk bildirim testsiz geçiş olmaz
@@ -1318,29 +1362,34 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     if not tests.get("run"):
         return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
     root = tests.get("root") or (cfg.src.relative_to(cfg.project).as_posix() if cfg.ts else "tests")   # kapıdaki gibi göreli
-    line = exit_command(str(tests["run"]), str(root))
-    limit = float(project.setting("gate_timeout_minutes"))
     env = tests.get("env") or {}
-    if not env and ((cfg.project / "deploy/scripts/dev/start-services.sh").exists() or (cfg.src / "infra/database").exists()):
-        print("uyarı: ortam kapısı tanımlı değil (architecture.yaml tests.env): faz çıkış testleri servisler kalkmadan koşuyor; "
-              "veritabanı isteyen testler atlanır ya da sahte veritabanıyla geçer", flush=True)
+    line = exit_command(str(env.get("run") or tests["run"]), str(root))
+    limit = float(project.setting("gate_timeout_minutes"))
+    if gate_missing(cfg):
+        print(f"uyarı: {GATE_MISSING}", flush=True)
+
+    def stop(signum, _frame):   # SIGTERM/SIGHUP (ör. çağıranın süre aşımı): KeyboardInterrupt gibi; adım öldürülür, down koşar
+        raise KeyboardInterrupt(f"sinyal {signum}")
+    old = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)} if env else {}
     try:
         for step in ("up", "migrate"):   # ortam kapısı: sistem gerçekten kalkar, göçler ileri ve geri koşar
             if env.get(step):
-                print(f"ortam kapısı ({step}): {env[step]}", flush=True)
-                rc, out = c.run_limited(env[step], project.root, limit * 60, capture=True)
+                rc, tail = gate_step(c, project, step, env[step], limit * 60)
                 if rc != 0:
-                    tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
                     raise c.Refuse(f"ortam kapısı ({step}) " + ("süre sınırını aştı" if rc is None else f"başarısız (çıkış {rc})")
                                    + f"; faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
         print(f"faz çıkış testleri: {line}", flush=True)
         rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
     finally:
-        if env.get("down"):   # her durumda: kapı ortamı açık bırakmaz
-            print(f"ortam kapısı (down): {env['down']}", flush=True)
-            drc, dout = c.run_limited(env["down"], project.root, limit * 60, capture=True)
-            if drc != 0:
-                print(f"uyarı: ortam kapısı (down) başarısız (çıkış {drc}); servisler açık kalmış olabilir", flush=True)
+        try:
+            if env.get("down"):   # her durumda: kapı ortamı açık bırakmaz
+                drc, dtail = gate_step(c, project, "down", env["down"], limit * 60)
+                if drc != 0:
+                    print("uyarı: ortam kapısı (down) " + ("süre sınırını aştı" if drc is None else f"başarısız (çıkış {drc})")
+                          + f"; servisler açık kalmış olabilir:\n  {dtail}", flush=True)
+        finally:
+            for s, h in old.items():
+                signal.signal(s, h)
     if rc is None:
         raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
     if rc != 0:
@@ -1389,6 +1438,7 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
         print("plan bitti: sıradaki planlı faz yok")
         return 0
     ph = pl.load(nxt)
+    pl.unsettled_refusal(f"{nxt} etkinleşmedi (onaydan sonra yazılan karar; plan bu kararların üstüne kurulur)")
     if not approval(ph):
         raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa nightshift plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
     gaps = pl.approval_gaps(nxt, ph)

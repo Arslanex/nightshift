@@ -52,7 +52,7 @@ tests:
   root: tests
   groups: [unit]
   run: "python3 tests/runner.py {ids}"
-  # env: {up: "bash deploy/scripts/dev/start-services.sh", migrate: "alembic upgrade head && alembic downgrade -1 && alembic upgrade head", down: "docker compose -f deploy/docker/compose.yaml down -v"}
+  # env: {up: "docker compose -p app-gate -f deploy/docker/compose.yaml up -d --wait db", migrate: "alembic upgrade head && alembic downgrade -1 && alembic upgrade head", run: "DATABASE_URL=postgresql://app:app@localhost:55432/app python -m pytest {ids}", down: "docker compose -p app-gate -f deploy/docker/compose.yaml down -v"}
 exceptions: []
 allow_files: []
 confine: {}
@@ -63,7 +63,7 @@ confine: {}
 | `standard`, `profile`, `root` | Standart, veri profili, kaynak kökü |
 | `inventory` | Katman başına paket listesi (kapalı yerleşim: listede olmayan paket açılamaz). `features` sırası importu belirler (B3) |
 | `owns` | Her koleksiyon ya da tablo tek feature'ındır; başkası yalnız o feature'ın servisiyle ulaşır (O1). `shared` herkesin |
-| `tests` | `root`, `groups` (unit, integration, e2e…), `run`: tek tek test kimliklerini koşan komut (`{ids}`); `env`: faz çıkışının ortam kapısı (`up` zorunlu, `migrate`, `down`; projenin kendi kabuk komutları, ayrıntı [plan advance](commands/plan.md#nightshift-plan-advance)) |
+| `tests` | `root`, `groups` (unit, integration, e2e…), `run`: tek tek test kimliklerini koşan komut (`{ids}`); `env`: faz çıkışının ortam kapısı (`up` zorunlu, `migrate`, `run`, `down`; projenin kendi kabuk komutları, ayrıntı [plan advance](commands/plan.md#nightshift-plan-advance)) |
 | `exceptions` | Gerekçeli istisnalar: `{from: <yol>, to: <ne>, why: "..."}` |
 | `allow_files` | Kapalı yerleşimde adı geçen özel dosyalar |
 | `confine` | Ek SDK hapsi (paket → izinli yollar) |

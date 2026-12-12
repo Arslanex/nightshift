@@ -1333,15 +1333,29 @@ def drop_stale(project: Project) -> list[str]:
     return dropped
 
 
+def read_decisions(project: Project) -> tuple[list[dict], str | None]:
+    """arch/decisions.yaml satırları ve okunamadıysa nedeni (bozuk kayıt sessizce boş sayılmaz)."""
+    path = project.root / "arch/decisions.yaml"
+    if not path.exists():
+        return [], None
+    try:
+        data = parse_yaml(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001
+        return [], str(exc)
+    rows = data.get("decisions") if isinstance(data, dict) else None
+    if rows is None and isinstance(data, dict) and not data:
+        return [], None
+    if not isinstance(rows, list):
+        return [], "üst düzeyde decisions: listesi yok"
+    return [d for d in rows if isinstance(d, dict)], None
+
+
 def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dict]]:
     """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer ya da flows'u
     işin akışıdır (feature ya da feature.kavram öneki de olur). Bağı olmayan kararlar ayrıca döner (her işe uyabilir)."""
-    path = project.root / "arch/decisions.yaml"
-    try:
-        rows = (parse_yaml(path.read_text(encoding="utf-8")) or {}).get("decisions") or [] if path.exists() else []
-    except Exception as exc:
-        print(f"  uyarı: arch/decisions.yaml okunamadı ({exc}); kararlar alıntılanmadı", file=sys.stderr)
-        rows = []
+    rows, bad = read_decisions(project)
+    if bad:
+        print(f"  uyarı: arch/decisions.yaml okunamadı ({bad}); kararlar alıntılanmadı", file=sys.stderr)
     files = ["/" + f.strip("/") + "/" for f in rec.get("files") or []]
     flows = [str(f).split("#")[0] for f in rec.get("flows") or []]
     def as_list(v) -> list:
@@ -1349,7 +1363,7 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
 
     hits, unlinked = [], []
     for d in rows:
-        if not isinstance(d, dict) or d.get("status") == "superseded":   # yerine geçen karar uygulanmaz
+        if not isinstance(d, dict) or str(d.get("status") or "").strip().lower() == "superseded":   # yerine geçen karar uygulanmaz
             continue
         pkgs = [str(x).strip("/") for x in as_list(d.get("packages")) if str(x).strip("/")]
         dflows = [str(x) for x in as_list(d.get("flows")) if x]
@@ -2290,6 +2304,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError) as exc:
         print(f"nightshift: beklenmeyen hata: {exc!r}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt as exc:   # Ctrl+C ya da SIGTERM (faz çıkışında ortam kapısı önce kapatıldı)
+        print(f"nightshift: durduruldu{' (' + str(exc) + ')' if str(exc) else ''}", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

@@ -567,11 +567,13 @@ class Plan(unittest.TestCase):
     def test_irreversible_assumption_blocks_phase_approval_and_superseded_decision_asks_cleanup(self):
         """Geri dönüşü zor varsayım onaylanmadan faz planı onaylanmaz; yerine geçen kararın paketi temizlik ister."""
         r = Repo()
+        stub_tests(r)
         dec = r.root / "arch/decisions.yaml"
         dec.write_text("decisions:\n"
-                       "  - {subject: Veritabanı, choice: PostgreSQL, reversible: false, assumption: true}\n"
+                       "  - {subject: Veritabanı, choice: PostgreSQL, reversible: no, assumption: 'True'}\n"
                        "  - {subject: Kuyruk, choice: yerel kuyruk, reversible: true, assumption: true}\n"
-                       "  - {subject: İndirici, choice: eski indirici, status: superseded, superseded_by: Çekici, packages: [features/downloads]}\n")
+                       "  - {subject: İndirici, choice: eski indirici, status: Superseded, superseded_by: Çekici, packages: [src/app/features/downloads/sub]}\n"
+                       "  - {subject: Kayıt, choice: eski, status: superseded, packages: 5}\n")
         r.commit("kararlar")
         r.out("plan", "init")
         r.commit("plan")
@@ -581,14 +583,30 @@ class Plan(unittest.TestCase):
         self.assertIn("karar onay bekliyor (geri dönüşü zor): Veritabanı", check)
         self.assertNotIn("Kuyruk", check)                                          # geri alınır varsayım beklemez
         self.assertIn("karar yerine geçti: İndirici → Çekici; bağlı paket hâlâ var: features/downloads", check)
+        self.assertIn("Kayıt; packages alanı kaynakta bir paket göstermiyor", check)
         res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
         self.assertEqual(res.returncode, 3)
         self.assertIn("Veritabanı: PostgreSQL (varsayım)", res.stderr)
-        dec.write_text(dec.read_text().replace("reversible: false, assumption: true", "reversible: false"))
+        good = dec.read_text().replace("reversible: no, assumption: 'True'", "reversible: no").replace("packages: 5", "packages: []")
+        dec.write_text(good + "   - bozuk\n")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)   # bozuk kayıt kapıyı açmaz
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("arch/decisions.yaml okunamadı", res.stderr)
+        dec.write_text(good)
         r.out("plan", "add", "P1", "--title", "Temizlik: İndirici", "--touch", "features/downloads")
         check = r.nightshift("plan", "check", ok=False).stdout
         self.assertNotIn("karar", check)                                           # onaylandı, temizlik planlandı
         r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("plan", "phase", "P2", "--title", "y")
+        r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("plan", "approve", "P2", "--why", "evet")
+        dec.write_text(good + "  - {subject: Kimlik sağlayıcı, choice: yerel, reversible: false, status: open}\n")   # onaydan sonra
+        for tid in ("P1-I01", "P1-F01"):
+            r.out("plan", "drop", tid, "--why", "x")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("P2 etkinleşmedi", res.stderr)
+        self.assertIn("Kimlik sağlayıcı: yerel (açık)", res.stderr)
 
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
@@ -927,7 +945,8 @@ class AutonomousPlan(unittest.TestCase):
         r = Repo()
         stub_tests(r)
         arch = r.root / "arch/architecture.yaml"
-        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up', migrate: 'python3 tests/mig.py', down: 'touch env_down'}",
+        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up; sleep 2 & echo kalktı', migrate: 'python3 tests/mig.py', "
+                               "run: 'GATE_DB=up python3 tests/stub.py {ids}', down: 'touch env_down'}",
                                arch.read_text(), count=1))
         (r.root / "tests/mig.py").write_text("import sys, os; print('downgrade -1 kırıldı'); sys.exit(0 if os.path.exists('mig_ok') else 1)\n")
         r.out("plan", "init")
@@ -946,10 +965,11 @@ class AutonomousPlan(unittest.TestCase):
         (r.root / "env_down").unlink()
         (r.root / "mig_ok").write_text("")
         out = r.out("plan", "advance")
-        self.assertIn("ortam kapısı (up): touch env_up", out)
+        self.assertIn("ortam kapısı (up): touch env_up", out)                    # arka plandaki süreç kapıyı tutmaz
+        self.assertIn("faz çıkış testleri: GATE_DB=up", out)                     # testler kapının adresleriyle koşar
         self.assertIn("faz çıkış testleri geçti", out)
         self.assertTrue((r.root / "env_down").exists())
-        arch.write_text(arch.read_text().replace("up: 'touch env_up', ", ""))
+        arch.write_text(arch.read_text().replace("up: 'touch env_up; sleep 2 & echo kalktı', ", ""))
         self.assertIn("tests.env", r.nightshift("layout", "check", ok=False).stderr + r.nightshift("layout", "check", ok=False).stdout)   # up zorunlu
 
     def test_advance_refuses_when_the_suite_fails(self):

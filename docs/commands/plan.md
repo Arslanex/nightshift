@@ -260,7 +260,7 @@ nightshift: görev kendini bekleyemez
 
 **Ne yapar.** İki biçimi var:
 
-- **Faz onayı** (`P1`): planı denetler (hata varsa reddeder), geri dönüşü zor ama kullanıcının onaylamadığı karar varsa reddeder (çıkış 3; `arch/decisions.yaml`'da `reversible: false` ile `assumption: true` ya da `status: open`: plan bu kararların üstüne kurulur), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `nightshift approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
+- **Faz onayı** (`P1`): planı denetler (hata varsa reddeder), geri dönüşü zor ama kullanıcının onaylamadığı karar varsa reddeder (çıkış 3; `arch/decisions.yaml`'da `reversible: false` ile `assumption: true` ya da `status: open`; `no`/`yes`, büyük harf de tanınır; kayıt okunamıyorsa da reddeder: plan bu kararların üstüne kurulur), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `nightshift approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
 - **Görev onayı** (`P1-I01`): `proposed` görevi `todo` yapar; bu onay yalnız görevi başlatır. Görev riskliyse (`arch` türü ya da onay isteyen risk sınıfı) kapanışta insan onayı yine istenir; riskli değilse sınıfı onay istemez (akış niyeti, API sözleşmesi gibi değişiklikler yine insana gider).
 
 Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan bu söz gelmeden onaylamaz.
@@ -285,7 +285,7 @@ P1-I01 todo
   not: mimari görev (akış/paket/karar yazar); bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (nightshift approve <W-xxxx>)
 ```
 
-**Çıkış kodları.** 0 · 1 plan hataları, görev yok, faz bitti. **İlgili.** [nightshift close](nightshift.md#nightshift-close) (plan onayının yerine geçtiği durumlar).
+**Çıkış kodları.** 0 · 1 plan hataları, görev yok, faz bitti · 3 geri dönüşü zor karar onay bekliyor. **İlgili.** [nightshift close](nightshift.md#nightshift-close) (plan onayının yerine geçtiği durumlar).
 
 ### nightshift plan advance
 
@@ -293,7 +293,16 @@ P1-I01 todo
 
 **Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. pytest anahtarı `dosya: neden` olduğundan aynı dosyada aynı nedenle atlanan bütün testleri kapsar; `?` anahtarı o fazda adı okunamayan bütün atlamaları kapsar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
 
-**Ortam kapısı.** `arch/architecture.yaml` `tests.env` tanımlıysa testler çalışan sisteme karşı koşar: önce `up` (servisleri kaldırır, ör. `bash deploy/scripts/dev/start-services.sh`), sonra `migrate` (göçler ileri, bir adım geri ve yeniden ileri), sonra bütün test takımı; `down` her durumda en sonda koşar. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3). Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa uyarı yazılır, kapı tutmaz (veritabanı isteyen testler servis olmadan atlanır; atlananlar yine kabul ister).
+**Ortam kapısı.** `arch/architecture.yaml` `tests.env` tanımlıysa testler çalışan sisteme karşı koşar:
+
+- `up` (zorunlu): servisleri kaldırır.
+- `migrate`: göçler ileri, bir adım geri, yeniden ileri.
+- `run`: test takımını kapının servis adresleriyle koşan komut (`{ids}` ister; yoksa `tests.run`). Adresi test komutuna bu verir; `up` ayrı kabukta koşar, ortam değişkeni geçmez.
+- `down`: her durumda en sonda koşar (hata, süre aşımı, Ctrl+C ya da SIGTERM ile durdurulma dahil).
+
+Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kendi ortamını kullanmalıdır (ör. ayrı compose proje adı `-p <ad>-gate` ve ayrı port): `down` geliştirme servislerine dokunmamalı. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3); çıktıları `.claude/work/env-gate-<adım>.log` dosyasına gider (arka plana bırakılan süreç kapıyı tutmaz). Her adım ayrı `gate_timeout_minutes` alır. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa `plan check` ve faz çıkışı uyarır, kapı tutmaz.
+
+**Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3).
 
 **Birikim.** Testlerden önce birikime bakar: karar bekleyen `security` ya da `data` maddesi fazı tutar (çıkış 3), ötekiler listelenir. Ayrıntı: [nightshift plan triage](#nightshift-plan-triage).
 
