@@ -245,7 +245,7 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
 | 3 | Arama yolundaki şemalarda (`current_schemas`) RLS'si açık ama hiç politikası (`pg_policy`) olmayan tablo var mı | "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden): <tablolar>" |
 | 4 | `tenant_id` sütunu olan ama RLS'si kapalı tablo var mı (`pg_catalog` ve `information_schema` hariç) | "kiracı sütunu var ama RLS kapalı: <tablolar>" |
 
-İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = (), tenancy: str = "multi") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. `tenancy="single"` verilince 2. ve 4. denetim atlanır (tek kiracılıda RLS açılmaz; 1. ve 3. kalır). Bilerek böyle bırakılan tabloları (yalnız sahibinin yazdığı, politikasız bir kilit tablosu gibi) `ignore` ile verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
+İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = (), tenancy: str = "multi") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. `tenancy="single"` verilince 2. ve 4. denetim atlanır (tek kiracılıda RLS açılmaz; 1. ve 3. kalır). İskeletin testi bu seçeneği kullanmaz: iki rol doğru kuruluysa 2. ve 4. denetim tek kiracılıda da boş döner; seçenek, tek rolle geçiş dönemindeki projenin kendi testi içindir. Bilerek böyle bırakılan tabloları (yalnız sahibinin yazdığı, politikasız bir kilit tablosu gibi) `ignore` ile verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
 
 ```
 >>> rls_problems(conn)

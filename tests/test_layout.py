@@ -574,6 +574,8 @@ class TenantRules(unittest.TestCase):
         self.assertEqual(mg(0), [])
         self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'create role app login password x nosuperuser'\n")
         self.assertTrue(any("uygulama bu tabloları okuyamaz: notes" in m and "RLS'yi açma" in m for m in mg(0)))   # iki rol: hata
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")  # rls-owner-only: notes\n' + down)
+        self.assertTrue(mg(0))                                                                 # gerekçesiz istisna geçmez
         self.p.write(rel, 'def upgrade():\n    # rls-owner-only: notes yalnız göç rolü yazar\n'
                           '    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + down)
         self.assertEqual(mg(0), [])                                                            # gerekçeli istisna

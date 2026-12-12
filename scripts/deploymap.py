@@ -127,8 +127,15 @@ def _walk(project: Path) -> dict[str, list[Path]]:
     return out
 
 
-ROLE_LINE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+ROLE\b")   # yorum satırı sayılmaz
-APP_ROLE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+ROLE\b.*\bLOGIN\b.*\bNOSUPERUSER\b")   # sahip olmayan giriş rolü
+ROLE_LINE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+(ROLE|USER)\b")   # yorum satırı sayılmaz
+ROLE_STMT = re.compile(r"(?im)^(?![ \t]*(?:#|--))[^\n]*?\bCREATE\s+(?P<kind>ROLE|USER)\b(?P<rest>[^;]{0,400})")
+
+
+def app_role(text: str) -> bool:
+    """Superuser olmayan bir giriş rolü kuruluyor mu: CREATE USER ya da LOGIN'li CREATE ROLE deyimi (noktalı virgüle
+    kadar, çok satırlı olabilir, sıra serbest), SUPERUSER yazılmamış (NOSUPERUSER Postgres'in varsayılanı)."""
+    return any((m["kind"].upper() == "USER" or re.search(r"\bLOGIN\b", m["rest"], re.I))
+               and not re.search(r"\bSUPERUSER\b", m["rest"], re.I) for m in ROLE_STMT.finditer(text))
 
 
 def role_scripts(project: Path) -> list[Path]:
@@ -140,7 +147,7 @@ def role_scripts(project: Path) -> list[Path]:
 
 def roles_defined(project: Path) -> bool:
     """İki veritabanı rolü kuruluyor mu: betikte superuser olmayan bir giriş rolü (deploy-init'in 01-roles.sh'ı gibi)."""
-    return any(APP_ROLE.search(_read(p)) for p in role_scripts(project))
+    return any(app_role(_read(p)) for p in role_scripts(project))
 
 
 def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:

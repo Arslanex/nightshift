@@ -55,6 +55,18 @@ class Proj:
                               capture_output=True, text=True)
 
 
+class AppRoleTests(unittest.TestCase):
+    def test_app_role_statement_forms(self):
+        """issue #12: superuser olmayan giriş rolü; çok satırlı, sıra serbest, CREATE USER; döküm ve yorum sayılmaz."""
+        for text, want in (("CREATE ROLE app LOGIN PASSWORD 'x';", True), ("create role app\n  nosuperuser\n  login;", True),
+                           ("CREATE USER app;", True), (dm.ROLES_SCRIPT, True),
+                           ("CREATE ROLE postgres;\nALTER ROLE postgres WITH SUPERUSER LOGIN;", False),
+                           ("CREATE ROLE admin LOGIN SUPERUSER;", False), ("-- CREATE USER x;", False),
+                           ("# CREATE ROLE app LOGIN;", False), ("CREATE ROLE ro NOLOGIN;", False)):
+            with self.subTest(text[:30]):
+                self.assertEqual(dm.app_role(text), want)
+
+
 class SpecTests(unittest.TestCase):
     def test_scenario_defaults_and_order(self):
         spec = dm.parse_spec({"scenario": "staged", "environments": ["production", "qa", "development", "staging"]})

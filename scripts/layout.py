@@ -778,7 +778,7 @@ def tenancy(project: Path) -> tuple[str | None, str | None]:
         (None, f"tenancy kararının seçimi single ya da multi olmalı: {choices[-1] or '-'}")
 
 
-OWNER_ONLY = re.compile(r"(?m)#\s*rls-owner-only:\s*([\w.\"]+)\s+\S")   # bilerek politikasız tablo: "# rls-owner-only: <tablo> <gerekçe>"
+OWNER_ONLY = re.compile(r"(?m)#[ \t]*rls-owner-only:[ \t]*([\w.\"]+)[ \t]+\S[^\n]{2,}")   # gerekçe aynı satırda   # bilerek politikasız tablo: "# rls-owner-only: <tablo> <gerekçe>"
 
 
 def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = None, tenancy_choice: str | None = None,
@@ -804,7 +804,7 @@ def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = N
     dynamic = {"enable": [], "force": 0, "policy": 0}
     unforced_later: set[str] = set()
     owner_only = {_table_key(m.group(1)) for text in versions.values() for m in OWNER_ONLY.finditer(text)}
-    roles = roles or any(deploymap().APP_ROLE.search(text) for text in versions.values())   # rolü göçle kuran proje
+    roles = roles or any(deploymap().app_role(text) for text in versions.values())   # rolü göçle kuran proje
     for rel, text in versions.items():
         sql = _upgrade_sql(text)
         state: dict[str, str] = {}   # dosya içinde sıra bilinir: tablonun son ENABLE/DISABLE'ı
