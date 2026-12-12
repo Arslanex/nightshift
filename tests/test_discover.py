@@ -175,6 +175,36 @@ class Discover(unittest.TestCase):
                           and q["path"] not in dc.load_answers(root)], [])
         self.assertEqual(dc.load(root, "groups.json")["assign"]["backend/app/routers/mixed.py"]["domain"], "order")
 
+    def test_rediscovery_keeps_decision_rows_it_did_not_write(self):
+        """Yeniden keşif başka biçimli, yerine geçmiş ve aynı konulu karar satırlarını silmez; yalnız kendi cevabını ekler."""
+        root = Path(self.tmp.name) / "dec"
+        dec = root / "arch/decisions.yaml"
+        dec.parent.mkdir(parents=True)
+        body = ("# elle\n---\ndecisions:\n"
+                "  - {subject: Veritabanı, choice: PostgreSQL, why: shape, reversible: false}\n"
+                "  - {subject: \"İndirici\", choice: \"eski\", status: superseded, superseded_by: Çekici, packages: [features/downloads]}\n"
+                "  - {subject: \"İndirici\", choice: \"Çekici\", why: \"yeni\"}\n"
+                "  - subject: Kimlik\n    choice: yerel\n    why: blok biçim\n"
+                "  - {subject: \"a.py\", choice: \"eski\", why: \"x\", date: \"2026-01-01\", by: \"kullanıcı\", source: \"discover\"}\n"
+                "version: 1\n")
+        dec.write_text(body)
+        ans = dc.load_answers(root)
+        self.assertEqual(ans["İndirici"]["choice"], "Çekici")             # yerine geçen satır cevap sayılmaz
+        self.assertEqual(ans["Kimlik"]["choice"], "yerel")                # blok biçim de okunur
+        dc.write_decisions(root, {**ans, "a.py": {"choice": "yeni", "why": "y"}, "b.py": {"choice": "order", "why": "z"}}, "2026-12-12")
+        text = dec.read_text()
+        for line in body.splitlines():
+            if "a.py" not in line:
+                self.assertIn(line, text)
+        self.assertNotIn('choice: "eski", why: "x"', text)               # kendi önceki satırı yenilendi
+        self.assertIn('{subject: "a.py", choice: "yeni"', text)
+        self.assertLess(text.index('"b.py"'), text.index("version: 1"))   # liste içine eklendi
+        rows = dc.decision_rows(root)
+        self.assertEqual(len(rows), 6)
+        self.assertIn(("İndirici", "superseded"), {(d["subject"], d.get("status")) for d in rows})
+        dc.write_decisions(root, dc.load_answers(root), "2026-12-12")     # yalnız eski cevaplar: dosya değişmez
+        self.assertEqual(dec.read_text(), text)
+
     def test_shared_table_answer_is_kept_and_late_answer_needs_a_rerun(self):
         root = self.flat()
         write(root, "backend/app/models/journal.py", "from app.db import Base\nclass Journal(Base):\n    __tablename__ = 'journal'\n")

@@ -8,7 +8,7 @@ Keşif **LLM çağırmaz**. Betik kodu tarar, aşama aşama bir envanter çıkar
 
 Aşamalar: S0 kök, S1 envanter, S2 graf, S3 rol, S4 grup, S5 mimari, S6 eşleme. Ara dosyalar geçici `.claude/discover/` klasöründedir; `finalize` bunu siler (`--keep` korur).
 
-`finalize` şunları yazar: `arch/architecture.yaml`, `arch/flows/`, `arch/decisions.yaml`, `arch/baseline.json`, türetilmiş dosyalar (`entries.yaml`, `auth.yaml`, `tests.yaml`, `runtime.yaml`, `packages/`) ve yoksa `.claude/ownership.yaml`.
+`finalize` şunları yazar: `arch/architecture.yaml`, `arch/flows/`, `arch/decisions.yaml` (yalnız yeni cevaplar eklenir; var olan satırlara, başka biçimde ya da elle yazılmış ve yerine geçmiş kararlar dahil, dokunulmaz), `arch/baseline.json`, türetilmiş dosyalar (`entries.yaml`, `auth.yaml`, `tests.yaml`, `runtime.yaml`, `packages/`) ve yoksa `.claude/ownership.yaml`.
 
 Guard'a göre ajanlar yalnız `(boş)`, `questions`, `group` ve `files` komutlarını çalıştırır; geri kalanı ana oturum ve insanındır. Hatalar `discover: <mesaj>` biçimindedir.
 

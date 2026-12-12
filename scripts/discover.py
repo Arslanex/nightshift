@@ -128,40 +128,60 @@ DECISIONS = "arch/decisions.yaml"
 JSTR = r'"(?:[^"\\]|\\.)*"'   # JSON dizgesi
 
 
+def decision_rows(project: Path) -> list[dict]:
+    """Kalıcı karar satırları, yazım biçiminden bağımsız (nightshift'in YAML okuyucusuyla); okunamazsa boş."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import importlib
+    return importlib.import_module("layout").NIGHTSHIFT.read_decisions(type("P", (), {"root": project})())[0]
+
+
 def load_answers(project: Path) -> dict:
-    """Cevaplar: kalıcı kararlar (arch/decisions.yaml) + bu keşifte verilenler (answers.json, önceliklidir)."""
+    """Cevaplar: kalıcı kararlar (arch/decisions.yaml; yerine geçenler sayılmaz) + bu keşifte verilenler (answers.json, önceliklidir)."""
     out = {}
-    path = project / DECISIONS
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            m = re.match(rf"^  - \{{subject: ({JSTR}), choice: ({JSTR}), why: ({JSTR})", line)
-            if m:
-                out[json.loads(m.group(1))] = {"choice": json.loads(m.group(2)), "why": json.loads(m.group(3)), "kept": True}
+    if (project / DECISIONS).exists():
+        for d in decision_rows(project):
+            if d.get("subject") is None or str(d.get("status") or "").strip().lower() == "superseded":
+                continue
+            out[str(d["subject"])] = {"choice": d.get("choice"), "why": d.get("why"), "kept": True}
     if (project / WORK / "answers.json").exists():
         out.update(load(project, "answers.json"))
     return out
 
 
 def write_decisions(project: Path, answers: dict, today: str) -> Path:
-    """Cevapları kalıcı karar dosyasına yazar (var olanlar korunur, tarihleri değişmez)."""
+    """Bu keşfin yeni cevaplarını kalıcı karar dosyasına ekler. Var olan satırlara dokunmaz (başka biçimde yazılmış,
+    yerine geçmiş ya da aynı konulu satırlar dahil); yalnız bu keşfin daha önce yazdığı aynı konulu satırı yeniler."""
     path = project / DECISIONS
-    old = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            m = re.match(rf"^  - \{{subject: ({JSTR})", line)
-            if m:
-                old[json.loads(m.group(1))] = line
-    rows = dict(old)
-    for subject, a in answers.items():
-        if subject in old and a.get("kept"):
-            continue
-        rows[subject] = (f"  - {{subject: {json.dumps(subject, ensure_ascii=False)}, choice: {json.dumps(a['choice'], ensure_ascii=False)}, "
-                         f"why: {json.dumps(a['why'], ensure_ascii=False)}, date: \"{today}\", by: \"kullanıcı\", source: \"discover\"}}")
-    head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). nightshift discover yeniden koşunca",
-            "# bunları önceki cevap sayar; mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.",
-            "decisions:" if rows else "decisions: []"]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(head + [rows[k] for k in sorted(rows)]) + "\n", encoding="utf-8")
+    new = {subject: (f"{{subject: {json.dumps(subject, ensure_ascii=False)}, choice: {json.dumps(a['choice'], ensure_ascii=False)}, "
+                     f"why: {json.dumps(a['why'], ensure_ascii=False)}, date: \"{today}\", by: \"kullanıcı\", source: \"discover\"}}")
+           for subject, a in sorted(answers.items()) if not a.get("kept")}
+    if not path.exists():
+        head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). nightshift discover yeniden koşunca",
+                "# bunları önceki cevap sayar; mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.",
+                "decisions:" if new else "decisions: []"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(head + [f"  - {row}" for row in new.values()]) + "\n", encoding="utf-8")
+        return path
+    if not new:
+        return path
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for k, line in enumerate(lines):   # bu keşfin önceki satırı (aynı konu, source discover, yerine geçmemiş) yenilenir
+        m = re.match(rf"^(\s*)- \{{subject: ({JSTR}),", line)
+        if m and 'source: "discover"' in line and "superseded" not in line and json.loads(m.group(2)) in new:
+            lines[k] = m.group(1) + "- " + new.pop(json.loads(m.group(2)))
+    if new:
+        key = next((k for k, line in enumerate(lines) if re.match(r"^decisions:\s*(\[\s*\])?\s*(#.*)?$", line)), None)
+        if key is None:
+            lines += ["decisions:"]
+            key = len(lines) - 1
+        lines[key] = "decisions:"
+        end = next((k for k in range(key + 1, len(lines))
+                    if lines[k].strip() and not lines[k][0].isspace() and not lines[k].startswith(("#", "-"))), len(lines))
+        while end > key + 1 and not lines[end - 1].strip():
+            end -= 1
+        indent = next((re.match(r"^(\s*)- ", lines[k]).group(1) for k in range(key + 1, end) if re.match(r"^\s*- ", lines[k])), "  ")
+        lines[end:end] = [f"{indent}- {row}" for row in new.values()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
