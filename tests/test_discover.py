@@ -196,7 +196,7 @@ class Discover(unittest.TestCase):
         _, added, warn = dc.write_decisions(root, {**ans, "a.py": {"choice": "yeni", "why": "y"}, "b.py": {"choice": "order", "why": "z"},
                                                    "Kimlik": {"choice": "oauth", "why": "w"}}, "2026-12-12")
         self.assertEqual(added, 3)
-        self.assertEqual(warn, ["aynı konuda başka bir etkin karar var: Kimlik; eskisini status: superseded yap"])
+        self.assertEqual(warn, ["aynı konuda başka bir etkin karar var: Kimlik; eskisini status: superseded yap (açıksa kapat)"])
         text = dec.read_text()
         for line in body.splitlines():
             if "a.py" not in line:

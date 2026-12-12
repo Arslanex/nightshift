@@ -187,7 +187,7 @@ def write_decisions(project: Path, answers: dict, today: str) -> tuple[Path, int
                 and json.loads(m.group(2)) in new:
             lines[k] = m.group(1) + "- " + new.pop(json.loads(m.group(2)))
     active = {str(d.get("subject")) for d in decision_rows(project) if str(d.get("status") or "").strip().lower() != "superseded"}
-    warnings = [f"aynı konuda başka bir etkin karar var: {s}; eskisini status: superseded yap" for s in new if s in active]
+    warnings = [f"aynı konuda başka bir etkin karar var: {s}; eskisini status: superseded yap (açıksa kapat)" for s in new if s in active]
     if new:
         if key is None:
             lines += ["decisions:"]
@@ -1728,6 +1728,8 @@ def main(argv: list[str]) -> int:
         except DecisionsError as exc:
             print(f"discover: {exc}", file=sys.stderr)
             return 1
+        for w in dec_warn:   # sonraki adım düşse de görünsün
+            print(f"uyarı: {w}")
         dest = project / lay.MANIFEST
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(mapping["architecture_yaml"], encoding="utf-8")
@@ -1743,8 +1745,6 @@ def main(argv: list[str]) -> int:
             shutil.rmtree(project / WORK)
         print(f"{lay.MANIFEST} yazıldı (katmanlar, envanter, " + ("map, " if "layout: mapped" in mapping["architecture_yaml"] else "") + "veri sahipliği)")
         print(f"{dec.relative_to(project).as_posix()}: bu keşifte {added} karar yazıldı (gerekçeleriyle)")
-        for w in dec_warn:
-            print(f"uyarı: {w}")
         print(f"akışlar: {n} akış, {len(written)} dosya (arch/flows/)")
         print(f"türetilenler: {', '.join(facts) or '-'}")
         print(f"taban: {base} (bugünkü ihlaller dondu; yenileri engellenir)")
