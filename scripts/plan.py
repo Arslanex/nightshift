@@ -72,10 +72,6 @@ def write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def work_id(t: dict) -> str:
-    return t.get("work") or "<W-xxxx>"
-
-
 def approval(ph: dict) -> dict:
     """Fazın plan onayı; bozuk ya da elle yazılmış (eşleme olmayan) değer onay sayılmaz."""
     ap = ph.get("approved")
@@ -760,7 +756,7 @@ class Plan:
         lines += [f"karar   {d.get('subject')}: {d.get('choice')}" + ("  [varsayım]" if d.get("assumption") is True else "")
                   + "  (arch/decisions.yaml, olduğu gibi)" for d in linked]
         if general:
-            lines.append(f"karar   genel {len(general)} karar: nightshift show {work_id(t)} --for writer")
+            lines.append(f"karar   genel {len(general)} karar: nightshift show {t.get('work') or '<W-xxxx>'} --for writer")
         files, shared = self.task_files(t, tid)
         lines += [f"dosya   {f}" for f in files]
         markers = [f for f in shared if f.endswith("/__init__.py")]
@@ -1099,8 +1095,8 @@ def exit_command(run: str, root: str) -> str:
     line = run.replace("{ids}", root)
     if "{report}" in line:   # rapor seçenekleri yalnız verify --run'ındır (görev kapısıyla aynı ayıklama)
         line = " ".join(t for t in shlex.split(line) if "{report}" not in t and not t.startswith("--reporter"))
-    if re.search(r"\bpytest\b", line) and not re.search(r"(?:^|\s)-r\w", line):
-        line = re.sub(r"\bpytest\b", "pytest -rs", line, count=1)
+    if not re.search(r"(?:^|\s)-r\w", line):
+        line = re.sub(r"(?:^|(?<=[\s/]))pytest(?=\s|$)", "pytest -rs", line, count=1)   # komut olarak pytest (pytest-env klasörü değil)
     return line
 
 
@@ -1114,29 +1110,16 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     tests = (cfg.manifest.get("tests") or {}) if cfg else {}
     if not tests.get("run"):
         return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
-    import shlex
-    import subprocess
     root = tests.get("root") or (cfg.src.relative_to(cfg.project).as_posix() if cfg.ts else "tests")   # kapıdaki gibi göreli
     line = exit_command(str(tests["run"]), str(root))
     limit = float(project.setting("gate_timeout_minutes"))
     print(f"faz çıkış testleri: {line}", flush=True)
-    import os
-    import signal
-    proc = subprocess.Popen(line, shell=True, cwd=str(project.root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, start_new_session=True)
-    try:
-        out, _ = proc.communicate(timeout=limit * 60)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)   # kabuk zincirindeki alt süreçler de (uv run pytest gibi)
-        except ProcessLookupError:
-            pass
-        proc.communicate()
+    rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
+    if rc is None:
         raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
-    res = subprocess.CompletedProcess(line, proc.returncode)
-    if res.returncode != 0:
+    if rc != 0:
         tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
-        raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {res.returncode}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
+        raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {rc}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
     count, names = skipped_tests(out)
     exiting = [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") == "done"]
     accepted = {x.get("test") for pid in exiting for x in (pl.load(pid).get("accepted_skips") or []) if isinstance(x, dict)}

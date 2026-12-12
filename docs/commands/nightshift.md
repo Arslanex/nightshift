@@ -1559,7 +1559,7 @@ senden beklenen: yok
 
 ### nightshift archive
 
-**Ne yapar.** Biten fazları `.claude/plan/archive/` altına (önce `nightshift plan advance` ile aynı faz çıkış testleri koşar: kalan ya da kabul edilmemiş atlanan test varsa çıkış 3 ve hiçbir şey taşınmaz; fazın dalları ana dala girmemişse, yani elle yürütülen fazda birleştirme kullanıcıya bırakıldıysa, testler fazın kodu olmadan koşmaz ve bu uyarıyla söylenir), kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
+**Ne yapar.** Biten fazları `.claude/plan/archive/` altına (önce `nightshift plan advance` ile aynı faz çıkış testleri koşar: kalan ya da kabul edilmemiş atlanan test varsa çıkış 3 ve hiçbir şey taşınmaz; fazın dalları ana dala girmemişse testler fazın kodu olmadan koşmaz: onaylı fazda `archive` reddeder ve `nightshift plan advance`'i gösterir (birleştirir ve testleri koşar), elle yürütülen fazda birleştirme kullanıcının kararıdır, faz arşivlenir ve testlerin koşulmadığı, yani kapının atlandığı uyarıyla söylenir), kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
 
 **Kim çalıştırır.** Ana oturum.
 

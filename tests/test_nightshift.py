@@ -164,6 +164,9 @@ class OpenTests(Base):
         self.assertIn("önceki inceleme commit", out)
         self.assertIn("must fix: a.py:1 x", out)
         self.assertIn("kapatılacak bulgular (son inceleme): must fix: a.py:1 x", self.r.nightshift("show", "W-0001", "--for", "writer").stdout)
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=fail:tests/x.py:3 boom")
+        self.assertIn(f"önceki tester raporu commit {head}: lint=pass, test=fail: tests/x.py:3 boom",
+                      self.r.nightshift("show", "W-0001", "--for", "tester").stdout)
 
     def test_start_skill_parts_it_points_to_exist(self):
         skill = (PKG / "skills" / "start" / "SKILL.md").read_text()

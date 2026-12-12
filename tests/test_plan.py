@@ -707,8 +707,8 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("testler kalıyor", res.stderr)
         self.assertIn("FAIL tests/unit/x.py::test_a", res.stderr)
 
-    def test_card_quotes_linked_decisions_and_broken_manifest_stops_planning(self):
-        """issue #8: görev kartı işe bağlı kararları kayıttan alıntılar. Bozuk bildirimde görev katmansız açılmaz."""
+    def test_card_quotes_linked_decisions(self):
+        """issue #8: görev kartı işe bağlı kararları kayıttan alıntılar."""
         r = Repo()
         (r.root / "arch/decisions.yaml").write_text(
             "decisions:\n"
@@ -725,6 +725,13 @@ class AutonomousPlan(unittest.TestCase):
         self.assertNotIn("tek yazıcı", card)
         self.assertIn("karar   genel 1 karar", card)
         self.assertIn("karar   Depo: tek yazıcı  [varsayım]", r.out("plan", "show", "P1-I01"))
+
+    def test_broken_manifest_stops_planning(self):
+        """Katman ve dosyalar bildirimden gelir: okunamazsa görev katmansız açılmaz, plan check hata sayar."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
         arch = r.root / "arch/architecture.yaml"
         arch.write_text(arch.read_text().replace("{ids}", "tests"))
         res = r.nightshift("plan", "add", "P1", "--title", "X", "--touch", "infra/store", ok=False)
@@ -739,6 +746,8 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(ec("python -m pytest -q -ra {ids}", "tests"), "python -m pytest -q -ra tests")      # -r zaten var
         self.assertEqual(ec("python3 tests/runner.py {ids} && true", "tests"), "python3 tests/runner.py tests && true")
         self.assertEqual(ec("npx vitest run {ids} --reporter=json --outputFile={report}", "src"), "npx vitest run src")
+        self.assertEqual(ec("cd pytest-env && .venv/bin/pytest -q {ids}", "tests"), "cd pytest-env && .venv/bin/pytest -rs -q tests")
+        self.assertEqual(ec("pytest {ids}", "tests"), "pytest -rs tests")
 
     def test_archive_says_exit_tests_did_not_run_for_unmerged_branches(self):
         """Elle yürütülen fazda birleştirme kullanıcının kararı: archive fazı arşivler ama testleri fazın kodu olmadan
@@ -757,6 +766,23 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("P1-I01 W-0001", res.stderr)
         self.assertNotIn("geçti", res.stdout)
         self.assertIn("arşivlenen faz: P1", res.stdout)
+
+    def test_archive_does_not_bypass_the_exit_gate_of_an_approved_phase(self):
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001")                                               # onaylı planda --merge unutuldu
+        res = r.nightshift("archive", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("nightshift plan advance", res.stderr)
+        self.assertIn("P1   done", r.out("plan"))
+        self.assertIn("faz çıkış testleri geçti", r.out("plan", "advance"))   # advance birleştirir ve testleri koşar
 
     def test_skipped_tests_reads_common_runners(self):
         sk = PLAN.skipped_tests

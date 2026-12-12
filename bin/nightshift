@@ -1378,7 +1378,7 @@ def show_for(project: Project, rec: dict, role: str) -> None:
     for key, label in (("files", "dosyalar"), ("shared", "ortak kayıt dosyaları (yalnız satır eklenir)"), ("flows", "akışlar")):
         if rec.get(key):
             print(f"  {label}: " + ", ".join(rec[key]))
-    for gate, cmds in (rec.get("gate_commands") or {}).items():
+    for gate in (rec.get("gate_commands") or {}):
         print(f"  kapı {gate}: nightshift gate {rec['id']} {gate}")
     if "flows" in (rec.get("gates") or []):
         print(f"  kapı flows: nightshift gate {rec['id']} flows")
@@ -1396,7 +1396,9 @@ def show_for(project: Project, rec: dict, role: str) -> None:
     if role == "tester":
         prev = latest_report(events, "tester")
         if prev:
-            print(f"  önceki tester raporu commit {((prev.get('data') or {}).get('commit')) or '?'}: {prev.get('why') or '-'}")
+            d = prev.get("data") or {}
+            gates = ", ".join(f"{g}={v.get('result')}" + (f": {v['reason']}" if v.get("reason") else "") for g, v in (d.get("gates") or {}).items())
+            print(f"  önceki tester raporu commit {d.get('commit') or '?'}: {gates or '-'}" + (f"; not: {prev['why']}" if prev.get("why") else ""))
     if role in ("writer", "deployer"):
         prev = latest_report(events, "reviewer")
         if prev and (prev.get("data") or {}).get("verdict") == "düzeltilmeli":
@@ -1494,6 +1496,33 @@ def cmd_status(project: Project, a) -> int:
     return 0
 
 
+def run_limited(line: str, cwd: Path, seconds: float, capture: bool = False) -> tuple[int | None, str]:
+    """Kabuk komutunu süre sınırıyla koşar (kapı ve faz çıkış testleri). Süre dolunca bütün süreç grubu durdurulur
+    (uv run pytest gibi zincirlerin alt süreçleri dahil); çıkış kodu yerine None döner. capture yoksa çıktı akar."""
+    proc = subprocess.Popen(line, shell=True, cwd=str(cwd), start_new_session=True, text=True,
+                            **({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if capture else {}))
+    try:
+        out, _ = proc.communicate(timeout=seconds)
+        return proc.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                proc.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if capture:
+            proc.communicate()
+        return None, ""
+    except KeyboardInterrupt:
+        os.killpg(proc.pid, signal.SIGKILL)
+        raise
+
+
 def cmd_gate(project: Project, a) -> int:
     """İş kaydındaki kapı komutunu worktree'de süre sınırıyla koşar (tester bununla koşar). Asılı ya da sonsuz bekleyen
     komut süre dolunca bütün süreç grubuyla öldürülür; kapı "süre aşıldı" ile düşer (çıkış 124). Çıktı olduğu gibi akar."""
@@ -1523,26 +1552,11 @@ def cmd_gate(project: Project, a) -> int:
     limit = int(limit) if limit == int(limit) else limit
     print(f"nightshift gate {a.gate}: {line}  (süre sınırı {limit} dk)", flush=True)
     started = time.monotonic()
-    proc = subprocess.Popen(line, shell=True, cwd=str(wt), start_new_session=True)
-    try:
-        rc = proc.wait(timeout=limit * 60)
-    except subprocess.TimeoutExpired:
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(proc.pid, sig)
-            except ProcessLookupError:
-                break
-            try:
-                proc.wait(timeout=10)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+    rc, _ = run_limited(line, wt, limit * 60)
+    if rc is None:
         print(f"nightshift gate: {a.gate} süre sınırını aştı ({limit} dk; komut ve alt süreçleri durduruldu). "
               f"Rapor: --gate {a.gate}=fail:süre aşıldı ({limit} dk). Sınır .claude/ownership.yaml gate_timeout_minutes", flush=True)
         return 124
-    except KeyboardInterrupt:
-        os.killpg(proc.pid, signal.SIGKILL)
-        raise
     print(f"nightshift gate {a.gate}: çıkış {rc}, {int(time.monotonic() - started)} sn", flush=True)
     return rc
 
@@ -2071,6 +2085,10 @@ def cmd_archive(project: Project, a) -> int:
                         rc, tip = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{rec.get('branch')}"], project.root)
                         if rc == 0 and tip.strip() and git(["merge-base", "--is-ancestor", tip.strip(), "HEAD"], project.root)[0] != 0:
                             loose.append(f"{tid} {t['work']} ({rec.get('branch')})")
+                approved = [pid for pid in done_phases if plan_module().approval(pl.load(pid))]
+                if loose and approved:   # onaylı planda dalları advance birleştirir ve testleri koşar; archive kapıyı atlatmaz
+                    raise Refuse(f"onaylı fazın dalları ana dala girmedi ({', '.join(loose)}); faz arşivlenmedi: "
+                                 "nightshift plan advance birleştirir ve faz çıkış testlerini koşar", EXIT_LIMIT)
                 if loose:   # elle yürütülen faz: birleştirme kullanıcının kararı; fazın kodu olmadan koşan test bir şey kanıtlamaz
                     print("uyarı: faz çıkış testleri koşulmadı: biten fazın dalları ana dala girmedi (" + ", ".join(loose)
                           + "); birleştirince testleri koş. Onaylı planda nightshift plan advance birleştirir ve testleri koşar", file=sys.stderr)

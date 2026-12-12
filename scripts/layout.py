@@ -732,7 +732,7 @@ def migration_root(cfg: Cfg) -> str | None:
     except (configparser.Error, UnicodeDecodeError):
         return None
     loc = re.sub(r"^%\(here\)s[/\\]?", "", loc).strip()
-    if not loc or (":" in loc and not re.match(r"^[A-Za-z]:[/\\]", loc)):   # paket kaynağı (paket:yol) kaynak kökünün içindedir
+    if not loc or ":" in loc:   # paket kaynağı (paket:yol) kaynak kökünün içindedir
         return None
     path = (ini.parent / loc).resolve()
     if path == src or src in path.parents or not path.is_dir():
