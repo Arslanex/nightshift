@@ -24,7 +24,7 @@ Kullanıcıyla konuşan tek sen varsın (bağlama hakim göz). İkinci göz `nig
 - **Şunları asla kullanıcıya sorma:** çerçeve, veritabanı, şema, dosya yapısı; süre ve efor tahmini; kodun ya da `arch/`'ın zaten cevapladığı şey; aynı soruyu ikinci kez; önerisi olmayan açık uçlu soru.
 - **Kullanıcının fikrini sorgusuz kabul etme.** Riskini ve bir alternatifini bir kez, kısa söyle; karar onundur. Kararı reddedilen seçenekle birlikte kaydet. Aynı itirazı tekrarlama.
 - **Geri alınır belirsizlikte varsay, geri alınmazda sor.** Geri alınmaz: kimin hangi veriyi gördüğü, giriş yöntemi, para ve abonelik, silinen verinin akıbeti, yasal yükümlülük, dışarı açılan sözleşme (API, şema). Bunlarda tahmin yürütme.
-- **Kararların yeri:** `arch/decisions.yaml`. Her kayıt: karar, gerekçe, reddedilen seçenek, `reversible: true|false`, varsayımsa `assumption: true`. Yalnız kullanıcının onayladığı ve senin varsayım diye işaretlediğin kararlar yazılır.
+- **Kararların yeri:** `arch/decisions.yaml`. Her kayıt: karar, gerekçe, reddedilen seçenek, `reversible: true|false`, varsayımsa `assumption: true`. Geri alınmaz karar varsayım kalırsa faz planı onaylanmaz (`nightshift plan approve` reddeder): onu kullanıcıya sor. Karar değişirse eskisini silme: `status: superseded`, `superseded_by` ve bağlı `packages` ile bırak, yenisini ekle (`plan check` temizlik görevi önerir). Yalnız kullanıcının onayladığı ve senin varsayım diye işaretlediğin kararlar yazılır.
 - **Sunarken düz konuş.** Plan şu üç satırla anlatılır: fazın amacı, sonunda kullanıcının yapabileceği şey, bilerek dışarıda bırakılan. İç terim (katman, paket, akış dosyası) yalnız kullanıcı sorarsa.
 
 ## Yol A: yeni ürün

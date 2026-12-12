@@ -564,6 +564,32 @@ class Plan(unittest.TestCase):
         r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
         self.assertNotIn("P1-I01: giriş", r.nightshift("plan", "check", ok=False).stdout)   # akışı taşımayan görevin borcu değil
 
+    def test_irreversible_assumption_blocks_phase_approval_and_superseded_decision_asks_cleanup(self):
+        """Geri dönüşü zor varsayım onaylanmadan faz planı onaylanmaz; yerine geçen kararın paketi temizlik ister."""
+        r = Repo()
+        dec = r.root / "arch/decisions.yaml"
+        dec.write_text("decisions:\n"
+                       "  - {subject: Veritabanı, choice: PostgreSQL, reversible: false, assumption: true}\n"
+                       "  - {subject: Kuyruk, choice: yerel kuyruk, reversible: true, assumption: true}\n"
+                       "  - {subject: İndirici, choice: eski indirici, status: superseded, superseded_by: Çekici, packages: [features/downloads]}\n")
+        r.commit("kararlar")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        check = r.nightshift("plan", "check", ok=False).stdout
+        self.assertIn("karar onay bekliyor (geri dönüşü zor): Veritabanı", check)
+        self.assertNotIn("Kuyruk", check)                                          # geri alınır varsayım beklemez
+        self.assertIn("karar yerine geçti: İndirici → Çekici; bağlı paket hâlâ var: features/downloads", check)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("Veritabanı: PostgreSQL (varsayım)", res.stderr)
+        dec.write_text(dec.read_text().replace("reversible: false, assumption: true", "reversible: false"))
+        r.out("plan", "add", "P1", "--title", "Temizlik: İndirici", "--touch", "features/downloads")
+        check = r.nightshift("plan", "check", ok=False).stdout
+        self.assertNotIn("karar", check)                                           # onaylandı, temizlik planlandı
+        r.out("plan", "approve", "P1", "--why", "evet")
+
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
         r = Repo()

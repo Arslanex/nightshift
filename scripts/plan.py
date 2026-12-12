@@ -565,10 +565,51 @@ class Plan:
         covered = set(approval(ph).get("tasks") or [])
         return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and tid not in covered)
 
+    def decisions(self) -> list[dict]:
+        path = self.project.root / "arch/decisions.yaml"
+        try:
+            rows = (self.c.parse_yaml(path.read_text(encoding="utf-8")) or {}).get("decisions") or [] if path.exists() else []
+        except Exception:  # noqa: BLE001  (okunamayan kayıt plan check'te mimari hatası olarak zaten görünür)
+            return []
+        return [d for d in rows if isinstance(d, dict)]
+
+    def unsettled(self) -> list[dict]:
+        """Geri dönüşü zor ama kullanıcının onaylamadığı kararlar: varsayım ya da açık soru (issue #10)."""
+        return [d for d in self.decisions() if d.get("reversible") in (False, "false") and d.get("status") != "superseded"
+                and (d.get("assumption") in (True, "true") or d.get("status") == "open")]
+
+    def superseded_leftovers(self) -> list[str]:
+        """Yerine geçen kararın bağlı paketleri kodda duruyor ve onlara dokunan açık görev yok: temizlik önerisi."""
+        _, cfg, _ = self.std()
+        if cfg is None:
+            return []
+        busy = [p for ph in self.live().values() for t in ph["tasks"].values() if t.get("status") not in FINISHED
+                for p in t.get("touches") or []]
+        out = []
+        for d in self.decisions():
+            if d.get("status") != "superseded":
+                continue
+            pkgs = [d["packages"]] if isinstance(d.get("packages"), str) else list(d.get("packages") or [])
+            for pkg in (str(x).strip("/") for x in pkgs):
+                layer, _, name = pkg.partition("/")
+                if name not in (cfg.inventory.get(layer) or ()) or any(p == pkg or p.startswith(pkg + "/") or pkg.startswith(p + "/") for p in busy):
+                    continue
+                out.append(f"karar yerine geçti: {d.get('subject')}" + (f" → {d['superseded_by']}" if d.get("superseded_by") else "")
+                           + f"; bağlı paket hâlâ var: {pkg}. Temizlik: nightshift plan add <faz> --title \"Temizlik: {d.get('subject')}\" "
+                           f"--touch {pkg} (paket bilerek kalıyorsa kararın packages alanından çıkar)")
+        return out
+
     def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str], list[str]]:
         errors, warnings = self.check(pid)
         if errors:
             raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(nightshift plan check {pid})")
+        open_ = self.unsettled()
+        if open_:
+            raise self.c.Refuse(f"{pid} onaylanamaz: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml); "
+                                "plan bunların üstüne kurulur. Kullanıcıya sor; onaylarsa kaydın assumption alanını kaldır ya da status: open "
+                                "yerine kararı yaz, değiştirirse eskisini status: superseded yap ve yenisini ekle\n  "
+                                + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
+                                              + (" (varsayım)" if d.get("assumption") in (True, "true") else " (açık)") for d in open_), self.c.EXIT_LIMIT)
         ph = self.load(pid)
         if ph.get("status") == "done":
             raise self.c.Refuse(f"{pid} zaten bitti")
@@ -915,6 +956,8 @@ class Plan:
                 flow_specs = {f["id"]: f["spec"] for f in ap.flows if isinstance(f["spec"], dict)}
             except Exception:  # noqa: BLE001
                 flows_known = None
+        warnings += [f"karar onay bekliyor (geri dönüşü zor): {d.get('subject')}: {d.get('choice') or '?'}; faz onayı bunu ister"
+                     for d in self.unsettled()] + self.superseded_leftovers()
         all_ids = {tid: (pid, t) for pid, ph in self.live().items() for tid, t in ph["tasks"].items()}
         for pid, ph in self.live().items():
             if only and pid != only:
