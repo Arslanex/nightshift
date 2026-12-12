@@ -124,7 +124,7 @@ decisions: []
 
 ```yaml
 decisions:
-  - {subject: "Kiracı modeli", choice: "çok kiracılı", why: "aynı şirketten birkaç kişi aynı veriyi görecek", date: "2026-01-15", by: "kullanıcı", source: "discover"}
+  - {subject: "backend/app/routers/mixed.py", choice: "order", why: "sipariş ekranının uçları", date: "2026-01-15", by: "kullanıcı", source: "discover"}
 ```
 
 Bir karar belirli paketleri ya da akışları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]` ve `flows: ["orders.checkout"]` alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar; ana oturum kararı kendi cümlesiyle aktarmaz.

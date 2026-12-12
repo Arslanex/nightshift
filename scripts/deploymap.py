@@ -127,10 +127,20 @@ def _walk(project: Path) -> dict[str, list[Path]]:
     return out
 
 
-def roles_defined(project: Path) -> bool:
-    """İki veritabanı rolü kuruluyor mu: dağıtımın veri klasöründe CREATE ROLE taşıyan betik (deploy-init yazar)."""
+ROLE_LINE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+ROLE\b")   # yorum satırı sayılmaz
+APP_ROLE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+ROLE\b.*\bLOGIN\b.*\bNOSUPERUSER\b")   # sahip olmayan giriş rolü
+
+
+def role_scripts(project: Path) -> list[Path]:
+    """Dağıtımın veri klasöründe rol kuran betikler (.sh/.sql, 1 MB'a kadar; yedek ve dökümler okunmaz)."""
     data = project / ROOT / "data"
-    return data.is_dir() and any(p.is_file() and "CREATE ROLE" in _read(p) for p in data.rglob("*"))
+    return [p for p in sorted(data.rglob("*")) if p.is_file() and p.suffix in (".sh", ".sql") and p.stat().st_size <= 1 << 20
+            and ROLE_LINE.search(_read(p))] if data.is_dir() else []
+
+
+def roles_defined(project: Path) -> bool:
+    """İki veritabanı rolü kuruluyor mu: betikte superuser olmayan bir giriş rolü (deploy-init'in 01-roles.sh'ı gibi)."""
+    return any(APP_ROLE.search(_read(p)) for p in role_scripts(project))
 
 
 def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:
@@ -139,8 +149,8 @@ def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] |
     walk = walk or _walk(project)
     out = []
     data = project / ROOT / "data"
-    scripts = [p for p in sorted(data.rglob("*")) if p.is_file() and "CREATE ROLE" in _read(p)] if data.is_dir() else []
-    if not scripts and not any("CREATE ROLE" in _read(p).upper() for p in walk["migrations"]):
+    scripts = role_scripts(project)
+    if not scripts and not any(ROLE_LINE.search(_read(p)) for p in walk["migrations"]):
         out.append(("P10", ROLES, "veritabanı rolleri kurulmuyor: uygulama kurulum kullanıcısıyla (superuser, tablo sahibi) "
                                   "bağlanır ve RLS hiç uygulanmaz; iskelet: nightshift layout deploy-init (uyarı)"))
     composes = [rel for rel in present if re.search(r"(^|/)compose[\w.-]*\.ya?ml$", rel)]

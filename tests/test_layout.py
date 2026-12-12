@@ -553,8 +553,10 @@ class TenantRules(unittest.TestCase):
         """issue #12: kiracı modeli kararı RLS kurallarını belirler; politikasız RLS + iki rol hatadır; iskelet RLS testini yazar."""
         test = (self.p.root / "tests/integration/infra/database/test_rls.py").read_text()   # iskelet: multi kararıyla
         self.assertIn('from app.infra.database import rls_problems', test)
-        self.assertIn('TENANCY = "multi"', test)
+        self.assertNotIn("TENANCY", test)                                                       # karar tek yerde
         compile(test, "test_rls.py", "exec")
+        self.assertTrue((self.p.root / "tests/integration/infra/__init__.py").exists())
+        self.assertFalse([w for w in self.p.check()[1] if w[0] == "T1"])                        # iskelet kendi kuralına uyar
         rel = "src/app/infra/database/migrations/versions/0002_rls.py"
         down = "\n\ndef downgrade():\n    op.execute('select 1')\n"
         policy = "CREATE POLICY t ON notes USING (true)"
@@ -567,8 +569,19 @@ class TenantRules(unittest.TestCase):
         self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + down)
         self.assertTrue(any("politikası yok: notes" in m for m in mg(1)))                      # rol yok: uyarı
         self.assertEqual(mg(0), [])
-        self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'CREATE ROLE app LOGIN'\n")
+        self.p.write("deploy/data/README.md", "CREATE ROLE app LOGIN NOSUPERUSER\n")                     # açıklama rol değil
+        self.p.write("deploy/data/postgres/initdb/00-ro.sql", "-- CREATE ROLE x LOGIN NOSUPERUSER\nCREATE ROLE ro NOLOGIN;\n")
+        self.assertEqual(mg(0), [])
+        self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'create role app login password x nosuperuser'\n")
         self.assertTrue(any("uygulama bu tabloları okuyamaz: notes" in m and "RLS'yi açma" in m for m in mg(0)))   # iki rol: hata
+        self.p.write(rel, 'def upgrade():\n    # rls-owner-only: notes yalnız göç rolü yazar\n'
+                          '    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + down)
+        self.assertEqual(mg(0), [])                                                            # gerekçeli istisna
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + down)
+        dec.write_text("decisions:\n  - {subject: tenancy, choice: single}\n  - {subject: tenancy, choice: multi}\n")
+        self.assertTrue(any("çelişiyor" in m for m in mg(1)))
+        dec.write_text("decisions:\n   - bozuk\n  - x\n")
+        self.assertTrue(any("okunamadı" in m for m in mg(1)))
         dec.write_text("decisions: []\n")
         self.assertEqual(mg(0), [])                                                            # karar yok: geçiş, hata değil
         self.assertTrue(any("kiracı modeli kararı yok" in m for m in mg(1)))

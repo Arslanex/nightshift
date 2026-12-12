@@ -10,7 +10,7 @@ Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tut
   - {subject: tenancy, choice: single, why: "tek şirket kullanır", reversible: false}   # ya da choice: multi
 ```
 
-`nightshift layout check` RLS kurallarını bu satıra göre denetler (MG, aşağıda); satır yoksa göçler RLS açtığında "kiracı modeli kararı yok" uyarısı çıkar ve kurallar bugünkü (çok kiracılı) biçimiyle yalnız uyarır.
+`nightshift layout check` RLS kurallarını bu satıra göre denetler (MG, [rules.md](rules.md#mg-göç)); satır yoksa göçler RLS açtığında "kiracı modeli kararı yok" uyarısı çıkar ve kurallar bugünkü (çok kiracılı) biçimiyle yalnız uyarır.
 
 | Karar | Sonuç |
 |---|---|
@@ -256,7 +256,7 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
 
 Denetlemediği şeyler: politikanın ifadesinin doğruluğu (yanlış sütunu karşılaştıran bir politika boş liste döner), `WITH CHECK` ve rol yetkileri. Bunların kanıtı izolasyon testidir (aşağıda).
 
-Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağlantıyla; boş liste beklenir. `nightshift layout init` SQL profilinde bu testi yazar: `tests/integration/infra/database/test_rls.py` (`DATABASE_URL` ile bağlanır, `TENANCY` sabiti kararı taşır; adres yoksa atlanır). Faz çıkışında atlanan test hatadır; ortam kapısı (`tests.env`) testleri uygulama rolünün adresiyle koşar, böylece superuser ya da tablo sahibiyle kalkan ortam kapıdan geçmez ([plan advance](../commands/plan.md#nightshift-plan-advance)). İsterseniz süreç açılışında da çağırıp liste doluysa başlamayı reddedebilirsiniz (proje kararı).
+Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağlantıyla; boş liste beklenir. `nightshift layout init` SQL profilinde bu testi yazar: `tests/integration/infra/database/test_rls.py` (`DATABASE_URL` ile bağlanır; adres yoksa atlanır). Test bütün denetimleri koşar: iki rol doğru kuruluysa uygulama rolü tablo sahibi değildir ve tek kiracılıda kiracı sütunu yoktur, yani kiracı modelinden bağımsız boş döner. Var olan projede (init koşmaz) aynı testi eklentinin `standards/backend/profiles/sql/test_rls.py` şablonundan kopyalayın (`__PKG__` yerine paket adı). Faz çıkışında atlanan test hatadır; ortam kapısı (`tests.env`) testleri uygulama rolünün adresiyle koşar, böylece superuser ya da tablo sahibiyle kalkan ortam kapıdan geçmez ([plan advance](../commands/plan.md#nightshift-plan-advance)). İsterseniz süreç açılışında da çağırıp liste doluysa başlamayı reddedebilirsiniz (proje kararı).
 
 ## MG uyarısı: ENABLE > FORCE
 

@@ -765,15 +765,23 @@ def tenancy(project: Path) -> tuple[str | None, str | None]:
     """Kiracı modeli kararı (arch/decisions.yaml'da subject: tenancy, choice: single|multi; yerine geçen sayılmaz).
     Dönüş: (single|multi|None, sorun)."""
     rows, bad = NIGHTSHIFT.read_decisions_file(project / "arch/decisions.yaml")
+    if bad:
+        return None, f"arch/decisions.yaml okunamadı ({bad}): kiracı modeli kararı okunamadı, RLS kuralları kararsız denetlenir"
     rows = [d for d in rows if str(d.get("subject") or "").strip().lower() == "tenancy"
             and str(d.get("status") or "").strip().lower() not in ("superseded", "open")]
-    if bad or not rows:
+    choices = [str(d.get("choice") or "").strip().lower() for d in rows]
+    if not choices:
         return None, None
-    choice = str(rows[-1].get("choice") or "").strip().lower()
-    return (choice, None) if choice in ("single", "multi") else (None, f"tenancy kararının seçimi single ya da multi olmalı: {choice or '-'}")
+    if len(set(choices)) > 1:
+        return None, f"iki etkin tenancy kararı çelişiyor ({', '.join(choices)}): eskisini status: superseded yap"
+    return (choices[-1], None) if choices[-1] in ("single", "multi") else \
+        (None, f"tenancy kararının seçimi single ya da multi olmalı: {choices[-1] or '-'}")
 
 
-def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = None, tenancy: str | None = None,
+OWNER_ONLY = re.compile(r"(?m)#\s*rls-owner-only:\s*([\w.\"]+)\s+\S")   # bilerek politikasız tablo: "# rls-owner-only: <tablo> <gerekçe>"
+
+
+def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = None, tenancy_choice: str | None = None,
                        roles: bool = False) -> tuple[list[Violation], list[Violation]]:
     """MG: göç sürümünde geri alma (downgrade) yok ya da boş. Sütun silme gibi tek yönlü göç bile gerekçesini
     downgrade gövdesinde yazar (raise NotImplementedError("...") boş sayılmaz).
@@ -795,6 +803,8 @@ def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = N
     policies: set[str] = set()
     dynamic = {"enable": [], "force": 0, "policy": 0}
     unforced_later: set[str] = set()
+    owner_only = {_table_key(m.group(1)) for text in versions.values() for m in OWNER_ONLY.finditer(text)}
+    roles = roles or any(deploymap().APP_ROLE.search(text) for text in versions.values())   # rolü göçle kuran proje
     for rel, text in versions.items():
         sql = _upgrade_sql(text)
         state: dict[str, str] = {}   # dosya içinde sıra bilinir: tablonun son ENABLE/DISABLE'ı
@@ -832,21 +842,22 @@ def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = N
             continue
         by_file.setdefault(rel, []).append(t)
     for rel, tables in sorted(by_file.items()):
-        bare = sorted(t for t in tables if t not in policies) if not dynamic["policy"] else []
-        if bare and tenancy and roles:
+        bare = sorted(t for t in tables if t not in policies and t not in owner_only) if not dynamic["policy"] else []
+        if bare and tenancy_choice and roles:
             errs.append(("MG", rel, f"uygulama bu tabloları okuyamaz: {', '.join(bare)} RLS açık, politikası yok ve uygulama "
                                     "sahibi olmayan rolle bağlanıyor (iki rol kurulu): hata vermeden boş sonuç. "
                                     + ("Tek kiracılı projede RLS'yi açma (koruma rol yetkileriyle) ya da uygulama rolüne politika yaz"
-                                       if tenancy == "single" else "Kiracı politikasını yaz (ENABLE + politika + FORCE)")))
+                                       if tenancy_choice == "single" else "Kiracı politikasını yaz (ENABLE + politika + FORCE)")
+                                    + "; bilerek yalnız sahibin kullandığı tabloysa göçe '# rls-owner-only: <tablo> <gerekçe>' yaz"))
         elif bare:
             out.append(("MG", rel, f"RLS açılıyor ama politikası yok: {', '.join(bare)}. Sahibi olmayan uygulama rolü bu tabloda "
                                    "hiçbir satır görmez (hata vermeden). Uygulama rolüne politika yaz ya da RLS'yi açma; "
                                    "tek kiracılı projede koruma rol yetkileriyledir (uyarı)"))
-        unforced = sorted(t for t in tables if t in policies and t not in forced) if not dynamic["force"] and tenancy != "single" else []
+        unforced = sorted(t for t in tables if t in policies and t not in forced) if not dynamic["force"] and tenancy_choice != "single" else []
         if unforced:
             out.append(("MG", rel, f"RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: {', '.join(unforced)}. "
                                    "FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)"))
-    if len(dynamic["enable"]) > dynamic["force"] and tenancy != "single":
+    if len(dynamic["enable"]) > dynamic["force"] and tenancy_choice != "single":
         out.append(("MG", dynamic["enable"][0], "RLS koddan gelen tablo adıyla açılıyor ({...}) ama aynı biçimde FORCE ROW LEVEL "
                                                 "SECURITY yok: politikalı tabloda tablo sahibi RLS'yi aşar (uyarı)"))
     for rel, text in versions.items():
@@ -859,7 +870,7 @@ def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = N
         if fn is None or all(isinstance(b, ast.Pass) for b in body):
             out.append(("MG", rel, "downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini "
                                    "raise NotImplementedError(\"...\") ile yaz (uyarı)"))
-    if enabled and tenancy is None:
+    if enabled and tenancy_choice is None:
         out.append(("MG", next(iter(enabled.values())), "göçler RLS açıyor ama kiracı modeli kararı yok: arch/decisions.yaml'a "
                                                         "{subject: tenancy, choice: single|multi} yaz; RLS kuralları ona göre "
                                                         "denetlenir (uyarı)"))
@@ -1871,12 +1882,12 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
             made.append(f"{tr}/conftest.py (testler kaynak ağacının aynası: {tr}/<grup>/<katman>/<paket>/)")
         rls_test = tests / "integration/infra/database/test_rls.py"
         if (cfg.src / "infra/database/rls.py").exists() and not rls_test.exists():   # sql profili: RLS ön koşulları uygulama rolüyle
-            ten = tenancy(project)[0]
-            rls_test.parent.mkdir(parents=True, exist_ok=True)
+            for d in (tests / "integration", tests / "integration/infra", rls_test.parent):   # T1: ayna klasörleri paket
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "__init__.py").touch()
             rls_test.write_text((STANDARDS / "backend/profiles/sql/test_rls.py").read_text(encoding="utf-8")
-                                .replace("__PKG__", cfg.src.name).replace("__TENANCY__", ten or "multi"), encoding="utf-8")
-            made.append(rls_test.relative_to(project).as_posix() + " (uygulama rolüyle RLS ön koşulları; adresi ortam kapısı verir)"
-                        + ("" if ten else "; kiracı modeli kararı yok, multi varsayıldı"))
+                                .replace("__PKG__", cfg.src.name), encoding="utf-8")
+            made.append(rls_test.relative_to(project).as_posix() + " (uygulama rolüyle RLS ön koşulları; adresi ortam kapısı verir)")
         made += arch_skeleton(project, cfg)
         for layer, names in cfg.inventory.items():
             for name in names:

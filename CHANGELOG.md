@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 1.9.0
+
+RLS kuralları kiracı modelini bilir; uygulama rolüyle RLS testi iskelette ([#12](https://github.com/Arslanex/nightshift/issues/12), [#10](https://github.com/Arslanex/nightshift/issues/10)).
+
+- Kiracı modeli `arch/decisions.yaml`'daki `{subject: tenancy, choice: single|multi}` satırından okunur. Tek kiracılıda politikalı RLS tablosunda FORCE istenmez.
+- Karar yazılıysa ve dağıtım iki rolü kuruyorsa (betikte superuser olmayan giriş rolü) politikasız RLS tablosu `layout check` hatasıdır: "uygulama bu tabloları okuyamaz". Bilerek yalnız sahibin kullandığı tablo göçte `# rls-owner-only: <tablo> <gerekçe>` ile belirtilir. Karar yoksa "kiracı modeli kararı yok" uyarısı; okunamayan ya da çelişen karar uyarılır.
+- `rls_problems(conn, tenancy="single")` tablo sahibi/FORCE ve kiracı sütunu denetimlerini atlar.
+- SQL iskeleti `tests/integration/infra/database/test_rls.py` yazar: uygulama rolünün adresiyle (`DATABASE_URL`) bağlanır, `rls_problems` boş bekler; superuser ya da tablo sahibiyle kalkan ortam faz çıkışının ortam kapısında durur. Adres yoksa atlanır; faz çıkışında atlama hatadır.
+- Rol betiği taraması yalnız `deploy/data` altındaki `.sh`/`.sql` dosyalarına (1 MB'a kadar) bakar; yorum satırları sayılmaz (P10 de).
+- Yapılmayanlar: kiracı kararı değişince RLS göçlerinin gözden geçirme listesine girmesi, varsayılan bağlantı zaman aşımı (sürücüye özgü), "bir faz uyarı, sonra hata" geçişi, var olan projeye RLS testini yazan komut (şablon belgede).
+
 ## 1.8.0
 
 Faz çıkışı çalışan sisteme bakar; yığın kararları önce donar ([#10](https://github.com/Arslanex/nightshift/issues/10)).
