@@ -136,6 +136,17 @@ class InitOnExistingProject(unittest.TestCase):
             conf = (root / "backend/tests/conftest.py").read_text()
             self.assertIn("parent.parent / 'src'", conf)                    # backend/tests/.. / src = backend/src
             self.assertFalse((root / "tests").exists())
+            (root / "frontend").mkdir()                                     # issue #4: aynı depoda frontend ve dağıtım
+            (root / "frontend/package.json").write_text('{"scripts": {"test": "vitest run"}}')
+            own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
+            hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
+            for f in ("backend/pyproject.toml", "backend/alembic.ini", "frontend/package.json", "pyproject.toml"):
+                self.assertIn("config", hit(f), f)                          # bağımlılık dosyası kod değil yapılandırma (C3)
+            self.assertEqual(hit("frontend/src/App.tsx"), ["frontend"])
+            self.assertEqual(lay.deploymap().detect_apps(root), ["frontend"])   # Dockerfile'sız uygulama da (paket tanımından)
+            out = lay.deploy_init(root, "local-prod", [], None, None, None, True)
+            self.assertIn("iskelet (yazılacak): frontend/Dockerfile", out)
+            self.assertIn("iskelet (yazılacak): backend/Dockerfile", out)    # backend kaynak kökünün klasöründen
         for given, want in (("backend/src/app", "backend"), ("services/api/src/app", "services/api"),
                             ("./backend/src/app", "backend"), ("src/app", ""), ("./src/app", ""), ("backend/app", "backend")):
             self.assertEqual(lay.app_folder(given), want, given)

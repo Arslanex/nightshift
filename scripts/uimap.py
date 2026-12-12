@@ -122,6 +122,9 @@ class UiProject:
         ref = (cfg.manifest.get("api") or {}).get("backend")
         if ref:
             path = (cfg.project / str(ref)).resolve()
+            main = lay.main_checkout(cfg)   # iş worktree'si <proje>-wt/W-xxxx: göreli yol ana projeye göre yazılmıştır (issue #5)
+            if main is not None and not lay.has_manifest(path) and lay.has_manifest((main / str(ref)).resolve()):
+                path = (main / str(ref)).resolve()
             try:
                 self.backend = Backend(lay, path)
             except lay.LayoutError as exc:

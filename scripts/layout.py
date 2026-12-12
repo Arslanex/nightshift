@@ -359,7 +359,8 @@ def uimap():
 
 def ui_project(cfg: "Cfg"):
     from types import SimpleNamespace
-    lay = SimpleNamespace(load=load, list_files=list_files, archmap=archmap, LayoutError=LayoutError)
+    lay = SimpleNamespace(load=load, list_files=list_files, archmap=archmap, LayoutError=LayoutError,
+                          main_checkout=main_checkout, has_manifest=has_manifest)
     return uimap().UiProject(lay, cfg)
 
 
@@ -1924,6 +1925,12 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         run = " ".join(toks)
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
+    side = _side_areas(project, {top, troot.split("/")[0]}, q)
+    config = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", ".gitignore", "seed/**"]
+    py, js = ("pyproject.toml", "requirements*.txt", "alembic.ini", "*.lock"), ("package.json", "tsconfig*.json", "*.lock")
+    apps = {app_folder(src): js if cfg.ts else py, **{ln.split(":")[0].strip(): js for ln in side if re.match(r"  \S", ln)}}
+    for d, names in apps.items():   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
+        config += [f"{d}/{x}" for x in names] if d else []
     common = [f"    rules: {RULES_FILE}", '    lint: ["nightshift layout check"]'] + ([f"    test: {q([run])}"] if run else [])
     out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
@@ -1939,9 +1946,9 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             "  deploy:               # dağıtım dosyaları (nightshift:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
             '    paths: ["deploy/**", ".github/**", "**/Dockerfile*", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {RULES_FILE}",
             '    lint: ["nightshift layout check"]',
-            *_side_areas(project, {top, troot.split("/")[0]}, q),
-            "  config:               # kök yapılandırma: bağımlılık ve araç ayarı",
-            '    paths: ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", ".gitignore", "seed/**"]', "    risk: C3", f"    rules: {RULES_FILE}",
+            *side,
+            "  config:               # kök ve uygulama klasörü yapılandırması: bağımlılık ve araç ayarı",
+            f'    paths: {q(config)}', "    risk: C3", f"    rules: {RULES_FILE}",
             "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {RULES_FILE}",
             "# Hiçbir alana girmeyen dosyalar: nightshift unowned listeler; alana ekle ya da buraya yaz.",
             "unowned: []",
@@ -2921,7 +2928,7 @@ def main(argv: list[str], project: Path) -> int:
     di.add_argument("--env", action="append", default=[], help="isteğe bağlı ortam (staged: qa)")
     di.add_argument("--edge", action="append", choices=["nginx", "cloudflare", "none"], help="verilmezse eski bloktaki kalır; none: kenar yok")
     di.add_argument("--monitoring", action=argparse.BooleanOptionalAction, default=None, help="verilmezse eski bloktaki kalır")
-    di.add_argument("--app", action="append", help="Dockerfile'ı olan uygulama klasörü (boşsa kökte paket tanımı olan klasörler)")
+    di.add_argument("--app", action="append", help="uygulama klasörü; verilmezse eski bloktan, yoksa kökte Dockerfile'ı ya da paket tanımı (package.json, pyproject.toml, requirements.txt) olan klasörler ve kaynak kökünün klasörü")
     di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")

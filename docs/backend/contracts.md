@@ -58,6 +58,8 @@ Adım alanları (her adım tek satırdır; `uses`, `call` ya da `check` zorunlu)
 
 Dal alanları: `returns` (dönen `*Out`), `error` (atılan hata kodu), `writes` (yazılan veri; `owns` ile uyumlu), `test` (dalı sınayan test fonksiyonunun adı, zorunlu), `summary`. `ok` dalında `error` olmaz; `ok` dışındaki bir dal `error` ya da `returns` taşır (hata kodu taşımayan sessiz dal `returns` ile yazılır, örneğin aynı yanıtı dönen "zaten var" dalı).
 
+Hatayı servis değil girişin bağımlılığı atıyorsa (ör. kimlik doğrulamanın `unauthorized`/`forbidden` kodu, FastAPI `Depends`) dal `from: entry` taşır: `unauthorized: {error: unauthorized, from: entry, test: test_list_requires_login}`. Bu dal için "niyette var, kodda atılmıyor" denetimi servise bakmaz. Kodun hata tablosunda olması, HTTP durumu (F8) ve testi yine istenir. Böylece frontend widget sözleşmesi aynı kodu backend'in bildirdiği kod olarak görür. `from` yalnız `entry` değerini alır, `error` ister, `writes` almaz.
+
 Akışın dosyaya yazıldığı yer ve katmanların bağı için [overview.md](overview.md); servislerin yazılışı için [features.md](features.md).
 
 ### Adım sırası

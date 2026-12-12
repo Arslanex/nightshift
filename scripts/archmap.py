@@ -1077,7 +1077,7 @@ def schema_problems(cfg, flow: dict) -> list[str]:
         if not isinstance(oc, dict):
             out.append(f"dal {name}: eşleme olmalı")
             continue
-        bad = set(oc) - {"returns", "error", "writes", "test", "summary"}
+        bad = set(oc) - {"returns", "error", "writes", "test", "summary", "from"}
         if bad:
             out.append(f"dal {name}: bilinmeyen alan {', '.join(sorted(bad))}")
         if "summary" in oc and not (isinstance(oc["summary"], str) and oc["summary"].strip()):
@@ -1086,6 +1086,8 @@ def schema_problems(cfg, flow: dict) -> list[str]:
             out.append(f"dal {name}: test zorunlu")
         if name == "ok" and oc.get("error"):
             out.append("ok dalında error olmaz")
+        if "from" in oc and (oc["from"] != "entry" or not oc.get("error") or oc.get("writes")):   # issue #5
+            out.append(f"dal {name}: from yalnız 'entry' olur (hatayı servis değil girişin bağımlılığı atar, ör. kimlik); error ister, writes almaz")
         if name != "ok" and not oc.get("error") and not oc.get("returns"):
             out.append(f"dal {name}: error ya da returns zorunlu (sessiz dal aynı yanıtı döner)")
         writes = oc.get("writes") or []
@@ -1227,7 +1229,8 @@ class Project:
             rows.append(("hata kodları", False, f"ErrorCode listesinde yok: {', '.join(unknown)}"))
         if d["service"] is not None:
             undeclared = [c for c in d["codes"] if c not in errors]
-            unraised = [e for e in errors if e not in d["codes"] and e not in via]   # çağrılan feature'dan geçen dal da atılmıştır
+            at_entry = {oc.get("error") for oc in spec["outcomes"].values() if oc.get("from") == "entry"}   # girişin bağımlılığı atar
+            unraised = [e for e in errors if e not in d["codes"] and e not in via and e not in at_entry]   # çağrılan feature'dan geçen dal da atılmıştır
             rows.append(("dallar", not undeclared and not unraised,
                           "her hata dalı kodda" if not undeclared and not unraised else
                           "; ".join(x for x in (f"kodda atılıyor, niyette yok: {', '.join(undeclared)}" if undeclared else "",

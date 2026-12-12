@@ -170,6 +170,20 @@ class Contradictions(unittest.TestCase):
         self.assertFalse(p.verify("identity.identity.logout")["adımlar"][0])
         self.assertFalse(p.verify("identity.identity.login")["dallar"][0])
 
+    def test_entry_dependency_branch_is_not_expected_in_the_service(self):
+        """issue #5: girişin bağımlılığının (Depends) attığı hata dalı from: entry ile yazılır; servis onu atmaz."""
+        p = Identity()
+        flow = "arch/flows/identity/identity.yaml"
+        p.edit(flow, "    bad: {error: bad_credentials, test: test_login_bad_password}",
+               "    bad: {error: bad_credentials, test: test_login_bad_password}\n    gone: {error: no_session, test: test_login_bad_password}")
+        row = p.verify("identity.identity.login")["dallar"]
+        self.assertFalse(row[0])
+        self.assertIn("niyette var, kodda atılmıyor: no_session", row[1])
+        p.edit(flow, "gone: {error: no_session, test:", "gone: {error: no_session, from: entry, test:")
+        self.assertTrue(p.verify("identity.identity.login")["dallar"][0])
+        p.edit(flow, "from: entry,", "from: service,")
+        self.assertIn("from yalnız 'entry'", p.verify("identity.identity.login")["şema"][1])
+
     def test_declared_step_missing_from_code(self):
         p = Identity()
         p.edit(SERVICE, "password_hash=hash_password(data.password)", "password_hash=data.password")

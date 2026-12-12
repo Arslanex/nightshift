@@ -859,11 +859,16 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
     return "".join(lines[:start]) + new + "".join(lines[end:]), old
 
 
+APP_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")
+
+
 def detect_apps(project: Path) -> list[str]:
-    """Kökteki uygulama klasörleri: Dockerfile'ı (ya da Dockerfile.<x>) olanlar. Tahmindir; deploy-init gösterir."""
+    """Kökteki uygulama klasörleri: Dockerfile'ı (ya da Dockerfile.<x>) ya da paket tanımı (package.json, pyproject.toml,
+    requirements.txt) olanlar; çok uygulamalı depoda henüz Dockerfile'ı olmayan frontend de sayılır (issue #4). Tahmindir; deploy-init gösterir."""
     return sorted(d.name for d in project.iterdir()
-                  if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules")
-                  and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))))
+                  if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules", "docs")
+                  and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))
+                       or any((d / f).is_file() for f in APP_MANIFESTS)))
 
 
 # ── Test ve geliştirme servisleri (nightshift layout facts -> arch/runtime.yaml; verify --run ortam notu) ──

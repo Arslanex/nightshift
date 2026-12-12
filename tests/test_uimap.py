@@ -72,6 +72,19 @@ class PlayerContract(unittest.TestCase):
         self.assertIn("GET /v1/library/{}/link", ui.backend.routes)
         self.assertEqual(ui.backend.routes["GET /v1/library/{}/link"]["codes"], {"media_not_found": "not_found"})
 
+    def test_backend_resolves_from_the_main_project_inside_a_work_worktree(self):
+        """issue #5: api.backend göreli yolu ana projeye göre yazılır; iş worktree'si (<proje>-wt/W-xxxx) onu oradan çözer."""
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin"}
+        run = lambda *a, cwd=self.p.root: subprocess.run(["git", *a], cwd=cwd, env=env, check=True, capture_output=True)
+        run("init", "-q", "-b", "main")
+        run("add", "-A")
+        run("commit", "-q", "-m", "init")
+        wt = self.p.root.parent / "player-wt" / "W-0001"
+        run("worktree", "add", "-q", "-b", "w1", str(wt))
+        ui = lay.ui_project(lay.load(wt))
+        self.assertIsNotNone(ui.backend, ui.backend_note)
+        self.assertIn("GET /v1/library/{}/link", ui.backend.routes)
+
     def test_backend_new_error_code_breaks_frontend(self):
         self.p.sub("arch/flows/library/library.yaml", "    not_found: {error: not_found, test: test_link_unknown_media}",
                    "    not_found: {error: not_found, test: test_link_unknown_media}\n    expired:   {error: expired, test: test_link_unknown_media}",

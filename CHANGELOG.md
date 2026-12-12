@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 1.15.0
+
+Çok uygulamalı depo: backend, frontend ve dağıtım aynı depoda tutarlı ([#4](https://github.com/Arslanex/nightshift/issues/4)); frontend iş worktree'sinde backend'i bulur, girişin bağımlılığının attığı hata akışa yazılır ([#5](https://github.com/Arslanex/nightshift/issues/5)'in küçük maddeleri).
+
+- Yerleşim belgelendi: `layout init backend --root backend/src/app` kaynağı, testleri (`backend/tests/`), bağımlılık dosyasını ve Alembic'i `backend/` altında bekler; `arch/`, `.claude/`, `deploy/` kökte.
+- `deploy-init` `--app` verilmezse Dockerfile'ı olmayan ama paket tanımı (`package.json`, `pyproject.toml`, `requirements.txt`) olan klasörleri de uygulama sayar: `frontend/` listeye girer, `frontend/Dockerfile` iskeleti açılır.
+- `ownership` taslağı uygulama klasöründeki bağımlılık dosyalarını (`backend/pyproject.toml`, `backend/alembic.ini`, `frontend/package.json` …) `config` alanına (C3) koyar; önceden kod alanında (C2) kalıyordu.
+- Frontend `api.backend` göreli yolu iş worktree'sinde (`<proje>-wt/W-xxxx`) tutmazsa ana projeye göre çözülür; uç ve hata kodu denetimi worktree'de de çalışır.
+- Akış dalında `from: entry`: hatayı servis değil girişin bağımlılığı atar (ör. kimlik doğrulamanın 401/403'ü, `Depends`). "niyette var, kodda atılmıyor" denetimi bu dalı servisten beklemez; hata kodu tablosu, HTTP durumu (F8) ve test yine istenir; frontend aynı kodu backend'in bildirdiği kod olarak görür.
+- Yapılmayanlar: bir depoda birden çok standart, tek `.claude` ve uygulama başına `arch/` (#5'in özü); `deploy-init`'in uygulama başına iş akışı yazması; `from: entry` dalının giriş bağımlılığında gerçekten atıldığının denetimi.
+
 ## 1.14.0
 
 Bakım şeridi ve faz arşivi: fazsız küçük düzeltme planın içinde, biten fazın işleri tek satırlık özetle ([#9](https://github.com/Arslanex/nightshift/issues/9)).
