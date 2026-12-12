@@ -515,10 +515,27 @@ class Plan(unittest.TestCase):
         r.out("plan", "add", "P1", "--title", "Plan", "--touch", "lib/media_plan")
         r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request",
               "--flow", "downloads.downloads.cancel", "--after", "P1-L01")
-        self.assertIn("açmalı  lib/media_plan pick_format", r.out("plan", "show", "P1-L01"))
+        self.assertIn("açmalı  lib/media_plan pick_format (işlevse; metotsa açılmaz)", r.out("plan", "show", "P1-L01"))
         res = r.nightshift("plan", "check", ok=False)
         self.assertNotIn("beklenmeyen hata", res.stdout + res.stderr)
         self.assertIn("plan check:", res.stdout)
+
+    def test_task_without_the_flow_defers_nothing(self):
+        """Akışı taşımayan görev o akışın eksiğini ertelemez; uç görevi düşürülünce faz kilitlenmez."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads")
+        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--flow", "downloads.downloads.cancel", "--after", "P1-F01")
+        r.out("take", "P1-F01")
+        svc = r.wt("W-0001") / "src/app/features/downloads/service.py"
+        svc.write_text(svc.read_text() + "\n")
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("ertelendi", res.stdout)
+        r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
+        self.assertNotIn("ertelenmişti", r.nightshift("plan", "check", ok=False).stdout)
 
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""

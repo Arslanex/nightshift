@@ -88,6 +88,36 @@ def flow_id(f: str) -> str:
     return f.split("#", 1)[0]
 
 
+def package_defs(ap, pkg: str) -> dict:
+    """Paketin modüllerinde üst düzeyde tanımlı sınıf ve işlevler: ad -> düğüm."""
+    return {n: node for m in ap.idx.mods.values() if m.path == pkg or m.path.startswith(pkg + "/")
+            for n, node in {**m.classes, **m.funcs}.items()}
+
+
+def call_names(call: str, found: dict) -> list[str]:
+    """Akış adımının (call) kullanan paketten isteyeceği adlar: çağrılan sınıf ya da işlev ve kullananın vermek
+    zorunda olduğu parametrelerin bu paketteki tipleri (In şemaları). Kısa metot adı (call: add) ad istemez."""
+    head, _, meth = call.split(",")[0].strip().partition(".")
+    is_method = any(isinstance(c, ast.ClassDef) and any(getattr(x, "name", None) == head for x in c.body) for c in found.values())
+    if not head.isidentifier() or (not meth and head not in found and is_method):
+        return []
+    node = found.get(head)
+    if isinstance(node, ast.ClassDef):
+        node = next((n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == meth), None)
+    names = [head]
+    if node is not None:
+        pos = [*node.args.posonlyargs, *node.args.args]
+        required = pos[:len(pos) - len(node.args.defaults)] + [a for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is None]
+        for a in (x.annotation for x in required if x.annotation):
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):   # ileri başvuru: "MediaIn"
+                try:
+                    a = ast.parse(a.value, mode="eval")
+                except SyntaxError:
+                    continue
+            names += [x.id for x in ast.walk(a) if isinstance(x, ast.Name) and x.id in found and not x.id.startswith("_")]
+    return list(dict.fromkeys(names))
+
+
 def entry_packages(ap, entry: str) -> list[str]:
     """Akış girişinin yazıldığı, projede var olan paketler (interface/api, worker ...); call girişi paket dışına çıkmaz."""
     kind = ap.entry_kind(str(entry))
@@ -205,15 +235,16 @@ class Plan:
         O görevlerin kapanışı akışı tam ister; faz da onlar bitmeden bitmez, yani hiçbir şey kaybolmaz."""
         pid, ph, t = self.find(tid)
         top = self.tiers(t)[1]
+        mine = {flow_id(f) for f in t.get("flows") or []}   # giriş yalnız görevin taşıdığı akışta denetlenir, onda ertelenir
         out: dict[str, str] = {}
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
                 continue
             for f in o.get("flows") or []:
                 fid, _, branch = f.partition("#")
-                if branch:
+                if branch:   # dal, işin değiştirdiği paketi kullanan (taşınmayan) akışta da denetlenir
                     out.setdefault(f"dal:{fid}#{branch}", oid)
-                elif self.tiers(o)[1] > top:
+                elif fid in mine and self.tiers(o)[1] > top:
                     out.setdefault(f"giriş:{fid}", oid)
         return out
 
@@ -489,6 +520,8 @@ class Plan:
         out = []
         for tid, t in ph["tasks"].items():
             for owner, _, key in (row.partition(" ") for row in (recs.get(t.get("work")) or {}).get("deferred") or []):
+                if key.startswith("giriş:") and key[6:] not in {flow_id(f) for f in t.get("flows") or []}:
+                    continue   # eski sürümün akışı taşımayan görev adına yazdığı giriş ertelemesi: teslim borcu yok
                 st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
                 if st not in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
                     continue
@@ -741,8 +774,8 @@ class Plan:
             if deps:
                 lines.append("kullanır " + ", ".join(f"{d}" + (f" ({'; '.join(owners[d])})" if d in owners else "") for d in deps))
         need: dict[str, list[str]] = {}
-        for pkg, name, oid in self.unexposed(tid, ap) if t.get("status") not in FINISHED else []:
-            need.setdefault(f"{pkg} {name}", []).append(oid)
+        for pkg, name, oid, guess in self.unexposed(tid, ap) if t.get("status") not in FINISHED else []:
+            need.setdefault(f"{pkg} {name}" + (" (işlevse; metotsa açılmaz)" if guess else ""), []).append(oid)
         lines += [f"açmalı  {k} (paket kökünden, __all__; {', '.join(v)} kullanacak)" for k, v in need.items()]
         if t.get("after"):
             lines.append("sonra   " + ", ".join(f"{a} {self.status_of(a)}" for a in t["after"]))
@@ -798,38 +831,16 @@ class Plan:
             lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (nightshift layout anchor <paket>)"]
         return lines
 
-    def unexposed(self, tid: str, ap) -> list[tuple[str, str, str]]:
-        """(paket, ad, kullanan görev): aynı fazda açık başka bir görevin akışı bu görevin paketinden bu adı çağırıyor
-        (ya da çağrılan sınıfın/işlevin imzası bu paketin şemasını alıyor) ve ad paket kökünün __all__'ında yok. Kullanan
+    def unexposed(self, tid: str, ap) -> list[tuple[str, str, str, bool]]:
+        """(paket, ad, kullanan görev, tahmin): aynı fazda açık başka bir görevin akışı bu görevin paketinden bu adı
+        çağırıyor (ya da çağrılanın zorunlu parametresi bu paketin şeması) ve ad paket kökünün __all__'ında yok. Kullanan
         paket adı yalnız kökten import eder, başka paketin köküne yazamaz; adı açmak üreten görevin işidir (issue #7).
-        Pakete dokunan birden çok açık görev varsa ad, onu tanımlayan göreve ya da (henüz tanımlı değilse) sonuncusuna düşer."""
+        tahmin: ad henüz kodda yok ve noktasız (kısa metot adı da olabilir)."""
         pid, ph, t = self.find(tid)
         mine = {p for p in t.get("touches") or [] if self.layer_of(p) in ("lib", "features") and "/" in p}
         if not mine or t.get("kind") in ("test", "arch") or ap is None or ap.cfg.mapped:   # eşlemede paket kökü yok
             return []
-
-        def defs(pkg: str) -> dict:
-            return {n: node for m in ap.idx.mods.values() if m.path == pkg or m.path.startswith(pkg + "/")
-                    for n, node in {**m.classes, **m.funcs}.items()}
-
-        def before(uid: str) -> set[str]:   # after zinciri (fazın içinde)
-            seen: set[str] = set()
-            todo = list((ph["tasks"].get(uid) or {}).get("after") or [])
-            while todo:
-                x = todo.pop()
-                if x not in seen and x in ph["tasks"]:
-                    seen.add(x)
-                    todo += ph["tasks"][x].get("after") or []
-            return seen
-
-        def last(pkg: str, oid: str) -> bool:   # henüz yazılmamış adı bu görev mi yazar: kullananın beklediği son üretici
-            makers = [uid for uid, u in ph["tasks"].items() if u.get("status") not in FINISHED
-                      and u.get("kind") not in ("test", "arch") and pkg in (u.get("touches") or [])]
-            waited = before(oid)
-            makers = [u for u in makers if u in waited] or makers
-            lasts = [u for u in makers if not any(u in before(v) for v in makers if v != u)]
-            return lasts == [tid]   # sırasız birden çok üretici: adı yazan kendi ağacında tanımlı bulur ve açar
-        out: list[tuple[str, str, str]] = []
+        out: list[tuple[str, str, str, bool]] = []
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
                 continue
@@ -839,32 +850,31 @@ class Plan:
                     used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
                     if used not in mine or used in (o.get("touches") or []) or not step.get("call"):
                         continue
-                    found = defs(used)
-                    head, _, meth = str(step["call"]).split(",")[0].strip().partition(".")
-                    method = lambda n: any(isinstance(c, ast.ClassDef) and any(getattr(x, "name", None) == n for x in c.body)
-                                           for c in found.values())
-                    if not head.isidentifier() or (not meth and head not in found and method(head)):   # kısa metot adı (call: add)
-                        continue
-                    node = found.get(head)
-                    if isinstance(node, ast.ClassDef):
-                        node = next((n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == meth), None)
-                    names = [head]
-                    if node is not None and not isinstance(node, ast.ClassDef):   # kullananın vermek zorunda olduğu parametrelerin tipleri (In şemaları)
-                        pos = [*node.args.posonlyargs, *node.args.args]
-                        required = pos[:len(pos) - len(node.args.defaults)] + \
-                            [a for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is None]
-                        notes = [a.annotation for a in required if a.annotation]
-                        for a in notes:
-                            if isinstance(a, ast.Constant) and isinstance(a.value, str):   # ileri başvuru: "MediaIn"
-                                try:
-                                    a = ast.parse(a.value, mode="eval")
-                                except SyntaxError:
-                                    continue
-                            names += [x.id for x in ast.walk(a) if isinstance(x, ast.Name) and x.id in found and not x.id.startswith("_")]
-                    for name in dict.fromkeys(names):
-                        if name not in ap.surface(used) and (name in found or last(used, oid)):
-                            out.append((used, name, oid))
+                    found = package_defs(ap, used)
+                    for name in call_names(str(step["call"]), found):
+                        if name not in ap.surface(used) and (name in found or self.last_maker(ph, used, oid) == tid):
+                            out.append((used, name, oid, name not in found and "." not in str(step["call"])))
         return list(dict.fromkeys(out))
+
+    def last_maker(self, ph: dict, pkg: str, oid: str) -> str | None:
+        """Henüz yazılmamış adı yazacak görev: pakete dokunan açık görevlerden kullananın (oid) after zincirinde
+        beklediği son üretici. Aralarında sıra olmayan birden çok son üretici varsa None: adı yazan kendi ağacında
+        onu tanımlı bulur ve açar."""
+        def before(uid: str) -> set[str]:
+            seen: set[str] = set()
+            todo = list((ph["tasks"].get(uid) or {}).get("after") or [])
+            while todo:
+                x = todo.pop()
+                if x not in seen and x in ph["tasks"]:
+                    seen.add(x)
+                    todo += ph["tasks"][x].get("after") or []
+            return seen
+        makers = [uid for uid, u in ph["tasks"].items() if u.get("status") not in FINISHED
+                  and u.get("kind") not in ("test", "arch") and pkg in (u.get("touches") or [])]
+        waited = before(oid)
+        makers = [u for u in makers if u in waited] or makers
+        lasts = [u for u in makers if not any(u in before(v) for v in makers if v != u)]
+        return lasts[0] if len(lasts) == 1 else None
 
     def missing_exports(self, tid: str, root) -> list[str]:
         """Kapanış: kullanan görevlerin isteyeceği adlar işin ağacında paket kökünden açılmış mı."""
@@ -873,7 +883,7 @@ class Plan:
         if cfg.std != "backend" or cfg.ts:
             return []
         return [f"yüzey: {pkg} {name} adını paket kökünden açmıyor (__init__.py __all__); {oid} onu kökten import edecek"
-                for pkg, name, oid in self.unexposed(tid, lay.archmap().Project(cfg, lay.list_files(cfg)))]
+                for pkg, name, oid, _ in self.unexposed(tid, lay.archmap().Project(cfg, lay.list_files(cfg)))]
 
     def split_entry(self, tid: str, t: dict, flow: dict, ap, live: dict) -> list[str]:
         """Akışı taşıyan görev girişi de yazar, meğer ki akışı üst katmanda başka açık görev taşısın (o zaman erteler).
