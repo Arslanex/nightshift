@@ -892,6 +892,20 @@ class NightshiftIntegration(unittest.TestCase):
         self.assertEqual(got, ["CredentialsIn.device zorunlu alan eklendi", "SessionOut.token tipi değişti (str → int)",
                                "UserOut.email kaldırıldı"])
 
+    def test_unpublished_schema_class_can_change_freely(self):
+        """issue #7: scaffold'un yer tutucusu gibi kaynakta hiç kullanılmayan çıktı sınıfı hiçbir yanıtta yoktur;
+        silinmesi ya da değişmesi onay istemez. Kullanılan sınıf (servis döndürüyor) yine sözleşmedir."""
+        p = Identity()
+        schema = "src/app/features/identity/schema.py"
+        p.edit(schema, "@dataclass\nclass UserOut:\n", "@dataclass\nclass IdentityOut:\n    id: str\n\n\n@dataclass\nclass UserOut:\n")
+        p.commit("iskelet")
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit(schema, "@dataclass\nclass IdentityOut:\n    id: str\n\n\n", "")
+        p.edit(schema, "class UserOut:\n    id: str\n    email: str\n", "class UserOut:\n    id: str\n")
+        p.commit("gerçek sınıf")
+        _, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertEqual([r.split("schema.py ")[1] for r in reasons if "API" in r], ["UserOut.email kaldırıldı"])
+
     def test_schema_breaks_reads_pydantic_field_defaults(self):
         old = "class AIn:\n    a: str\n"
         cases = {"b: str = Field(...)": True, "b: str = Field(min_length=1)": True, "b: str = Field()": True,

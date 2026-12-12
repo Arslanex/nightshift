@@ -414,6 +414,48 @@ class Plan(unittest.TestCase):
         res = r.nightshift("plan", "check", ok=False)
         self.assertNotIn("ertelenmişti", res.stdout + res.stderr)
 
+    def test_check_names_the_entry_task_that_does_not_carry_the_flow(self):
+        """issue #7: akış servis görevinde, uç görevi akışı taşımıyor: girişi kimin yazacağı belirsiz. plan check
+        bunu söyler ve akışı uç görevine bağlayan komutu verir; bağlanınca servis görevi girişi ona erteler."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "İptal", "--activate")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
+        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--after", "P1-F01")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")       # girişin paketine dokunmayan görev susar
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertIn("P1-F01: downloads.downloads.cancel girişini kendisi yazar; aynı fazdaki P1-E01", res.stdout)
+        self.assertIn("nightshift plan edit P1-E01 --flow downloads.downloads.cancel", res.stdout)
+        self.assertNotIn("P1-I01", res.stdout)
+        r.out("plan", "edit", "P1-E01", "--flow", "downloads.downloads.cancel")
+        self.assertNotIn("girişini kendisi yazar", r.out("plan", "check"))
+        self.assertIn("ertelenen: P1-E01 giriş", r.out("plan", "show", "P1-F01"))
+
+    def test_producer_task_exports_what_a_later_task_in_the_phase_calls(self):
+        """issue #7: kullanan paket adı yalnız üreten paketin kökünden import eder ve o köke yazamaz. Kart üreten
+        göreve açması gereken adı söyler, kapanış ad __all__'da değilse işi kapatmaz."""
+        r = Repo()
+        init = r.root / "src/app/features/library/__init__.py"
+        init.write_text(init.read_text().replace('"LibraryService"', ""))
+        r.commit("kitaplık servisi açmıyor")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.run", "--after", "P1-F01")
+        r.out("take", "P1-F01")
+        self.assertIn("açmalı  features/library LibraryService (paket kökünden, __all__; P1-F02 kullanacak)", r.out("plan", "show", "P1-F01"))
+        self.assertNotIn("açmalı", r.out("plan", "show", "P1-F02"))
+        wt_init = r.wt("W-0001") / "src/app/features/library/__init__.py"
+        wt_init.write_text(wt_init.read_text() + "\n")
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("yüzey: features/library LibraryService adını paket kökünden açmıyor", res.stdout + res.stderr)
+        wt_init.write_text(wt_init.read_text().replace('"MediaIn", ]', '"MediaIn", "LibraryService"]'))
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
         r = Repo()

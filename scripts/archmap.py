@@ -3138,8 +3138,8 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
         if f.startswith(src_prefix + "features/") and f.endswith("/schema.py"):
             old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
             now = cfg.project / f
-            out += [f"API sözleşmesi kırıldı: {f} {x}" for x in schema_breaks(old.stdout if old.returncode == 0 else "",
-                                                                                 now.read_text(encoding="utf-8") if now.exists() else "")]
+            breaks = schema_breaks(old.stdout if old.returncode == 0 else "", now.read_text(encoding="utf-8") if now.exists() else "")
+            out += [f"API sözleşmesi kırıldı: {f} {x}" for x in breaks if published(cfg, base, f, re.split(r"[ .]", x, 1)[0])]
     if BASELINE in files:
         old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
         key = baseline_key
@@ -3283,6 +3283,16 @@ def _schema_fields(text: str) -> dict[str, dict[str, tuple[list[str], bool]]]:
 
     return {name: own(c, "Out" if name.endswith("Out") else "In", frozenset({name}))
             for name, c in classes.items() if name.endswith(("In", "Out"))}
+
+
+def published(cfg, base: str, schema: str, cls: str) -> bool:
+    """Şema sınıfı base'de kendi dosyası dışında kaynakta geçiyor mu. Hiçbir yerde kullanılmayan sınıf (scaffold'un yer
+    tutucusu, henüz bağlanmamış çıktı) hiçbir yanıtta yoktur; değişmesi istemciyi kırmaz (issue #7)."""
+    src = cfg.src.relative_to(cfg.project).as_posix()
+    hit = subprocess.run(["git", "grep", "-l", "-w", "-F", "-e", cls, base, "--", src], cwd=cfg.project, capture_output=True, text=True)
+    if hit.returncode > 1:   # okunamadı: yayınlanmış say
+        return True
+    return any(line.partition(":")[2] != schema for line in hit.stdout.splitlines())
 
 
 def schema_breaks(old_text: str, new_text: str) -> list[str]:

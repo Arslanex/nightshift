@@ -81,7 +81,7 @@ P1-I01   done     build infra/store                kullanıcı tablosuna son_gir
 
 ### nightshift plan show
 
-**Ne yapar.** Görev kartını yazar: yazarın işe başlamak için okuyacağı tek çıktı. Kart; durum, paketin amacı ve yüzeyi, paketin kullandıkları, `--after` bağı, akışın girişi ve eksik adımları, işe bağlı kararlar (`arch/decisions.yaml` satırındaki `packages` ya da `flows` bağıyla, olduğu gibi; bağsız kararların sayısı ve `show --for writer` yolu), dosyalar, yalnız-satır-ekle kayıt dosyaları, kural ve "bitti" ölçütü satırlarını içerir. Uzun kart kısaltılır.
+**Ne yapar.** Görev kartını yazar: yazarın işe başlamak için okuyacağı tek çıktı. Kart; durum, paketin amacı ve yüzeyi, paketin kullandıkları, açması gereken adlar (`açmalı`: aynı fazda açık başka bir görevin akışı bu paketten bir adı çağırıyor ve ad paket kökünün `__all__`'ında yok; kullanan paket adı yalnız kökten import eder, kapanış ad açılmadan işi kapatmaz), `--after` bağı, akışın girişi ve eksik adımları, işe bağlı kararlar (`arch/decisions.yaml` satırındaki `packages` ya da `flows` bağıyla, olduğu gibi; bağsız kararların sayısı ve `show --for writer` yolu), dosyalar, yalnız-satır-ekle kayıt dosyaları, kural ve "bitti" ölçütü satırlarını içerir. Uzun kart kısaltılır.
 
 **Kim çalıştırır.** Herkes. Writer görevi aldıktan sonra kartı okur (`nightshift take` çıktısı `kart:` satırıyla yönlendirir).
 
@@ -114,7 +114,7 @@ bitti   nightshift layout verify passwordreset.passwordreset.request tam, nights
 
 ### nightshift plan check
 
-**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: mimari bildiriminin (`arch/architecture.yaml`) okunabilmesi (okunamazsa `plan add` de görev eklemez: katman ve dosyalar ondan gelir), çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı).
+**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: mimari bildiriminin (`arch/architecture.yaml`) okunabilmesi (okunamazsa `plan add` de görev eklemez: katman ve dosyalar ondan gelir), çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, girişi belirsiz akış (akışı taşıyan görev girişi de yazar; aynı fazda girişin paketine, ör. `interface/api`, dokunan ama akışı taşımayan görev varsa uyarı, girişi o yazacaksa akışı ona da bağlayan `plan edit` komutuyla: iki görev aynı akışı taşıyınca alttaki girişi üsttekine erteler), fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı).
 
 **Kim çalıştırır.** Herkes (okuma).
 

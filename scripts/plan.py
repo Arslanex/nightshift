@@ -87,6 +87,15 @@ def flow_id(f: str) -> str:
     return f.split("#", 1)[0]
 
 
+def entry_packages(cfg, entry: str) -> list[str]:
+    """Akış girişinin yazıldığı paketler (interface/api, worker ...); call girişi paket dışına çıkmaz."""
+    kind = str(entry).split(" ", 1)[0]
+    if kind in ("job", "schedule"):
+        return ["worker"]
+    kind = "http" if kind.isupper() else kind
+    return [d for d, u in (cfg.units or {}).items() if u.get("kind") == kind]
+
+
 class Plan:
     def __init__(self, c, project, arch_root: Path | None = None):
         self.c, self.project = c, project
@@ -730,6 +739,11 @@ class Plan:
             deps = sorted(uses.get(pkg, ()))
             if deps:
                 lines.append("kullanır " + ", ".join(f"{d}" + (f" ({'; '.join(owners[d])})" if d in owners else "") for d in deps))
+        need: dict[str, list[str]] = {}
+        for pkg, name, oid in self.exports(tid, ap) if t.get("status") not in FINISHED else []:
+            if name not in ap.surface(pkg):
+                need.setdefault(f"{pkg} {name}", []).append(oid)
+        lines += [f"açmalı  {k} (paket kökünden, __all__; {', '.join(v)} kullanacak)" for k, v in need.items()]
         if t.get("after"):
             lines.append("sonra   " + ", ".join(f"{a} {self.status_of(a)}" for a in t["after"]))
         for f in t.get("flows") or []:
@@ -783,6 +797,52 @@ class Plan:
         if len(lines) > CARD_LINES:
             lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (nightshift layout anchor <paket>)"]
         return lines
+
+    def exports(self, tid: str, ap) -> list[tuple[str, str, str]]:
+        """(paket, ad, görev): aynı fazda açık başka bir görevin akışı bu görevin paketinden bu adı çağırır. Kullanan
+        paket onu yalnız paket kökünden import eder ve başka paketin köküne yazamaz; adı bu görev açar (issue #7)."""
+        pid, ph, t = self.find(tid)
+        mine = {p for p in t.get("touches") or [] if self.layer_of(p) in ("lib", "features") and "/" in p}
+        if not mine or t.get("kind") == "test" or ap is None:
+            return []
+        out: list[tuple[str, str, str]] = []
+        for oid, o in ph["tasks"].items():
+            if oid == tid or o.get("status") in FINISHED:
+                continue
+            for f in o.get("flows") or []:
+                flow = ap.flow(flow_id(f))
+                spec = flow["spec"] if flow and isinstance(flow["spec"], dict) else {}
+                for step in spec.get("steps") or []:
+                    used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
+                    if used in mine and used not in (o.get("touches") or []) and step.get("call"):
+                        out.append((used, str(step["call"]).split(".")[0], oid))
+        return list(dict.fromkeys(out))
+
+    def missing_exports(self, tid: str, root) -> list[str]:
+        """Kapanış: kullanan görevlerin isteyeceği adlar işin ağacında paket kökünden açılmış mı."""
+        lay = self.std()[0]
+        cfg = lay.load(root)
+        if cfg.std != "backend" or cfg.ts:
+            return []
+        ap = lay.archmap().Project(cfg, lay.list_files(cfg))
+        return [f"yüzey: {pkg} {name} adını paket kökünden açmıyor (__init__.py __all__); {oid} onu kökten import edecek"
+                for pkg, name, oid in self.exports(tid, ap) if name not in ap.surface(pkg)]
+
+    def split_entry(self, tid: str, t: dict, fid: str, pkgs: list[str], live: dict) -> list[str]:
+        """Akışı taşıyan görev girişi de yazar, meğer ki akışı üst katmanda başka görev taşısın (o zaman erteler).
+        Girişin paketine dokunan ama akışı taşımayan görev varsa plan belirsizdir: girişi kim yazacak (issue #7)."""
+        def touches(o: dict) -> bool:
+            return any(p == x or p.startswith(x + "/") for p in o.get("touches") or [] for x in pkgs)
+        if not pkgs or touches(t):
+            return []
+        carries = lambda o: fid in {flow_id(x) for x in o.get("flows") or []}
+        top = self.tiers(t)[1]
+        if any(carries(o) and self.tiers(o)[1] > top for oid, o in live.items() if oid != tid):
+            return []
+        return [f"{tid}: {fid} girişini kendisi yazar; aynı fazdaki {oid} girişin paketine dokunuyor ama akışı taşımıyor. "
+                f"Girişi {oid} yazacaksa akışı ona da bağla: nightshift plan edit {oid} --flow {fid} ({tid} girişi ona erteler)"
+                for oid, o in live.items() if oid != tid and o.get("status") not in FINISHED and o.get("kind") != "test"
+                and touches(o) and not carries(o)]
 
     def check(self, only: str | None = None) -> tuple[list[str], list[str]]:
         lay, cfg, _ = self.std()
@@ -841,6 +901,9 @@ class Plan:
                     feat = f"features/{fid.split('.')[0]}"
                     if flows_known is not None and fid not in flows_known and feat not in arch_pkgs and not fid.startswith("widgets."):
                         warnings.append(f"{tid}: akış {fid} arch/flows'ta yok (niyet önce yazılmalı)")
+                    entry = (flow_specs.get(fid) or {}).get("entry")
+                    if entry and "#" not in f and t.get("kind") != "test" and t.get("status") not in FINISHED:
+                        warnings += self.split_entry(tid, t, fid, entry_packages(cfg, entry), live)
                     for step in (flow_specs.get(fid) or {}).get("steps") or []:
                         used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
                         if used.startswith("features/") and used != feat:

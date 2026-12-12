@@ -1088,6 +1088,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
                                                    strict=bool(requires_for(project, rec.get("risk"))["approval"]))   # onaylı sınıfta her akış değişikliği gerekçede görünür
             problems += flow_problems
             reasons += contract
+            problems += plan_exports(project, rec, wt)
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi: {exc}")
         if reasons:
@@ -1712,6 +1713,16 @@ def plan_sync(project: Project) -> None:
     """İş kaydı durumu değişince görev satırlarını yazar (plan yoksa hiçbir şey yapmaz)."""
     if (project.root / ".claude" / "plan" / "index.yaml").exists():
         plan_module().Plan(sys.modules[__name__], project).sync()
+
+
+def plan_exports(project: Project, rec: dict, wt: Path) -> list[str]:
+    """Plan görevi kapanırken: aynı fazdaki kullanan görevlerin isteyeceği adlar paket kökünden açılmış mı."""
+    if not rec.get("task") or not (project.root / ".claude" / "plan" / "index.yaml").exists():
+        return []
+    try:
+        return the_plan(project).missing_exports(rec["task"], wt)
+    except Refuse:
+        return []
 
 
 def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
