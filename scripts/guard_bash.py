@@ -1374,7 +1374,7 @@ def self_test() -> int:
         ("nightshift:tester", "nightshift plan tasks P1 --kind test", True), ("nightshift:tester", "nightshift flag W-0001 infra/store x", False),
         ("nightshift:reviewer", "nightshift flag W-0001 infra/store x", False), ("nightshift:reviewer", "nightshift flag W-0001 infra/store x --backlog", True),
         ("nightshift:reviewer", "nightshift plan approve P1-I01 --why x", False), ("nightshift:reviewer", "nightshift next", True),
-        ("nightshift:writer", "nightshift plan approve P1 --why evet", False), ("nightshift:tester", "nightshift plan accept-skip P1 x --why evet", False), ("nightshift:writer", "nightshift plan advance", False),
+        ("nightshift:writer", "nightshift plan approve P1 --why evet", False), ("nightshift:tester", "nightshift plan accept-skip P1 x --why evet", False), ("nightshift:reviewer", "nightshift show W-0001 --for reviewer", True), ("nightshift:writer", "nightshift show W-0001 --for writer", True), ("nightshift:writer", "nightshift plan advance", False),
         ("nightshift:writer", "nightshift close W-0001 --merge", False), ("nightshift:tester", "nightshift plan advance", False),
         ("nightshift:writer", "nightshift plan --who w approve P1 --why x", False), ("nightshift:tester", "nightshift plan --who w advance", False),
         ("nightshift:writer", "nightshift plan --who=w advance", False), ("nightshift:writer", "nightshift discover --who w finalize", False),

@@ -1328,9 +1328,87 @@ def drop_stale(project: Project) -> list[str]:
     return dropped
 
 
+def related_decisions(project: Project, rec: dict) -> tuple[list[dict], int]:
+    """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer ya da flows'u
+    işin akışıdır (feature ya da feature.kavram öneki de olur). Bağı olmayan kararların sayısı ayrıca döner."""
+    path = project.root / "arch/decisions.yaml"
+    try:
+        rows = (parse_yaml(path.read_text(encoding="utf-8")) or {}).get("decisions") or [] if path.exists() else []
+    except Exception:
+        rows = []
+    files = ["/" + f.strip("/") + "/" for f in rec.get("files") or []]
+    flows = [str(f).split("#")[0] for f in rec.get("flows") or []]
+    hits, unlinked = [], 0
+    for d in rows:
+        if not isinstance(d, dict):
+            continue
+        pkgs = [str(x).strip("/") for x in d.get("packages") or [] if str(x).strip("/")]
+        dflows = [str(x) for x in d.get("flows") or [] if x]
+        if not pkgs and not dflows:
+            unlinked += 1
+            continue
+        if any(f"/{pkg}/" in f for pkg in pkgs for f in files) or any(w == x or w.startswith(x + ".") for x in dflows for w in flows):
+            hits.append(d)
+    return hits, unlinked
+
+
+def show_for(project: Project, rec: dict, role: str) -> None:
+    """Rol başına görev bağlamı: ana oturum ajana yalnız iş kimliğini ve isteği verir, gerisi buradan gelir."""
+    areas = project.ownership().get("areas") or {}
+    names = []
+    for f in rec.get("files") or []:
+        for n in areas_of(areas, f):
+            if n not in names:
+                names.append(n)
+    rules = list(dict.fromkeys(areas[n]["rules"] for n in names if areas[n].get("rules")))
+    checks = list(dict.fromkeys(c for n in names for c in areas[n].get("checks") or []))
+    print(f"{rec['id']} [{rec.get('status')}] {rec.get('title')}  (bağlam: {role})")
+    print(f"  proje kökü {project.root}")
+    print(f"  worktree {rec.get('worktree')}  dal {rec.get('branch')}  base {rec.get('base')}")
+    if rec.get("task"):
+        print(f"  plan görevi {rec['task']}: nightshift plan show {rec['task']}")
+    if role != "tester":
+        print("  kural dosyaları: " + (", ".join(rules) or "yok"))
+    if role == "reviewer":
+        print("  kontrol dosyaları: " + (", ".join(checks) or "yok"))
+    for key, label in (("files", "dosyalar"), ("shared", "ortak kayıt dosyaları (yalnız satır eklenir)"), ("flows", "akışlar")):
+        if rec.get(key):
+            print(f"  {label}: " + ", ".join(rec[key]))
+    for gate, cmds in (rec.get("gate_commands") or {}).items():
+        print(f"  kapı {gate}: nightshift gate {rec['id']} {gate}")
+    if "flows" in (rec.get("gates") or []):
+        print(f"  kapı flows: nightshift gate {rec['id']} flows")
+    events = project.all_events(rec["id"])
+    if role == "reviewer":
+        ev = latest_report(events, "tester")
+        print(f"  tester raporu commit {str(((ev or {}).get('data') or {}).get('commit') or 'yok')[:12]}"
+              + ("" if ev else " (tester raporu yok: inceleme başlamaz)"))
+        print(f"  inceleyici modeli {reviewer_model(rec) or 'yok'}")
+        prev = latest_report(events, "reviewer")
+        if prev:
+            d = prev.get("data") or {}
+            print(f"  önceki inceleme commit {str(d.get('commit') or '?')[:12]} hüküm {d.get('verdict') or '?'}")
+            print(f"  önceki incelemenin notu (kapatılacak bulgular): {prev.get('why') or '-'}")
+    if role in ("writer", "deployer"):
+        prev = latest_report(events, "reviewer")
+        if prev and (prev.get("data") or {}).get("verdict") == "düzeltilmeli":
+            print(f"  düzeltme turu {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}; kapatılacak bulgular (son inceleme): {prev.get('why') or '-'}")
+    if role != "tester":
+        hits, unlinked = related_decisions(project, rec)
+        if hits:
+            print("  ilgili kararlar (arch/decisions.yaml, olduğu gibi; aktarma, kaydı uygula):")
+            for d in hits:
+                print(f"    - {d.get('subject')}: {d.get('choice')}" + (f"  (neden: {d['why']})" if d.get("why") else ""))
+        if unlinked:
+            print(f"  bağsız kararlar: {unlinked} (arch/decisions.yaml; packages ya da flows alanı olmayan)")
+
+
 def cmd_show(project: Project, a) -> int:
     """Tek işin özeti (salt okuma): durum, risk, base, worktree, dosyalar, akışlar, kapı komutları, son raporlar."""
     rec = project.record(a.id)
+    if getattr(a, "role", None):
+        show_for(project, rec, a.role)
+        return 0
     req = rec.get("requires") or {}
     print(f"{rec['id']} [{rec.get('status')}] {rec.get('title')}")
     print(f"  risk {rec.get('risk')} (inceleme: {bool(req.get('review'))}, onay: {bool(req.get('approval'))})  tur {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}"
@@ -2077,7 +2155,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--remove-worktree", action="store_true")
     s = add("status", cmd_status, ident=False)
     s.add_argument("--json", action="store_true")
-    add("show", cmd_show, help="tek işin özeti: risk, base, dosyalar, akışlar, kapı komutları, son raporlar (salt okuma)")
+    s = add("show", cmd_show, help="tek işin özeti: risk, base, dosyalar, akışlar, kapı komutları, son raporlar (salt okuma)")
+    s.add_argument("--for", dest="role", choices=["writer", "tester", "reviewer", "deployer"],
+                   help="o rolün görev bağlamı: kök, worktree, kural ve kontrol dosyaları, kapılar, raporlar, ilgili kararlar")
     s = add("gate", cmd_gate, help="iş kaydındaki kapı komutunu worktree'de süre sınırıyla koş (tester)")
     s.add_argument("gate", help="kapı adı: lint | test")
     s.add_argument("args", nargs=argparse.REMAINDER, help="komutun sonuna eklenecek argümanlar (-- ile)")

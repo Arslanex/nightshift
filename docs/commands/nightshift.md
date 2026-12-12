@@ -938,12 +938,14 @@ engel sayıları: bagimlilik-bekliyor=1
 
 **Ne yapar.** Tek işin özetini verir: durum, risk, tur, taban commit'i, dal, worktree, dosyalar, akışlar, kapı komutları, açık engel ve her rolün son raporu. Hiçbir şeyi değiştirmez; arşivdeki iş için kayıt olmadığından `arşivde` der.
 
-**Kim çalıştırır.** Ana oturum ve dört ajan. Writer, tester ve reviewer görev mesajına ek olarak işin gerçeğini buradan okur.
+**Kim çalıştırır.** Ana oturum ve dört ajan. Ajanların ilk adımı `nightshift show <W-xxxx> --for <rol>`: ana oturum görev mesajına yalnız iş kimliğini, isteği ve bulguları yazar; bağlamın geri kalanı iş kaydından gelir.
+
+**Rol bağlamı (`--for writer|tester|reviewer|deployer`).** Proje kökü, worktree, dal, base, plan görevi; yazar ve dağıtım yazarı için kural dosyaları, dosyalar, kapılar, işe bağlı kararlar ve düzeltme turunda kapatılacak bulgular; tester için kapılar; inceleyici için ayrıca kontrol dosyaları, tester raporunun commit'i, inceleyici modeli, önceki incelemenin commit'i ve notu. Kural ve kontrol dosyaları işin dosyalarının düştüğü bütün alanlardandır. Kararlar `arch/decisions.yaml`'dan olduğu gibi alıntılanır: bir kararın `packages` alanındaki paket işin bir dosyasının yolunda geçiyorsa ya da `flows` alanı işin akışıysa (feature öneki de olur) karar işe bağlıdır. Bağı olmayan kararlar yalnız sayılır.
 
 **Söz dizimi.**
 
 ```bash
-nightshift show <W-xxxx>
+nightshift show <W-xxxx> [--for writer|tester|reviewer|deployer]
 ```
 
 **Örnek.**
@@ -961,6 +963,24 @@ W-0002 [in_progress] Girişte hatalı parola sayacı
   kapı lint: nightshift gate W-0002 lint  (nightshift layout check)
   kapı test: nightshift gate W-0002 test  (git diff --check HEAD~1)
   kapı flows: nightshift layout verify identity.identity.login --base 5dfcd32ea42f514938de529be0da65ebd9caa20f --run
+```
+
+Yazarın bağlamı (kararın bağı `packages: ["features/identity"]`):
+
+```text
+$ nightshift show W-0002 --for writer
+W-0002 [in_progress] Girişte hatalı parola sayacı  (bağlam: writer)
+  proje kökü <proje>
+  worktree <proje>-wt/W-0002  dal nightshift/W-0002  base 5dfcd32ea42f514938de529be0da65ebd9caa20f
+  kural dosyaları: .claude/rules/backend.md
+  dosyalar: src/app/features/identity/
+  akışlar: identity.identity.login
+  kapı lint: nightshift gate W-0002 lint
+  kapı test: nightshift gate W-0002 test
+  kapı flows: nightshift gate W-0002 flows
+  ilgili kararlar (arch/decisions.yaml, olduğu gibi; aktarma, kaydı uygula):
+    - Kilitleme: beş hatalı denemeden sonra 15 dakika  (neden: kaba kuvvet)
+  bağsız kararlar: 4 (arch/decisions.yaml; packages ya da flows alanı olmayan)
 ```
 
 Engelli ve rapor bağlanmış bir plan görevi işinde açık engel ve son raporlar da yazılır (dosya listesi `…` ile kesildi):

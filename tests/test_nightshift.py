@@ -129,6 +129,41 @@ class OpenTests(Base):
         self.assertIn("inceleyici: opus", res.stdout)          # onay isteyen sınıfa çıktı
         self.assertIn("inceleyici: opus", self.r.nightshift("show", "W-0001").stdout)
 
+    def test_show_for_role_gives_the_agent_its_context(self):
+        """issue #8: ajan bağlamı iş kaydından gelir; ilgili kararlar kayıttan olduğu gibi alıntılanır."""
+        (self.r.root / "arch").mkdir(exist_ok=True)
+        (self.r.root / "arch/decisions.yaml").write_text(
+            "decisions:\n"
+            '  - {subject: "sıralama", choice: "A, B\'den önce gelir", why: "kullanıcı", packages: ["src"]}\n'
+            '  - {subject: "kuyruk", choice: "db", why: "basit", flows: ["orders"]}\n'
+            '  - {subject: "kimlik", choice: "oturum çerezi", why: "x"}\n')
+        self.r.open("src/a.py")
+        out = self.r.nightshift("show", "W-0001", "--for", "writer", cwd=self.r.wt()).stdout
+        self.assertIn(f"proje kökü {self.r.root}", out)
+        self.assertIn(f"worktree {self.r.wt()}", out)
+        self.assertIn("kural dosyaları: .claude/rules/backend.md", out)
+        self.assertNotIn("kontrol dosyaları", out)
+        self.assertIn("- sıralama: A, B'den önce gelir  (neden: kullanıcı)", out)
+        self.assertNotIn("kuyruk", out)                                   # başka akışın kararı
+        self.assertIn("bağsız kararlar: 1", out)
+        self.assertIn("kapı test: nightshift gate W-0001 test", out)
+        out = self.r.nightshift("show", "W-0001", "--for", "tester").stdout
+        self.assertNotIn("kural dosyaları", out)
+        self.assertNotIn("sıralama", out)
+        self.assertIn("kapı lint: nightshift gate W-0001 lint", out)
+        out = self.r.nightshift("show", "W-0001", "--for", "reviewer").stdout
+        self.assertIn("kontrol dosyaları: .claude/rules/checks/security.md", out)
+        self.assertIn("tester raporu commit yok (tester raporu yok: inceleme başlamaz)", out)
+        self.r.commit_in_wt()
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli", "--note", "must fix: a.py:1 x")
+        head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt()).strip()
+        out = self.r.nightshift("show", "W-0001", "--for", "reviewer").stdout
+        self.assertIn(f"tester raporu commit {head[:12]}", out)
+        self.assertIn("önceki inceleme commit", out)
+        self.assertIn("must fix: a.py:1 x", out)
+        self.assertIn("kapatılacak bulgular (son inceleme): must fix: a.py:1 x", self.r.nightshift("show", "W-0001", "--for", "writer").stdout)
+
     def test_start_skill_parts_it_points_to_exist(self):
         skill = (PKG / "skills" / "start" / "SKILL.md").read_text()
         parts = re.findall(r"klasöründeki `([\w-]+\.md)`", skill)

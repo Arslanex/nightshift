@@ -126,6 +126,8 @@ decisions:
   - {subject: "Kiracı modeli", choice: "çok kiracılı", why: "aynı şirketten birkaç kişi aynı veriyi görecek", date: "2026-01-15", by: "kullanıcı", source: "discover"}
 ```
 
+Bir karar belirli paketleri ya da akışları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]` ve `flows: ["orders.checkout"]` alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar; ana oturum kararı kendi cümlesiyle aktarmaz.
+
 `/nightshift:shape` ile yazılan kayıtlar ayrıca gerekçeyi, reddedilen seçeneği, `reversible: true|false` ve varsayımsa `assumption: true` alanlarını taşır. Standardın "ilk gün karar" istediği konular: tek kiracılı mı çok kiracılı mı ([backend/tenancy.md](backend/tenancy.md)), kimlik feature'ının adı, API sürüm kaldırma tarihleri, olay sürümü geçişi, LLM aşım payı.
 
 ---
