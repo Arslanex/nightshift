@@ -533,8 +533,8 @@ class Plan:
         covered = set(approval(ph).get("tasks") or [])
         return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and tid not in covered)
 
-    def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str]]:
-        errors, _ = self.check(pid)
+    def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str], list[str]]:
+        errors, warnings = self.check(pid)
         if errors:
             raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(nightshift plan check {pid})")
         ph = self.load(pid)
@@ -553,7 +553,7 @@ class Plan:
         ph["approved"] = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project),
                           "tasks": sorted(live), "risky": [r.split(":")[0] for r in risky]}
         self.save(pid, ph)
-        return ph, risky
+        return ph, risky, warnings
 
     def next_planned(self) -> str | None:
         rows = [pid for pid, r in self.index().items() if not r.get("archive") and r.get("status") == "planned"]
@@ -827,7 +827,8 @@ class Plan:
                       and u.get("kind") not in ("test", "arch") and pkg in (u.get("touches") or [])]
             waited = before(oid)
             makers = [u for u in makers if u in waited] or makers
-            return tid in makers and not any(tid in before(u) for u in makers if u != tid)
+            lasts = [u for u in makers if not any(u in before(v) for v in makers if v != u)]
+            return lasts == [tid]   # sırasız birden çok üretici: adı yazan kendi ağacında tanımlı bulur ve açar
         out: list[tuple[str, str, str]] = []
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
@@ -839,16 +840,27 @@ class Plan:
                     if used not in mine or used in (o.get("touches") or []) or not step.get("call"):
                         continue
                     found = defs(used)
-                    head, _, meth = str(step["call"]).partition(".")
-                    if not head.isidentifier() or (not meth and head not in found):   # kısa metot adı (call: add): sınıfı adımdan çıkmaz
+                    head, _, meth = str(step["call"]).split(",")[0].strip().partition(".")
+                    method = lambda n: any(isinstance(c, ast.ClassDef) and any(getattr(x, "name", None) == n for x in c.body)
+                                           for c in found.values())
+                    if not head.isidentifier() or (not meth and head not in found and method(head)):   # kısa metot adı (call: add)
                         continue
                     node = found.get(head)
                     if isinstance(node, ast.ClassDef):
                         node = next((n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == meth), None)
                     names = [head]
-                    if node is not None and not isinstance(node, ast.ClassDef):   # kullananın kuracağı parametre tipleri (In şemaları)
-                        notes = [a.annotation for a in (*node.args.args, *node.args.kwonlyargs) if a.annotation]
-                        names += [x.id for a in notes for x in ast.walk(a) if isinstance(x, ast.Name) and x.id in found]
+                    if node is not None and not isinstance(node, ast.ClassDef):   # kullananın vermek zorunda olduğu parametrelerin tipleri (In şemaları)
+                        pos = [*node.args.posonlyargs, *node.args.args]
+                        required = pos[:len(pos) - len(node.args.defaults)] + \
+                            [a for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is None]
+                        notes = [a.annotation for a in required if a.annotation]
+                        for a in notes:
+                            if isinstance(a, ast.Constant) and isinstance(a.value, str):   # ileri başvuru: "MediaIn"
+                                try:
+                                    a = ast.parse(a.value, mode="eval")
+                                except SyntaxError:
+                                    continue
+                            names += [x.id for x in ast.walk(a) if isinstance(x, ast.Name) and x.id in found and not x.id.startswith("_")]
                     for name in dict.fromkeys(names):
                         if name not in ap.surface(used) and (name in found or last(used, oid)):
                             out.append((used, name, oid))
@@ -867,7 +879,8 @@ class Plan:
         """Akışı taşıyan görev girişi de yazar, meğer ki akışı üst katmanda başka açık görev taşısın (o zaman erteler).
         Girişi henüz kodda olmayan akışta, girişin paketine dokunan ama akışı taşımayan görev varsa plan belirsizdir:
         girişi kim yazacak (issue #7)."""
-        pkgs = entry_packages(ap, flow["spec"]["entry"])
+        entry = flow["spec"].get("entry")
+        pkgs = entry_packages(ap, entry) if isinstance(entry, str) else []
         touches = lambda o: any(p == x or p.startswith(x + "/") or x.startswith(p + "/") for p in o.get("touches") or [] for x in pkgs)
         if not pkgs or touches(t) or f"giriş:{flow['id']}" in self.deferred(tid) or ap.entry_status(flow)[0] is True:
             return []
@@ -1096,12 +1109,12 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 print(f"  not: {n}")
             return 0
         if a.cmd == "approve" and PHASE.match(a.task):
-            ph, risky = pl.approve_phase(a.task, a.why, who)
+            ph, risky, warnings = pl.approve_phase(a.task, a.why, who)
             project.event(who, a.task, "plan", why=f"plan onaylandı: {a.why}", data={"kind": "plan_approved", "tasks": ph["approved"]["tasks"]})
             print(f"{a.task} planı onaylandı: {len(ph['approved']['tasks'])} görev")
             for r in risky:
                 print(f"  onaylı riskli görev {r}")
-            for w in pl.check(a.task)[1]:   # onayı engellemez ama kullanıcı görmeden geçmesin
+            for w in warnings:   # onayı engellemez ama kullanıcı görmeden geçmesin
                 print(f"  uyarı {w}")
             return 0
         if a.cmd == "advance":

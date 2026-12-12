@@ -492,9 +492,33 @@ class Plan(unittest.TestCase):
         self.assertIn("açmalı  features/library ArchiveService (paket kökünden, __all__; P1-F04 kullanacak)", r.out("plan", "show", "P1-F02"))
         self.assertNotIn("açmalı", r.out("plan", "show", "P1-F03"))      # test görevi ad açmaz
         self.assertNotIn("library add", r.out("plan", "show", "P1-F02"))
+        r.out("plan", "edit", "P1-F02", "--drop-after", "P1-F01")         # sırasız iki üretici: yazılmamış adı ikisi de istemez
+        r.out("plan", "edit", "P1-F04", "--after", "P1-F01")
+        self.assertNotIn("açmalı", r.out("plan", "show", "P1-F02"))
         r.out("take", "P1-F01")
         res = r.finish("W-0001")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_function_name_is_asked_and_flow_without_entry_does_not_break_check(self):
+        """Noktasız ad paketin hiçbir sınıfının metodu değilse işlevdir, sonuncu üretici açar. Girişi yazılmamış akış
+        plan check'i ve onayı bozmaz (şema satırı onu ayrıca söyler)."""
+        r = Repo()
+        flows = r.root / "arch/flows/downloads/downloads.yaml"
+        text = flows.read_text()
+        step = next(line for line in text.splitlines() if "make_plan" in line)
+        flows.write_text(text.replace(step, step + "\n" + step.replace("make_plan", "pick_format"), 1)
+                         .replace("  entry: POST /v1/downloads/{download_id}/cancel\n", "", 1))
+        r.commit("işlev adımı, girişsiz akış")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Plan", "--touch", "lib/media_plan")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request",
+              "--flow", "downloads.downloads.cancel", "--after", "P1-L01")
+        self.assertIn("açmalı  lib/media_plan pick_format", r.out("plan", "show", "P1-L01"))
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertNotIn("beklenmeyen hata", res.stdout + res.stderr)
+        self.assertIn("plan check:", res.stdout)
 
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""
