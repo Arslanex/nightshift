@@ -1400,7 +1400,7 @@ def backlog_save(pl: Plan, c, items: list[dict]) -> None:
 
 def plan_lost(pl: Plan, it: dict) -> bool:
     """Plana alınan maddenin görevi düşürüldü ya da yok: madde yeniden karar bekler."""
-    if it.get("status") != "planned":
+    if it.get("status") != "planned" or not pl.ready():
         return False
     try:
         return pl.find(it.get("task") or "")[2].get("status") == "dropped"
@@ -1431,7 +1431,8 @@ def backlog_add(c, pl: Plan, row: dict) -> tuple[dict, list[str]]:
     if raised:
         notes.append(f"önem {same.get('severity') or '?'} → {row['severity']}")
         same["severity"] = row["severity"]
-    done = same.get("status") == "planned" and pl.status_of(same.get("task") or "") in FINISHED
+        same["title"] = row["title"]   # ağır önemin gerekçesi başlık olur
+    done = same.get("status") == "planned" and pl.ready() and pl.status_of(same.get("task") or "") in FINISHED
     if plan_lost(pl, same) or done or (same.get("status") == "dropped" and raised):
         notes.append(f"yeniden açıldı (önceki karar: {same.get('status')}{' ' + same['task'] if same.get('task') else ''})")
         same["status"] = "open"

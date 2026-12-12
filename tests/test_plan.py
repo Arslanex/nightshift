@@ -890,7 +890,7 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "triage", "B1", "drop", "--why", "kabul edilen risk")
         r.out("take", "P2-I02")
         self.assertIn("yeniden açıldı", r.out("flag", "W-0003", "lib/text/", "kısaltma", "--backlog", "--topic", "abbrev", "--severity", "data"))
-        self.assertIn("data", r.out("plan", "backlog"))                           # önem yükseldi, bırakılan madde yeniden açıldı
+        self.assertIn("data     lib/text  abbrev  2 iş (W-0002, W-0003)  open — kısaltma", r.out("plan", "backlog"))   # önem yükseldi, yeniden açıldı
 
     def test_advance_refuses_when_the_suite_fails(self):
         r = Repo()

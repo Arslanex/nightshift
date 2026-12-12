@@ -1,5 +1,18 @@
 # Değişiklik günlüğü
 
+## 1.7.0
+
+Birikim bir kuyruk ([#9](https://github.com/Arslanex/nightshift/issues/9)).
+
+- Birikim notu konu anahtarı ve önem ister: `nightshift flag <iş> <hedef> "<neden>" --backlog --topic <kisa-kebab> --severity security|data|ops|quality`. Aynı paket ve konu tek maddedir: yeniden yazılan bulgu yeni madde açmaz, kaç ayrı işte görüldüğü sayılır. Daha ağır önemle gelen not maddeyi yükseltir. Yeni madde açılırken aynı paketteki başka konular gösterilir. Maddeler `B<n>` kimliği alır; eski kimliksiz satırlar sırayla numaralanır.
+- `nightshift plan backlog [--all]`: karar bekleyen maddeler önem ve tekrar sırasıyla. Plan gerekmez, herkes okur.
+- `nightshift plan triage <B..> plan --task <görev> | defer | drop --why "<kullanıcının sözü>"`: kullanıcının kararı; alt ajanlar çalıştıramaz. `plan` yalnız yapılmamış göreve bağlar; görev düşürülürse madde yeniden karar bekler. `defer` şimdiki fazın sonrasına erteler, sonraki faz kapanışı yeniden sorar.
+- Faz kapanışı birikime bakar: karar bekleyen `security` ya da `data` maddesi varken `nightshift plan advance` ve `nightshift archive` fazı arşivlemez (çıkış 3); `ops` ve `quality` maddeleri listelenir.
+- Bulgu hâlâ varsa madde yeniden açılır: plana bağlandığı görev bitmiş ya da düşmüşken yeniden bulunursa, bırakılmış madde daha ağır önemle gelirse.
+- `nightshift digest` karar bekleyen ilk beş maddeyi gösterir; sıradaki faz kapanışını tutacak maddeler kararlar listesine girer.
+- Reviewer ve writer ajanları yazmadan önce listeye bakar ve aynı konu anahtarını kullanır; gece akışı birikim kararını vermez, sabah raporuna ekler.
+- Yapılmayanlar: issue'daki bakım şeridi (faz dışı kalıcı görev şeridi; plan modeline yeni kavram) ve iş/olay günlüğünün faza göre arşivlenmesi. Plana alınacak madde için görev bir faza `nightshift plan add` ile eklenir. Eski, önemsiz maddelere önem atama yolu yok; `?` önemli madde kapıyı tutmaz.
+
 ## 1.6.0
 
 Akışın görevlere bölünmesi, paket yüzeyi ve scaffold yer tutucusu ([#7](https://github.com/Arslanex/nightshift/issues/7)).
