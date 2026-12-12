@@ -81,7 +81,7 @@ P1-I01   done     build infra/store                kullanıcı tablosuna son_gir
 
 ### nightshift plan show
 
-**Ne yapar.** Görev kartını yazar: yazarın işe başlamak için okuyacağı tek çıktı. Kart; durum, paketin amacı ve yüzeyi, paketin kullandıkları, `--after` bağı, akışın girişi ve eksik adımları, dosyalar, yalnız-satır-ekle kayıt dosyaları, kural ve "bitti" ölçütü satırlarını içerir. Uzun kart kısaltılır.
+**Ne yapar.** Görev kartını yazar: yazarın işe başlamak için okuyacağı tek çıktı. Kart; durum, paketin amacı ve yüzeyi, paketin kullandıkları, `--after` bağı, akışın girişi ve eksik adımları, işe bağlı kararlar (`arch/decisions.yaml` satırındaki `packages` ya da `flows` bağıyla, olduğu gibi; bağsız kararların sayısı ve `show --for writer` yolu), dosyalar, yalnız-satır-ekle kayıt dosyaları, kural ve "bitti" ölçütü satırlarını içerir. Uzun kart kısaltılır.
 
 **Kim çalıştırır.** Herkes. Writer görevi aldıktan sonra kartı okur (`nightshift take` çıktısı `kart:` satırıyla yönlendirir).
 
@@ -100,6 +100,8 @@ durum   proposed
 paket   features/passwordreset — yeni paket
 akış    passwordreset.passwordreset.request: arch/flows'ta yok (önce arch görevi ya da niyeti yaz)
 araç    hata kodları nightshift layout errors passwordreset; yer nightshift layout find <ad>
+karar   Sıfırlama kodu: 15 dakika geçerli, tek kullanımlık  (arch/decisions.yaml, olduğu gibi)
+karar   genel 3 karar: nightshift show <W-xxxx> --for writer
 dosya   src/app/features/passwordreset/
 dosya   arch/flows/passwordreset/
 kayıt   src/app/bootstrap.py  (yalnız satır ekle)
@@ -112,7 +114,7 @@ bitti   nightshift layout verify passwordreset.passwordreset.request tam, nights
 
 ### nightshift plan check
 
-**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı).
+**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: mimari bildiriminin (`arch/architecture.yaml`) okunabilmesi (okunamazsa `plan add` de görev eklemez: katman ve dosyalar ondan gelir), çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı).
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -197,7 +199,7 @@ nightshift: geçersiz faz kimliği: X (P1, P2 ...)
 
 ### nightshift plan add
 
-**Ne yapar.** Faza görev ekler. Kimlik katman koduna göre otomatik verilir. `--touch` görevin dokunacağı paketleri (`katman/paket` ya da `side/<alan>`) söyler. Onaylı fazda eklenen görev onaya dahil olmaz; kullanıcı onaylayana kadar başlamaz. `arch` türü `proposed` başlar.
+**Ne yapar.** Faza görev ekler. Kimlik katman koduna göre otomatik verilir. `--touch` görevin dokunacağı paketleri (`katman/paket` ya da `side/<alan>`) söyler. Onaylı fazda eklenen görev onaya dahil olmaz; kullanıcı onaylayana kadar başlamaz. `arch` türü `proposed` başlar. Mimari bildirimi okunamıyorsa görev eklenmez (çıkış 1): katman kodu ve dosyalar bildirimden gelir.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 

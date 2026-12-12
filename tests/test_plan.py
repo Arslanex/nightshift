@@ -707,6 +707,57 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("testler kalıyor", res.stderr)
         self.assertIn("FAIL tests/unit/x.py::test_a", res.stderr)
 
+    def test_card_quotes_linked_decisions_and_broken_manifest_stops_planning(self):
+        """issue #8: görev kartı işe bağlı kararları kayıttan alıntılar. Bozuk bildirimde görev katmansız açılmaz."""
+        r = Repo()
+        (r.root / "arch/decisions.yaml").write_text(
+            "decisions:\n"
+            '  - {subject: "Liste", choice: "sayfa başına 50", why: "x", flows: ["library"]}\n'
+            '  - {subject: "Depo", choice: "tek yazıcı", why: "y", packages: ["infra/store"], assumption: true}\n'
+            '  - {subject: "Barındırma", choice: "tek sunucu", why: "z"}\n')
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("karar   Liste: sayfa başına 50  (arch/decisions.yaml, olduğu gibi)", card)
+        self.assertNotIn("tek yazıcı", card)
+        self.assertIn("karar   genel 1 karar", card)
+        self.assertIn("karar   Depo: tek yazıcı  [varsayım]", r.out("plan", "show", "P1-I01"))
+        arch = r.root / "arch/architecture.yaml"
+        arch.write_text(arch.read_text().replace("{ids}", "tests"))
+        res = r.nightshift("plan", "add", "P1", "--title", "X", "--touch", "infra/store", ok=False)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("mimari bildirimi okunamadı", res.stderr)
+        self.assertIn("mimari bildirimi okunamadı", r.nightshift("plan", "check", ok=False).stdout)
+
+    def test_exit_command_keeps_shell_syntax_and_places_rs_after_pytest(self):
+        ec = PLAN.exit_command
+        self.assertEqual(ec("DATABASE_URL=x?y uv run pytest -q {ids} | tee out.log", "tests"),
+                         "DATABASE_URL=x?y uv run pytest -rs -q tests | tee out.log")
+        self.assertEqual(ec("python -m pytest -q -ra {ids}", "tests"), "python -m pytest -q -ra tests")      # -r zaten var
+        self.assertEqual(ec("python3 tests/runner.py {ids} && true", "tests"), "python3 tests/runner.py tests && true")
+        self.assertEqual(ec("npx vitest run {ids} --reporter=json --outputFile={report}", "src"), "npx vitest run src")
+
+    def test_archive_says_exit_tests_did_not_run_for_unmerged_branches(self):
+        """Elle yürütülen fazda birleştirme kullanıcının kararı: archive fazı arşivler ama testleri fazın kodu olmadan
+        koşup "geçti" demez; birleşmiş fazda kapı işler (kabul edilmemiş atlama arşivi durdurur)."""
+        r = Repo()
+        stub_tests(r, "SKIPPED [1] tests/i/test_db.py:3: no db\n1 skipped\n")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001")                                               # --merge olmadan
+        res = r.nightshift("archive")
+        self.assertIn("faz çıkış testleri koşulmadı", res.stderr)
+        self.assertIn("P1-I01 W-0001", res.stderr)
+        self.assertNotIn("geçti", res.stdout)
+        self.assertIn("arşivlenen faz: P1", res.stdout)
+
     def test_skipped_tests_reads_common_runners(self):
         sk = PLAN.skipped_tests
         self.assertEqual(sk("SKIPPED [3] tests/i/test_db.py:9: no db\n= 4 passed, 3 skipped in 1s ="), (3, ["tests/i/test_db.py: no db"]))
@@ -715,9 +766,11 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(sk("....ss\n6 passed, 2 skipped"), (2, ["?"]))
         self.assertEqual(sk("test_x (pkg.mod.T) ... skipped 'no db'"), (1, ["pkg.mod.T.test_x"]))      # 3.10 öncesi biçim
         self.assertEqual(sk("5 passed in 0.2s"), (0, []))
-        # adı okunamayan atlama, okunan atlamanın yanında da kabul ister (unittest -v docstring'i adı iki satıra böler)
+        # unittest -v docstring'li testin adını bir satıra, sonucunu sonrakine yazar (python 3.15'te denendi)
         self.assertEqual(sk("test_doc (t.T.test_doc)\nGerçek db. ... skipped 'no db'\ntest_plain (t.T.test_plain) ... skipped 'x'\n"
-                            "OK (skipped=2)"), (2, ["t.T.test_plain", "?"]))
+                            "OK (skipped=2)"), (2, ["t.T.test_doc", "t.T.test_plain"]))
+        # adı okunamayan atlama, okunan atlamanın yanında da kabul ister
+        self.assertEqual(sk("test_plain (t.T.test_plain) ... skipped 'x'\n....s\nOK (skipped=2)"), (2, ["t.T.test_plain", "?"]))
         self.assertEqual(sk("SKIPPED [3] tests/a.py:1: no db\n4 skipped"), (4, ["tests/a.py: no db", "?"]))
         self.assertEqual(sk("setUpClass (t.Db) ... skipped 'no db'\ntest_s (t.U.test_s) ... skipped 'x'\nOK (skipped=2)"),
                          (2, ["t.Db.setUpClass", "t.U.test_s"]))

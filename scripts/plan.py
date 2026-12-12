@@ -72,6 +72,10 @@ def write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def work_id(t: dict) -> str:
+    return t.get("work") or "<W-xxxx>"
+
+
 def approval(ph: dict) -> dict:
     """Fazın plan onayı; bozuk ya da elle yazılmış (eşleme olmayan) değer onay sayılmaz."""
     ap = ph.get("approved")
@@ -165,6 +169,17 @@ class Plan:
                 cfg = None
             self._std = (lay, cfg, ((cfg.core.get("plan") if cfg else None) or {}))
         return self._std
+
+    def manifest_error(self) -> str | None:
+        """Mimari bildirimi var ama okunamıyorsa nedeni (yoksa None: bildirimsiz proje de plan kurabilir)."""
+        lay, cfg, _ = self.std()
+        if cfg is not None or not (self.arch_root / lay.MANIFEST).exists():
+            return None
+        try:
+            lay.load(self.arch_root)
+        except lay.LayoutError as exc:
+            return str(exc)
+        return None
 
     def layer_of(self, pkg: str) -> str:
         return pkg.split("/", 1)[0]
@@ -330,6 +345,9 @@ class Plan:
             raise self.c.Refuse(f"tür şunlardan biri: {', '.join(KINDS)}", 2)
         if not touches:
             raise self.c.Refuse("en az bir --touch (katman/paket) gerekli", 2)
+        bad = self.manifest_error()
+        if bad:   # katman ve dosyalar bildirimden gelir; okunamazsa görev katmansız ve yanlış yollarla açılırdı
+            raise self.c.Refuse(f"mimari bildirimi okunamadı, görev eklenmedi: {bad}")
         for p in touches:
             self.validate_touch(p)
         ph = self.load(pid)
@@ -738,6 +756,11 @@ class Plan:
         tools = ([f"imza nightshift layout api {' '.join(deps[:3])}"] if deps else []) + \
                 [f"hata kodları nightshift layout errors {x}" for x in feats[:1]] + ["yer nightshift layout find <ad>"]
         lines.append("araç    " + "; ".join(tools))
+        linked, general = self.c.related_decisions(self.project, {"files": t.get("touches") or [], "flows": t.get("flows") or []})
+        lines += [f"karar   {d.get('subject')}: {d.get('choice')}" + ("  [varsayım]" if d.get("assumption") is True else "")
+                  + "  (arch/decisions.yaml, olduğu gibi)" for d in linked]
+        if general:
+            lines.append(f"karar   genel {len(general)} karar: nightshift show {work_id(t)} --for writer")
         files, shared = self.task_files(t, tid)
         lines += [f"dosya   {f}" for f in files]
         markers = [f for f in shared if f.endswith("/__init__.py")]
@@ -768,6 +791,9 @@ class Plan:
     def check(self, only: str | None = None) -> tuple[list[str], list[str]]:
         lay, cfg, _ = self.std()
         errors, warnings = [], []
+        bad = self.manifest_error()
+        if bad:
+            errors.append(f"mimari bildirimi okunamadı: {bad}")
         flows_known = None
         flow_specs = {}
         if cfg is not None and cfg.std == "backend":
@@ -1044,7 +1070,14 @@ SKIP_LINES = (   # atlanan testin adı: pytest -rs, unittest -v, düz "skip <kim
 def skipped_tests(output: str) -> tuple[int, list[str]]:
     """Test çıktısından atlanan sayısı ve adları. Ad okunamazsa sayı yine sayılır (anahtar '?')."""
     names, covered = [], 0   # covered: okunan satırların kapsadığı atlama sayısı (pytest [n] satırı n atlamadır)
+    prev = ""
     for line in output.splitlines():
+        head = re.match(r"^(\w+) \(([\w.]+)\)$", prev.strip())   # unittest -v docstring'li test: ad bir satırda, sonuç sonrakinde
+        prev = line
+        if head and re.search(r" \.\.\. skipped\b", line):
+            names.append(head.group(2) if head.group(2).endswith("." + head.group(1)) else f"{head.group(2)}.{head.group(1)}")
+            covered += 1
+            continue
         for i, (pat, key) in enumerate(SKIP_LINES):
             m = pat.match(line.strip())
             if m:
@@ -1059,21 +1092,32 @@ def skipped_tests(output: str) -> tuple[int, list[str]]:
     return count, names
 
 
+def exit_command(run: str, root: str) -> str:
+    """Faz çıkış komutu: tests.run kabukta olduğu gibi koşar ({ids} test kökü). Rapor seçenekleri düşer; pytest'e -rs
+    (atlananların adı ve nedeni) pytest sözcüğünün hemen arkasına eklenir, boru ya da && sonrasına değil."""
+    import shlex
+    line = run.replace("{ids}", root)
+    if "{report}" in line:   # rapor seçenekleri yalnız verify --run'ındır (görev kapısıyla aynı ayıklama)
+        line = " ".join(t for t in shlex.split(line) if "{report}" not in t and not t.startswith("--reporter"))
+    if re.search(r"\bpytest\b", line) and not re.search(r"(?:^|\s)-r\w", line):
+        line = re.sub(r"\bpytest\b", "pytest -rs", line, count=1)
+    return line
+
+
 def exit_tests(c, pl: Plan, project) -> str | None:
     """Faz çıkışı: bütün test takımını ana dalda bir kez koşar. Kalan test ya da kabul edilmemiş atlanan test hatadır
     (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.run yoksa koşmaz, nedenini döner."""
     _, cfg, _ = pl.std()
+    bad = pl.manifest_error()
+    if bad:   # bozuk bildirim testsiz geçiş olmaz
+        raise c.Refuse(f"faz çıkış testleri koşulamadı, faz arşivlenmedi: {bad}", c.EXIT_LIMIT)
     tests = (cfg.manifest.get("tests") or {}) if cfg else {}
     if not tests.get("run"):
         return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
     import shlex
     import subprocess
-    root = tests.get("root") or (cfg.src if cfg.ts else "tests")
-    line = str(tests["run"]).replace("{ids}", str(root))
-    if "{report}" in line:   # rapor seçenekleri yalnız verify --run'ındır (görev kapısıyla aynı ayıklama)
-        line = " ".join(t for t in shlex.split(line) if "{report}" not in t and not t.startswith("--reporter"))
-    if re.search(r"\bpytest\b", line) and not re.search(r"(?:^|\s)-r\w", line):
-        line += " -rs"   # atlanan testlerin adı ve nedeni
+    root = tests.get("root") or (cfg.src.relative_to(cfg.project).as_posix() if cfg.ts else "tests")   # kapıdaki gibi göreli
+    line = exit_command(str(tests["run"]), str(root))
     limit = float(project.setting("gate_timeout_minutes"))
     print(f"faz çıkış testleri: {line}", flush=True)
     import os
