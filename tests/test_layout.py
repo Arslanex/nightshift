@@ -547,6 +547,52 @@ class TenantRules(unittest.TestCase):
     def setUp(self):
         self.p = Proj(std="backend", profile="sql")
         self.uow = "src/app/infra/database/uow.py"
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: tenancy, choice: multi, why: test}\n")
+
+    def test_tenancy_decision_drives_rls_rules(self):
+        """issue #12: kiracı modeli kararı RLS kurallarını belirler; politikasız RLS + iki rol hatadır; iskelet RLS testini yazar."""
+        test = (self.p.root / "tests/integration/infra/database/test_rls.py").read_text()   # iskelet: multi kararıyla
+        self.assertIn('from app.infra.database import rls_problems', test)
+        self.assertIn('TENANCY = "multi"', test)
+        compile(test, "test_rls.py", "exec")
+        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        down = "\n\ndef downgrade():\n    op.execute('select 1')\n"
+        policy = "CREATE POLICY t ON notes USING (true)"
+        mg = lambda i: [m for r, _, m in self.p.check()[i] if r == "MG"]
+        self.p.write(rel, f'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n    op.execute("{policy}")' + down)
+        self.assertTrue(any("FORCE" in m for m in mg(1)))                                     # çok kiracılı: FORCE ister
+        dec = self.p.root / "arch/decisions.yaml"
+        dec.write_text("decisions:\n  - {subject: tenancy, choice: multi, status: superseded}\n  - {subject: Tenancy, choice: Single}\n")
+        self.assertEqual(mg(1), [])                                                            # tek kiracılı: FORCE istenmez
+        self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + down)
+        self.assertTrue(any("politikası yok: notes" in m for m in mg(1)))                      # rol yok: uyarı
+        self.assertEqual(mg(0), [])
+        self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'CREATE ROLE app LOGIN'\n")
+        self.assertTrue(any("uygulama bu tabloları okuyamaz: notes" in m and "RLS'yi açma" in m for m in mg(0)))   # iki rol: hata
+        dec.write_text("decisions: []\n")
+        self.assertEqual(mg(0), [])                                                            # karar yok: geçiş, hata değil
+        self.assertTrue(any("kiracı modeli kararı yok" in m for m in mg(1)))
+        dec.write_text("decisions:\n  - {subject: tenancy, choice: çok}\n")
+        self.assertTrue(any("single ya da multi" in m for m in mg(1)))
+
+    def test_rls_problems_skips_multi_tenant_checks_for_single(self):
+        import types
+        fake = types.ModuleType("sqlalchemy")
+        fake.Connection, fake.text = object, str
+        if "sqlalchemy" not in sys.modules:
+            sys.modules["sqlalchemy"] = fake
+            self.addCleanup(sys.modules.pop, "sqlalchemy")
+        ns: dict = {}
+        exec((self.p.root / "src/app/infra/database/rls.py").read_text(), ns)
+
+        class Conn:
+            def execute(self, sql, params):
+                return [("notes",)]
+        multi = ns["rls_problems"](Conn())
+        single = ns["rls_problems"](Conn(), tenancy="single")
+        self.assertEqual(len(multi), 4)
+        self.assertEqual(len(single), 2)
+        self.assertTrue(any("superuser" in s for s in single) and any("politikası yok" in s for s in single))
 
     def c1(self, rel):
         return [m for r, path, m in self.p.check()[0] if r == "C1" and path.endswith(rel.split("src/app/")[1])]

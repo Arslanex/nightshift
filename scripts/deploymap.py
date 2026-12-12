@@ -127,6 +127,12 @@ def _walk(project: Path) -> dict[str, list[Path]]:
     return out
 
 
+def roles_defined(project: Path) -> bool:
+    """İki veritabanı rolü kuruluyor mu: dağıtımın veri klasöründe CREATE ROLE taşıyan betik (deploy-init yazar)."""
+    data = project / ROOT / "data"
+    return data.is_dir() and any(p.is_file() and "CREATE ROLE" in _read(p) for p in data.rglob("*"))
+
+
 def db_warnings(project: Path, present: list[str], walk: dict[str, list[Path]] | None = None) -> list[tuple[str, str, str]]:
     """P10 (SQL projesi): iki rol kurulmuyor ya da betik postgres servisine bağlanmamış, örnek ortamda göç adresi yok,
     göç adımı göç adresini kullanmıyor."""

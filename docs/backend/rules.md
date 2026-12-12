@@ -48,7 +48,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
-| [MG](#mg-göç) | göç | uyarı | `downgrade` yok; politikalı RLS'te `FORCE` yok; politikasız RLS |
+| [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
@@ -830,6 +830,8 @@ uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: nightshift layout base
 ### MG: göç
 
 **Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (göç kökü paket dışındaysa kökteki `alembic.ini` `script_location`'ının gösterdiği klasörün `versions/*.py` dosyalarında da) (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, göçler `downgrade()` gövdesi olmadan birlikte okunarak (modül sabitleri ve yardımcılar dahil; bir göçte `DISABLE` edilen tablo sayılmaz; yorumlar okunmaz; `ENABLE …, FORCE …` tek deyimde yazılabilir): politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor. Tablo adı koddan geliyorsa (`f"ALTER TABLE {t} …"`) ad bilinmez: politika denetlenmez, FORCE sayıyla denetlenir.
+
+Kiracı modeli `arch/decisions.yaml`'daki `{subject: tenancy, choice: single|multi}` satırından okunur. Tek kiracılıda FORCE istenmez. Karar yazılıysa ve dağıtım iki rolü kuruyorsa (`deploy/data/` altında `CREATE ROLE` taşıyan betik) politikasız RLS tablosu **hatadır**: "uygulama bu tabloları okuyamaz". Karar yoksa ve göçler RLS açıyorsa "kiracı modeli kararı yok" uyarısı çıkar; hata, karar yazılınca etkinleşir.
 
 **Neden.** Göç geri alınabilmelidir. FORCE olmadan tablo sahibi RLS'yi aşar. Politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez: sorgu hata vermez, boş döner. Bu durumda FORCE önerilmez (sahibi de kilitler): ya uygulama rolüne politika yazılır ya da RLS açılmaz. Tek kiracılı projede koruma rol yetkileriyledir (bkz. [tenancy.md](tenancy.md)).
 

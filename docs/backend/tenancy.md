@@ -4,7 +4,13 @@ Bu belge, tek veritabanında birden çok müşterinin (kiracının) verisini tut
 
 ## Ne zaman gerekir
 
-Önce bir karar verilir ve `arch/decisions.yaml` dosyasına yazılır: proje tek kiracılı mı, çok kiracılı mı?
+Önce bir karar verilir ve `arch/decisions.yaml` dosyasına yazılır: proje tek kiracılı mı, çok kiracılı mı? Kararın satırı makinenin okuduğu biçimdedir:
+
+```yaml
+  - {subject: tenancy, choice: single, why: "tek şirket kullanır", reversible: false}   # ya da choice: multi
+```
+
+`nightshift layout check` RLS kurallarını bu satıra göre denetler (MG, aşağıda); satır yoksa göçler RLS açtığında "kiracı modeli kararı yok" uyarısı çıkar ve kurallar bugünkü (çok kiracılı) biçimiyle yalnız uyarır.
 
 | Karar | Sonuç |
 |---|---|
@@ -239,7 +245,7 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
 | 3 | Arama yolundaki şemalarda (`current_schemas`) RLS'si açık ama hiç politikası (`pg_policy`) olmayan tablo var mı | "RLS açık ama politikası yok: sahibi olmayan uygulama rolü hiçbir satır göremez (hata vermeden): <tablolar>" |
 | 4 | `tenant_id` sütunu olan ama RLS'si kapalı tablo var mı (`pg_catalog` ve `information_schema` hariç) | "kiracı sütunu var ama RLS kapalı: <tablolar>" |
 
-İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = ()) -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. Bilerek böyle bırakılan tabloları (yalnız sahibinin yazdığı, politikasız bir kilit tablosu gibi) `ignore` ile verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
+İmza: `rls_problems(conn: Connection, tenant_column: str = "tenant_id", ignore: tuple[str, ...] = (), tenancy: str = "multi") -> list[str]`; kiracı sütununuz başka adlıysa ikinci argümanı verin. `tenancy="single"` verilince 2. ve 4. denetim atlanır (tek kiracılıda RLS açılmaz; 1. ve 3. kalır). Bilerek böyle bırakılan tabloları (yalnız sahibinin yazdığı, politikasız bir kilit tablosu gibi) `ignore` ile verin. Çıktı biçimi (üç denetimin bir şey bulduğu duruma göre):
 
 ```
 >>> rls_problems(conn)
@@ -250,7 +256,7 @@ SQL iskeletinin `infra/database/rls.py` dosyası `rls_problems(conn)` fonksiyonu
 
 Denetlemediği şeyler: politikanın ifadesinin doğruluğu (yanlış sütunu karşılaştıran bir politika boş liste döner), `WITH CHECK` ve rol yetkileri. Bunların kanıtı izolasyon testidir (aşağıda).
 
-Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağlantıyla; boş liste beklenir. İsterseniz süreç açılışında da çağırıp liste doluysa başlamayı reddedebilirsiniz (proje kararı).
+Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağlantıyla; boş liste beklenir. `nightshift layout init` SQL profilinde bu testi yazar: `tests/integration/infra/database/test_rls.py` (`DATABASE_URL` ile bağlanır, `TENANCY` sabiti kararı taşır; adres yoksa atlanır). Faz çıkışında atlanan test hatadır; ortam kapısı (`tests.env`) testleri uygulama rolünün adresiyle koşar, böylece superuser ya da tablo sahibiyle kalkan ortam kapıdan geçmez ([plan advance](../commands/plan.md#nightshift-plan-advance)). İsterseniz süreç açılışında da çağırıp liste doluysa başlamayı reddedebilirsiniz (proje kararı).
 
 ## MG uyarısı: ENABLE > FORCE
 
