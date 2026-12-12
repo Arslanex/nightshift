@@ -287,7 +287,9 @@ P1-I01 todo
 
 ### nightshift plan advance
 
-**Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
+**Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, bütün test takımını ana dalda bir kez koşar (`tests.run`, test kökü), fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, testler kalıyorsa, kabul edilmemiş atlanan test varsa, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
+
+**Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
 
 **Kim çalıştırır.** Ana oturum ya da insan. `nightshift next` faz bitince `faz geçişi: nightshift plan advance` önerir.
 
@@ -301,6 +303,16 @@ nightshift plan advance
 
 ```text
 $ nightshift plan advance
+faz çıkış testleri: python -m pytest -q tests -rs
+nightshift: faz çıkışında 2 atlanan test var, 1 anahtar kabul edilmedi; faz arşivlenmedi. Atlanan test hiç koşmamış testtir: ortamı kur ve yeniden koş, ya da kullanıcıya göster; kabul ederse nightshift plan accept-skip P1 "<anahtar>" --why "<kullanıcının sözü>"
+  tests/integration/test_db.py: DATABASE_URL yok
+
+$ nightshift plan accept-skip P1 "tests/integration/test_db.py: DATABASE_URL yok" --why "veritabanı P2'de kurulacak"
+P1: atlanan test kabul edildi: tests/integration/test_db.py: DATABASE_URL yok
+
+$ nightshift plan advance
+faz çıkış testleri: python -m pytest -q tests -rs
+faz çıkış testleri geçti (2 atlanan, hepsi kabul edildi)
 arşivlenen faz: P1
 P2 active: Parola yenileme
 
@@ -308,7 +320,21 @@ $ nightshift plan advance
 nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 ```
 
-**Çıkış kodları.** 0 · 1 faz bitmedi · 3 sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+
+### nightshift plan accept-skip
+
+**Ne yapar.** Faz çıkışında atlanan bir testi kullanıcının sözüyle kabul eder; faz dosyasına `accepted_skips` satırı ve olay günlüğüne kayıt yazar. Anahtar, `nightshift plan advance`'in listelediği satırdır (pytest'te `dosya: neden`, diğerlerinde `dosya::test`).
+
+**Kim çalıştırır.** Ana oturum ya da insan, yalnız kullanıcı kabul ettikten sonra. Alt ajanlar çalıştıramaz.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan accept-skip <P1> "<anahtar>" --why "<kullanıcının sözü>"
+```
+
+**Çıkış kodları.** 0 · 1 faz yok ya da arşivlenmiş. **İlgili.** [nightshift plan advance](#nightshift-plan-advance).
 
 ### nightshift plan drop
 

@@ -44,7 +44,7 @@ Ana oturum şu döngüyü sormadan yürütür:
 1. `nightshift next`: başlatılabilir görevleri verir; her biri için `nightshift take`, devam ettirilebilir işler için `nightshift claim`.
 2. Writer yazar, tester koşar, gerekirse reviewer inceler; kırmızıysa düzeltme turu açılır.
 3. `nightshift close <iş> --merge --remove-worktree`: iş kapanır, dalı yerelde seçtiğin dala birleşir.
-4. Faz bitince `nightshift plan advance`: biten fazın dallarını birleştirir, fazı arşivler, sıradaki **onaylı** fazı etkinleştirir.
+4. Faz bitince `nightshift plan advance`: biten fazın dallarını birleştirir, bütün testleri ana dalda koşar (atlanan test kullanıcı kabul etmedikçe geçişi durdurur), fazı arşivler, sıradaki **onaylı** fazı etkinleştirir.
 5. Yapacak bir şey kalmayınca durur ve `nightshift digest` raporunu verir.
 
 ## Ajanın kendi yaptıkları ve sabaha bıraktıkları

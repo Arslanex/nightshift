@@ -56,6 +56,8 @@ def render_phase(c, pid: str, ph: dict) -> str:
     lines.append(f"status: {ph.get('status') or 'planned'}")
     if ph.get("approved"):
         lines.append(f"approved: {emit(c, ph['approved'])}   # plan onayı: kullanıcının sözü, kapsadığı görevler, riskli olanlar")
+    if ph.get("accepted_skips"):
+        lines.append(f"accepted_skips: {emit(c, ph['accepted_skips'])}   # faz çıkışında kullanıcının sözüyle kabul edilen atlanan testler")
     tasks = ph.get("tasks") or {}
     lines.append("tasks:" if tasks else "tasks: {}")
     for tid, t in tasks.items():
@@ -880,7 +882,11 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
     s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
     s.add_argument("--why", required=True)
-    sub.add_parser("advance", help="biten fazı birleştir ve arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
+    sub.add_parser("advance", help="biten fazı birleştir, testleri koş, arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
+    s = sub.add_parser("accept-skip", help="faz çıkışında atlanan bir testi kullanıcının sözüyle kabul et (ana oturum)")
+    s.add_argument("phase")
+    s.add_argument("test", help="plan advance'in listelediği anahtar (dosya::test ya da dosya: neden)")
+    s.add_argument("--why", required=True)
     s = sub.add_parser("drop", help="görevi düşür")
     s.add_argument("task")
     s.add_argument("--why", required=True)
@@ -981,6 +987,17 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             return 0
         if a.cmd == "advance":
             return cmd_advance(c, pl, project, who)
+        if a.cmd == "accept-skip":
+            row = pl.index().get(a.phase)
+            if not PHASE.match(a.phase) or not row or row.get("archive"):
+                raise c.Refuse(f"{a.phase} arşivlenmemiş bir faz değil")
+            ph = pl.load(a.phase)
+            ph["accepted_skips"] = [x for x in (ph.get("accepted_skips") or []) if isinstance(x, dict) and x.get("test") != a.test]
+            ph["accepted_skips"].append({"test": a.test, "why": a.why})
+            pl.save(a.phase, ph)
+            project.event(who, a.phase, "plan", why=f"atlanan test kabul edildi: {a.test}: {a.why}")
+            print(f"{a.phase}: atlanan test kabul edildi: {a.test}")
+            return 0
         if a.cmd == "approve":
             pid, ph, t = pl.find(a.task)
             ap = approval(ph)
@@ -1017,6 +1034,66 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
     return 2
 
 
+SKIP_LINES = (   # atlanan testin adı: pytest -rs, unittest -v, düz "skip <kimlik> (neden)" koşucuları
+    (re.compile(r"^SKIPPED \[\d+\] (.+?):\d+: (.*)$"), lambda m: f"{m.group(1)}: {m.group(2).strip()}"),
+    (re.compile(r"^(test\w*) \((.+?)\)(?: \S+)? \.\.\. skipped"), lambda m: m.group(2) if m.group(2).endswith("." + m.group(1)) else f"{m.group(2)}.{m.group(1)}"),
+    (re.compile(r"^skip(?:ped)?:? (\S+::\S+)"), lambda m: m.group(1)),
+)
+
+
+def skipped_tests(output: str) -> tuple[int, list[str]]:
+    """Test çıktısından atlanan sayısı ve adları. Ad okunamazsa sayı yine sayılır (anahtar '?')."""
+    names = []
+    for line in output.splitlines():
+        for pat, key in SKIP_LINES:
+            m = pat.match(line.strip())
+            if m:
+                names.append(key(m))
+                break
+    counts = [int(n) for n in re.findall(r"\b(\d+) skipped\b", output)] + [int(n) for n in re.findall(r"\bskipped=(\d+)", output)]
+    count = max([len(names), *counts])
+    names = list(dict.fromkeys(names))
+    if count > len(names) and not names:
+        names = ["?"]
+    return count, names
+
+
+def exit_tests(c, pl: Plan, project) -> str | None:
+    """Faz çıkışı: bütün test takımını ana dalda bir kez koşar. Kalan test ya da kabul edilmemiş atlanan test hatadır
+    (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.run yoksa koşmaz, nedenini döner."""
+    _, cfg, _ = pl.std()
+    tests = (cfg.manifest.get("tests") or {}) if cfg else {}
+    if not tests.get("run"):
+        return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
+    import shlex
+    import subprocess
+    root = tests.get("root") or (cfg.src if cfg.ts else "tests")
+    toks = [t for t in shlex.split(str(tests["run"]).replace("{ids}", str(root))) if "{report}" not in t and not t.startswith("--reporter")]
+    if "pytest" in " ".join(toks) and not any(t.startswith("-r") for t in toks):
+        toks.append("-rs")   # atlanan testlerin adı ve nedeni
+    limit = float(project.setting("gate_timeout_minutes"))
+    print(f"faz çıkış testleri: {shlex.join(toks)}", flush=True)
+    try:
+        res = subprocess.run(shlex.join(toks), shell=True, cwd=str(project.root), capture_output=True, text=True, timeout=limit * 60)
+    except subprocess.TimeoutExpired:
+        raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
+    out = res.stdout + res.stderr
+    if res.returncode != 0:
+        tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
+        raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {res.returncode}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
+    count, names = skipped_tests(out)
+    exiting = [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") == "done"]
+    accepted = {x.get("test") for pid in exiting for x in (pl.load(pid).get("accepted_skips") or []) if isinstance(x, dict)}
+    open_ = [n for n in names if n not in accepted]
+    if open_:
+        pid = exiting[0] if exiting else "<faz>"
+        raise c.Refuse(f"faz çıkışında {count} atlanan test var, {len(open_)} anahtar kabul edilmedi; faz arşivlenmedi. "
+                       "Atlanan test hiç koşmamış testtir: ortamı kur ve yeniden koş, ya da kullanıcıya göster; kabul ederse "
+                       f"nightshift plan accept-skip {pid} \"<anahtar>\" --why \"<kullanıcının sözü>\"\n  "
+                       + "\n  ".join(open_), c.EXIT_LIMIT)
+    return f"faz çıkış testleri geçti ({count} atlanan, hepsi kabul edildi)" if count else "faz çıkış testleri geçti, atlanan yok"
+
+
 def cmd_advance(c, pl: Plan, project, who: str) -> int:
     """Onaylı planda faz geçişi: biten fazın görev dallarını yerelde birleştir, fazı arşivle, sıradaki onaylı fazı etkinleştir.
     Sıradaki faz onaylı değilse (ya da onaydan sonra görev eklendiyse) durur: plan kullanıcının kararıdır."""
@@ -1035,6 +1112,8 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
                     unmerged.append(f"{tid} {t['work']}: {reason}")
     if unmerged:
         raise c.Refuse("biten fazın dalları birleşmedi; faz arşivlenmedi:\n  " + "\n  ".join(unmerged), c.EXIT_CONFLICT)
+    if any(not r.get("archive") and r.get("status") == "done" for r in index.values()):
+        print(exit_tests(c, pl, project))
     moved = c.archive_phases(project, pl)
     if moved:
         print(f"arşivlenen faz: {', '.join(moved)}")

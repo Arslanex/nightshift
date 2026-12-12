@@ -1,6 +1,8 @@
 """nightshift plan testleri: kimlik, katman sırası, çakışma, kayıt dosyaları, bağımlılık dalları, bayrak, arşiv.
 Çalıştır: python3 -m unittest discover tests"""
+import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +12,9 @@ from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
 NIGHTSHIFT = PKG / "bin" / "nightshift"
+_spec = importlib.util.spec_from_file_location("ns_plan", PKG / "scripts" / "plan.py")
+PLAN = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PLAN)
 DOWNLOADER = PKG / "examples" / "projects" / "downloader"
 OWNERSHIP = """\
 version: 1
@@ -514,6 +519,14 @@ risk:
   C3: {review: true, approval: true}""")
 
 
+def stub_tests(r: Repo, output: str = "ok   tests/unit/x.py::test_a\n", code: int = 0) -> None:
+    """Faz çıkış testlerini belirli bir çıktıyla koşan sahte koşucu (örneğin gerçek testleri ortama bağlı atlanır)."""
+    (r.root / "tests/stub_out.txt").write_text(output)
+    (r.root / "tests/stub.py").write_text(f"import sys; print(open('tests/stub_out.txt').read()); sys.exit({code})\n")
+    arch = r.root / "arch/architecture.yaml"
+    arch.write_text(re.sub(r'(?m)^  run: .*$', '  run: "python3 tests/stub.py {ids}"', arch.read_text()))
+
+
 def change(r: Repo, work: str, rel: str) -> str:
     """İş worktree'sinde küçük bir değişiklik, commit ve tester raporu; HEAD'i döner."""
     path = r.wt(work) / rel
@@ -603,6 +616,7 @@ class AutonomousPlan(unittest.TestCase):
 
     def test_close_merges_locally_and_advance_moves_to_next_approved_phase(self):
         r = Repo()
+        stub_tests(r)
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
@@ -649,6 +663,52 @@ class AutonomousPlan(unittest.TestCase):
         self.assertFalse((r.root / ".git" / "MERGE_HEAD").exists())           # yarım birleştirme bırakılmaz
         self.assertIn("P1   done", r.out("plan"))                                 # arşivlenmedi
         self.assertIn("BİRLEŞMEDİ", r.out("digest"))
+
+    def test_advance_runs_the_suite_and_refuses_unaccepted_skips(self):
+        r = Repo()
+        stub_tests(r, "SKIPPED [2] tests/integration/test_db.py:12: DATABASE_URL yok\n1 passed, 2 skipped in 0.1s\n")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("2 atlanan test", res.stderr)
+        self.assertIn("tests/integration/test_db.py: DATABASE_URL yok", res.stderr)
+        self.assertNotIn("-rs", res.stdout)                                       # pytest değil: -rs eklenmez
+        self.assertIn("P1   done", r.out("plan"))                                 # arşivlenmedi
+        r.out("plan", "accept-skip", "P1", "tests/integration/test_db.py: DATABASE_URL yok", "--why", "veritabanı sonraki fazda")
+        self.assertIn("accepted_skips", (r.root / ".claude/plan/P1.yaml").read_text())
+        out = r.out("plan", "advance")
+        self.assertIn("2 atlanan, hepsi kabul edildi", out)
+        self.assertIn("plan bitti", out)
+
+    def test_advance_refuses_when_the_suite_fails(self):
+        r = Repo()
+        stub_tests(r, "FAIL tests/unit/x.py::test_a\n", code=1)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("testler kalıyor", res.stderr)
+        self.assertIn("FAIL tests/unit/x.py::test_a", res.stderr)
+
+    def test_skipped_tests_reads_common_runners(self):
+        sk = PLAN.skipped_tests
+        self.assertEqual(sk("SKIPPED [3] tests/i/test_db.py:9: no db\n= 4 passed, 3 skipped in 1s ="), (3, ["tests/i/test_db.py: no db"]))
+        self.assertEqual(sk("test_x (pkg.mod.T.test_x) ... skipped 'no db'\nOK (skipped=1)"), (1, ["pkg.mod.T.test_x"]))
+        self.assertEqual(sk("skip tests/a.py::test_b (fastapi yok)\nok   tests/a.py::test_c"), (1, ["tests/a.py::test_b"]))
+        self.assertEqual(sk("....ss\n6 passed, 2 skipped"), (2, ["?"]))
+        self.assertEqual(sk("test_x (pkg.mod.T) ... skipped 'no db'"), (1, ["pkg.mod.T.test_x"]))      # 3.10 öncesi biçim
+        self.assertEqual(sk("5 passed in 0.2s"), (0, []))
 
     def test_digest_collects_parked_work_and_questions(self):
         r = Repo()
