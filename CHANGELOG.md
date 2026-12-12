@@ -1,5 +1,16 @@
 # Değişiklik günlüğü
 
+## 1.6.0
+
+Akışın görevlere bölünmesi, paket yüzeyi ve scaffold yer tutucusu ([#7](https://github.com/Arslanex/nightshift/issues/7)).
+
+- Girişi kimin yazacağı plan sırasında görünür. Akışı taşıyan görev girişi de yazar; aynı akışı üst katmanda taşıyan açık görev varsa girişi ona erteler (bu mekanizma vardı). Akış yalnız servis görevine bağlıysa ve aynı fazda girişin paketine (ör. `interface/api`) dokunan ama akışı taşımayan görev varsa `plan check` ve `plan approve` uyarır ve akışı o göreve bağlayan `nightshift plan edit <görev> --flow <akış>` komutunu verir. Girişi kodda zaten olan akış uyarı üretmez. `start` becerisi: servis ve giriş ayrı görevlerdeyse akış ikisine bağlanır.
+- Üreten görev, aynı fazdaki görevin kullanacağı adı paket kökünden açar. Feature ve lib paketleri başka paketten yalnız kökten (`__all__`) import edilir ve kullanan görev başka paketin köküne yazamaz. Görev kartı `açmalı` satırıyla adı söyler, kapanış ad açılmadan işi kapatmaz (`yüzey:`). Ad, akış adımının çağırdığı sınıf ya da işlev ve kullananın vermek zorunda olduğu parametrelerin aynı paketteki tipleridir (In şemaları); kısa metot adı ad istemez. Ad pakette tanımlıysa ona dokunan görev açar; henüz tanımlı değilse kullananın `after` ile beklediği son üretici açar. Test ve arch görevi ile eşlemeli yerleşim istek almaz.
+- Yayınlanmamış şema sınıfı serbestçe değişir. Tabanda kendi tanımı dışında kaynağın hiçbir yerinde geçmeyen sınıfın (scaffold yer tutucusu `XOut`) silinmesi ya da değişmesi API sözleşmesi kırılması sayılmaz, insan onayı istemez. Başka dosyada ya da aynı dosyada başka bir sınıfın alanı veya tabanı olarak geçen sınıf yayınlanmıştır.
+- Akışı taşımayan görevin kapanışta kaydettiği giriş ertelemesi teslim borcu değildir: uç görevi düşürülünce faz artık kilitlenmez. Kapanış bunu `bekletildi:` satırıyla ayrı gösterir (yalnız o akışın HTTP durumu, F8, üst görev yazana kadar sayılmadı).
+- Issue'nun önerdiği katman kipi (`--layer`) ve yer tutucu işareti eklenmedi: var olan erteleme ve "kaynakta kullanılmıyor" ölçütü aynı işi görüyor, var olan projelere de uyuyor.
+- Bilinen sınırlar: `açmalı` dönüş tiplerini ve `check` adımındaki hata sınıflarını istemez; henüz yazılmamış noktasız ad kartta "(işlevse; metotsa açılmaz)" diye işaretlenir.
+
 ## 1.5.0
 
 - Faz çıkışı bütün testleri koşar, atlanan test kullanıcı kabul etmedikçe geçişi durdurur ([#10](https://github.com/Arslanex/nightshift/issues/10)). `nightshift plan advance` biten fazın dallarını birleştirdikten sonra test takımını ana dalda bir kez koşar (`tests.run`, kabuk sözdizimiyle olduğu gibi, süre sınırıyla). Kalan test ya da kabul edilmemiş atlanan test çıkış 3 verir ve faz arşivlenmez. Atlanan testler adıyla listelenir: pytest (`-rs` kendiliğinden eklenir), `unittest -v` (docstring'li ve `setUpClass` atlamaları dahil) ve `skip <dosya>::<test>` satırı yazan koşucular; adı okunamayan atlama `?` anahtarıyla yine kabul ister. Kullanıcı her birini `nightshift plan accept-skip <faz> "<anahtar>" --why "<sözü>"` ile kabul eder (alt ajanlar koşamaz); kabul o fazın çıkışı içindir.

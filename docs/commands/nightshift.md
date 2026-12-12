@@ -787,7 +787,7 @@ W-0001 done; kilit bırakıldı (onay: plan P1)
   yerelde birleşti: nightshift/W-0001 → main (push yok)
 ```
 
-`ertelendi:` satırı, işin eksiği olan bir giriş ya da dal testinin aynı fazdaki başka bir açık görev tarafından teslim edileceğini söyler. O görev düşürülürse faz bitmiş sayılmaz.
+`ertelendi:` satırı, işin eksiği olan bir giriş ya da dal testinin aynı fazdaki başka bir açık görev tarafından teslim edileceğini söyler. O görev düşürülürse faz bitmiş sayılmaz. `bekletildi:` satırı işin taşımadığı bir akışın girişidir: iş borçlu değildir, yalnız o akışın HTTP durum satırı (F8) üst görev yazana kadar bu kapanışta sayılmamıştır.
 
 Yazar hiçbir şey yapmadıysa:
 

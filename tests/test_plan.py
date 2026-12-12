@@ -560,6 +560,7 @@ class Plan(unittest.TestCase):
         client.write_text(client.read_text() + "\n")
         res = r.finish("W-0001")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("bekletildi: giriş:downloads.downloads.purge → P1-F01", res.stdout)
         r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
         self.assertNotIn("P1-I01: giriş", r.nightshift("plan", "check", ok=False).stdout)   # akışı taşımayan görevin borcu değil
 

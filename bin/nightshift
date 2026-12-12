@@ -1166,8 +1166,12 @@ def cmd_close(project: Project, a) -> int:
         if a.remove_worktree and wt:
             git(["worktree", "remove", "--force", wt], project.root)
     print(f"{a.id} {final}; kilit bırakıldı" + (f" (onay: plan {notes['plan_approval']})" if notes.get("plan_approval") else ""))
+    carried = {f.split("#")[0] for f in rec.get("flows") or []}
     for key, owner in deferred.items():
-        print(f"  ertelendi: {key} → {owner}")
+        if key.startswith("giriş:") and key[6:] not in carried:   # işin borcu değil: girişin HTTP durumunu (F8) owner yazar
+            print(f"  bekletildi: {key} → {owner} (işin akışı değil; F8 o görev yazana kadar sayılmadı)")
+        else:
+            print(f"  ertelendi: {key} → {owner}")
     if a.merge and final == "done":
         if merge_note:
             print(f"  birleşmedi: {merge_note} (iş kapandı; dal {rec.get('branch')} duruyor, sabah raporunda: nightshift digest)")
