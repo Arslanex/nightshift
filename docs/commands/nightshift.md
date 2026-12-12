@@ -1444,14 +1444,14 @@ nightshift: P1 aktif değil (durum planned): nightshift plan phase P1 --activate
 
 **Ne yapar.** İş, kendi paketinin dışında bir değişikliğe ihtiyaç duyduğunda çağrılır. Hedefe göre bir öneri görevi açar ya da var olan göreve bağlanır ve işi `bagimlilik-bekliyor` ile bekletir (iş kilidini ve dosyalarını tutar, ama aynı dosyalar için kesişim sayılmaz). Öneri görevi `proposed` durumundadır: kullanıcı `nightshift plan approve <görev> --why ...` ile onaylayana kadar başlamaz; onaylı plan gece yürütülürken sorulmaz, iş bekler ve sabah raporuna (`nightshift digest`) girer. Düzeltme bitince `nightshift next` "devam ettirilebilir" der, `nightshift claim` dalı birleştirir.
 
-Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; öneri fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç bulguları böyle gelir); bunun için plan gerekmez, `nightshift plan init` birikimi korur.
+Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; bulgu fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç ve risk bulguları böyle gelir); bunun için plan gerekmez, `nightshift plan init` birikimi korur. Birikim notu `--topic` (kısa kebab konu anahtarı) ve `--severity` (`security`, `data`, `ops`, `quality`) ister. Aynı paket ve konu anahtarı varsa yeni madde açılmaz: tekrar sayısı ve işler güncellenir, durum değişmez. Liste ve karar: [nightshift plan backlog](plan.md#nightshift-plan-backlog), [nightshift plan triage](plan.md#nightshift-plan-triage).
 
 **Kim çalıştırır.** Writer ve deployer (iş bekletir), reviewer (yalnız `--backlog`), ana oturum. Tester çalıştıramaz: kırmızı kapıyı raporlar. İş plan görevine bağlı değilse `nightshift block` kullanılır.
 
 **Söz dizimi.**
 
 ```bash
-nightshift flag <W-xxxx> <katman/paket|akış|görev> "<neden>" [--backlog]
+nightshift flag <W-xxxx> <katman/paket|akış|görev> "<neden>" [--backlog --topic <konu> --severity <security|data|ops|quality>]
 ```
 
 **Örnek.**
@@ -1467,8 +1467,11 @@ açık iş: 1
 ENGEL W-0002 (bagimlilik-bekliyor): P1-I01: kullanıcı tablosuna son_giris alanı gerekiyor
 engel sayıları: bagimlilik-bekliyor=1
 
-$ nightshift flag W-0002 lib/passwords "ileride parola politikası eklenebilir" --backlog
-birikime yazıldı: lib/passwords — ileride parola politikası eklenebilir
+$ nightshift flag W-0002 lib/passwords "ileride parola politikası eklenebilir" --backlog --topic password-policy --severity quality
+birikime yazıldı: B1 lib/passwords password-policy (quality) — ileride parola politikası eklenebilir
+
+$ nightshift flag W-0005 lib/passwords "parola politikası yok" --backlog --topic password-policy --severity quality
+birikimde zaten vardı: B1 (2. kez, durum open) — ileride parola politikası eklenebilir
 
 $ nightshift flag W-0002 nope "x"
 nightshift: hedef katman/paket ya da akış olmalı: nope
@@ -1488,7 +1491,7 @@ P1-I01 todo
 
 ### nightshift digest
 
-**Ne yapar.** Sabah raporu: plan tablosu; belirli süredeki biten işler (birleşme durumu ve onay türüyle: `birleşti → main`, `birleşti (elle)`, `BİRLEŞMEDİ: ...`, `onay: plan P1`); kesik işler (yaşam sinyali kesilmiş); açık işler; kenara alınanlar ve soruları; devam ettirilebilir ve bekleyen görevler; onay bekleyen öneriler; sıradaki faz. Sonunda kullanıcıdan beklenen kararlar tek numaralı listede. Yalnız okur.
+**Ne yapar.** Sabah raporu: plan tablosu; belirli süredeki biten işler (birleşme durumu ve onay türüyle: `birleşti → main`, `birleşti (elle)`, `BİRLEŞMEDİ: ...`, `onay: plan P1`); kesik işler (yaşam sinyali kesilmiş); açık işler; kenara alınanlar ve soruları; devam ettirilebilir ve bekleyen görevler; onay bekleyen öneriler; sıradaki faz; karar bekleyen birikim maddeleri (önem ve tekrar sırasıyla ilk beşi; `security` ve `data` maddeleri ayrıca kararlar listesine girer). Sonunda kullanıcıdan beklenen kararlar tek numaralı listede. Yalnız okur.
 
 Süre penceresi: `--hours` verilirse o kadar saat; verilmezse son plan onayından ya da faz açılışından beri, en az 24 saat. Birleşemeyen iş (`BİRLEŞMEDİ`) çözülene kadar yeni görev alınmaz; rapor bunu `senden beklenen` listesine yazar.
 

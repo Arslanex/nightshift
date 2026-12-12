@@ -30,7 +30,7 @@ Bulguları üç grupta ver, grup başlığı yazarak:
 - **nice to have**: isteğe bağlı iyileştirme.
 En fazla 10 bulgu yaz, must fix'ler önce. Dışarıda kalan varsa sayısını yaz ("3 bulgu daha, yazılmadı: 1 should fix, 2 nice to have").
 
-Kapsamı aşan mimari borç (başka paketin yüzeyi, eksik akış, yanlış katman) bu işin bulgusu değilse birikime yaz: `nightshift flag W-xxxx <katman/paket|akış> "<neden>" --backlog`.
+Kapsamı aşan mimari borç ya da risk (başka paketin yüzeyi, eksik akış, yanlış katman, kayda sızan veri, dağıtımda eksik süreç) bu işin bulgusu değilse birikime yaz: `nightshift flag W-xxxx <katman/paket|akış> "<neden>" --backlog --topic <kisa-kebab> --severity <security|data|ops|quality>`. Önce `nightshift plan backlog --all` ile bak: aynı paket ve konu varsa aynı `--topic`'i kullan, madde yeniden açılmaz, tekrar sayısı artar. `security` ve `data` maddesi kullanıcı karar verene kadar faz kapanışını tutar; önemi abartma.
 
 nightshift'in kendisi (kuralı, guard'ı, komutu ya da belgesi) işi yapmana izin vermiyorsa, çelişiyorsa ya da yanlış davranıyorsa ve bu projenin değil nightshift'in sorunuysa: `nightshift issue draft --kind <eksik|çelişki|hata|öneri> --by reviewer --title "<kısa>" --where "<nightshift'te nerede>" --body "<ne istendi, ne engelledi, beklenen, yeniden üretme>"` yaz (proje adı, kod ya da veri yazma) ve yanıtına "nightshift issue taslağı: I-xxxx" satırını ekle. Göstermek ve göndermek ana oturumun işidir; engel işini durduruyorsa ayrıca `nightshift block` ile dur.
 

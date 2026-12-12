@@ -494,7 +494,11 @@ class RescopeOutsidePlanTests(Base):
     def test_flag_backlog_works_without_plan(self):
         self.r.open("src/a.py")
         res = self.r.nightshift("flag", "W-0001", "lib/text", "ortak kısaltma", "--backlog")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("--topic", res.stderr)   # konu anahtarı ve önem ister
+        res = self.r.nightshift("flag", "W-0001", "lib/text", "ortak kısaltma", "--backlog", "--topic", "abbrev", "--severity", "quality")
         self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("B1", self.r.nightshift("plan", "backlog").stdout)   # liste plansız da çalışır
         self.assertIn("ortak kısaltma", (self.r.root / ".claude/plan/backlog.yaml").read_text())
         self.assertNotEqual(self.r.nightshift("flag", "W-0001", "lib/text", "bekle").returncode, 0)   # bekletmek plan ister
         self.assertEqual(self.r.nightshift("plan", "init").returncode, 0)

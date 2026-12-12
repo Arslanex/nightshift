@@ -613,7 +613,7 @@ class AuditFixes(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("üst katmanında", res.stderr)
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))  # iş beklemeye geçmedi
-        r.out("flag", "W-0004", "interface/api", "Yeni uç gerekli", "--backlog", cwd=r.wt("W-0004"))
+        r.out("flag", "W-0004", "interface/api", "Yeni uç gerekli", "--backlog", "--topic", "new-endpoint", "--severity", "quality", cwd=r.wt("W-0004"))
 
     def test_check_reports_task_waiting_on_dropped_dependency(self):
         r = Repo()
@@ -841,6 +841,40 @@ class AutonomousPlan(unittest.TestCase):
         out = r.out("plan", "advance")
         self.assertIn("2 atlanan, hepsi kabul edildi", out)
         self.assertIn("plan bitti", out)
+
+    def test_backlog_merges_repeats_and_phase_exit_waits_for_triage(self):
+        """Aynı paket ve konu tek madde; güvenlik maddesi kararsızken faz arşivlenmez, kalite maddesi yalnız gösterilir."""
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("take", "P1-I01")
+        r.out("take", "P1-I02")
+        leak = ("flag", "infra/db", "SQL parametreleri kayda yazılıyor", "--backlog", "--topic", "sql-params-in-logs", "--severity", "security")
+        self.assertIn("birikime yazıldı: B1", r.out(leak[0], "W-0001", *leak[1:]))
+        self.assertIn("birikimde zaten vardı: B1 (2. kez", r.out(leak[0], "W-0002", *leak[1:]))
+        r.out("flag", "W-0002", "lib/text", "kısaltma ortak olabilir", "--backlog", "--topic", "abbrev", "--severity", "quality")
+        listing = r.out("plan", "backlog")
+        self.assertLess(listing.index("B1"), listing.index("B2"))                 # önem sırası
+        self.assertIn("2 kez (W-0001, W-0002)", listing)
+        self.assertIn("B1", r.out("digest"))
+        self.assertIn("birikim B1 (security)", r.out("digest"))                  # senden beklenen
+        for w, f in (("W-0001", "src/app/infra/store/client.py"), ("W-0002", "src/app/infra/fetcher/client.py")):
+            change(r, w, f)
+            r.out("close", w, "--merge")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("karar bekliyor; faz arşivlenmedi", res.stderr)
+        self.assertIn("B2", res.stdout)                                           # kalite maddesi gösterilir, tutmaz
+        self.assertEqual(r.nightshift("archive", ok=False).returncode, 3)         # archive aynı kapıdan geçer
+        self.assertNotEqual(r.nightshift("plan", "triage", "B1", "plan", "--why", "x", ok=False).returncode, 0)   # görev ister
+        r.out("plan", "triage", "B1", "defer", "--why", "sonraki fazda ayrı rol")
+        out = r.out("plan", "advance")
+        self.assertIn("plan bitti", out)
+        self.assertIn("deferred (P1 sonrasına)", r.out("plan", "backlog"))
 
     def test_advance_refuses_when_the_suite_fails(self):
         r = Repo()

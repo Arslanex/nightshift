@@ -289,9 +289,11 @@ P1-I01 todo
 
 ### nightshift plan advance
 
-**Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, bütün test takımını ana dalda bir kez koşar (`tests.run`, test kökü), fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, testler kalıyorsa, kabul edilmemiş atlanan test varsa, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
+**Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, bütün test takımını ana dalda bir kez koşar (`tests.run`, test kökü), fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, birikimde karar bekleyen `security` ya da `data` maddesi varsa, testler kalıyorsa, kabul edilmemiş atlanan test varsa, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
 
 **Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. pytest anahtarı `dosya: neden` olduğundan aynı dosyada aynı nedenle atlanan bütün testleri kapsar; `?` anahtarı o fazda adı okunamayan bütün atlamaları kapsar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
+
+**Birikim.** Faz kapanışı birikime bakar (testlerden önce). Açık madde ve önceki fazlarda ertelenmiş madde karar bekler. `security` ve `data` maddeleri kullanıcı karar verene kadar fazı tutar (çıkış 3); `ops` ve `quality` maddeleri listelenir, tutmaz. `nightshift archive` aynı kapıdan geçer. Karar: [nightshift plan triage](#nightshift-plan-triage).
 
 **Kim çalıştırır.** Ana oturum ya da insan. `nightshift next` faz bitince `faz geçişi: nightshift plan advance` önerir.
 
@@ -322,7 +324,54 @@ $ nightshift plan advance
 nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 ```
 
-**Çıkış kodları.** 0 · 1 faz bitmedi · 3 testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+
+### nightshift plan backlog
+
+**Ne yapar.** Birikimde karar bekleyen maddeleri (açık ve ertelenmiş) önem, tekrar sayısı ve yaşa göre sıralar; `--all` plana alınan ve bırakılanları da gösterir. Satır: kimlik, önem, paket, konu anahtarı, kaç kez görüldüğü (birden çoksa işleriyle), durum, başlık. Kimliksiz eski maddeler sırayla `B<n>` alır. Plan gerekmez.
+
+**Kim çalıştırır.** Herkes (okuma). Reviewer birikime yazmadan önce aynı konunun var olup olmadığına buradan bakar.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan backlog [--all]
+```
+
+**Örnek.**
+
+```text
+$ nightshift plan backlog
+B1   security infra/db  sql-params-in-logs  2 kez (W-0003, W-0007)  open — SQL parametreleri kayda yazılıyor
+B2   quality  lib/text  abbrev  1 kez  open — kısaltma ortak olabilir
+```
+
+**İlgili.** [nightshift flag](nightshift.md#nightshift-flag), [nightshift plan triage](#nightshift-plan-triage).
+
+### nightshift plan triage
+
+**Ne yapar.** Birikim maddesine kullanıcının kararını yazar: `plan` maddeyi onu karşılayan göreve bağlar (görevi önce `nightshift plan add` ile aç; `--task` ister), `defer` şimdiki fazın sonrasına erteler (sonraki faz kapanışı yeniden sorar), `drop` bırakır. Gerekçe maddeye ve olay günlüğüne yazılır. Kararlı madde yeniden bulunursa tekrar sayısı artar, durumu değişmez.
+
+**Kim çalıştırır.** Ana oturum ya da insan, yalnız kullanıcı karar verdikten sonra. Alt ajanlar çalıştıramaz.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan triage <B..> plan --task <görev> --why "<kullanıcının sözü>"
+nightshift plan triage <B..> defer --why "<kullanıcının sözü>"
+nightshift plan triage <B..> drop --why "<kullanıcının sözü>"
+```
+
+**Örnek.**
+
+```text
+$ nightshift plan add P2 --kind build --title "Göç rolü ve kayıt süzgeci" --touch infra/db
+P2-I03
+$ nightshift plan triage B1 plan --task P2-I03 --why "P2'de düzeltilsin"
+B1   security infra/db  sql-params-in-logs  2 kez (W-0003, W-0007)  planned → P2-I03 — SQL parametreleri kayda yazılıyor
+```
+
+**Çıkış kodları.** 0 · 1 madde ya da görev yok · 2 `plan` kararında `--task` yok. **İlgili.** [nightshift plan advance](#nightshift-plan-advance).
 
 ### nightshift plan accept-skip
 

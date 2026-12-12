@@ -26,7 +26,7 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 NIGHTSHIFT_READ = {"report", "beat", "block", "status", "show", "scope", "area", "next", "gate"}
 NIGHTSHIFT_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope"}
-PLAN_READ = {"", "tasks", "show", "check"}   # nightshift plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
+PLAN_READ = {"", "tasks", "show", "check", "backlog"}   # nightshift plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "flow-diff", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages"}   # tester/reviewer: yalnız okuyan alt komutlar
 ISSUE_AGENT = {"draft", "list"}   # alt ajan nightshift'in kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)
 DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
@@ -1373,6 +1373,7 @@ def self_test() -> int:
         ("nightshift:writer", "nightshift flag W-0001 infra/store neden", True), ("nightshift:writer", "nightshift take P1-F01", False),
         ("nightshift:tester", "nightshift plan tasks P1 --kind test", True), ("nightshift:tester", "nightshift flag W-0001 infra/store x", False),
         ("nightshift:reviewer", "nightshift flag W-0001 infra/store x", False), ("nightshift:reviewer", "nightshift flag W-0001 infra/store x --backlog", True),
+        ("nightshift:reviewer", "nightshift plan backlog", True), ("nightshift:writer", "nightshift plan triage B1 drop --why x", False),
         ("nightshift:reviewer", "nightshift plan approve P1-I01 --why x", False), ("nightshift:reviewer", "nightshift next", True),
         ("nightshift:writer", "nightshift plan approve P1 --why evet", False), ("nightshift:tester", "nightshift plan accept-skip P1 x --why evet", False), ("nightshift:reviewer", "nightshift show W-0001 --for reviewer", True), ("nightshift:writer", "nightshift show W-0001 --for writer", True), ("nightshift:writer", "nightshift plan advance", False),
         ("nightshift:writer", "nightshift close W-0001 --merge", False), ("nightshift:tester", "nightshift plan advance", False),
