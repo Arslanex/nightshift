@@ -496,9 +496,14 @@ class RescopeOutsidePlanTests(Base):
         res = self.r.nightshift("flag", "W-0001", "lib/text", "ortak kısaltma", "--backlog")
         self.assertEqual(res.returncode, 2)
         self.assertIn("--topic", res.stderr)   # konu anahtarı ve önem ister
+        legacy = self.r.root / ".claude/plan/backlog.yaml"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text("items:\n  - {title: eski not, target: lib/old, from: W-0000, by: reviewer, at: '2026-01-01T00:00:00'}\n")
         res = self.r.nightshift("flag", "W-0001", "lib/text", "ortak kısaltma", "--backlog", "--topic", "abbrev", "--severity", "quality")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("B1", self.r.nightshift("plan", "backlog").stdout)   # liste plansız da çalışır
+        listing = self.r.nightshift("plan", "backlog").stdout   # liste plansız da çalışır
+        self.assertIn("B1   ?", listing)                         # kimliksiz eski satır sırayla numaralanır
+        self.assertIn("B2   quality  lib/text", listing)
         self.assertIn("ortak kısaltma", (self.r.root / ".claude/plan/backlog.yaml").read_text())
         self.assertNotEqual(self.r.nightshift("flag", "W-0001", "lib/text", "bekle").returncode, 0)   # bekletmek plan ister
         self.assertEqual(self.r.nightshift("plan", "init").returncode, 0)

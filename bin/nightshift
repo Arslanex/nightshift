@@ -1901,15 +1901,23 @@ def cmd_flag(project: Project, a) -> int:
     with project.mutex():
         rec = project.record(a.id)
         if a.backlog:
-            if not a.topic or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a.topic) or a.severity not in pm.SEVERITY:
+            if not a.topic or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", a.topic) or not a.severity:
                 raise Refuse("birikim notu konu anahtarı ve önem ister: --topic <kisa-kebab> --severity "
                              f"{'|'.join(pm.SEVERITY)} (aynı paket ve konu tek madde olur; önce nightshift plan backlog --all ile bak)", 2)
-            it, merged = pm.backlog_add(sys.modules[__name__], pl, {"title": a.why, "target": a.target, "topic": a.topic, "severity": a.severity,
-                                                                     "from": rec.get("task") or a.id, "work": a.id, "by": a.who, "at": stamp()})
-            project.event(a.who, a.id, "note", why=f"birikime: {it['id']} {a.target} {a.topic}: {a.why}", data={"kind": "backlog", "item": it["id"]})
-            print(f"birikimde zaten vardı: {it['id']} ({it['seen']}. kez, durum {it['status']}) — {it.get('title')}" if merged
-                  else f"birikime yazıldı: {it['id']} {a.target} {a.topic} ({a.severity}) — {a.why}")
+            target = a.target.rstrip("/")
+            others = [x for x in pm.backlog_items(sys.modules[__name__], pl) if x.get("target") == target and x.get("topic") != a.topic]
+            it, notes = pm.backlog_add(sys.modules[__name__], pl, {"title": a.why, "target": target, "topic": a.topic, "severity": a.severity,
+                                                                    "from": rec.get("task") or a.id, "work": a.id, "by": a.who, "at": stamp()})
+            project.event(a.who, a.id, "note", why=f"birikime: {it['id']} {target} {a.topic}: {a.why}", data={"kind": "backlog", "item": it["id"]})
+            if notes:
+                print(f"birikimde zaten vardı: {it['id']} ({it['seen']} iş, durum {it['status']}; {', '.join(notes)}) — {it.get('title')}")
+            else:
+                print(f"birikime yazıldı: {it['id']} {target} {a.topic} ({a.severity}) — {a.why}")
+                for x in others:   # farklı konu anahtarıyla aynı bulgu mu: yazar karar verir
+                    print(f"  aynı pakette: {x['id']} {x.get('topic') or '-'} — {x.get('title')} (aynı bulguysa o konu anahtarıyla yaz)")
             return 0
+        if a.topic or a.severity:
+            raise Refuse("--topic ve --severity yalnız --backlog ile (birikim notu); bayrak işi bekletir", 2)
         src = rec.get("task")
         if not src:
             raise Refuse(f"{a.id} bir plan görevine bağlı değil; nightshift block kullan")
@@ -1969,12 +1977,12 @@ def cmd_digest(project: Project, a) -> int:
         print("plan:")
         print("\n".join("  " + ln for ln in pl.board()))
     pm = plan_module()
-    due = sorted((it for it in pm.backlog_items(sys.modules[__name__], pl) if it["status"] in ("open", "deferred")), key=pm.backlog_rank)
+    due = pm.backlog_due(sys.modules[__name__], pl, [])
     if due:
         print(f"birikim (karar bekleyen {len(due)}; hepsi: nightshift plan backlog):")
         print("\n".join("  " + pm.backlog_line(it) for it in due[:5]))
-    for it in due:
-        if it.get("severity") in pm.GATED and it["status"] == "open":
+    for it in pm.backlog_due(sys.modules[__name__], pl, pm.current_phases(pl)):   # sıradaki faz kapanışını tutacaklar
+        if it.get("severity") in pm.GATED:
             asks.append(f"birikim {it['id']} ({it['severity']}): {it.get('title')} — plana al, ertele ya da bırak "
                         "(nightshift plan triage; açıkken faz kapanmaz)")
     done = [r for r in recs if r.get("status") == "done" and r.get("updated") and parse_stamp(r["updated"]) >= since]
@@ -2264,7 +2272,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("why")
     s.add_argument("--backlog", action="store_true", help="işi bekletme, birikime yaz (reviewer)")
     s.add_argument("--topic", help="birikim: konu anahtarı, kısa kebab (aynı paket ve konu tek madde)")
-    s.add_argument("--severity", help="birikim: security | data | ops | quality")
+    s.add_argument("--severity", choices=plan_module().SEVERITY, help="birikim önemi")
     s = add("digest", cmd_digest, ident=False, help="sabah raporu: biten, kenara alınan, bekleyen ve senden beklenen kararlar")
     s.add_argument("--hours", type=int, help="bu kadar saat içinde biten işler (varsayılan: son plan onayından beri, en az 24 saat)")
     s = add("archive", cmd_archive, ident=False, help="biten fazları ve kapanmış işleri arşive taşı")

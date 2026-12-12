@@ -5,7 +5,7 @@ bin/nightshift yükler ve kendini (`c`) verir: mini YAML, iş kayıtları ve Ref
 Dosyalar:
   .claude/plan/index.yaml     fazlar, her biri tek satır
   .claude/plan/P<n>.yaml      faz: başlık, amaç, çıkış akışları, görevler (her görev tek satır)
-  .claude/plan/backlog.yaml   fazsız öneriler (reviewer'ın mimari borç bulguları)
+  .claude/plan/backlog.yaml   birikim: fazsız bulgular, paket + konu başına tek madde (nightshift flag --backlog)
   .claude/plan/archive/       biten fazlar
 Görev durumunu (status, work, on) yalnız nightshift yazar; asıl kaynak iş kaydıdır (W-xxxx).
 """
@@ -1046,7 +1046,8 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
     if a.cmd == "init":
         return cmd_init(c, pl, who)
     if a.cmd == "backlog":   # birikim planı olmayan projede de tutulur
-        items = sorted((it for it in backlog_items(c, pl) if a.all or it["status"] in ("open", "deferred")), key=backlog_rank)
+        items = backlog_due(c, pl, []) + ([it for it in backlog_items(c, pl) if it["status"] in ("planned", "dropped") and not plan_lost(pl, it)]
+                                          if a.all else [])
         print("\n".join(backlog_line(it) for it in items) if items else "birikim boş")
         return 0
     if a.cmd == "triage":
@@ -1201,14 +1202,14 @@ def cmd_triage(c, pl: Plan, project, who: str, a) -> int:
         if not a.task:
             raise c.Refuse("plan kararı maddeyi karşılayan görevi ister: önce nightshift plan add <faz> ..., sonra --task <görev>", 2)
         pl.require()
-        _, _, t = pl.find(a.task)
-        if t.get("status") == "dropped":
-            raise c.Refuse(f"{a.task} düşürülmüş")
+        pid, _, t = pl.find(a.task)
+        if t.get("status") in FINISHED or pl.index()[pid].get("archive"):
+            raise c.Refuse(f"{a.task} {t.get('status')}: madde ancak yapılacak göreve bağlanır (nightshift plan add)")
         it["task"] = a.task
         it["status"] = "planned"
     elif a.decision == "defer":
-        live = [pid for pid, r in pl.index().items() if not r.get("archive")] if pl.ready() else []
-        it["deferred"] = next((p for p in live if pl.index()[p].get("status") != "planned"), live[0] if live else "-")
+        now = current_phases(pl)
+        it["deferred"] = now[0] if now else "-"
         it["status"] = "deferred"
     else:
         it["status"] = "dropped"
@@ -1372,9 +1373,12 @@ def cmd_init(c, pl: Plan, who: str) -> int:
 
 # ── Bayrak ve birikim ───────────────────────────────────────────────────────────────────────
 SEVERITY = ("security", "data", "ops", "quality")   # güvenlik, veri bütünlüğü, işletim, kalite
-GATED = ("security", "data")   # açıkken faz kapanmaz: kullanıcı karar verir (nightshift plan triage)
-BACKLOG_HEAD = ("# Birikim: fazsız bulgular (nightshift flag --backlog). Aynı paket ve konu tek madde, seen tekrar sayısı.\n"
-                "# Liste: nightshift plan backlog; karar: nightshift plan triage <B..> plan|defer|drop (kullanıcının sözüyle)\n")
+GATED = ("security", "data")   # karar verilmeden faz kapanmaz (nightshift plan triage)
+BACKLOG_HEAD = "# Birikim: paket + konu başına tek madde. Liste: nightshift plan backlog; karar: nightshift plan triage\n"
+
+
+def next_backlog_id(items: list[dict]) -> str:
+    return f"B{max([int(m.group(1)) for x in items if (m := re.fullmatch(r'B(\d+)', str(x.get('id') or '')))] or [0]) + 1}"
 
 
 def backlog_items(c, pl: Plan) -> list[dict]:
@@ -1382,11 +1386,9 @@ def backlog_items(c, pl: Plan) -> list[dict]:
     path = pl.dir / "backlog.yaml"
     data = c.parse_yaml(path.read_text(encoding="utf-8")) if path.exists() else {}
     items = [dict(x) for x in (data or {}).get("items") or [] if isinstance(x, dict)]
-    top = max([int(m.group(1)) for x in items if (m := re.fullmatch(r"B(\d+)", str(x.get("id") or "")))] or [0])
     for it in items:
         if not it.get("id"):
-            top += 1
-            it["id"] = f"B{top}"
+            it["id"] = next_backlog_id(items)
         it.setdefault("status", "open")
     return items
 
@@ -1396,56 +1398,87 @@ def backlog_save(pl: Plan, c, items: list[dict]) -> None:
     write_atomic(pl.dir / "backlog.yaml", BACKLOG_HEAD + ("items:\n" + body if items else "items: []\n"))
 
 
-def backlog_add(c, pl: Plan, row: dict) -> tuple[dict, bool]:
-    """Aynı paket ve konu anahtarı varsa yeni madde açmaz: tekrar sayısını ve işleri günceller (durumu değişmez)."""
+def plan_lost(pl: Plan, it: dict) -> bool:
+    """Plana alınan maddenin görevi düşürüldü ya da yok: madde yeniden karar bekler."""
+    if it.get("status") != "planned":
+        return False
+    try:
+        return pl.find(it.get("task") or "")[2].get("status") == "dropped"
+    except pl.c.Refuse:
+        return True
+
+
+def heavier(a, b) -> bool:
+    rank = lambda s: SEVERITY.index(s) if s in SEVERITY else len(SEVERITY)
+    return rank(a) < rank(b)
+
+
+def backlog_add(c, pl: Plan, row: dict) -> tuple[dict, list[str]]:
+    """Aynı paket ve konu yeni madde açmaz. Döner: (madde, değişiklik notları; boşsa yeni madde). Önem ağırlaşırsa
+    yükselir; görevi düşen ya da bitmiş plan maddesi, ağırlaşan bırakılmış madde yeniden açılır (bulgu hâlâ var)."""
     items = backlog_items(c, pl)
     same = next((it for it in items if it.get("target") == row["target"] and it.get("topic") == row["topic"]), None)
-    if same:
+    if same is None:
+        new = {"id": next_backlog_id(items), "target": row["target"], "topic": row["topic"], "severity": row["severity"],
+               "title": row["title"], "from": row["from"], "works": [row["work"]], "seen": 1, "by": row["by"], "at": row["at"], "status": "open"}
+        backlog_save(pl, c, [*items, new])
+        return new, []
+    notes = []
+    if row["work"] not in (same.get("works") or []):   # tekrar sayısı: ayrı işte görülme
+        same["works"] = [*(same.get("works") or []), row["work"]]
         same["seen"] = int(same.get("seen") or 1) + 1
-        same["works"] = list(dict.fromkeys([*(same.get("works") or []), row["work"]]))
-        same["last"] = row["at"]
-        backlog_save(pl, c, items)
-        return same, True
-    top = max([int(it["id"][1:]) for it in items if re.fullmatch(r"B\d+", it["id"])] or [0])
-    new = {"id": f"B{top + 1}", "target": row["target"], "topic": row["topic"], "severity": row["severity"], "title": row["title"],
-           "from": row["from"], "works": [row["work"]], "seen": 1, "by": row["by"], "at": row["at"], "status": "open"}
-    backlog_save(pl, c, [*items, new])
-    return new, False
+    raised = heavier(row["severity"], same.get("severity"))
+    if raised:
+        notes.append(f"önem {same.get('severity') or '?'} → {row['severity']}")
+        same["severity"] = row["severity"]
+    done = same.get("status") == "planned" and pl.status_of(same.get("task") or "") in FINISHED
+    if plan_lost(pl, same) or done or (same.get("status") == "dropped" and raised):
+        notes.append(f"yeniden açıldı (önceki karar: {same.get('status')}{' ' + same['task'] if same.get('task') else ''})")
+        same["status"] = "open"
+        for k in ("task", "deferred"):
+            same.pop(k, None)
+    backlog_save(pl, c, items)
+    return same, notes or ["tekrar"]
 
 
-def backlog_rank(it: dict) -> tuple:
-    sev = SEVERITY.index(it["severity"]) if it.get("severity") in SEVERITY else len(SEVERITY)
-    return sev, -int(it.get("seen") or 1), str(it.get("at") or "")
+def backlog_due(c, pl: Plan, exiting: list[str]) -> list[dict]:
+    """Karar bekleyenler, önem ve tekrar sırasıyla: açık, görevi düşmüş plan maddesi ve kapanan fazlardan (exiting)
+    önce ertelenmiş madde. Bu fazda ertelenen geçer, sonraki faz yeniden sorar."""
+    due = [it for it in backlog_items(c, pl) if it["status"] == "open" or plan_lost(pl, it)
+           or (it["status"] == "deferred" and it.get("deferred") not in exiting)]
+    for it in due:
+        it["lost"] = plan_lost(pl, it)   # yalnız gösterim; kaydedilmez
+    rank = lambda it: (SEVERITY.index(it["severity"]) if it.get("severity") in SEVERITY else len(SEVERITY), -int(it.get("seen") or 1))
+    return sorted(due, key=rank)
 
 
 def backlog_line(it: dict) -> str:
     seen = int(it.get("seen") or 1)
     state = it.get("status") + (f" ({it['deferred']} sonrasına)" if it.get("status") == "deferred" else "") + \
-        (f" → {it['task']}" if it.get("task") else "")
+        (f" → {it['task']}" if it.get("task") else "") + (" (görev düştü, karar bekliyor)" if it.get("lost") else "")
     return (f"{it['id']:4} {it.get('severity') or '?':8} {it.get('target') or '?'}  {it.get('topic') or '-'}  "
-            f"{seen} kez{' (' + ', '.join(it.get('works') or []) + ')' if seen > 1 else ''}  {state} — {it.get('title') or ''}")
+            f"{seen} iş{' (' + ', '.join(it.get('works') or []) + ')' if seen > 1 else ''}  {state} — {it.get('title') or ''}")
 
 
-def backlog_due(c, pl: Plan, exiting: list[str]) -> tuple[list[dict], list[dict]]:
-    """Kapanan fazlar için karar bekleyen maddeler: (kapıyı tutanlar, yalnız gösterilenler). Açık madde ve önceki
-    fazlarda ertelenmiş madde kararsızdır; bu fazda ertelenen ya da plana alınan, düşürülen geçer."""
-    due = sorted((it for it in backlog_items(c, pl) if it["status"] == "open"
-                  or (it["status"] == "deferred" and it.get("deferred") not in exiting)), key=backlog_rank)
-    return [it for it in due if it.get("severity") in GATED], [it for it in due if it.get("severity") not in GATED]
+def current_phases(pl: Plan) -> list[str]:
+    """Kapanışı yaklaşan fazlar: arşivlenmemiş, planlı olmayan (etkin ya da bitmiş)."""
+    return [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") != "planned"] if pl.ready() else []
 
 
 def backlog_gate(c, pl: Plan, exiting: list[str]) -> None:
     """Faz kapanışı birikime bakar: güvenlik ya da veri bütünlüğü maddesi kararsızken faz arşivlenmez."""
     if not exiting:
         return
-    hold, rest = backlog_due(c, pl, exiting)
+    due = backlog_due(c, pl, exiting)
+    hold = [it for it in due if it.get("severity") in GATED]
+    rest = [it for it in due if it.get("severity") not in GATED]
     if rest:
         print(f"birikim: {len(rest)} madde karar bekliyor (faz kapanışını tutmaz; kullanıcıya göster):")
         print("\n".join("  " + backlog_line(it) for it in rest))
     if hold:
         raise c.Refuse(f"birikimde {len(hold)} güvenlik ya da veri bütünlüğü maddesi karar bekliyor; faz arşivlenmedi. Kullanıcıya göster; "
-                       "kararı: nightshift plan triage <B..> plan --task <görev> | defer | drop --why \"<kullanıcının sözü>\" "
-                       "(plana almak için önce nightshift plan add)\n  " + "\n  ".join(backlog_line(it) for it in hold), c.EXIT_LIMIT)
+                       "kararı: nightshift plan triage <B..> plan --task <görev> | defer | drop --why \"<kullanıcının sözü>\"\n  "
+                       + "\n  ".join(backlog_line(it) for it in hold), c.EXIT_LIMIT)
 
 
 def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str) -> tuple[str, bool]:
@@ -1463,7 +1496,7 @@ def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str
         touches, flows = [target], []
         if pl.tier(target) > pl.tiers(ph["tasks"][src])[1]:
             raise c.Refuse(f"{target} {src} görevinin üst katmanında: bağımlılık aşağı akar, üst katman beklenmez "
-                           f"(karşılıklı kilit olur). Beklemeyen not: nightshift flag <iş> {target} \"<neden>\" --backlog")
+                           f"(karşılıklı kilit olur). Beklemeyen not: nightshift flag <iş> {target} \"<neden>\" --backlog --topic <konu> --severity <önem>")
         layer, _, name = target.partition("/")
         inv = cfg.inventory.get(layer) if cfg is not None else None
         kind = "arch" if inv is not None and name and name not in inv else "build"

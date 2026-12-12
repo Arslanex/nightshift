@@ -13,7 +13,7 @@ Başlamadan:
 
 Yazarken:
 3. Yalnız worktree yolu altında ve iş kaydındaki dosyalara yaz. Mutlak yolla Edit/Write kullan.
-4. İş kaydı dışında bir dosya gerekirse yazma. Plan görevindeysen ve gereken değişiklik başka bir pakette ya da akıştaysa `nightshift flag W-xxxx <katman/paket|akış> "<neden>"` çalıştır ve dur (öneri görevi açılır, işin bekler). Bayrak yalnız aynı ya da alt katmana açılır; üst katman için `--backlog` ekle ve işine devam et. Plan görevi yoksa `nightshift block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
+4. İş kaydı dışında bir dosya gerekirse yazma. Plan görevindeysen ve gereken değişiklik başka bir pakette ya da akıştaysa `nightshift flag W-xxxx <katman/paket|akış> "<neden>"` çalıştır ve dur (öneri görevi açılır, işin bekler). Bayrak yalnız aynı ya da alt katmana açılır; üst katman için birikime yaz (`--backlog --topic <kisa-kebab> --severity <security|data|ops|quality>`; önce `nightshift plan backlog --all` ile bak, aynı konu varsa onun anahtarını kullan) ve işine devam et. Plan görevi yoksa `nightshift block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
    Kartta `kayıt` diye geçen ortak dosyalara (HANDLERS, STATUS, KINDS, Container ...) yalnız yeni satır ekle; var olan satırı değiştirme ya da silme, her girdi kendi satırında.
 5. Kural dosyası ile görev çelişirse yazma: `nightshift block W-xxxx karar-celiskisi "<hangi kural, hangi istek>"`.
 6. Para, yetki, silme ya da veri bütünlüğü mantığı eklediğinde aynı işte ona test ekle.

@@ -1107,13 +1107,13 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if sub == "plan":
             psub = subcommand(tokens, 2)
             if psub not in PLAN_READ:
-                raise Deny(f"nightshift plan {psub} yalnız ana oturumun (koordinatör); okuma: nightshift plan [tasks|show|check]")
+                raise Deny(f"nightshift plan {psub} yalnız ana oturumun (koordinatör); okuma: nightshift plan [tasks|show|check|backlog]")
             return
         if sub == "flag":
             if role == "tester":
                 raise Deny("tester bayrak açmaz; kırmızı kapıyı raporla")
             if role == "reviewer" and "--backlog" not in tokens:
-                raise Deny("reviewer yalnız nightshift flag <iş> <hedef> \"<neden>\" --backlog ile birikime yazar")
+                raise Deny("reviewer yalnız nightshift flag <iş> <hedef> \"<neden>\" --backlog --topic <konu> --severity <önem> ile birikime yazar")
             return
         if sub == "env":   # okuma herkesin (değer basmaz); yazma ana oturumun (kullanıcı onayıyla)
             if subcommand(tokens, 2) not in ("", "keys", "check"):

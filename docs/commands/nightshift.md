@@ -1444,7 +1444,7 @@ nightshift: P1 aktif değil (durum planned): nightshift plan phase P1 --activate
 
 **Ne yapar.** İş, kendi paketinin dışında bir değişikliğe ihtiyaç duyduğunda çağrılır. Hedefe göre bir öneri görevi açar ya da var olan göreve bağlanır ve işi `bagimlilik-bekliyor` ile bekletir (iş kilidini ve dosyalarını tutar, ama aynı dosyalar için kesişim sayılmaz). Öneri görevi `proposed` durumundadır: kullanıcı `nightshift plan approve <görev> --why ...` ile onaylayana kadar başlamaz; onaylı plan gece yürütülürken sorulmaz, iş bekler ve sabah raporuna (`nightshift digest`) girer. Düzeltme bitince `nightshift next` "devam ettirilebilir" der, `nightshift claim` dalı birleştirir.
 
-Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; bulgu fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç ve risk bulguları böyle gelir); bunun için plan gerekmez, `nightshift plan init` birikimi korur. Birikim notu `--topic` (kısa kebab konu anahtarı) ve `--severity` (`security`, `data`, `ops`, `quality`) ister. Aynı paket ve konu anahtarı varsa yeni madde açılmaz: tekrar sayısı ve işler güncellenir, durum değişmez. Liste ve karar: [nightshift plan backlog](plan.md#nightshift-plan-backlog), [nightshift plan triage](plan.md#nightshift-plan-triage).
+Hedef biçimleri: `katman/paket` (ör. `infra/store`; üst katman hedefi reddedilir), akış kimliği (`<feature>.<kavram>.<ad>`) ya da bekleyeceğin görev (`P1-U04`; aynı pakette birden çok görev varsa). `--backlog` ile iş bekletilmez; bulgu fazsız `.claude/plan/backlog.yaml`'a yazılır (reviewer'ın mimari borç ve risk bulguları böyle gelir); bunun için plan gerekmez, `nightshift plan init` birikimi korur. Birikim notu `--topic` (kısa kebab konu anahtarı) ve `--severity` (`security`, `data`, `ops`, `quality`) ister. Aynı paket ve konu anahtarı varsa yeni madde açılmaz: işler ve tekrar sayısı güncellenir, daha ağır önem maddeyi yükseltir (kurallar: [nightshift plan triage](plan.md#nightshift-plan-triage)). Yeni madde açılırken aynı paketteki başka konular listelenir. `--topic` ve `--severity` `--backlog` olmadan reddedilir. Liste ve karar: [nightshift plan backlog](plan.md#nightshift-plan-backlog), [nightshift plan triage](plan.md#nightshift-plan-triage).
 
 **Kim çalıştırır.** Writer ve deployer (iş bekletir), reviewer (yalnız `--backlog`), ana oturum. Tester çalıştıramaz: kırmızı kapıyı raporlar. İş plan görevine bağlı değilse `nightshift block` kullanılır.
 
@@ -1471,7 +1471,7 @@ $ nightshift flag W-0002 lib/passwords "ileride parola politikası eklenebilir" 
 birikime yazıldı: B1 lib/passwords password-policy (quality) — ileride parola politikası eklenebilir
 
 $ nightshift flag W-0005 lib/passwords "parola politikası yok" --backlog --topic password-policy --severity quality
-birikimde zaten vardı: B1 (2. kez, durum open) — ileride parola politikası eklenebilir
+birikimde zaten vardı: B1 (2 iş, durum open; tekrar) — ileride parola politikası eklenebilir
 
 $ nightshift flag W-0002 nope "x"
 nightshift: hedef katman/paket ya da akış olmalı: nope
@@ -1563,7 +1563,7 @@ senden beklenen: yok
 
 ### nightshift archive
 
-**Ne yapar.** Biten fazları `.claude/plan/archive/` altına (önce `nightshift plan advance` ile aynı faz çıkış testleri koşar: kalan ya da kabul edilmemiş atlanan test varsa çıkış 3 ve hiçbir şey taşınmaz; fazın dalları ana dala girmemişse testler fazın kodu olmadan koşmaz: onaylı fazda `archive` reddeder ve `nightshift plan advance`'i gösterir (birleştirir ve testleri koşar), elle yürütülen fazda birleştirme kullanıcının kararıdır, faz arşivlenir ve testlerin koşulmadığı, yani kapının atlandığı uyarıyla söylenir), kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
+**Ne yapar.** Biten fazları `.claude/plan/archive/` altına (önce `nightshift plan advance` ile aynı birikim kapısı: karar bekleyen `security` ya da `data` maddesi varken çıkış 3 ve hiçbir şey, kapanmış işler de, taşınmaz; sonra aynı faz çıkış testleri koşar: kalan ya da kabul edilmemiş atlanan test varsa çıkış 3 ve hiçbir şey taşınmaz; fazın dalları ana dala girmemişse testler fazın kodu olmadan koşmaz: onaylı fazda `archive` reddeder ve `nightshift plan advance`'i gösterir (birleştirir ve testleri koşar), elle yürütülen fazda birleştirme kullanıcının kararıdır, faz arşivlenir ve testlerin koşulmadığı, yani kapının atlandığı uyarıyla söylenir), kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
 
 **Kim çalıştırır.** Ana oturum.
 

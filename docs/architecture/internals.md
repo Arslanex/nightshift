@@ -176,7 +176,7 @@ Var olan akışlar için üç soru ayrı yerden cevaplanır: "tamam mı" ve "tes
 
 ## Plan: fazlar ve görevler (`nightshift plan`, `scripts/plan.py`)
 
-Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `P<n>.yaml` (amaç, çıkış akışları, görev başına tek satır), `backlog.yaml` (fazsız öneriler), `archive/` (biten fazlar). Görev kimliği `P<faz>-<katman kodu><sıra>` (ör. `P1-I01`); katman kodu ve sırası standardın `plan:` bloğundadır.
+Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `P<n>.yaml` (amaç, çıkış akışları, görev başına tek satır), `backlog.yaml` (birikim: paket + konu başına tek madde), `archive/` (biten fazlar). Görev kimliği `P<faz>-<katman kodu><sıra>` (ör. `P1-I01`); katman kodu ve sırası standardın `plan:` bloğundadır.
 
 - **Durum tek kaynaktan:** görev satırındaki `status`, `work`, `on` alanlarını yalnız nightshift yazar; kaynak iş kaydıdır (`take` → taken, `block` → blocked, `flag` → waiting, `close` → done, iptal → failed). Faz, görevleri bitip çıkış akışlarının hepsi tamamlanmış görevlerce verify edilince kendiliğinden `done` olur.
 - **Katman sırası:** fazda alt sıra (core/config → lib, infra → features → interface, worker) bitmeden üst sıranın görevi başlamaz; aynı sıradaki farklı paketler paralel yürür. Aynı pakete iki görev aynı anda dokunmaz; `after` açık bağımlılıktır. `nightshift next` başlatılabilecekleri ve bekleyenleri gerekçesiyle verir.

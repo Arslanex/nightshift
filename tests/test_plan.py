@@ -855,11 +855,12 @@ class AutonomousPlan(unittest.TestCase):
         r.out("take", "P1-I02")
         leak = ("flag", "infra/db", "SQL parametreleri kayda yazılıyor", "--backlog", "--topic", "sql-params-in-logs", "--severity", "security")
         self.assertIn("birikime yazıldı: B1", r.out(leak[0], "W-0001", *leak[1:]))
-        self.assertIn("birikimde zaten vardı: B1 (2. kez", r.out(leak[0], "W-0002", *leak[1:]))
+        self.assertIn("birikimde zaten vardı: B1 (2 iş", r.out(leak[0], "W-0002", *leak[1:]))
+        self.assertIn("B1 (2 iş", r.out(leak[0], "W-0002", *leak[1:]))           # aynı işin tekrarı sayılmaz
         r.out("flag", "W-0002", "lib/text", "kısaltma ortak olabilir", "--backlog", "--topic", "abbrev", "--severity", "quality")
         listing = r.out("plan", "backlog")
         self.assertLess(listing.index("B1"), listing.index("B2"))                 # önem sırası
-        self.assertIn("2 kez (W-0001, W-0002)", listing)
+        self.assertIn("2 iş (W-0001, W-0002)", listing)
         self.assertIn("B1", r.out("digest"))
         self.assertIn("birikim B1 (security)", r.out("digest"))                  # senden beklenen
         for w, f in (("W-0001", "src/app/infra/store/client.py"), ("W-0002", "src/app/infra/fetcher/client.py")):
@@ -872,9 +873,24 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(r.nightshift("archive", ok=False).returncode, 3)         # archive aynı kapıdan geçer
         self.assertNotEqual(r.nightshift("plan", "triage", "B1", "plan", "--why", "x", ok=False).returncode, 0)   # görev ister
         r.out("plan", "triage", "B1", "defer", "--why", "sonraki fazda ayrı rol")
-        out = r.out("plan", "advance")
-        self.assertIn("plan bitti", out)
+        r.out("plan", "triage", "B2", "drop", "--why", "gerek yok")
+        r.out("plan", "phase", "P2", "--title", "Rol")
+        r.out("plan", "add", "P2", "--title", "Göç rolü", "--touch", "infra/store")
+        r.out("plan", "approve", "P2", "--why", "evet")
+        self.assertIn("P2 active", r.out("plan", "advance"))
         self.assertIn("deferred (P1 sonrasına)", r.out("plan", "backlog"))
+        self.assertIn("birikim B1 (security)", r.out("digest"))                  # P2 kapanışını tutacak: yeniden sorulur
+        self.assertNotEqual(r.nightshift("plan", "triage", "B1", "plan", "--task", "P1-I01", "--why", "x", ok=False).returncode, 0)   # bitmiş görev
+        r.out("plan", "triage", "B1", "plan", "--task", "P2-I01", "--why", "P2'de")
+        self.assertNotIn("B1", r.out("plan", "backlog"))
+        r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("plan", "approve", "P2-I02", "--why", "evet")
+        r.out("plan", "drop", "P2-I01", "--why", "vazgeçildi")
+        self.assertIn("görev düştü", r.out("plan", "backlog"))                    # görevi düşen madde yeniden karar bekler
+        r.out("plan", "triage", "B1", "drop", "--why", "kabul edilen risk")
+        r.out("take", "P2-I02")
+        self.assertIn("yeniden açıldı", r.out("flag", "W-0003", "lib/text/", "kısaltma", "--backlog", "--topic", "abbrev", "--severity", "data"))
+        self.assertIn("data", r.out("plan", "backlog"))                           # önem yükseldi, bırakılan madde yeniden açıldı
 
     def test_advance_refuses_when_the_suite_fails(self):
         r = Repo()
