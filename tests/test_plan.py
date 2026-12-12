@@ -864,7 +864,11 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("P1   done", r.out("plan"))
         r.out("plan", "accept-skip", "P1", "tests/integration/test_db.py: DATABASE_URL yok", "--why", "veritabanı sonraki fazda")
         self.assertIn("accepted_skips", (r.root / ".claude/plan/P1.yaml").read_text())
+        svc = r.root / "deploy/scripts/dev/start-services.sh"
+        svc.parent.mkdir(parents=True)
+        svc.write_text("#!/bin/sh\n")
         out = r.out("plan", "advance")
+        self.assertIn("ortam kapısı tanımlı değil", out)                         # servis betiği var, tests.env yok: uyarı, tutmaz
         self.assertIn("2 atlanan, hepsi kabul edildi", out)
         self.assertIn("plan bitti", out)
 
@@ -917,6 +921,36 @@ class AutonomousPlan(unittest.TestCase):
         r.out("take", "P2-I02")
         self.assertIn("yeniden açıldı", r.out("flag", "W-0003", "lib/text/", "kısaltma", "--backlog", "--topic", "abbrev", "--severity", "data"))
         self.assertIn("data     lib/text  abbrev  2 iş (W-0002, W-0003)  open — kısaltma", r.out("plan", "backlog"))   # önem yükseldi, yeniden açıldı
+
+    def test_environment_gate_brings_the_system_up_and_always_down(self):
+        """tests.env: faz çıkışında servisler kalkar, göçler koşar, testler o ortama karşı koşar, ortam her durumda kapanır."""
+        r = Repo()
+        stub_tests(r)
+        arch = r.root / "arch/architecture.yaml"
+        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up', migrate: 'python3 tests/mig.py', down: 'touch env_down'}",
+                               arch.read_text(), count=1))
+        (r.root / "tests/mig.py").write_text("import sys, os; print('downgrade -1 kırıldı'); sys.exit(0 if os.path.exists('mig_ok') else 1)\n")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("ortam kapısı (migrate) başarısız", res.stderr)
+        self.assertIn("downgrade -1 kırıldı", res.stderr)
+        self.assertTrue((r.root / "env_up").exists() and (r.root / "env_down").exists())   # hata olsa da kapandı
+        self.assertIn("P1   done", r.out("plan"))                                               # arşivlenmedi
+        (r.root / "env_down").unlink()
+        (r.root / "mig_ok").write_text("")
+        out = r.out("plan", "advance")
+        self.assertIn("ortam kapısı (up): touch env_up", out)
+        self.assertIn("faz çıkış testleri geçti", out)
+        self.assertTrue((r.root / "env_down").exists())
+        arch.write_text(arch.read_text().replace("up: 'touch env_up', ", ""))
+        self.assertIn("tests.env", r.nightshift("layout", "check", ok=False).stderr + r.nightshift("layout", "check", ok=False).stdout)   # up zorunlu
 
     def test_advance_refuses_when_the_suite_fails(self):
         r = Repo()

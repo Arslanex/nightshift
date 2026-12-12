@@ -359,8 +359,12 @@ def load(project: Path) -> Cfg:
                 raise LayoutError(f"{MANIFEST}: '{tbl}' iki sahipli: {seen[tbl]} ve {feat} (tek sahip ya da shared)")
             seen[tbl] = feat
     tests = manifest.get("tests") or {}
-    if not isinstance(tests, dict) or set(tests) - {"root", "groups", "mirror", "run"}:
-        raise LayoutError(f"{MANIFEST}: tests yalnız root, groups, mirror, run alanlarını taşır")
+    if not isinstance(tests, dict) or set(tests) - {"root", "groups", "mirror", "run", "env"}:
+        raise LayoutError(f"{MANIFEST}: tests yalnız root, groups, mirror, run, env alanlarını taşır")
+    env = tests.get("env")
+    if env is not None and (not isinstance(env, dict) or set(env) - {"up", "migrate", "down"} or not env.get("up")
+                            or not all(isinstance(v, str) and v.strip() for v in env.values())):
+        raise LayoutError(f"{MANIFEST}: tests.env faz çıkışı ortam kapısıdır: up (zorunlu), migrate, down; her biri kabuk komutu")
     if tests.get("run") and "{ids}" not in str(tests["run"]):
         raise LayoutError(f"{MANIFEST}: tests.run komutu {{ids}} yer tutucusunu içermeli")
     lib = manifest.get("lib") or {}

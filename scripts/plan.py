@@ -1320,8 +1320,27 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     root = tests.get("root") or (cfg.src.relative_to(cfg.project).as_posix() if cfg.ts else "tests")   # kapıdaki gibi göreli
     line = exit_command(str(tests["run"]), str(root))
     limit = float(project.setting("gate_timeout_minutes"))
-    print(f"faz çıkış testleri: {line}", flush=True)
-    rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
+    env = tests.get("env") or {}
+    if not env and ((cfg.project / "deploy/scripts/dev/start-services.sh").exists() or (cfg.src / "infra/database").exists()):
+        print("uyarı: ortam kapısı tanımlı değil (architecture.yaml tests.env): faz çıkış testleri servisler kalkmadan koşuyor; "
+              "veritabanı isteyen testler atlanır ya da sahte veritabanıyla geçer", flush=True)
+    try:
+        for step in ("up", "migrate"):   # ortam kapısı: sistem gerçekten kalkar, göçler ileri ve geri koşar
+            if env.get(step):
+                print(f"ortam kapısı ({step}): {env[step]}", flush=True)
+                rc, out = c.run_limited(env[step], project.root, limit * 60, capture=True)
+                if rc != 0:
+                    tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
+                    raise c.Refuse(f"ortam kapısı ({step}) " + ("süre sınırını aştı" if rc is None else f"başarısız (çıkış {rc})")
+                                   + f"; faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
+        print(f"faz çıkış testleri: {line}", flush=True)
+        rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
+    finally:
+        if env.get("down"):   # her durumda: kapı ortamı açık bırakmaz
+            print(f"ortam kapısı (down): {env['down']}", flush=True)
+            drc, dout = c.run_limited(env["down"], project.root, limit * 60, capture=True)
+            if drc != 0:
+                print(f"uyarı: ortam kapısı (down) başarısız (çıkış {drc}); servisler açık kalmış olabilir", flush=True)
     if rc is None:
         raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
     if rc != 0:

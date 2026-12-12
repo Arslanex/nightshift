@@ -293,6 +293,8 @@ P1-I01 todo
 
 **Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. pytest anahtarı `dosya: neden` olduğundan aynı dosyada aynı nedenle atlanan bütün testleri kapsar; `?` anahtarı o fazda adı okunamayan bütün atlamaları kapsar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
 
+**Ortam kapısı.** `arch/architecture.yaml` `tests.env` tanımlıysa testler çalışan sisteme karşı koşar: önce `up` (servisleri kaldırır, ör. `bash deploy/scripts/dev/start-services.sh`), sonra `migrate` (göçler ileri, bir adım geri ve yeniden ileri), sonra bütün test takımı; `down` her durumda en sonda koşar. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3). Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa uyarı yazılır, kapı tutmaz (veritabanı isteyen testler servis olmadan atlanır; atlananlar yine kabul ister).
+
 **Birikim.** Testlerden önce birikime bakar: karar bekleyen `security` ya da `data` maddesi fazı tutar (çıkış 3), ötekiler listelenir. Ayrıntı: [nightshift plan triage](#nightshift-plan-triage).
 
 **Kim çalıştırır.** Ana oturum ya da insan. `nightshift next` faz bitince `faz geçişi: nightshift plan advance` önerir.
@@ -324,7 +326,7 @@ $ nightshift plan advance
 nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 ```
 
-**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, ortam kapısı kalkmadı ya da göçler başarısız, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
 
 ### nightshift plan backlog
 
