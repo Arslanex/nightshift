@@ -2073,7 +2073,7 @@ def cmd_archive(project: Project, a) -> int:
         if pl.ready():
             done_phases = [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") == "done"]
             if done_phases:   # faz çıkışı: advance ile aynı kapı; testler fazın kodu ana dala girmişken koşar
-                loose = []
+                loose, gated = [], False   # gated: dalı birleşmemiş fazlardan biri onaylı
                 for pid in done_phases:
                     for tid, t in pl.load(pid)["tasks"].items():
                         if t.get("status") != "done" or not t.get("work"):
@@ -2085,8 +2085,8 @@ def cmd_archive(project: Project, a) -> int:
                         rc, tip = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{rec.get('branch')}"], project.root)
                         if rc == 0 and tip.strip() and git(["merge-base", "--is-ancestor", tip.strip(), "HEAD"], project.root)[0] != 0:
                             loose.append(f"{tid} {t['work']} ({rec.get('branch')})")
-                approved = [pid for pid in done_phases if plan_module().approval(pl.load(pid))]
-                if loose and approved:   # onaylı planda dalları advance birleştirir ve testleri koşar; archive kapıyı atlatmaz
+                            gated = gated or bool(plan_module().approval(pl.load(pid)))
+                if gated:   # onaylı planda dalları advance birleştirir ve testleri koşar; archive kapıyı atlatmaz
                     raise Refuse(f"onaylı fazın dalları ana dala girmedi ({', '.join(loose)}); faz arşivlenmedi: "
                                  "nightshift plan advance birleştirir ve faz çıkış testlerini koşar", EXIT_LIMIT)
                 if loose:   # elle yürütülen faz: birleştirme kullanıcının kararı; fazın kodu olmadan koşan test bir şey kanıtlamaz

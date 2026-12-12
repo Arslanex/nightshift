@@ -186,7 +186,7 @@ class OpenTests(Base):
     def test_concurrent_open_only_one_wins(self):
         procs = [subprocess.Popen([sys.executable, str(NIGHTSHIFT), "open", "--title", f"p{i}", "--area", "backend", "--file", "src/a.py"],
                                   cwd=self.r.root, env=self.r.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(6)]
-        codes = sorted(p.wait() for p in procs)
+        codes = sorted(p.communicate() and p.returncode for p in procs)   # boruları okur ve kapatır
         self.assertEqual(codes.count(0), 1, codes)
         self.assertEqual(codes.count(5), 5, codes)
         self.assertEqual(len(list((self.r.root / ".claude/work").glob("W-*.yaml"))), 1)
