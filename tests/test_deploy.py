@@ -62,7 +62,12 @@ class AppRoleTests(unittest.TestCase):
                            ("CREATE USER app;", True), (dm.ROLES_SCRIPT, True),
                            ("CREATE ROLE postgres;\nALTER ROLE postgres WITH SUPERUSER LOGIN;", False),
                            ("CREATE ROLE admin LOGIN SUPERUSER;", False), ("-- CREATE USER x;", False),
-                           ("# CREATE ROLE app LOGIN;", False), ("CREATE ROLE ro NOLOGIN;", False)):
+                           ("# CREATE ROLE app LOGIN;", False), ("CREATE ROLE ro NOLOGIN;", False),
+                           ("CREATE USER MAPPING FOR CURRENT_USER SERVER r;", False), ("CREATE ROLE a LOGIN BYPASSRLS;", False),
+                           ('psql -c "CREATE ROLE readonly"\n# LOGIN yetkisi verilmez\n', False),
+                           ("CREATE ROLE ro;\nCOMMENT ON ROLE ro IS 'no LOGIN';", False),
+                           ('psql -c "CREATE ROLE owner LOGIN SUPERUSER"\npsql -c "CREATE ROLE app LOGIN"\n', True),
+                           ("CREATE ROLE app WITH PASSWORD 'p;q' LOGIN;", True)):
             with self.subTest(text[:30]):
                 self.assertEqual(dm.app_role(text), want)
 

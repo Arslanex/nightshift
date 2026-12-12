@@ -804,7 +804,7 @@ def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = N
     dynamic = {"enable": [], "force": 0, "policy": 0}
     unforced_later: set[str] = set()
     owner_only = {_table_key(m.group(1)) for text in versions.values() for m in OWNER_ONLY.finditer(text)}
-    roles = roles or any(deploymap().app_role(text) for text in versions.values())   # rolü göçle kuran proje
+    roles = roles or any(deploymap().app_role(_upgrade_sql(text)) for text in versions.values())   # yorum ve docstring'siz   # rolü göçle kuran proje
     for rel, text in versions.items():
         sql = _upgrade_sql(text)
         state: dict[str, str] = {}   # dosya içinde sıra bilinir: tablonun son ENABLE/DISABLE'ı

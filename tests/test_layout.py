@@ -572,6 +572,9 @@ class TenantRules(unittest.TestCase):
         self.p.write("deploy/data/README.md", "CREATE ROLE app LOGIN NOSUPERUSER\n")                     # açıklama rol değil
         self.p.write("deploy/data/postgres/initdb/00-ro.sql", "-- CREATE ROLE x LOGIN NOSUPERUSER\nCREATE ROLE ro NOLOGIN;\n")
         self.assertEqual(mg(0), [])
+        self.p.write("src/app/infra/database/migrations/versions/0003_doc.py",
+                     '"""Uygulama rolü sonra CREATE ROLE app LOGIN ile ayrılacak."""\n\ndef upgrade():\n    pass  # CREATE ROLE b LOGIN\n' + down)
+        self.assertEqual(mg(0), [])                                                            # göçün açıklaması rol değil
         self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'create role app login password x nosuperuser'\n")
         self.assertTrue(any("uygulama bu tabloları okuyamaz: notes" in m and "RLS'yi açma" in m for m in mg(0)))   # iki rol: hata
         self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")  # rls-owner-only: notes\n' + down)
