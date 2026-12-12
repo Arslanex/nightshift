@@ -710,29 +710,35 @@ def _upgrade_sql(text: str) -> str:
 
 
 def migration_root(cfg: Cfg) -> str | None:
-    """Kaynak kökü dışındaki göç kökü (proje kökündeki alembic.ini script_location; ör. migrations). Göç kökü
+    """Kaynak kökü dışındaki göç kökü: alembic.ini'nin script_location'ı (ör. migrations). alembic.ini kaynak kökünden
+    proje köküne doğru aranır (monorepo'da backend/alembic.ini); yol dosyanın klasörüne göre çözülür. Göç kökü
     çalışma zamanı paketinin dışında olabilir: göç tablo sahibi rolle dağıtım adımında koşar, uygulama göçü içe almaz."""
     import configparser
-    ini = cfg.project / "alembic.ini"
-    if not ini.is_file():
+    project, src = cfg.project.resolve(), cfg.src.resolve()
+    d, ini = src, None
+    while True:
+        if (d / "alembic.ini").is_file():
+            ini = d / "alembic.ini"
+            break
+        if d == project or project not in d.parents:
+            break
+        d = d.parent
+    if ini is None:
         return None
-    parser = configparser.ConfigParser(interpolation=None)
+    parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
     try:
         parser.read(ini, encoding="utf-8")
         loc = parser.get("alembic", "script_location", fallback="").strip()
     except (configparser.Error, UnicodeDecodeError):
         return None
-    loc = re.sub(r"^%\(here\)s[/\\]?", "", loc).strip("/")
-    if not loc or ":" in loc:   # paket kaynağı (paket:yol) kaynak kökünün içindedir
+    loc = re.sub(r"^%\(here\)s[/\\]?", "", loc).strip()
+    if not loc or (":" in loc and not re.match(r"^[A-Za-z]:[/\\]", loc)):   # paket kaynağı (paket:yol) kaynak kökünün içindedir
         return None
-    path = (cfg.project / loc).resolve()
-    try:
-        path.relative_to(cfg.src.resolve())
+    path = (ini.parent / loc).resolve()
+    if path == src or src in path.parents or not path.is_dir():
         return None   # kaynak kökünün içinde: varsayılan yer
-    except ValueError:
-        pass
     try:
-        return path.relative_to(cfg.project.resolve()).as_posix() if path.is_dir() else None
+        return path.relative_to(project).as_posix()
     except ValueError:
         return None
 

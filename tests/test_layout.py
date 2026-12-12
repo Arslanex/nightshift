@@ -614,9 +614,23 @@ class TenantRules(unittest.TestCase):
         got = [(path, m) for r, path, m in warns if r == "MG"]
         self.assertTrue(any(path == "migrations/versions/0001_notes.py" and "downgrade" in m for path, m in got), got)
         self.assertTrue(any("politikası yok: notes" in m for _, m in got), got)
+        self.p.write("alembic.ini", "[alembic]\nscript_location = migrations  # paket dışı kök\n")
+        self.assertTrue(any(path == "migrations/versions/0001_notes.py" for r, path, _ in self.p.check()[1] if r == "MG"))
         for loc in ("src/app/infra/database/migrations", "app.infra.database:migrations"):
             self.p.write("alembic.ini", f"[alembic]\nscript_location = {loc}\n")
             self.assertFalse(any(path.startswith("migrations/") for r, path, _ in self.p.check()[1] if r == "MG"), loc)
+
+    def test_migration_root_in_a_monorepo_backend(self):
+        """issue #6 örneği: kaynak kökü backend/src/app, alembic.ini ve migrations/ backend/ altında."""
+        p = Proj.__new__(Proj)
+        p.tmp = tempfile.TemporaryDirectory()
+        p.root = Path(p.tmp.name).resolve()
+        lay.init(p.root, "backend", "sql", "backend/src/app")
+        p.write("backend/alembic.ini", "[alembic]\nscript_location = migrations\n")
+        p.write("backend/migrations/versions/0001_x.py", 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n')
+        self.assertEqual(lay.migration_root(lay.load(p.root)), "backend/migrations")
+        got = [(path, m) for r, path, m in p.check()[1] if r == "MG"]
+        self.assertTrue(any(path == "backend/migrations/versions/0001_x.py" and "downgrade" in m for path, m in got), got)
 
     def test_rls_without_policy_warns_lockout_not_force(self):
         """issue #12: politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez (Postgres'te denendi: 0 satır,

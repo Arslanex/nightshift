@@ -1035,26 +1035,27 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
 
 
 SKIP_LINES = (   # atlanan testin adı: pytest -rs, unittest -v, düz "skip <kimlik> (neden)" koşucuları
-    (re.compile(r"^SKIPPED \[\d+\] (.+?):\d+: (.*)$"), lambda m: f"{m.group(1)}: {m.group(2).strip()}"),
-    (re.compile(r"^(test\w*) \((.+?)\)(?: \S+)? \.\.\. skipped"), lambda m: m.group(2) if m.group(2).endswith("." + m.group(1)) else f"{m.group(2)}.{m.group(1)}"),
+    (re.compile(r"^SKIPPED \[(\d+)\] (.+?):\d+: (.*)$"), lambda m: f"{m.group(2)}: {m.group(3).strip()}"),
+    (re.compile(r"^(\w+) \((.+?)\)(?: \S+)? \.\.\. skipped"), lambda m: m.group(2) if m.group(2).endswith("." + m.group(1)) else f"{m.group(2)}.{m.group(1)}"),
     (re.compile(r"^skip(?:ped)?:? (\S+::\S+)"), lambda m: m.group(1)),
 )
 
 
 def skipped_tests(output: str) -> tuple[int, list[str]]:
     """Test çıktısından atlanan sayısı ve adları. Ad okunamazsa sayı yine sayılır (anahtar '?')."""
-    names = []
+    names, covered = [], 0   # covered: okunan satırların kapsadığı atlama sayısı (pytest [n] satırı n atlamadır)
     for line in output.splitlines():
-        for pat, key in SKIP_LINES:
+        for i, (pat, key) in enumerate(SKIP_LINES):
             m = pat.match(line.strip())
             if m:
                 names.append(key(m))
+                covered += int(m.group(1)) if i == 0 else 1
                 break
     counts = [int(n) for n in re.findall(r"\b(\d+) skipped\b", output)] + [int(n) for n in re.findall(r"\bskipped=(\d+)", output)]
-    count = max([len(names), *counts])
+    count = max([covered, *counts])
     names = list(dict.fromkeys(names))
-    if count > len(names) and not names:
-        names = ["?"]
+    if count > covered:   # adı okunamayan atlama da kabul ister; okunanlar kabul edilince sessizce geçmez
+        names.append("?")
     return count, names
 
 
@@ -1068,16 +1069,27 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     import shlex
     import subprocess
     root = tests.get("root") or (cfg.src if cfg.ts else "tests")
-    toks = [t for t in shlex.split(str(tests["run"]).replace("{ids}", str(root))) if "{report}" not in t and not t.startswith("--reporter")]
-    if "pytest" in " ".join(toks) and not any(t.startswith("-r") for t in toks):
-        toks.append("-rs")   # atlanan testlerin adı ve nedeni
+    line = str(tests["run"]).replace("{ids}", str(root))
+    if "{report}" in line:   # rapor seçenekleri yalnız verify --run'ındır (görev kapısıyla aynı ayıklama)
+        line = " ".join(t for t in shlex.split(line) if "{report}" not in t and not t.startswith("--reporter"))
+    if re.search(r"\bpytest\b", line) and not re.search(r"(?:^|\s)-r\w", line):
+        line += " -rs"   # atlanan testlerin adı ve nedeni
     limit = float(project.setting("gate_timeout_minutes"))
-    print(f"faz çıkış testleri: {shlex.join(toks)}", flush=True)
+    print(f"faz çıkış testleri: {line}", flush=True)
+    import os
+    import signal
+    proc = subprocess.Popen(line, shell=True, cwd=str(project.root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, start_new_session=True)
     try:
-        res = subprocess.run(shlex.join(toks), shell=True, cwd=str(project.root), capture_output=True, text=True, timeout=limit * 60)
+        out, _ = proc.communicate(timeout=limit * 60)
     except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)   # kabuk zincirindeki alt süreçler de (uv run pytest gibi)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
         raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
-    out = res.stdout + res.stderr
+    res = subprocess.CompletedProcess(line, proc.returncode)
     if res.returncode != 0:
         tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
         raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {res.returncode}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)

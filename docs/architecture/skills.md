@@ -62,7 +62,7 @@ Ana ilke: **önemli kurallar yalnız metne emanet edilmez.** Beceri ve ajan metn
 | `reviewer` | Opus ya da Sonnet (aşağıda) | Okuma, Bash | Değişikliği kural ve kontrol dosyalarına göre inceler, hüküm verir | Dosya değiştirmek |
 | `outsider` | Sonnet | Yalnız okuma | Kendisine verilen tek belgeyi okur, boşlukları listeler | Kodu ve konuşmayı görmek |
 
-Her ajan ayrı bir bağlamda başlar ve yalnız görev mesajında yazılanı bilir. Bu yüzden ana oturum her çağrıda iş kimliğini, worktree yolunu, dosyaları ve kural dosyasını mesaja yazar. Ajanlar birbirinin bağlamını görmez; böylece kimse kendi işini onaylayamaz.
+Her ajan ayrı bir bağlamda başlar ve yalnız görev mesajında yazılanı bilir. Bu yüzden ana oturum her çağrıda iş kimliğini, isteği ve bulguları mesaja yazar; ajan geri kalan bağlamı `nightshift show W-xxxx --for <rol>` ile iş kaydından alır (kararlar kayıttan olduğu gibi alıntılanır, aktarılmaz). Ajanlar birbirinin bağlamını görmez; böylece kimse kendi işini onaylayamaz.
 
 İnceleyici modeli `nightshift open` çıktısındaki `inceleyici:` satırından gelir: onay, akış ya da `arch/` dosyası olan işte Opus, inceleme isteyen öbür işte Sonnet.
 

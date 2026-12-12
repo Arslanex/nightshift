@@ -163,7 +163,7 @@ Ajan bir şeye ihtiyaç duyar ve `nightshift block` yazar. Beş durum vardır:
 
 | Durum | Anlamı | Sen ne yaparsın |
 |---|---|---|
-| `eksik-baglam` | Görev mesajında iş kimliği, worktree ya da dosya listesi eksik | Eksik bilgiyi ver |
+| `eksik-baglam` | Görev mesajında iş kimliği ya da istek yok, `show --for` işi bulamadı ya da inceleyici için tester raporu yok | Eksik bilgiyi ver |
 | `yetki-yok` | İş kaydı dışında dosya ya da dışa açık işlem gerekiyor | Plan görevindeyse `nightshift plan edit` + `nightshift rescope`; değilse işi iptal edip dosyayla yeniden aç; ya da işlemi kendin yap |
 | `karar-celiskisi` | Kural ile görev çelişiyor ya da ürün kararı gerekiyor | Kararı ver |
 | `dogrulama-basarisiz` | Kapı geçmiyor, tur ya da süre sınırı aşıldı, ortam çalışmıyor | Nedene göre düzelt |

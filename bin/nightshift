@@ -1328,24 +1328,28 @@ def drop_stale(project: Project) -> list[str]:
     return dropped
 
 
-def related_decisions(project: Project, rec: dict) -> tuple[list[dict], int]:
+def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dict]]:
     """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer ya da flows'u
-    işin akışıdır (feature ya da feature.kavram öneki de olur). Bağı olmayan kararların sayısı ayrıca döner."""
+    işin akışıdır (feature ya da feature.kavram öneki de olur). Bağı olmayan kararlar ayrıca döner (her işe uyabilir)."""
     path = project.root / "arch/decisions.yaml"
     try:
         rows = (parse_yaml(path.read_text(encoding="utf-8")) or {}).get("decisions") or [] if path.exists() else []
-    except Exception:
+    except Exception as exc:
+        print(f"  uyarı: arch/decisions.yaml okunamadı ({exc}); kararlar alıntılanmadı", file=sys.stderr)
         rows = []
     files = ["/" + f.strip("/") + "/" for f in rec.get("files") or []]
     flows = [str(f).split("#")[0] for f in rec.get("flows") or []]
-    hits, unlinked = [], 0
+    def as_list(v) -> list:
+        return [v] if isinstance(v, str) else list(v or [])
+
+    hits, unlinked = [], []
     for d in rows:
         if not isinstance(d, dict):
             continue
-        pkgs = [str(x).strip("/") for x in d.get("packages") or [] if str(x).strip("/")]
-        dflows = [str(x) for x in d.get("flows") or [] if x]
+        pkgs = [str(x).strip("/") for x in as_list(d.get("packages")) if str(x).strip("/")]
+        dflows = [str(x) for x in as_list(d.get("flows")) if x]
         if not pkgs and not dflows:
-            unlinked += 1
+            unlinked.append(d)
             continue
         if any(f"/{pkg}/" in f for pkg in pkgs for f in files) or any(w == x or w.startswith(x + ".") for x in dflows for w in flows):
             hits.append(d)
@@ -1381,13 +1385,13 @@ def show_for(project: Project, rec: dict, role: str) -> None:
     events = project.all_events(rec["id"])
     if role == "reviewer":
         ev = latest_report(events, "tester")
-        print(f"  tester raporu commit {str(((ev or {}).get('data') or {}).get('commit') or 'yok')[:12]}"
+        print(f"  tester raporu commit {((ev or {}).get('data') or {}).get('commit') or 'yok'}"
               + ("" if ev else " (tester raporu yok: inceleme başlamaz)"))
         print(f"  inceleyici modeli {reviewer_model(rec) or 'yok'}")
         prev = latest_report(events, "reviewer")
         if prev:
             d = prev.get("data") or {}
-            print(f"  önceki inceleme commit {str(d.get('commit') or '?')[:12]} hüküm {d.get('verdict') or '?'}")
+            print(f"  önceki inceleme commit {d.get('commit') or '?'} hüküm {d.get('verdict') or '?'}")
             print(f"  önceki incelemenin notu (kapatılacak bulgular): {prev.get('why') or '-'}")
     if role in ("writer", "deployer"):
         prev = latest_report(events, "reviewer")
@@ -1395,12 +1399,18 @@ def show_for(project: Project, rec: dict, role: str) -> None:
             print(f"  düzeltme turu {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}; kapatılacak bulgular (son inceleme): {prev.get('why') or '-'}")
     if role != "tester":
         hits, unlinked = related_decisions(project, rec)
+
+        def line(d: dict) -> str:
+            return (f"    - {d.get('subject')}: {d.get('choice')}" + (f"  (neden: {d['why']})" if d.get("why") else "")
+                    + ("  [varsayım: kullanıcı doğrulamadı]" if d.get("assumption") is True else ""))
         if hits:
             print("  ilgili kararlar (arch/decisions.yaml, olduğu gibi; aktarma, kaydı uygula):")
             for d in hits:
-                print(f"    - {d.get('subject')}: {d.get('choice')}" + (f"  (neden: {d['why']})" if d.get("why") else ""))
+                print(line(d))
         if unlinked:
-            print(f"  bağsız kararlar: {unlinked} (arch/decisions.yaml; packages ya da flows alanı olmayan)")
+            print("  genel kararlar (paket ya da akış bağı yok; işine dokunanı uygula):")
+            for d in unlinked:
+                print(line(d))
 
 
 def cmd_show(project: Project, a) -> int:
@@ -2043,6 +2053,8 @@ def cmd_archive(project: Project, a) -> int:
         pl = plan_module().Plan(sys.modules[__name__], project)
         live_tasks: set[str] = set()
         if pl.ready():
+            if any(not r.get("archive") and r.get("status") == "done" for r in pl.index().values()):
+                print(plan_module().exit_tests(sys.modules[__name__], pl, project))   # faz çıkışı: advance ile aynı kapı
             moved_phases = archive_phases(project, pl)
             live_tasks = {tid for ph in pl.live().values() for tid in ph["tasks"]}
         now = datetime.now()

@@ -1,6 +1,6 @@
 ---
 name: deployer
-description: nightshift dağıtım yazarı. İş kaydındaki dağıtım dosyalarını (deploy/ altındaki compose, nginx, Cloudflare Tunnel, betikler; .github/workflows; Dockerfile) resmi dokümana göre yazar, yerelde doğrular, commit'ler, raporu bağlar. Sunucuya dokunmaz. Yalnız nightshift akışında, görev mesajında iş kimliği ve worktree yolu varken kullan.
+description: nightshift dağıtım yazarı. İş kaydındaki dağıtım dosyalarını (deploy/ altındaki compose, nginx, Cloudflare Tunnel, betikler; .github/workflows; Dockerfile) resmi dokümana göre yazar, yerelde doğrular, commit'ler, raporu bağlar. Sunucuya dokunmaz. Yalnız nightshift akışında, görev mesajında iş kimliği varken kullan (bağlamı nightshift show --for deployer verir).
 model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write, mcp__plugin_nightshift_context7__*
 ---

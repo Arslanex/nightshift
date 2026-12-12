@@ -289,7 +289,7 @@ P1-I01 todo
 
 **Ne yapar.** Biten fazı kapatır: fazın işlerinin birleşmemiş dallarını ana dala yerelde birleştirir, bütün test takımını ana dalda bir kez koşar (`tests.run`, test kökü), fazı arşivler, sıradaki fazı (onaylıysa) aktif yapar. Faz bitmemişse, testler kalıyorsa, kabul edilmemiş atlanan test varsa, sıradaki faz onaylı değilse ya da onayda hata varsa durur.
 
-**Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
+**Atlanan test.** Atlanan test hiç koşmamış testtir: veritabanı adresi yokken atlanan entegrasyon testi faz boyunca yeşil görünür ama hiçbir şeyi sınamamıştır. Bu yüzden faz çıkışında atlanan her test ya ortam kurulup koşturulur ya da kullanıcının sözüyle tek tek kabul edilir (`nightshift plan accept-skip`). Adlar pytest (`-rs` kendiliğinden eklenir), `unittest -v` ve `skip <dosya>::<test>` satırı yazan koşuculardan okunur; adı okunamayan atlamalar `?` anahtarıyla listelenir. Kabul yalnız o fazın çıkışı içindir; sonraki faz yeniden sorar. pytest anahtarı `dosya: neden` olduğundan aynı dosyada aynı nedenle atlanan bütün testleri kapsar; `?` anahtarı o fazda adı okunamayan bütün atlamaları kapsar. `tests.run` yoksa testler koşulmaz ve bu söylenir.
 
 **Kim çalıştırır.** Ana oturum ya da insan. `nightshift next` faz bitince `faz geçişi: nightshift plan advance` önerir.
 
@@ -324,7 +324,7 @@ nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 
 ### nightshift plan accept-skip
 
-**Ne yapar.** Faz çıkışında atlanan bir testi kullanıcının sözüyle kabul eder; faz dosyasına `accepted_skips` satırı ve olay günlüğüne kayıt yazar. Anahtar, `nightshift plan advance`'in listelediği satırdır (pytest'te `dosya: neden`, diğerlerinde `dosya::test`).
+**Ne yapar.** Faz çıkışında atlanan bir testi kullanıcının sözüyle kabul eder; faz dosyasına `accepted_skips` satırı ve olay günlüğüne kayıt yazar. Anahtar, `nightshift plan advance`'in listelediği satırdır (pytest'te `dosya: neden`, `unittest -v`'de `paket.modül.Sınıf.test`, `skip` satırı yazan koşucularda `dosya::test`, adı okunamayanlar için `?`).
 
 **Kim çalıştırır.** Ana oturum ya da insan, yalnız kullanıcı kabul ettikten sonra. Alt ajanlar çalıştıramaz.
 

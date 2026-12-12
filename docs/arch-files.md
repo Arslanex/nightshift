@@ -316,7 +316,7 @@ Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, h
 └── archive/       biten fazlar
 ```
 
-**Kim yazar:** `nightshift plan init|phase|add|approve|drop|advance` ana oturumun komutlarıdır; görev satırlarındaki `status`, `work`, `on` alanlarını yalnız nightshift yazar (`take` → taken, `close` → done…). Writer ajan yalnız `nightshift flag` ile öneri açabilir; reviewer da yalnız `nightshift flag <iş> <hedef> "<neden>" --backlog` ile birikime yazabilir (tester bayrak açmaz).
+**Kim yazar:** `nightshift plan init|phase|add|approve|drop|advance|accept-skip` ana oturumun komutlarıdır; görev satırlarındaki `status`, `work`, `on` alanlarını yalnız nightshift yazar (`take` → taken, `close` → done…). Writer ajan yalnız `nightshift flag` ile öneri açabilir; reviewer da yalnız `nightshift flag <iş> <hedef> "<neden>" --backlog` ile birikime yazabilir (tester bayrak açmaz).
 **Elle düzenlenir mi:** Hayır. Dosyaların başındaki yorum bunu söyler.
 
 `nightshift plan init` dosyaları açar ve ortak kayıt dosyaları için `.gitattributes` (`merge=union`) yazar; `.claude/plan` ve `.gitattributes` commit edilmelidir (worktree'ler birleştirme kurallarını tabandan alır):

@@ -316,6 +316,7 @@ class Plan(unittest.TestCase):
 
     def test_phase_closes_on_exit_flows_and_archive_keeps_ids(self):
         r = Repo()
+        stub_tests(r)
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.library.browse", "--activate")
@@ -519,12 +520,12 @@ risk:
   C3: {review: true, approval: true}""")
 
 
-def stub_tests(r: Repo, output: str = "ok   tests/unit/x.py::test_a\n", code: int = 0) -> None:
+def stub_tests(r: Repo, output: str = "ok   tests/unit/x.py::test_a\n", code: int = 0, run: str = "python3 tests/stub.py {ids}") -> None:
     """Faz çıkış testlerini belirli bir çıktıyla koşan sahte koşucu (örneğin gerçek testleri ortama bağlı atlanır)."""
     (r.root / "tests/stub_out.txt").write_text(output)
     (r.root / "tests/stub.py").write_text(f"import sys; print(open('tests/stub_out.txt').read()); sys.exit({code})\n")
     arch = r.root / "arch/architecture.yaml"
-    arch.write_text(re.sub(r'(?m)^  run: .*$', '  run: "python3 tests/stub.py {ids}"', arch.read_text()))
+    arch.write_text(re.sub(r'(?m)^  run: .*$', lambda _: f"  run: '{run}'", arch.read_text()))
 
 
 def change(r: Repo, work: str, rel: str) -> str:
@@ -666,7 +667,8 @@ class AutonomousPlan(unittest.TestCase):
 
     def test_advance_runs_the_suite_and_refuses_unaccepted_skips(self):
         r = Repo()
-        stub_tests(r, "SKIPPED [2] tests/integration/test_db.py:12: DATABASE_URL yok\n1 passed, 2 skipped in 0.1s\n")
+        stub_tests(r, "SKIPPED [2] tests/integration/test_db.py:12: DATABASE_URL yok\n1 passed, 2 skipped in 0.1s\n",
+                   run="NIGHTSHIFT_X=a?b python3 tests/stub.py {ids} && true")       # tests.run kabuk sözdizimi taşır
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
@@ -680,6 +682,10 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("tests/integration/test_db.py: DATABASE_URL yok", res.stderr)
         self.assertNotIn("-rs", res.stdout)                                       # pytest değil: -rs eklenmez
         self.assertIn("P1   done", r.out("plan"))                                 # arşivlenmedi
+        res = r.nightshift("archive", ok=False)                                   # archive aynı kapıdan geçer
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("2 atlanan test", res.stderr)
+        self.assertIn("P1   done", r.out("plan"))
         r.out("plan", "accept-skip", "P1", "tests/integration/test_db.py: DATABASE_URL yok", "--why", "veritabanı sonraki fazda")
         self.assertIn("accepted_skips", (r.root / ".claude/plan/P1.yaml").read_text())
         out = r.out("plan", "advance")
@@ -709,6 +715,12 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(sk("....ss\n6 passed, 2 skipped"), (2, ["?"]))
         self.assertEqual(sk("test_x (pkg.mod.T) ... skipped 'no db'"), (1, ["pkg.mod.T.test_x"]))      # 3.10 öncesi biçim
         self.assertEqual(sk("5 passed in 0.2s"), (0, []))
+        # adı okunamayan atlama, okunan atlamanın yanında da kabul ister (unittest -v docstring'i adı iki satıra böler)
+        self.assertEqual(sk("test_doc (t.T.test_doc)\nGerçek db. ... skipped 'no db'\ntest_plain (t.T.test_plain) ... skipped 'x'\n"
+                            "OK (skipped=2)"), (2, ["t.T.test_plain", "?"]))
+        self.assertEqual(sk("SKIPPED [3] tests/a.py:1: no db\n4 skipped"), (4, ["tests/a.py: no db", "?"]))
+        self.assertEqual(sk("setUpClass (t.Db) ... skipped 'no db'\ntest_s (t.U.test_s) ... skipped 'x'\nOK (skipped=2)"),
+                         (2, ["t.Db.setUpClass", "t.U.test_s"]))
 
     def test_digest_collects_parked_work_and_questions(self):
         r = Repo()

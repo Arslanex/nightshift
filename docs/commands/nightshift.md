@@ -940,7 +940,7 @@ engel sayıları: bagimlilik-bekliyor=1
 
 **Kim çalıştırır.** Ana oturum ve dört ajan. Ajanların ilk adımı `nightshift show <W-xxxx> --for <rol>`: ana oturum görev mesajına yalnız iş kimliğini, isteği ve bulguları yazar; bağlamın geri kalanı iş kaydından gelir.
 
-**Rol bağlamı (`--for writer|tester|reviewer|deployer`).** Proje kökü, worktree, dal, base, plan görevi; yazar ve dağıtım yazarı için kural dosyaları, dosyalar, kapılar, işe bağlı kararlar ve düzeltme turunda kapatılacak bulgular; tester için kapılar; inceleyici için ayrıca kontrol dosyaları, tester raporunun commit'i, inceleyici modeli, önceki incelemenin commit'i ve notu. Kural ve kontrol dosyaları işin dosyalarının düştüğü bütün alanlardandır. Kararlar `arch/decisions.yaml`'dan olduğu gibi alıntılanır: bir kararın `packages` alanındaki paket işin bir dosyasının yolunda geçiyorsa ya da `flows` alanı işin akışıysa (feature öneki de olur) karar işe bağlıdır. Bağı olmayan kararlar yalnız sayılır.
+**Rol bağlamı (`--for writer|tester|reviewer|deployer`).** Proje kökü, worktree, dal, base, plan görevi; yazar ve dağıtım yazarı için kural dosyaları, dosyalar, kapılar, işe bağlı kararlar ve düzeltme turunda kapatılacak bulgular; tester için kapılar; inceleyici için ayrıca kontrol dosyaları, tester raporunun commit'i, inceleyici modeli, önceki incelemenin commit'i ve notu. Kural ve kontrol dosyaları işin dosyalarının düştüğü bütün alanlardandır. Kararlar `arch/decisions.yaml`'dan olduğu gibi alıntılanır: bir kararın `packages` alanındaki paket işin bir dosyasının yolunda geçiyorsa ya da `flows` alanı işin akışıysa (feature öneki de olur) karar işe bağlıdır. Bağı olmayan kararlar "genel kararlar" başlığıyla yine olduğu gibi alıntılanır; `assumption: true` olan satır "varsayım" diye işaretlenir.
 
 **Söz dizimi.**
 
@@ -980,7 +980,8 @@ W-0002 [in_progress] Girişte hatalı parola sayacı  (bağlam: writer)
   kapı flows: nightshift gate W-0002 flows
   ilgili kararlar (arch/decisions.yaml, olduğu gibi; aktarma, kaydı uygula):
     - Kilitleme: beş hatalı denemeden sonra 15 dakika  (neden: kaba kuvvet)
-  bağsız kararlar: 4 (arch/decisions.yaml; packages ya da flows alanı olmayan)
+  genel kararlar (paket ya da akış bağı yok; işine dokunanı uygula):
+    - Kiracı modeli: tek kiracılı  (neden: tek şirket)
 ```
 
 Engelli ve rapor bağlanmış bir plan görevi işinde açık engel ve son raporlar da yazılır (dosya listesi `…` ile kesildi):
@@ -1558,7 +1559,7 @@ senden beklenen: yok
 
 ### nightshift archive
 
-**Ne yapar.** Biten fazları `.claude/plan/archive/` altına, kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
+**Ne yapar.** Biten fazları `.claude/plan/archive/` altına (önce `nightshift plan advance` ile aynı faz çıkış testleri koşar: kalan ya da kabul edilmemiş atlanan test varsa çıkış 3 ve hiçbir şey taşınmaz), kapanmış iş kayıtlarını (`done`, `abandoned`, `cancelled`) `.claude/work/archive/<yıl>.jsonl` dosyasına taşır; olaylarıyla birlikte. Hiçbir şey silinmez, tam geçmiş git'tedir. Canlı bir planın görevine bağlı iş arşivlenmez. Arşivlenen işin dalı ana dala birleşmişse (ve worktree'si temizse) silinir; birleşmemiş ya da kirli worktree'li dal durur ve söylenir.
 
 **Kim çalıştırır.** Ana oturum.
 

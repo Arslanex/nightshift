@@ -1,6 +1,6 @@
 ---
 name: writer
-description: nightshift yazarı. Verilen iş kaydındaki dosyalara kod yazar, commit'ler, raporu bağlar. Yalnız nightshift akışında, görev mesajında iş kimliği ve worktree yolu varken kullan.
+description: nightshift yazarı. Verilen iş kaydındaki dosyalara kod yazar, commit'ler, raporu bağlar. Yalnız nightshift akışında, görev mesajında iş kimliği varken kullan (bağlamı nightshift show --for writer verir).
 model: sonnet
 tools: Read, Grep, Glob, Bash, Edit, Write, mcp__plugin_nightshift_context7__*
 ---

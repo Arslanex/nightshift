@@ -4,7 +4,7 @@ Bu belge nightshift'in rollerini anlatır: writer, tester, reviewer, deployer, o
 
 ## Temel fikir
 
-Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. Roller ayrıdır: yazan, koşan ve inceleyen farklı ajanlardır, böylece bir ajan kendi işini kendisi onaylayamaz. **Orkestratör ajanı yoktur;** akışı ana oturum yürütür. Ajanlar başka bağlam görmez; ana oturum görev mesajına iş kimliğini, worktree yolunu, dosyaları ve kural dosyasını yazar. Bu alanlardan biri eksikse ajan yazmaz, `nightshift block W-xxxx eksik-baglam "<eksik olan>"` yazıp durur.
+Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. Roller ayrıdır: yazan, koşan ve inceleyen farklı ajanlardır, böylece bir ajan kendi işini kendisi onaylayamaz. **Orkestratör ajanı yoktur;** akışı ana oturum yürütür. Ajanlar başka bağlam görmez; ana oturum görev mesajına iş kimliğini, isteği ve bulguları yazar, ajan bağlamın geri kalanını (kök, worktree, dosyalar, kural ve kontrol dosyaları, kapılar, raporlar, işe bağlı kararlar) ilk adımda `nightshift show W-xxxx --for <rol>` ile iş kaydından alır. Kimlik yoksa ya da iş bulunamazsa ajan yazmaz, `nightshift block W-xxxx eksik-baglam "<eksik olan>"` yazıp durur.
 
 | Rol | Model | Araçlar | Özet |
 |---|---|---|---|

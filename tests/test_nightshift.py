@@ -145,7 +145,8 @@ class OpenTests(Base):
         self.assertNotIn("kontrol dosyaları", out)
         self.assertIn("- sıralama: A, B'den önce gelir  (neden: kullanıcı)", out)
         self.assertNotIn("kuyruk", out)                                   # başka akışın kararı
-        self.assertIn("bağsız kararlar: 1", out)
+        self.assertIn("genel kararlar", out)
+        self.assertIn("- kimlik: oturum çerezi  (neden: x)", out)
         self.assertIn("kapı test: nightshift gate W-0001 test", out)
         out = self.r.nightshift("show", "W-0001", "--for", "tester").stdout
         self.assertNotIn("kural dosyaları", out)
@@ -159,7 +160,7 @@ class OpenTests(Base):
         self.r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "düzeltilmeli", "--note", "must fix: a.py:1 x")
         head = self.r.git("rev-parse", "HEAD", cwd=self.r.wt()).strip()
         out = self.r.nightshift("show", "W-0001", "--for", "reviewer").stdout
-        self.assertIn(f"tester raporu commit {head[:12]}", out)
+        self.assertIn(f"tester raporu commit {head}", out)
         self.assertIn("önceki inceleme commit", out)
         self.assertIn("must fix: a.py:1 x", out)
         self.assertIn("kapatılacak bulgular (son inceleme): must fix: a.py:1 x", self.r.nightshift("show", "W-0001", "--for", "writer").stdout)
