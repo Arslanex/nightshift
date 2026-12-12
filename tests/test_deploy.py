@@ -67,7 +67,8 @@ class AppRoleTests(unittest.TestCase):
                            ('psql -c "CREATE ROLE readonly"\n# LOGIN yetkisi verilmez\n', False),
                            ("CREATE ROLE ro;\nCOMMENT ON ROLE ro IS 'no LOGIN';", False),
                            ('psql -c "CREATE ROLE owner LOGIN SUPERUSER"\npsql -c "CREATE ROLE app LOGIN"\n', True),
-                           ("CREATE ROLE app WITH PASSWORD 'p;q' LOGIN;", True)):
+                           ("CREATE ROLE app WITH PASSWORD 'p;q' LOGIN;", True), ('CREATE ROLE "app_user" WITH LOGIN;', True),
+                           ('CREATE ROLE :"app" LOGIN;', True)):
             with self.subTest(text[:30]):
                 self.assertEqual(dm.app_role(text), want)
 

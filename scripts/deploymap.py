@@ -127,7 +127,7 @@ def _walk(project: Path) -> dict[str, list[Path]]:
     return out
 
 
-ROLE_LINE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+(ROLE|USER)\b")   # yorum satırı sayılmaz
+ROLE_LINE = re.compile(r"(?im)^(?![ \t]*(#|--)).*\bCREATE\s+(ROLE|USER)\b(?!\s+MAPPING\b)")   # yorum satırı sayılmaz
 ROLE_STMT = re.compile(r"(?im)^(?![ \t]*(?:#|--))[^\n]*?\bCREATE\s+(?P<kind>ROLE|USER)\b(?!\s+MAPPING\b)(?=(?P<rest>[\s\S]{0,400}))")   # rest ileriye bakar: sonraki deyim ayrıca eşleşir
 STMT_END = re.compile(r"""["';]|\n[ \t]*\n|\n[ \t]*(?:#|--)|\n[^\n]*\b(?:psql|CREATE|ALTER|GRANT|COMMENT)\b""", re.I)
 
@@ -138,6 +138,7 @@ def app_role(text: str) -> bool:
     BYPASSRLS yazılmamış (NOSUPERUSER ve NOBYPASSRLS Postgres'in varsayılanı). USER MAPPING rol değildir."""
     def stmt(m) -> str:
         rest = re.sub(r"(?i)\bPASSWORD\s+'[^'\n]*'", "PASSWORD x", m["rest"])
+        rest = re.sub(r':?\\?"\$?\{?\w+\}?\\?"', "x", rest)   # tırnaklı ad: "app", :"app", \"$APP\"
         end = STMT_END.search(rest)
         return rest[:end.start()] if end else rest
     return any((m["kind"].upper() == "USER" or re.search(r"\bLOGIN\b", s, re.I))
