@@ -521,7 +521,7 @@ class Plan(unittest.TestCase):
         self.assertIn("plan check:", res.stdout)
 
     def test_task_without_the_flow_defers_nothing(self):
-        """Akışı taşımayan görev o akışın eksiğini ertelemez; uç görevi düşürülünce faz kilitlenmez."""
+        """Akışı taşımayan görevin giriş ertelemesi teslim borcu değildir: uç görevi düşürülünce faz kilitlenmez."""
         r = Repo()
         r.out("plan", "init")
         r.commit("plan")
@@ -533,9 +533,35 @@ class Plan(unittest.TestCase):
         svc.write_text(svc.read_text() + "\n")
         res = r.finish("W-0001")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("ertelendi", res.stdout)
+        self.assertNotIn("routes/downloads.py", r.out("plan", "show", "P1-F01"))   # uç dosyası akışı taşıyan uç görevinin
         r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
         self.assertNotIn("ertelenmişti", r.nightshift("plan", "check", ok=False).stdout)
+
+    def test_flowless_lower_task_closes_while_the_entry_task_owes_the_http_status(self):
+        """Yeni hata kodunun HTTP durumunu (F8) uç görevi yazar; o açıkken akış taşımayan alt görev kapanabilir."""
+        r = Repo()
+        flows = r.root / "arch/flows/downloads/downloads.yaml"
+        flows.write_text(flows.read_text() + "\npurge:\n  entry: DELETE /v1/downloads/{download_id}\n  service: DownloadsService.purge\n"
+                         "  steps:\n    - {call: \"DownloadsRepo.get\", uses: \"infra/store:downloads\", out: \"row\"}\n"
+                         "    - {check: \"row.locked\", raises: \"locked\"}\n  outcomes:\n"
+                         "    ok:     {returns: None, test: test_purge_ok}\n    locked: {error: locked, test: test_purge_locked}\n")
+        errors = r.root / "src/app/features/downloads/errors.py"
+        errors.write_text(errors.read_text().replace('    already_finished = "already_finished"\n',
+                                                     '    already_finished = "already_finished"\n    locked = "download_locked"\n'))
+        r.commit("yeni akış ve hata kodu")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.purge", "--after", "P1-I01")
+        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--flow", "downloads.downloads.purge", "--after", "P1-F01")
+        r.out("take", "P1-I01")
+        client = r.wt("W-0001") / "src/app/infra/store/client.py"
+        client.write_text(client.read_text() + "\n")
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        r.out("plan", "drop", "P1-E01", "--why", "vazgeçildi")
+        self.assertNotIn("P1-I01: giriş", r.nightshift("plan", "check", ok=False).stdout)   # akışı taşımayan görevin borcu değil
 
     def test_drop_after_removes_dependency(self):
         """issue #3: after bağı görevi düşürmeden kaldırılabilir; böylece beklenen görev düşürülebilir."""

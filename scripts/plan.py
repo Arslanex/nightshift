@@ -235,16 +235,15 @@ class Plan:
         O görevlerin kapanışı akışı tam ister; faz da onlar bitmeden bitmez, yani hiçbir şey kaybolmaz."""
         pid, ph, t = self.find(tid)
         top = self.tiers(t)[1]
-        mine = {flow_id(f) for f in t.get("flows") or []}   # giriş yalnız görevin taşıdığı akışta denetlenir, onda ertelenir
         out: dict[str, str] = {}
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
                 continue
             for f in o.get("flows") or []:
                 fid, _, branch = f.partition("#")
-                if branch:   # dal, işin değiştirdiği paketi kullanan (taşınmayan) akışta da denetlenir
+                if branch:
                     out.setdefault(f"dal:{fid}#{branch}", oid)
-                elif fid in mine and self.tiers(o)[1] > top:
+                elif self.tiers(o)[1] > top:   # akışı taşımayan alt görevde de: F8 (HTTP durumu) bütün projeye bakar
                     out.setdefault(f"giriş:{fid}", oid)
         return out
 
@@ -521,7 +520,7 @@ class Plan:
         for tid, t in ph["tasks"].items():
             for owner, _, key in (row.partition(" ") for row in (recs.get(t.get("work")) or {}).get("deferred") or []):
                 if key.startswith("giriş:") and key[6:] not in {flow_id(f) for f in t.get("flows") or []}:
-                    continue   # eski sürümün akışı taşımayan görev adına yazdığı giriş ertelemesi: teslim borcu yok
+                    continue   # akışı taşımayan görev girişi yazmayacaktı, yalnız F8'i bekletti: teslim borcu yok
                 st = (ph["tasks"].get(owner) or {}).get("status") if owner in ph["tasks"] else self.status_of(owner)
                 if st not in (None, "dropped"):   # teslim edecek görev yok: açık (todo, taken) görev ileride teslim eder
                     continue
@@ -840,7 +839,7 @@ class Plan:
         mine = {p for p in t.get("touches") or [] if self.layer_of(p) in ("lib", "features") and "/" in p}
         if not mine or t.get("kind") in ("test", "arch") or ap is None or ap.cfg.mapped:   # eşlemede paket kökü yok
             return []
-        out: list[tuple[str, str, str, bool]] = []
+        out: dict[tuple[str, str, str], bool] = {}
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
                 continue
@@ -853,8 +852,9 @@ class Plan:
                     found = package_defs(ap, used)
                     for name in call_names(str(step["call"]), found):
                         if name not in ap.surface(used) and (name in found or self.last_maker(ph, used, oid) == tid):
-                            out.append((used, name, oid, name not in found and "." not in str(step["call"])))
-        return list(dict.fromkeys(out))
+                            guess = name not in found and "." not in str(step["call"])
+                            out[(used, name, oid)] = out.get((used, name, oid), True) and guess   # bir kez kesinse kesin
+        return [(*k, g) for k, g in out.items()]
 
     def last_maker(self, ph: dict, pkg: str, oid: str) -> str | None:
         """Henüz yazılmamış adı yazacak görev: pakete dokunan açık görevlerden kullananın (oid) after zincirinde
