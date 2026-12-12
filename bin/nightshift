@@ -1334,12 +1334,17 @@ def drop_stale(project: Project) -> list[str]:
 
 
 def read_decisions(project: Project) -> tuple[list[dict], str | None]:
-    """arch/decisions.yaml satırları ve okunamadıysa nedeni (bozuk kayıt sessizce boş sayılmaz)."""
-    path = project.root / "arch/decisions.yaml"
+    return read_decisions_file(project.root / "arch/decisions.yaml")
+
+
+def read_decisions_file(path: Path) -> tuple[list[dict], str | None]:
+    """Karar kaydının satırları ve okunamadıysa nedeni (bozuk kayıt sessizce boş sayılmaz)."""
     if not path.exists():
         return [], None
     try:
         text = re.sub(r"\A(\s*#[^\n]*\n)*\s*---[ \t]*\n", "", path.read_text(encoding="utf-8"))   # belge işareti
+        if len(re.findall(r"(?m)^decisions\s*:", text)) > 1:   # yinelenen anahtarda okuyucu yalnız sonuncuyu görür
+            return [], "decisions anahtarı birden çok kez yazılmış; listeleri tek decisions: altında birleştir"
         data = parse_yaml(text) or {}
     except Exception as exc:  # noqa: BLE001
         return [], str(exc)

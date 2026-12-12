@@ -128,49 +128,67 @@ DECISIONS = "arch/decisions.yaml"
 JSTR = r'"(?:[^"\\]|\\.)*"'   # JSON dizgesi
 
 
+WARNED: set[str] = set()
+
+
 def decision_rows(project: Path) -> list[dict]:
-    """Kalıcı karar satırları, yazım biçiminden bağımsız (nightshift'in YAML okuyucusuyla); okunamazsa boş."""
+    """Kalıcı karar satırları, yazım biçiminden bağımsız (nightshift'in okuyucusuyla). Okunamazsa bir kez uyarır, boş döner."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import importlib
-    return importlib.import_module("layout").NIGHTSHIFT.read_decisions(type("P", (), {"root": project})())[0]
+    rows, bad = importlib.import_module("layout").NIGHTSHIFT.read_decisions_file(project / DECISIONS)
+    if bad and bad not in WARNED:
+        WARNED.add(bad)
+        print(f"discover: uyarı: {DECISIONS} okunamadı ({bad}); önceki kararlar cevap sayılmadı", file=sys.stderr)
+    return rows
 
 
 def load_answers(project: Path) -> dict:
-    """Cevaplar: kalıcı kararlar (arch/decisions.yaml; yerine geçenler sayılmaz) + bu keşifte verilenler (answers.json, önceliklidir)."""
+    """Cevaplar: kalıcı kararlar (arch/decisions.yaml; yerine geçen ve seçimi olmayan açık kararlar sayılmaz)
+    + bu keşifte verilenler (answers.json, önceliklidir)."""
     out = {}
-    if (project / DECISIONS).exists():
-        for d in decision_rows(project):
-            if d.get("subject") is None or str(d.get("status") or "").strip().lower() == "superseded":
-                continue
-            out[str(d["subject"])] = {"choice": d.get("choice"), "why": d.get("why"), "kept": True}
+    for d in decision_rows(project):
+        if d.get("subject") is None or d.get("choice") is None or str(d.get("status") or "").strip().lower() in ("superseded", "open"):
+            continue
+        out[str(d["subject"])] = {"choice": d.get("choice"), "why": d.get("why"), "kept": True}
     if (project / WORK / "answers.json").exists():
         out.update(load(project, "answers.json"))
     return out
 
 
-def write_decisions(project: Path, answers: dict, today: str) -> Path:
-    """Bu keşfin yeni cevaplarını kalıcı karar dosyasına ekler. Var olan satırlara dokunmaz (başka biçimde yazılmış,
-    yerine geçmiş ya da aynı konulu satırlar dahil); yalnız bu keşfin daha önce yazdığı aynı konulu satırı yeniler."""
+class DecisionsError(Exception):
+    pass
+
+
+def write_decisions(project: Path, answers: dict, today: str) -> tuple[Path, int, list[str]]:
+    """Bu keşfin yeni cevaplarını kalıcı karar dosyasına ekler; dönüş: yol, yazılan satır, uyarılar. Var olan satırlara
+    dokunmaz; yalnız bu keşfin daha önce yazdığı (source: discover) aynı konulu etkin satırı yeniler. Listeye güvenle
+    eklenemiyorsa (tek satırlık dolu liste) dosyaya dokunmadan DecisionsError verir."""
     path = project / DECISIONS
     new = {subject: (f"{{subject: {json.dumps(subject, ensure_ascii=False)}, choice: {json.dumps(a['choice'], ensure_ascii=False)}, "
                      f"why: {json.dumps(a['why'], ensure_ascii=False)}, date: \"{today}\", by: \"kullanıcı\", source: \"discover\"}}")
            for subject, a in sorted(answers.items()) if not a.get("kept")}
+    count = len(new)
     if not path.exists():
         head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). nightshift discover yeniden koşunca",
                 "# bunları önceki cevap sayar; mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.",
                 "decisions:" if new else "decisions: []"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(head + [f"  - {row}" for row in new.values()]) + "\n", encoding="utf-8")
-        return path
+        return path, count, []
     if not new:
-        return path
+        return path, 0, []
     lines = path.read_text(encoding="utf-8").splitlines()
-    for k, line in enumerate(lines):   # bu keşfin önceki satırı (aynı konu, source discover, yerine geçmemiş) yenilenir
+    key = next((k for k, line in enumerate(lines) if re.match(r"^decisions\s*:", line)), None)
+    if key is not None and not re.match(r"^decisions\s*:\s*(\[\s*\])?\s*(#.*)?$", lines[key]):
+        raise DecisionsError(f"{DECISIONS}: decisions listesi tek satırda yazılmış; her kararı ayrı '  - {{...}}' satırına aç, sonra yeniden koş")
+    for k, line in enumerate(lines):   # bu keşfin önceki etkin satırı yenilenir
         m = re.match(rf"^(\s*)- \{{subject: ({JSTR}),", line)
-        if m and 'source: "discover"' in line and "superseded" not in line and json.loads(m.group(2)) in new:
+        if m and 'source: "discover"' in line and not re.search(r"\bstatus:\s*\"?superseded", line, re.I) \
+                and json.loads(m.group(2)) in new:
             lines[k] = m.group(1) + "- " + new.pop(json.loads(m.group(2)))
+    active = {str(d.get("subject")) for d in decision_rows(project) if str(d.get("status") or "").strip().lower() != "superseded"}
+    warnings = [f"aynı konuda başka bir etkin karar var: {s}; eskisini status: superseded yap" for s in new if s in active]
     if new:
-        key = next((k for k, line in enumerate(lines) if re.match(r"^decisions:\s*(\[\s*\])?\s*(#.*)?$", line)), None)
         if key is None:
             lines += ["decisions:"]
             key = len(lines) - 1
@@ -182,7 +200,7 @@ def write_decisions(project: Path, answers: dict, today: str) -> Path:
         indent = next((re.match(r"^(\s*)- ", lines[k]).group(1) for k in range(key + 1, end) if re.match(r"^\s*- ", lines[k])), "  ")
         lines[end:end] = [f"{indent}- {row}" for row in new.values()]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
+    return path, count, warnings
 
 
 # ── S0 kök ───────────────────────────────────────────────────────────────────────────────────────
@@ -1705,10 +1723,14 @@ def main(argv: list[str]) -> int:
         if lay.has_manifest(project):
             print("discover: arch/architecture.yaml (ya da eski kökteki architecture.yaml) zaten var; elle birleştir", file=sys.stderr)
             return 1
+        try:   # önce kararlar: listeye eklenemiyorsa hiçbir şey yazılmaz
+            dec, added, dec_warn = write_decisions(project, ans, date.today().isoformat())
+        except DecisionsError as exc:
+            print(f"discover: {exc}", file=sys.stderr)
+            return 1
         dest = project / lay.MANIFEST
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(mapping["architecture_yaml"], encoding="utf-8")
-        dec = write_decisions(project, ans, date.today().isoformat())
         try:
             written, n = write_flows(lay, project)
             base = lay.baseline(project, False)
@@ -1720,7 +1742,9 @@ def main(argv: list[str]) -> int:
         if not args.keep:
             shutil.rmtree(project / WORK)
         print(f"{lay.MANIFEST} yazıldı (katmanlar, envanter, " + ("map, " if "layout: mapped" in mapping["architecture_yaml"] else "") + "veri sahipliği)")
-        print(f"{dec.relative_to(project).as_posix()}: {len(ans)} karar (gerekçeleriyle)")
+        print(f"{dec.relative_to(project).as_posix()}: bu keşifte {added} karar yazıldı (gerekçeleriyle)")
+        for w in dec_warn:
+            print(f"uyarı: {w}")
         print(f"akışlar: {n} akış, {len(written)} dosya (arch/flows/)")
         print(f"türetilenler: {', '.join(facts) or '-'}")
         print(f"taban: {base} (bugünkü ihlaller dondu; yenileri engellenir)")

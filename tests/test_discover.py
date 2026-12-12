@@ -185,13 +185,18 @@ class Discover(unittest.TestCase):
                 "  - {subject: \"İndirici\", choice: \"eski\", status: superseded, superseded_by: Çekici, packages: [features/downloads]}\n"
                 "  - {subject: \"İndirici\", choice: \"Çekici\", why: \"yeni\"}\n"
                 "  - subject: Kimlik\n    choice: yerel\n    why: blok biçim\n"
+                "  - {subject: \"c.py\", reversible: false, status: open}\n"
                 "  - {subject: \"a.py\", choice: \"eski\", why: \"x\", date: \"2026-01-01\", by: \"kullanıcı\", source: \"discover\"}\n"
                 "version: 1\n")
         dec.write_text(body)
         ans = dc.load_answers(root)
         self.assertEqual(ans["İndirici"]["choice"], "Çekici")             # yerine geçen satır cevap sayılmaz
         self.assertEqual(ans["Kimlik"]["choice"], "yerel")                # blok biçim de okunur
-        dc.write_decisions(root, {**ans, "a.py": {"choice": "yeni", "why": "y"}, "b.py": {"choice": "order", "why": "z"}}, "2026-12-12")
+        self.assertNotIn("c.py", ans)                                      # seçimi olmayan açık karar cevap değil
+        _, added, warn = dc.write_decisions(root, {**ans, "a.py": {"choice": "yeni", "why": "y"}, "b.py": {"choice": "order", "why": "z"},
+                                                   "Kimlik": {"choice": "oauth", "why": "w"}}, "2026-12-12")
+        self.assertEqual(added, 3)
+        self.assertEqual(warn, ["aynı konuda başka bir etkin karar var: Kimlik; eskisini status: superseded yap"])
         text = dec.read_text()
         for line in body.splitlines():
             if "a.py" not in line:
@@ -200,10 +205,17 @@ class Discover(unittest.TestCase):
         self.assertIn('{subject: "a.py", choice: "yeni"', text)
         self.assertLess(text.index('"b.py"'), text.index("version: 1"))   # liste içine eklendi
         rows = dc.decision_rows(root)
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 8)
         self.assertIn(("İndirici", "superseded"), {(d["subject"], d.get("status")) for d in rows})
         dc.write_decisions(root, dc.load_answers(root), "2026-12-12")     # yalnız eski cevaplar: dosya değişmez
         self.assertEqual(dec.read_text(), text)
+        flow = "decisions: [{subject: x, choice: y}]\n"                   # tek satırlık dolu liste: dokunmadan reddeder
+        dec.write_text(flow)
+        with self.assertRaises(dc.DecisionsError):
+            dc.write_decisions(root, {"d.py": {"choice": "z", "why": "w"}}, "2026-12-12")
+        self.assertEqual(dec.read_text(), flow)
+        dec.write_text(flow + "decisions:\n  - {subject: z, choice: w}\n")  # yinelenen anahtar sessizce okunmaz
+        self.assertEqual(dc.decision_rows(root), [])
 
     def test_shared_table_answer_is_kept_and_late_answer_needs_a_rerun(self):
         root = self.flat()
