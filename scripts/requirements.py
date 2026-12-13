@@ -145,18 +145,35 @@ def problems(data: dict, *, entities: dict | None, features: list[str] | None, r
     return list(dict.fromkeys(errs)), list(dict.fromkeys(warns))
 
 
+def first_phases(reqs: list[dict]) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    """(varlığı ilk yazan FR'nin faz no'su, alanı açıkça ilk yazan FR'nin faz no'su): varlığın ve alanın fazı."""
+    first: dict[str, int] = {}
+    field_first: dict[tuple[str, str], int] = {}
+    for r in reqs:
+        ph = r.get("phase")
+        if not (isinstance(ph, str) and PHASE.match(ph)):
+            continue
+        n = int(ph[1:])
+        for t in targets(r, "writes"):
+            m = TARGET.match(t)
+            if m:
+                ent, field, _ = m.groups()
+                first[ent] = min(first.get(ent, n), n)
+                if field:
+                    field_first[(ent, field)] = min(field_first.get((ent, field), n), n)
+    return first, field_first
+
+
 def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[str]) -> tuple[list[str], list[str]]:
     errs, warns = [], []
     fields = {n: (s.get("fields") if isinstance(s.get("fields"), dict) else {}) for n, s in ents.items() if isinstance(s, dict)}
     pii = {n: {f for f, x in fs.items() if isinstance(x, dict) and x.get("pii") is True} for n, fs in fields.items()}
     written: set[str] = set()
     created: set[str] = set()                   # varlığın kendisini (alan değil) yazan FR'si olanlar
-    first: dict[str, int] = {}                  # varlığı ilk yazan FR'nin fazı (varlığın fazı)
-    first_field: dict[tuple[str, str], int] = {}   # alanı açıkça yazan ilk FR'nin fazı
+    first, first_field = first_phases(reqs)
     reached: dict[tuple[str, str], set[str]] = {}
     for r in reqs:
-        where, ph = r["id"], r.get("phase")
-        n = int(ph[1:]) if isinstance(ph, str) and PHASE.match(ph) else None
+        where = r["id"]
         for key in ("reads", "writes"):
             for t in targets(r, key):
                 m = TARGET.match(t)
@@ -183,10 +200,6 @@ def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[
                     written.add(ent)
                     if field is None:
                         created.add(ent)
-                    if n is not None:
-                        first[ent] = min(first.get(ent, n), n)
-                        if field:
-                            first_field[(ent, field)] = min(first_field.get((ent, field), n), n)
                     owner = (ents.get(ent) or {}).get("feature")
                     if owner not in (r.get("feature"), "shared", None):
                         warns.append(f"{where}: {r.get('feature')} özelliği {ent}'i yazıyor ama sahibi {owner} "

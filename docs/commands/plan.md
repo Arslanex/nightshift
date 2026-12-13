@@ -12,7 +12,7 @@ Bu belge fazlı planı yöneten `nightshift plan` alt komutlarını anlatır: pl
 | `.claude/plan/P1.yaml` | Bir fazın hedefi, çıkış akışları, onayı ve görevleri |
 | `.claude/plan/backlog.yaml` | Birikim: fazsız bulgular, paket + konu başına tek madde (`nightshift flag --backlog`) |
 | `.claude/plan/M.yaml` | Bakım şeridi: faz dışı küçük düzeltmeler (ilk görevle açılır) |
-| `.claude/plan/archive/` | Biten fazlar ve özetleri (`P1.summary.md`: iş başına tek satır) |
+| `.claude/plan/archive/` | Biten fazlar ve özetleri (`P1.summary.md`: iş başına tek satır ve kapanış bölümü) |
 
 Görev kimliği `P1-F01` biçimindedir: faz, katman kodu, sıra. Kod harfleri standardın `core.yaml` dosyasındaki `plan.codes` tablosundan gelir: `L` lib, `I` infra, `F` features, `E` interface, `W` worker, `B` bootstrap, `C` core ve config; `U` yan uygulama (`side/<alan>`); `X` karışık katmanlar. Bu tablo backend içindir; önyüz projesinde `core.yaml` `shared: S, widgets: U, templates: T, pages: G, app: A` verir.
 
@@ -310,6 +310,8 @@ P1-I01 todo
 Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kendi ortamını kullanmalıdır (ör. ayrı compose proje adı `-p <ad>-gate` ve ayrı port): `down` geliştirme servislerine dokunmamalı. `up` ya da `migrate` hata verirse faz arşivlenmez (çıkış 3); çıktıları git dışındaki `.claude/work/locks/env-gate-<adım>.log` dosyasına gider (arka plana bırakılan süreç kapıyı tutmaz). Her adım ayrı `gate_timeout_minutes` alır. Tanımlı değilse ve projede `deploy/scripts/dev/start-services.sh` ya da `infra/database` varsa `plan check` ve faz çıkışı uyarır, kapı tutmaz.
 
 **Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3).
+
+**Faz kapısı.** Testler geçince, birleştirmeden sonra ana dalda, her biten faz için: gereksinimlerde hata yok ([RQ](../backend/rules.md#rq-gereksinimler)), veri kıyasında açık fark yok (`nightshift layout data-diff --phase P<n>`: fazın ya da önceki fazların FR'lerinin yazdığı varlık ve alanın kodda olmaması da hatadır) ve fazın FR'lerini `satisfies` eden akışlar `nightshift layout verify`'da tam. Biri düşerse faz arşivlenmez, `active`'e döner, açık farklar faz dosyasının `gate` alanına yazılır (çıkış 3); `nightshift next` bunu "faz kapısında açık fark" diye söyler. Düzeltme: farkın satırındaki çare (ör. `nightshift layout migrate`), fazın düzeltme görevi (`nightshift plan add P<n> --kind fix …`) ya da plan değişikliği (FR'nin `phase`'i sonraki faza, `data.yaml` kararla koda eşit). Kapı ana daldaki kod (`.claude/` dışı), `arch/` ya da fazın kaydı (görevleri, durumları, çıkışı) değişmeden yeniden koşmaz: `advance` o zaman testleri koşmadan açık farkları söyler (çıkış 3), `nightshift next` "dur, kullanıcıya sor" der, `nightshift archive` farkları söyler (çıkış 3). Kapıdan sonra başka faza taşınan FR kapanış bölümünde görünür. `nightshift archive` aynı kapıyı koşar. Kapı geçince özetin kapanış bölümü yazılır ([archive](nightshift.md#nightshift-archive)).
 
 **Birikim.** Testlerden önce birikime bakar: karar bekleyen `security` ya da `data` maddesi fazı tutar (çıkış 3), ötekiler listelenir. Ayrıntı: [nightshift plan triage](#nightshift-plan-triage).
 

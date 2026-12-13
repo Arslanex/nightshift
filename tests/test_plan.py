@@ -1166,6 +1166,59 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("P1   done", r.out("plan"))
         self.assertIn("faz çıkış testleri geçti", r.out("plan", "advance"))   # advance birleştirir ve testleri koşar
 
+    def test_phase_gate_reopens_phase_on_open_data_difference(self):
+        r = Repo()
+        stub_tests(r)
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n")
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-F01")
+        path = r.wt("W-0001") / "src/app/features/library/__init__.py"
+        path.write_text(path.read_text() + "\n# W-0001\n")
+        r.finish("W-0001", gates=("test", "flows"))
+        # kapanıştan sonra planlı veri modeli yazıldı, owns architecture.yaml'da kaldı: iki kaynak
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n  downloads: {feature: downloads}\n")
+        r.commit("veri modeli")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
+        self.assertIn("faz kapısında açık fark", res.stderr)
+        self.assertIn("P1: veri: sahiplik iki yerde", res.stderr)
+        self.assertIn("P1   active", r.out("plan"))                          # arşivlenmedi, düzeltme görevi eklenebilir
+        nxt = r.out("next")
+        self.assertIn("P1: faz kapısında açık fark", nxt)
+        self.assertNotIn("faz geçişi", nxt)                                  # değişiklik yokken kapı yeniden önerilmez
+        again = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(again.returncode, 3)
+        self.assertIn("dur, kullanıcıya sor", again.stderr)
+        self.assertNotIn("faz çıkış testleri", again.stdout)                # takım boşa yeniden koşmaz
+        r.commit("plan durumu")                                              # .claude/ commit'i değişiklik değil
+        lib = r.root / "src/app/features/library/__init__.py"
+        lib.write_text(lib.read_text() + "\n# düzeltme\n")
+        self.assertIn("değişiklik var", r.out("next"))                      # commit'lenmemiş düzeltme de değişiklik
+        lib.write_text(lib.read_text().replace("\n# düzeltme\n", ""))
+        self.assertNotIn("faz geçişi", r.out("next"))
+        self.assertEqual(r.nightshift("archive", ok=False).returncode, 3)    # elle yolda da sessiz geçmez
+        self.assertIn("1. P1: faz kapısında açık fark", r.out("digest"))
+        fix = r.out("plan", "add", "P1", "--kind", "fix", "--title", "Sahiplik", "--touch", "features/library").split()[0]
+        self.assertIn("düzeltme görevleri sürüyor", r.out("next"))
+        r.out("plan", "drop", fix, "--why", "migrate yeter")
+        self.assertIn("değişiklik var: kapıyı yeniden koş", r.out("next"))     # fazın kaydı değişti: kapı yeniden koşar
+        r.out("layout", "migrate")                                           # plan değişikliği: owns data.yaml'a taşınır
+        r.commit("owns taşındı")
+        out = r.out("plan", "advance")
+        self.assertIn("arşivlenen faz: P1", out)
+        summary = (r.root / ".claude/plan/archive/P1.summary.md").read_text()
+        for want in ("## Kapanış", "faz çıkış testleri geçti", "faz kapısında açık fark: veri: sahiplik iki yerde", "**user olarak gir:**",
+                     "  1. kitaplığı görür — FR-0001; akış: library.library.browse (GET /v1/library)"):
+            self.assertIn(want, summary)
+
     def test_skipped_tests_reads_common_runners(self):
         sk = PLAN.skipped_tests
         self.assertEqual(sk("SKIPPED [3] tests/i/test_db.py:9: no db\n= 4 passed, 3 skipped in 1s ="), (3, ["tests/i/test_db.py: no db"]))

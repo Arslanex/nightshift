@@ -1489,6 +1489,24 @@ class DataModel(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("hata: application.status", res.stdout)
 
+    def test_phase_gate_requires_what_the_phase_planned(self):
+        plan = (self.PLAN + "      name: {type: text}\n      phone: {type: text, null: true}\n"
+                "  score:\n    feature: scoring\n    fields:\n      value: {type: int}\n")
+        p = self.project(plan)
+        p.write("arch/requirements.yaml", "actors: [student]\nrequirements:\n"
+                "  - {id: FR-0001, feature: applications, actor: student, scope: own, does: \"kaydolur\", writes: [student], phase: P1}\n"
+                "  - {id: FR-0002, feature: applications, actor: student, scope: own, does: \"telefon ekler\", writes: [student.phone], phase: P2}\n"
+                "  - {id: FR-0003, feature: scoring, actor: student, does: \"puan görür\", writes: [score], phase: P2}\n")
+        lines, n = lay.data_diff(p.root, "P1")
+        text = "\n".join(lines)
+        self.assertIn("hata: student.name: planlı, kodda alan yok", text)      # P1'de doğan alan: kapı ister
+        self.assertIn("uyarı: student.phone: planlı, kodda alan yok", text)    # boş bırakılabilen, P2'de yazılan
+        self.assertIn("uyarı: score: planlı, kodda tablo yok", text)           # P2'nin varlığı
+        self.assertEqual(n, 1)
+        self.assertIn("hata: score: planlı, kodda tablo yok", "\n".join(lay.data_diff(p.root, "P2")[0]))
+        self.assertEqual(lay.data_diff(p.root)[1], 0)                         # fazsız kıyas: eksik uyarıdır
+        self.assertEqual(p.cli("data-diff", "--phase", "P1").returncode, 1)
+
     def test_unplanned_field_and_unreadable_column(self):
         p = self.project(self.PLAN)
         p.write("src/app/infra/database/models/student.py", self.STUDENT + "    phone = Column(String)\n    nick: Mapped[str]\n")

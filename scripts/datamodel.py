@@ -423,9 +423,11 @@ def match(data: dict, tables: list[dict]) -> tuple[dict[str, dict | None], list[
     return out, ambiguous
 
 
-def diff(data: dict, tables: list[dict]) -> tuple[list[str], list[str]]:
-    """(hatalar, uyarılar). Alanı olmayan varlık yalnız sahiplik içindir, kıyasa girmez."""
+def diff(data: dict, tables: list[dict], due=None) -> tuple[list[str], list[str]]:
+    """(hatalar, uyarılar). Alanı olmayan varlık yalnız sahiplik içindir, kıyasa girmez.
+    due(varlık, alan|None) True ise (fazı kapanan varlık ya da alan) kodda olmaması uyarı değil hatadır."""
     errs, warns = [], []
+    due = due or (lambda _e, _f: False)
     ents = entities(data)
     found, ambiguous = match(data, tables)
     warns += [f"{n}: birden çok tablo eşleşiyor; varlığa table: yaz" for n in ambiguous]
@@ -442,7 +444,7 @@ def diff(data: dict, tables: list[dict]) -> tuple[list[str], list[str]]:
         t = found.get(name)
         if t is None:
             if name not in ambiguous:
-                warns.append(f"{name}: planlı, kodda tablo yok")
+                (errs if due(name, None) else warns).append(f"{name}: planlı, kodda tablo yok")
             continue
         code = t["fields"]
         for fname, f in fields.items():
@@ -452,7 +454,7 @@ def diff(data: dict, tables: list[dict]) -> tuple[list[str], list[str]]:
             where = f"{name}.{fname}"
             if c is None:
                 if not t["partial"]:   # tabanı okunamadıysa alan orada olabilir: tahmin yok
-                    warns.append(f"{where}: planlı, kodda alan yok ({t['file']})")
+                    (errs if due(name, fname) else warns).append(f"{where}: planlı, kodda alan yok ({t['file']})")
                 continue
             want, got = f.get("type"), c.get("type")
             if got is None:   # okunamadı (not düşüldü): yalnız varlığı sayılır

@@ -767,14 +767,14 @@ flowchart LR
 
 ### nightshift layout data-diff
 
-**Ne yapar.** Planlı veri modelini (`arch/data.yaml`) koddaki tablolarla kıyaslar ve bütün farkı basar: biçim hataları, kodda olup planda olmayan tablo ve alan, tip, null, unique, ref, on_delete ve enum farkları (hata); planlı ama kodda olmayan ve okunamayan yerler (uyarı). `nightshift layout check`'in `DM` satırlarıyla aynı hesaptır; burada hepsi bir arada ve kısaltılmadan görünür. `arch/data.yaml` yoksa kıyas kapalıdır ve bunu söyler. Kod kıyası yalnız sql profilinde ve standart yerleşimdedir. Yazmaz. Yalnız backend.
+**Ne yapar.** Planlı veri modelini (`arch/data.yaml`) koddaki tablolarla kıyaslar ve bütün farkı basar: biçim hataları, kodda olup planda olmayan tablo ve alan, tip, null, unique, ref, on_delete ve enum farkları (hata); planlı ama kodda olmayan ve okunamayan yerler (uyarı). `nightshift layout check`'in `DM` satırlarıyla aynı hesaptır; burada hepsi bir arada ve kısaltılmadan görünür. `arch/data.yaml` yoksa kıyas kapalıdır ve bunu söyler. Kod kıyası yalnız sql profilinde ve standart yerleşimdedir. `--phase P<n>` faz kapısının kıyasıdır: fazı (onu ilk yazan FR'nin `phase`'i, `arch/requirements.yaml`'dan) `P<n>` ya da öncesi olan varlığın ya da alanın kodda olmaması da hatadır; boş bırakılabilen alanı açıkça sonraki fazda yazılıyorsa sayılmaz. Yazmaz. Yalnız backend.
 
 **Kim çalıştırır.** Herkes.
 
 **Söz dizimi.**
 
 ```bash
-nightshift layout data-diff
+nightshift layout data-diff [--phase P<n>]
 ```
 
 **Örnek.**

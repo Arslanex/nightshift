@@ -181,7 +181,7 @@ decisions:
 
 Durum alanı yoktur: FR'nin karşılanıp karşılanmadığı akışların `satisfies`'ından ve bitmiş görevlerden hesaplanır. Vazgeçilen FR silinir (geçmiş git'te), değişen yerinde düzeltilir. Denetimler [RQ](backend/rules.md#rq-gereksinimler)'dedir.
 
-**Faz çıkışı.** FR'si olan fazın çıkış akışları o fazın FR'lerini `satisfies` eden akışlardır; o fazda `nightshift plan phase --exit` reddeder. FR'si olmayan faz (ör. P0 iskelet) elle yazılan `--exit`'i kullanır. `nightshift plan check` görevi olan FR'li fazda her FR'nin bir akışın `satisfies`'ında, bu akışların bir görevde (ya da önceki bir fazın bitmiş görevinde) olmasını ister; görevsiz gelecek faz hazırlığı bekler. Faz, görevleri bitince ve çıkış akışlarının hepsi bu fazda ya da önceki bir fazda doğrulanınca biter. Dosya okunamıyorsa hiçbir faz kapanmaz.
+**Faz çıkışı.** FR'si olan fazın çıkış akışları o fazın FR'lerini `satisfies` eden akışlardır; o fazda `nightshift plan phase --exit` reddeder. FR'si olmayan faz (ör. P0 iskelet) elle yazılan `--exit`'i kullanır. `nightshift plan check` görevi olan FR'li fazda her FR'nin bir akışın `satisfies`'ında, bu akışların bir görevde (ya da önceki bir fazın bitmiş görevinde) olmasını ister; görevsiz gelecek faz hazırlığı bekler. Faz, görevleri bitince ve çıkış akışlarının hepsi bu fazda ya da önceki bir fazda doğrulanınca biter; arşive geçmeden faz kapısı veri kıyasını ve FR akışlarını ana dalda yeniden sınar ([plan advance](commands/plan.md#nightshift-plan-advance)). Dosya okunamıyorsa hiçbir faz kapanmaz.
 
 **Var olan projede başlamak.** Dosya yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
 
@@ -491,7 +491,7 @@ Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, h
 ├── P1.yaml        bir fazın amacı, çıkış akışları, görev başına tek satır
 ├── backlog.yaml   birikim: fazsız bulgular, paket + konu başına tek madde (nightshift flag --backlog)
 ├── M.yaml         bakım şeridi: faz dışı küçük düzeltmeler (görev başına onay; faz geçişini tutmaz)
-└── archive/       biten fazlar ve özetleri (P<n>.summary.md: iş başına tek satır)
+└── archive/       biten fazlar ve özetleri (P<n>.summary.md: iş başına tek satır ve kapanış bölümü)
 ```
 
 **Kim yazar:** `nightshift plan init|phase|add|approve|drop|advance|accept-skip|triage` ana oturumun komutlarıdır; görev satırlarındaki `status`, `work`, `on` alanlarını yalnız nightshift yazar (`take` → taken, `close` → done…). Writer ajan yalnız `nightshift flag` ile öneri açabilir; reviewer da yalnız `nightshift flag <iş> <hedef> "<neden>" --backlog` ile birikime yazabilir (tester bayrak açmaz).

@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 PHASE = re.compile(r"^P(\d+)$")
@@ -70,6 +73,10 @@ def render_phase(c, pid: str, ph: dict) -> str:
         lines.append(f"approved: {emit(c, ph['approved'])}   # plan onayı: kullanıcının sözü, kapsadığı görevler, riskli olanlar")
     if ph.get("accepted_skips"):
         lines.append(f"accepted_skips: {emit(c, ph['accepted_skips'])}   # faz çıkışında kullanıcının sözüyle kabul edilen atlanan testler")
+    if ph.get("gate"):
+        lines.append(f"gate: {emit(c, ph['gate'])}   # faz kapısının son koşusundaki açık farklar: faz bunlar kapanmadan biter sayılmaz")
+    if ph.get("closing"):
+        lines.append(f"closing: {emit(c, ph['closing'])}   # faz kapısı geçtiğinde: veri kıyası ve testler (özetin kapanış bölümü)")
     tasks = ph.get("tasks") or {}
     lines.append("tasks:" if tasks else "tasks: {}")
     for tid, t in tasks.items():
@@ -601,6 +608,58 @@ class Plan:
         return changed
 
     def phase_complete(self, ph: dict, pid: str) -> bool:
+        """Görevleri ve çıkış akışları bitmiş, kapısında açık fark yok: sync fazı done yapar."""
+        return not ph.get("gate") and self.closable(ph, pid)
+
+    def closing(self) -> list[str]:
+        """Kapıya girecek fazlar: done olanlar ve kapıdan dönmüş, görevleri bitmiş ve o zamandan beri ana dalı ya da arch/'ı
+        değişmiş etkin fazlar (değişiklik yokken kapı aynı farkı bulur; döngü boşa dönmez)."""
+        gated = {pid for pid, (ph, ready, fresh) in self.gates().items() if ready and fresh}
+        return [pid for pid, row in self.index().items()
+                if not row.get("archive") and pid != LANE and (row.get("status") == "done" or pid in gated)]
+
+    def gates(self) -> dict[str, tuple[dict, bool, bool]]:
+        """Kapıdan dönen etkin fazlar: faz -> (faz, görevleri bitti mi, kapıdan beri değişiklik var mı)."""
+        out = {}
+        for pid, row in self.index().items():
+            if not row.get("archive") and row.get("status") == "active":
+                ph = self.load(pid)
+                if ph.get("gate"):
+                    out[pid] = (ph, self.closable(ph, pid), ph["gate"].get("mark") != self.gate_mark(ph))
+        return out
+
+    def gate_mark(self, ph: dict) -> str:
+        """Ana dalın ucu, arch/ dosyalarının içeriği ve fazın kaydı (görevler, durumları, işleri, çıkışı): kapı bunlardan
+        biri değişmeden yeniden koşmaz. Eklenen ya da düşürülen görev, birleşmemiş düzeltme işi de değişikliktir."""
+        root, git = self.project.root, self.c.git
+        tree = git(["ls-tree", "-r", "HEAD"], root)[1]   # .claude/ (plan durumu) commit'i değişiklik değil
+        h = hashlib.sha1("\n".join(ln for ln in tree.splitlines() if "\t.claude/" not in ln).encode())
+        # kapı çalışma ağacını okur: commit'lenmemiş düzeltme de değişikliktir
+        h.update(git(["diff", "HEAD", "--", ".", ":(exclude).claude"], root)[1].encode())
+        for rel in filter(None, git(["ls-files", "-z", "--others", "--exclude-standard", "--", ".", ":(exclude).claude"], root)[1].split("\0")):
+            h.update(rel.encode() + (root / rel).read_bytes() if (root / rel).is_file() else rel.encode())
+        h.update(json.dumps([ph.get("exit"), {tid: [t.get("status"), t.get("work")] for tid, t in ph["tasks"].items()}],
+                            sort_keys=True).encode())
+        for p in sorted((self.project.root / "arch").rglob("*.y*ml")):
+            h.update(p.relative_to(self.project.root).as_posix().encode() + p.read_bytes())
+        return h.hexdigest()[:12]
+
+    def gate_lines(self, asks: bool = False) -> list[str]:
+        """Kapıdan dönen fazlar için ne yapılacağı (nightshift next); asks: yalnız kullanıcı kararı bekleyenler (digest, archive)."""
+        out = []
+        for pid, (ph, ready, fresh) in self.gates().items():
+            if asks and not (ready and not fresh):
+                continue
+            head = f"{pid}: faz kapısında açık fark ({ph['gate'].get('at') or '?'}): {gap_text(ph['gate'].get('open') or [])}"
+            if not ready:
+                out.append(f"{head}\n  düzeltme görevleri sürüyor; bitince kapı yeniden koşar")
+            elif fresh:
+                out.append(f"{head}\n  değişiklik var: kapıyı yeniden koş (nightshift plan advance; elle yürütülen fazda nightshift archive)")
+            else:
+                out.append(f"{head}\n  {GATE_FIX.format(pid=pid)}")
+        return out
+
+    def closable(self, ph: dict, pid: str) -> bool:
         if not all(t.get("status") in FINISHED for t in ph["tasks"].values()) or self.orphaned(ph):
             return False
         if self.reqs()[2] or self.fr_cover(pid)[2]:   # gereksinimler okunamıyor ya da FR'si akışsız: kapanmaz
@@ -1483,7 +1542,7 @@ def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | N
     return rc, tail
 
 
-def exit_tests(c, pl: Plan, project) -> str | None:
+def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
     """Faz çıkışı: bütün test takımını ana dalda bir kez koşar. Kalan test ya da kabul edilmemiş atlanan test hatadır
     (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.env varsa önce ortamı kaldırır ve göçleri koşar,
     testleri env.run ile (servis adresleriyle) koşar, en sonda her durumda ortamı kapatır. tests.run yoksa koşmaz."""
@@ -1530,7 +1589,6 @@ def exit_tests(c, pl: Plan, project) -> str | None:
         tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
         raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {rc}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
     count, names = skipped_tests(out)
-    exiting = [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") == "done"]
     accepted = {x.get("test") for pid in exiting for x in (pl.load(pid).get("accepted_skips") or []) if isinstance(x, dict)}
     open_ = [n for n in names if n not in accepted]
     if open_:
@@ -1542,17 +1600,77 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     return f"faz çıkış testleri geçti ({count} atlanan, hepsi kabul edildi)" if count else "faz çıkış testleri geçti, atlanan yok"
 
 
+GATE_FIX = ("düzelt: satırda çare varsa uygula, düzeltme görevi ekle (nightshift plan add {pid} --kind fix …) ya da planı değiştir "
+            "(FR'nin phase'i, data.yaml kararla); değişiklikten sonra kapı yeniden koşar (nightshift plan advance; elle yürütülen "
+            "fazda nightshift archive). Değişiklik olmadan aynı farkı bulur: dur, kullanıcıya sor")
+
+
+def gap_text(gaps: list) -> str:
+    return "; ".join(map(str, gaps[:3])) + (f" (+{len(gaps) - 3})" if len(gaps) > 3 else "")
+
+
+def flow_gaps(c, project, flows: list[str]) -> list[str]:
+    """Akışların verify eksikleri (ana dalda, testler koşulmadan: testler faz çıkışında bütün takımla koştu)."""
+    proc = subprocess.run([sys.executable, str(Path(c.__file__).resolve()), "layout", "verify", *flows, "--json"],
+                          cwd=project.root, capture_output=True, text=True)
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        raise c.Refuse(f"faz kapısı koşulamadı (layout verify): {(proc.stderr or proc.stdout).strip()[-200:]}; faz arşivlenmedi", c.EXIT_LIMIT)
+    return [f"{r['flow']}: {row['check']} {row['detail']}" for r in report if r.get("ok") is False
+            for row in r.get("rows") or [] if row.get("ok") is False]
+
+
+def close_gate(c, pl: Plan, project, exiting: list[str], tests: str | None, who: str) -> None:
+    """Faz kapısı (birleştirme ve çıkış testlerinden sonra, ana dalda): fazın veri kıyasında açık fark yok
+    (layout data-diff --phase) ve fazın FR'lerini karşılayan akışlar verify'da tam. Düşen faz active'e döner ve açık
+    farkları gate'e yazılır (plan add düzeltme görevini kabul eder, nightshift next söyler); geçen faz done olur ve
+    kapanış kaydını (closing) alır. Testler 1. adımda bütün takımla koştu: FR akışlarının testleri oradadır."""
+    if tests:
+        print(tests, flush=True)
+    lay, cfg, _ = pl.std()
+    index, failed = pl.index(), []
+    for pid in exiting:
+        ph = pl.load(pid)
+        if cfg is None or cfg.ts:
+            data = ["veri kıyası koşmadı: " + ("frontend projesi" if cfg else "mimari bildirimi yok")]
+        else:   # ana dalda (advance iş worktree'sinden çağrılsa da)
+            data = [ln.strip() for ln in lay.data_diff(project.root, pid)[0]]
+        gaps = [f"veri: {ln.removeprefix('hata: ')}" for ln in data if ln.startswith("hata:")]
+        gaps += [f"gereksinim: {m}" for _, _, m in lay.requirement_problems(project.root, cfg)[0]] if cfg is not None and not cfg.ts else []
+        flows = pl.exits(pid, ph)   # FR'li fazda FR'leri karşılayan akışlar, FR'sizde elle yazılan çıkış
+        gaps += [f"akış: {g}" for g in flow_gaps(c, project, flows)] if flows else []
+        frs = pl.fr_cover(pid)[0]
+        if gaps:
+            ph.update(status="active", gate={"at": c.stamp(), "open": gaps, "mark": pl.gate_mark(ph),
+                                             "frs": sorted(set(frs) | set((ph.get("gate") or {}).get("frs") or []))})
+            failed.append(pid)
+            project.event(who, pid, "plan", why=f"faz kapısında açık fark: {gap_text(gaps)}")
+        else:   # kapıdan döndükten sonra başka faza taşınan FR'ler kapanışta görünür
+            moved = sorted(set((ph.pop("gate", None) or {}).get("frs") or []) - set(frs))
+            ph.update(status="done", closing={"at": c.stamp(), "data": data, "tests": tests or "-", **({"moved": moved} if moved else {})})
+        index[pid] = {**index[pid], "status": ph["status"]}
+        pl.save(pid, ph)
+    pl.write_index(index)
+    if failed:
+        lines = [f"  {pid}: {g}" for pid in failed for g in pl.load(pid)["gate"]["open"]]
+        raise c.Refuse(f"faz kapısında açık fark; {', '.join(failed)} arşivlenmedi, active'e döndü:\n" + "\n".join(lines)
+                       + "\n" + GATE_FIX.format(pid=failed[0]), c.EXIT_LIMIT)
+
+
 def cmd_advance(c, pl: Plan, project, who: str) -> int:
     """Onaylı planda faz geçişi: biten fazın görev dallarını yerelde birleştir, fazı arşivle, sıradaki onaylı fazı etkinleştir.
     Sıradaki faz onaylı değilse (ya da onaydan sonra görev eklendiyse) durur: plan kullanıcının kararıdır."""
     index = pl.index()
-    running = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "active"]
+    exiting = pl.closing()
+    running = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "active" and pid not in exiting]
+    gated = pl.gates() if running else {}
+    if running and all(pid in gated for pid in running):   # kapıdan döndü, değişiklik yok ya da düzeltme sürüyor
+        raise c.Refuse("faz kapısı yeniden koşulmadı:\n" + "\n".join(pl.gate_lines()), c.EXIT_LIMIT)
     if running:
         raise c.Refuse(f"{', '.join(running)} sürüyor; faz bitmeden geçilmez (nightshift next)")
     unmerged = []
-    for pid, r in index.items():
-        if r.get("archive") or r.get("status") != "done":
-            continue
+    for pid in exiting:
         for tid, t in pl.load(pid)["tasks"].items():
             if t.get("status") == "done" and t.get("work"):
                 reason = c.merge_into_root(project, project.record(t["work"]), who)
@@ -1560,10 +1678,9 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
                     unmerged.append(f"{tid} {t['work']}: {reason}")
     if unmerged:
         raise c.Refuse("biten fazın dalları birleşmedi; faz arşivlenmedi:\n  " + "\n  ".join(unmerged), c.EXIT_CONFLICT)
-    exiting = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "done"]
     backlog_gate(c, pl, exiting)
     if exiting:
-        print(exit_tests(c, pl, project))
+        close_gate(c, pl, project, exiting, exit_tests(c, pl, project, exiting), who)
     moved = c.archive_phases(project, pl)
     if moved:
         print(f"arşivlenen faz: {', '.join(moved)}")

@@ -882,9 +882,21 @@ def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
     return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 
-def data_problems(cfg: Cfg) -> tuple[list[Violation], list[Violation]]:
+def phase_due(project: Path, pid: str):
+    """Faz P<n> kapanırken kodda olması gereken varlık ve alanlar: fazı (onu ilk yazan FR'nin fazı) n ya da öncesi olanlar;
+    boş bırakılabilen alanı açıkça sonraki fazda yazılan alan sayılmaz. requirements.yaml yoksa hiçbiri."""
+    rq = requirements()
+    data, bad = rq.read(project, NIGHTSHIFT.parse_yaml)
+    if data is None or bad:
+        return lambda _e, _f: False
+    n, (first, field_first) = int(pid[1:]), rq.first_phases(rq.rows(data))
+    return lambda e, f: first.get(e, n + 1) <= n and (f is None or field_first.get((e, f), first[e]) <= n)
+
+
+def data_problems(cfg: Cfg, phase: str | None = None) -> tuple[list[Violation], list[Violation]]:
     """DM: arch/data.yaml biçimi, owns'un iki yerde durması ve (sql, standart yerleşim) koddaki tablolarla kıyas.
-    Planlı ama kodda olmayan uyarıdır; kodda olup planda olmayan ve farklı olan hatadır."""
+    Planlı ama kodda olmayan uyarıdır (phase verilirse o faza kadar planlanmış olan hatadır); kodda olup planda olmayan
+    ve farklı olan hatadır."""
     dmod, data = datamodel(), cfg.data
     if data is None or cfg.ts:
         return [], []
@@ -896,21 +908,21 @@ def data_problems(cfg: Cfg) -> tuple[list[Violation], list[Violation]]:
         warns.append("kod kıyası yalnız sql profilinde ve standart yerleşimde (nosql ve eşlemeli proje sonraki sürümde)")
     elif not errs:
         tables, notes = dmod.code_tables(cfg.src)
-        e2, w2 = dmod.diff(data, tables)
+        e2, w2 = dmod.diff(data, tables, phase_due(cfg.project, phase) if phase else None)
         errs += e2
         warns += w2 + [f"okunamadı: {n}" for n in notes]
     return [("DM", dmod.FILE, m) for m in errs], [("DM", dmod.FILE, m + " (uyarı)") for m in warns]
 
 
-def data_diff(project: Path) -> tuple[list[str], int]:
-    """layout data-diff: planlı veri modeli ile koddaki tablolar; (satırlar, hata sayısı)."""
+def data_diff(project: Path, phase: str | None = None) -> tuple[list[str], int]:
+    """layout data-diff: planlı veri modeli ile koddaki tablolar; (satırlar, hata sayısı). phase: faz kapısı kıyası."""
     cfg = load(project)
     dmod, data = datamodel(), cfg.data
     if data is None:
         return [f"{dmod.FILE} yok: veri kıyası kapalı (isteğe bağlı; planlı veri modeli yazılınca açılır)"], 0
     if cfg.ts:
         raise LayoutError("data-diff yalnız backend için")
-    errs, warns = data_problems(cfg)
+    errs, warns = data_problems(cfg, phase)
     ents = dmod.entities(data)
     planned = sum(1 for s in ents.values() if s.get("fields"))
     out = [f"{dmod.FILE}: {len(ents)} varlık ({planned} alanlı, kıyasa giren) · {len(errs)} hata · {len(warns)} uyarı"
@@ -3550,7 +3562,8 @@ def main(argv: list[str], project: Path) -> int:
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
     b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
     sub.add_parser("map", help="sistem haritası (Mermaid): uygulamalar, süreçler, kaynaklar ve aralarındaki bağlar. Yazmaz")
-    sub.add_parser("data-diff", help="planlı veri modeli (arch/data.yaml) ile koddaki tablolar: kodda olmayan, planda olmayan, farklı (tip, null, unique, ref, on_delete, enum). Yazmaz")
+    dd = sub.add_parser("data-diff", help="planlı veri modeli (arch/data.yaml) ile koddaki tablolar: kodda olmayan, planda olmayan, farklı (tip, null, unique, ref, on_delete, enum). Yazmaz")
+    dd.add_argument("--phase", help="faz kapısı: fazı bu faz ya da öncesi olan (requirements.yaml'dan) varlığın kodda olmaması da hata")
     ra = sub.add_parser("resource", help="kaynak kaydı: resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]")
     ra.add_argument("action", choices=["add"])
     ra.add_argument("name", help="kaynak adı (küçük harf; örnek db, mail)")
@@ -3810,7 +3823,9 @@ def main(argv: list[str], project: Path) -> int:
             print("\n".join(system_map(load(project))))
             return 0
         if args.cmd == "data-diff":
-            lines, n = data_diff(project)
+            if args.phase and not re.fullmatch(r"P\d+", args.phase):
+                raise LayoutError(f"--phase P<n> olmalı: {args.phase}")
+            lines, n = data_diff(project, args.phase)
             print("\n".join(lines))
             return 1 if n else 0
         if args.cmd == "resource":

@@ -1953,8 +1953,11 @@ def cmd_next(project: Project, a) -> int:
     lane = plan_module().LANE + "-"   # şerit görevi faz geçişini tutmaz
     if not any(not tid.startswith(lane) for key in ("ready", "running", "resume") for tid, _, _ in res[key]):
         index = pl.index()
-        active = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "active"]
-        ended = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "done"]
+        for line in pl.gate_lines():   # kapıdan dönen faz: döngü açıklamasız durmaz
+            print(line)
+        closing = pl.closing()
+        active = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "active" and p not in closing]
+        ended = closing
         nxt = pl.next_planned()
         ready_next = bool(nxt) and bool(plan_module().approval(pl.load(nxt)))
         if not active and (ended or ready_next):
@@ -2100,6 +2103,7 @@ def cmd_digest(project: Project, a) -> int:
     if due:
         print(f"birikim (karar bekleyen {len(due)}; hepsi: nightshift plan backlog):")
         print("\n".join("  " + pm.backlog_line(it) for it in due[:5]))
+    asks += [" ".join(ln.split()) for ln in (pl.gate_lines(asks=True) if pl.ready() else [])]   # faz kapısından dönen faz: kullanıcının kararı
     for it in pm.backlog_due(sys.modules[__name__], pl, pm.current_phases(pl)):   # sıradaki faz kapanışını tutacaklar
         if it.get("severity") in pm.GATED:
             asks.append(f"birikim {it['id']} ({it['severity']}): {it.get('title')} — plana al, ertele ya da bırak "
@@ -2232,7 +2236,45 @@ def phase_summary(project: Project, pl, pid: str) -> None:
         if not mine:
             text = f"düşürüldü: {t.get('note') or '-'}" if t.get("status") == "dropped" else t.get("status") or "?"
             lines.append(f"| {tid} | - | {cell(t.get('title'))} | {cell(text)} |")
+    lines += closing_section(project, pl, pid, ph, events)
     plan_module().write_atomic(pl.dir / "archive" / f"{pid}.summary.md", "\n".join(lines) + "\n")
+
+
+def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]) -> list[str]:
+    """Özetin kapanış bölümü (faz kapısı geçince): karşılanan FR'ler, veri kıyası, plan değişiklikleri, sonraki faza
+    taşınanlar ve rol başına "kendin dene" adımları. Hepsi kayıttan türer; summary her yazılışta baştan üretilir."""
+    closing = ph.get("closing") or {}
+    if not closing:
+        return []
+    pm = plan_module()
+    one = lambda x: " ".join(str(x or "").split())
+    out = ["", "## Kapanış", "", f"Faz kapısı geçti: {closing.get('at') or '?'} · testler: {one(closing.get('tests'))}", ""]
+    out += ["### Veri modeli", ""] + [f"- {one(x)}" for x in closing.get("data") or []]
+    lay = pl.std()[0]
+    rq = lay.requirements()
+    data, sat, _ = pl.reqs()
+    frs = {r["id"]: r for r in rq.rows(data)}
+    mine = pl.fr_cover(pid)[0]
+    if mine:   # karşılanan gereksinimler, rol başına denenecek sırayla: FR, akışın girişi
+        entry = {f["id"]: (f.get("spec") or {}).get("entry") for f in lay.archmap().load_flows(project.root, parse_yaml)[0]}
+        roles: dict[str, list[str]] = {}
+        for fid in mine:
+            r = frs[fid]
+            flows = sorted(f for f, ids in sat.items() if fid in ids)
+            how = ", ".join(f"{f} ({entry[f]})" if entry.get(f) else f for f in flows) or "-"
+            roles.setdefault(str(r.get("actor") or "?"), []).append(f"{one(r.get('does'))} — {fid}; akış: {how}")
+        out += ["", "### Kendin dene (karşılanan gereksinimler)", ""]
+        for actor, steps in roles.items():
+            label = "system (kendiliğinden: tetikleyiciyi oluştur, sonucu gör)" if actor == rq.SYSTEM else f"{actor} olarak gir"
+            out.append(f"- **{label}:**")
+            out += [f"  {i}. {x}" for i, x in enumerate(steps, 1)]
+    changes = [e for e in events if e.get("event") == "plan" and e.get("item") == pid and not str(e.get("why", "")).startswith("faz active")]
+    out += ["", "### Plan değişiklikleri", ""] + ([f"- {e.get('t') or '?'}: {one(e.get('why'))}" for e in changes] or ["- yok"])
+    moved = [f"- {fid}: {one(frs.get(fid, {}).get('does'))} ({frs.get(fid, {}).get('phase') or 'plandan çıktı'})" for fid in closing.get("moved") or []]
+    moved += [f"- {it.get('id')}: {one(it.get('title') or it.get('topic'))} (ertelendi: {one(it.get('why'))})"
+              for it in pm.backlog_items(sys.modules[__name__], pl) if it.get("status") == "deferred" and it.get("deferred") == pid]
+    out += ["", "### Sonraki faza taşınanlar", ""] + (moved or ["- yok"])
+    return out
 
 
 def archive_phases(project: Project, pl) -> list[str]:
@@ -2263,7 +2305,7 @@ def cmd_archive(project: Project, a) -> int:
         pl = plan_module().Plan(sys.modules[__name__], project)
         live_tasks: set[str] = set()
         if pl.ready():
-            done_phases = [pid for pid, r in pl.index().items() if not r.get("archive") and r.get("status") == "done"]
+            done_phases = pl.closing()
             plan_module().backlog_gate(sys.modules[__name__], pl, done_phases)
             if done_phases:   # faz çıkışı: advance ile aynı kapı; testler fazın kodu ana dala girmişken koşar
                 loose, gated = [], False   # gated: dalı birleşmemiş fazlardan biri onaylı
@@ -2282,11 +2324,14 @@ def cmd_archive(project: Project, a) -> int:
                 if gated:   # onaylı planda dalları advance birleştirir ve testleri koşar; archive kapıyı atlatmaz
                     raise Refuse(f"onaylı fazın dalları ana dala girmedi ({', '.join(loose)}); faz arşivlenmedi: "
                                  "nightshift plan advance birleştirir ve faz çıkış testlerini koşar", EXIT_LIMIT)
-                if loose:   # elle yürütülen faz: birleştirme kullanıcının kararı; fazın kodu olmadan koşan test bir şey kanıtlamaz
-                    print("uyarı: faz çıkış testleri koşulmadı: biten fazın dalları ana dala girmedi (" + ", ".join(loose)
-                          + "); birleştirince testleri koş. Onaylı planda nightshift plan advance birleştirir ve testleri koşar", file=sys.stderr)
-                else:
-                    print(plan_module().exit_tests(sys.modules[__name__], pl, project))
+                if loose:   # elle yürütülen faz: birleştirme kullanıcının kararı; fazın kodu olmadan koşan kapı bir şey kanıtlamaz
+                    print("uyarı: faz kapısı atlandı (faz çıkış testleri koşulmadı, veri kıyası ve FR akışları sınanmadı; özette "
+                          "kapanış bölümü olmaz): biten fazın dalları ana dala girmedi (" + ", ".join(loose) + "). Kapı isteniyorsa "
+                          "dallar arşivden önce birleşir; onaylı planda nightshift plan advance birleştirir ve kapıyı koşar",
+                          file=sys.stderr)
+                else:   # advance ile aynı kapı: testler, veri kıyası, FR akışları; düşen faz active'e döner
+                    me = sys.modules[__name__]
+                    plan_module().close_gate(me, pl, project, done_phases, plan_module().exit_tests(me, pl, project, done_phases), who_default())
             moved_phases = archive_phases(project, pl)
             live_tasks = {tid for pid, ph in pl.live().items() for tid, t in ph["tasks"].items()
                           if pid != plan_module().LANE or t.get("status") not in plan_module().FINISHED}   # şeridin biten işleri arşive gider
@@ -2343,6 +2388,10 @@ def cmd_archive(project: Project, a) -> int:
         print(f"silinen dal (ana dala birleşmiş): {len(deleted)}")
     if kept:
         print("duran dal (birleşmemiş ya da worktree'si kirli; elle bak): " + ", ".join(kept))
+    stale = pl.gate_lines(asks=True) if pl.ready() else []
+    if stale:   # kapıdan dönmüş, değişiklik yok: elle yürütmede de sessiz geçmez
+        print("\n".join(stale), file=sys.stderr)
+        return EXIT_LIMIT
     return 0
 
 
