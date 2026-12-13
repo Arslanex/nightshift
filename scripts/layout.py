@@ -85,6 +85,8 @@ class Cfg:
         self.view = View(manifest.get("map"), manifest.get("layout"))
         self.mapped = self.view.mapped
         self.clashes: list[str] = []
+        self.owns = manifest.get("owns") or {}   # data.yaml varsa load onun varlıklarından kurar
+        self.data: dict | None = None             # arch/data.yaml (varsa; load okur)
 
     def real(self, rel: str) -> str:
         """Mantıksal yol -> diskteki yol (standart yerleşimde aynı)."""
@@ -323,6 +325,11 @@ def decisions():
     return _load("decisions")
 
 
+def datamodel():
+    """Planlı veri modeli (arch/data.yaml) ve koddaki gerçeğiyle kıyası."""
+    return _load("datamodel")
+
+
 def system():
     """Kök mimari (arch/system.yaml): dış kaynaklar ve dağıtım senaryosunun tek yeri."""
     return _load("system")
@@ -432,14 +439,82 @@ def migrate(project: Path, dry: bool) -> list[str]:
     if sy_text != base:
         writes[sy_path] = sy_text
     move, mnotes = migration_move(project, writes)
-    out += mnotes
+    out += mnotes + owns_move(project, writes)
     if not writes:
-        return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar, kaynak satırında karar ya da paket içinde göç yok)"]
+        return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar, kaynak satırında karar, paket içinde göç ya da data.yaml varken owns yok)"]
     if dry:
         return ["--dry-run: aşağıdakiler yapılacak, hiçbir şey yazılmadı"] + out
     apply_writes(writes, move)
     done = sorted(str(p.relative_to(project)) for p in writes) + [f"{a.relative_to(project).as_posix()} -> {b.relative_to(project).as_posix()}" for a, b in move]
     return out + ["yazıldı: " + ", ".join(done) + "; sonra nightshift layout check"]
+
+
+def owns_move(project: Path, writes: dict) -> list[str]:
+    """layout migrate (5): arch/data.yaml varsa architecture.yaml owns'u oraya taşınır (sahipliğin tek yeri); her anahtar
+    kendi varlığı olur (`{feature: <ad>}`; alanı olmadığı için kıyasa girmez). Yazılacak metinler yeniden okunup
+    doğrulanır: owns dışında bir şey değişecekse ya da sahibi belirsiz anahtar varsa hiçbir şey yazılmaz ("elle")."""
+    dmod, parse = datamodel(), NIGHTSHIFT.parse_yaml
+    dpath, mpath = project / dmod.FILE, manifest_path(project)
+    if not dpath.is_file() or not mpath.is_file():
+        return []
+    mtext = writes.get(mpath) or mpath.read_text(encoding="utf-8")
+    dtext = writes.get(dpath) or dpath.read_text(encoding="utf-8")
+    try:
+        mdata, data = parse(mtext) or {}, parse(dtext) or {}
+    except ValueError as exc:
+        return [f"elle: {MANIFEST} ya da {dmod.FILE} okunamadı ({exc}); owns taşınmadı"]
+    owns = mdata.get("owns")
+    if not owns or not isinstance(owns, dict):
+        return []
+    have = {k: (n, s.get("feature")) for n, s in dmod.entities(data).items() for k in dmod.keys_of(n, s)}
+    new: dict[str, str] = {}
+    notes = []
+    for feat, keys in owns.items():
+        if not isinstance(keys or [], list):
+            notes.append(f"elle: owns.{feat} liste olmalı ([tablo, ...])")
+            continue
+        for key in map(str, keys or []):
+            if not dmod.NAME.match(key):
+                notes.append(f"elle: '{key}' varlık ve modül adı olamaz (küçük harf, rakam ve _): modülü ve owns'taki adını yeniden adlandır, sonra yeniden migrate")
+                continue
+            if key in have and not have[key][1]:
+                notes.append(f"elle: '{key}' {dmod.FILE}'da {have[key][0]} varlığında ama feature yok; feature: {feat} yaz")
+                continue
+            owner = have[key][1] if key in have else new.get(key)
+            if owner is None:
+                new[key] = str(feat)
+            elif owner != str(feat):
+                notes.append(f"elle: '{key}' iki sahipli ({owner} ve {feat}); sahibi seç")
+    if notes:
+        return notes + ["owns taşınmadı: önce yukarıdakileri düzelt, sonra yeniden nightshift layout migrate"]
+    body = dtext if dtext.endswith("\n") or not dtext else dtext + "\n"
+    head = re.compile(r"(?m)^entities:[ \t]*(?:\{\})?[ \t]*(?:#[^\n]*)?$")
+    if len(re.findall(r"(?m)^entities\s*:", body)) > 1:
+        return [f"elle: {dmod.FILE}'da entities iki kez yazılmış; owns taşınmadı"]
+    body = head.sub("entities:", body, count=1) if head.search(body) else body + "entities:\n"
+    dnew = body + "".join(f"  {k}: {{feature: {f}}}\n" for k, f in new.items())
+    mt = mtext if mtext.endswith("\n") else mtext + "\n"
+    block = re.compile(r"(?m)^(?:# Veri sahipliği[^\n]*\n)?owns:[^\n]*\n(?:[ \t]+[^\n]*\n|[ \t]*\n(?=[ \t]))*")
+    mnew = block.sub("", mt, count=1)
+    def same(text: str, want) -> bool:
+        try:
+            return want(parse(text) or {})
+        except ValueError:
+            return False
+    m_ok = same(mnew, lambda d: d == {k: v for k, v in mdata.items() if k != "owns"})
+    d_ok = same(dnew, lambda d: dmod.entities(d) == {**dmod.entities(data), **{k: {"feature": f} for k, f in new.items()}})
+    feats = list((mdata.get("inventory") or {}).get("features") or []) + list((mdata.get("planned") or {}).get("features") or [])
+    if d_ok and len(dmod.problems(parse(dnew) or {}, feats)) > len(dmod.problems(data, feats)):
+        return [f"elle: owns taşınırsa {dmod.FILE} yeni biçim hatası verir (ör. aynı tablo iki varlıkta); nightshift layout check'e bak, owns'u elle taşı"]
+    if not (m_ok and d_ok):
+        bad = " ve ".join(x for x, ok in ((f"{MANIFEST} owns bloğu", m_ok), (f"{dmod.FILE} entities", d_ok)) if not ok)
+        return [f"elle: owns güvenle taşınamadı ({bad} beklenmedik biçimde yazılmış); anahtarları {dmod.FILE}'a "
+                "elle taşı ({feature: <sahip>}), sonra owns'u sil"]
+    writes[mpath] = mnew
+    if dnew != dtext:
+        writes[dpath] = dnew
+    return [f"sahiplik: {MANIFEST} owns -> {dmod.FILE} ({len(new)} yeni varlık; alanlarını yaz, alanı olmayan varlık kıyasa girmez; "
+            "repo modülünü modelin varlığına bağlamak istersen onun modules'una taşı)"]
 
 
 def apply_writes(writes: dict, move: list[tuple[Path, Path]]) -> None:
@@ -763,6 +838,46 @@ def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
     return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 
+def data_problems(cfg: Cfg) -> tuple[list[Violation], list[Violation]]:
+    """DM: arch/data.yaml biçimi, owns'un iki yerde durması ve (sql, standart yerleşim) koddaki tablolarla kıyas.
+    Planlı ama kodda olmayan uyarıdır; kodda olup planda olmayan ve farklı olan hatadır."""
+    dmod, data = datamodel(), cfg.data
+    if data is None or cfg.ts:
+        return [], []
+    errs = dmod.problems(data, cfg.inventory.get("features", []) + cfg.planned.get("features", []))
+    if cfg.manifest.get("owns"):
+        errs.append(f"sahiplik iki yerde: {MANIFEST} owns ve {dmod.FILE}; nightshift layout migrate owns'u data.yaml'a taşır")
+    warns: list[str] = []
+    if str(cfg.manifest.get("profile") or "") != "sql" or cfg.mapped:
+        warns.append("kod kıyası yalnız sql profilinde ve standart yerleşimde (nosql ve eşlemeli proje sonraki sürümde)")
+    elif not errs:
+        tables, notes = dmod.code_tables(cfg.src)
+        e2, w2 = dmod.diff(data, tables)
+        errs += e2
+        warns += w2 + [f"okunamadı: {n}" for n in notes]
+    return [("DM", dmod.FILE, m) for m in errs], [("DM", dmod.FILE, m + " (uyarı)") for m in warns]
+
+
+def data_diff(project: Path) -> tuple[list[str], int]:
+    """layout data-diff: planlı veri modeli ile koddaki tablolar; (satırlar, hata sayısı)."""
+    cfg = load(project)
+    dmod, data = datamodel(), cfg.data
+    if data is None:
+        return [f"{dmod.FILE} yok: veri kıyası kapalı (isteğe bağlı; planlı veri modeli yazılınca açılır)"], 0
+    if cfg.ts:
+        raise LayoutError("data-diff yalnız backend için")
+    errs, warns = data_problems(cfg)
+    ents = dmod.entities(data)
+    planned = sum(1 for s in ents.values() if s.get("fields"))
+    out = [f"{dmod.FILE}: {len(ents)} varlık ({planned} alanlı, kıyasa giren) · {len(errs)} hata · {len(warns)} uyarı"
+           + ("; dosya boş: her tablo için önce {feature: <sahip>} satırı yaz, alanları sonra ekle" if not ents and not dmod.problems(data, []) else "")]
+    out += [f"  hata: {m}" for _, _, m in errs]
+    out += [f"  uyarı: {m.removesuffix(' (uyarı)')}" for _, _, m in warns]
+    if not errs and not warns:
+        out.append("  plan ve kod eşit")
+    return out, len(errs)
+
+
 def compose_services(project: Path) -> list[tuple[str, dict]]:
     dm = deploymap()
     paths = sorted((project / dm.ROOT / "docker").glob("compose*.y*ml")) + sorted(project.glob("*compose*.y*ml"))
@@ -821,14 +936,22 @@ def load(project: Path) -> Cfg:
     owns = manifest.get("owns") or {}
     if not isinstance(owns, dict):
         raise LayoutError(f"{MANIFEST}: owns 'feature: [veri, ...]' eşlemesi olmalı")
-    seen: dict[str, str] = {}
-    for feat, tables in owns.items():
-        if feat != "shared" and feat not in cfg.inventory.get("features", []) + cfg.planned.get("features", []):
-            raise LayoutError(f"{MANIFEST}: owns.{feat} envanterde yok")
-        for tbl in tables or []:
-            if tbl in seen:
-                raise LayoutError(f"{MANIFEST}: '{tbl}' iki sahipli: {seen[tbl]} ve {feat} (tek sahip ya da shared)")
-            seen[tbl] = feat
+    data, bad = datamodel().read(project, NIGHTSHIFT.parse_yaml)
+    if bad:
+        raise LayoutError(f"{datamodel().FILE}: {bad}")
+    if data is not None:   # sahipliğin tek yeri; owns iki yerde durursa DM hatası (check), migrate taşır
+        cfg.data, cfg.owns = data, datamodel().owns(data)
+    else:
+        seen: dict[str, str] = {}
+        for feat, tables in owns.items():
+            if feat != "shared" and feat not in cfg.inventory.get("features", []) + cfg.planned.get("features", []):
+                raise LayoutError(f"{MANIFEST}: owns.{feat} envanterde yok")
+            if not isinstance(tables or [], list):
+                raise LayoutError(f"{MANIFEST}: owns.{feat} liste olmalı ([tablo, ...])")
+            for tbl in tables or []:
+                if tbl in seen:
+                    raise LayoutError(f"{MANIFEST}: '{tbl}' iki sahipli: {seen[tbl]} ve {feat} (tek sahip ya da shared)")
+                seen[tbl] = feat
     tests = manifest.get("tests") or {}
     if not isinstance(tests, dict) or set(tests) - {"root", "groups", "mirror", "run", "env"}:
         raise LayoutError(f"{MANIFEST}: tests yalnız root, groups, mirror, run, env alanlarını taşır")
@@ -2027,9 +2150,10 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
                                           where.relative_to(cfg.project).as_posix())  # taban listesine girmez: blok bir tercihtir
     check.deploy_codes = {r for r, _, _ in d_errors}
     dc_errors, dc_warns = decision_problems(cfg.project)   # taban listesine girmez
+    dm_errors, dm_warns = data_problems(cfg)   # taban listesine girmez: plan gerçeğe eşit tutulur
     check.sy_source = bool(sy)
     sm_errors, sm_warns = system_map_violations(cfg) if not sy else ([], [])
-    d_errors, d_warns = sy + sm_errors + dc_errors + d_errors, sm_warns + dc_warns + d_warns
+    d_errors, d_warns = sy + sm_errors + dc_errors + dm_errors + d_errors, sm_warns + dc_warns + dm_warns + d_warns
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -2774,6 +2898,9 @@ def discover(project: Path, root: str | None) -> list[str]:
     text = text.replace('run: "python -m pytest -q {ids}"', f'run: "{test_command(project, root)}"')
     inv = "inventory:\n" + "".join(f"  {layer}: [{', '.join(names)}]\n" for layer, names in inventory.items())
     text = re.sub(r"(?m)^inventory:\n(?:  .*\n)+", lambda _: inv, text)
+    if owns and (project / datamodel().FILE).is_file():   # sahiplik data.yaml'da: buraya yazılırsa iki yer olur (DM)
+        notes.append(f"sahiplik {datamodel().FILE}'da: koddan önerilen sahipler " + "; ".join(f"{f}: {', '.join(t)}" for f, t in owns.items()))
+        owns = {}
     own = "owns:\n" + "".join(f"  {f}: [{', '.join(tables)}]\n" for f, tables in owns.items()) if owns else "owns: {}\n"
     text = re.sub(r"(?m)^owns: \{\}\n", lambda _: own, text)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -3377,6 +3504,7 @@ def main(argv: list[str], project: Path) -> int:
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
     b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
     sub.add_parser("map", help="sistem haritası (Mermaid): uygulamalar, süreçler, kaynaklar ve aralarındaki bağlar. Yazmaz")
+    sub.add_parser("data-diff", help="planlı veri modeli (arch/data.yaml) ile koddaki tablolar: kodda olmayan, planda olmayan, farklı (tip, null, unique, ref, on_delete, enum). Yazmaz")
     ra = sub.add_parser("resource", help="kaynak kaydı: resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]")
     ra.add_argument("action", choices=["add"])
     ra.add_argument("name", help="kaynak adı (küçük harf; örnek db, mail)")
@@ -3624,6 +3752,10 @@ def main(argv: list[str], project: Path) -> int:
         if args.cmd == "map":
             print("\n".join(system_map(load(project))))
             return 0
+        if args.cmd == "data-diff":
+            lines, n = data_diff(project)
+            print("\n".join(lines))
+            return 1 if n else 0
         if args.cmd == "resource":
             for line in resource_add(project, args.name, args.kind, args.via, args.env, args.decision, args.dry_run):
                 print(line)

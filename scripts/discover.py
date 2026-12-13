@@ -1277,6 +1277,9 @@ def stage_mapping(project: Path, nightshift_root: Path) -> dict:
     yaml = ["# nightshift discover: projenin bugünkü mimarisi. Gözden geçir, insan onayıyla commit'le", "version: 1", "standard: backend",
             f"profile: {profile}", f"root: {src}", *layout_lines, "inventory:"]
     yaml += [f"  {k}: [{', '.join(v)}]" for k, v in inventory.items()]
+    if owns and (project / "arch/data.yaml").is_file():   # sahiplik data.yaml'da: buraya yazılırsa iki yer olur (DM)
+        yaml.append("# sahiplik arch/data.yaml'da; koddan önerilen: " + "; ".join(f"{k}: {', '.join(sorted(v))}" for k, v in sorted(owns.items())))
+        owns = {}
     yaml.append("owns:" if owns else "owns: {}")
     yaml += [f"  {k}: [{', '.join(sorted(v))}]" for k, v in sorted(owns.items())]
     yaml += ["tests:", f"  root: {tests or 'tests'}", f"  groups: [{', '.join(groups_found)}]",

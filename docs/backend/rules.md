@@ -50,6 +50,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
 | [SY](#sy-kök-mimari) | kök mimari | hata / uyarı | `arch/system.yaml` okunamıyor, bir bilgi iki yerde duruyor, apps/processes başvurusu ya da veritabanı türü yanlış (hata); süreç kod kanıtıyla uyuşmuyor (uyarı) |
 | [DC](#dc-karar-kimliği) | karar kaydı | hata / uyarı | karar kimliği bozuk ya da iki kararda (hata); `superseded_by` ya da `resources` bilinmeyen yeri anıyor (uyarı) |
+| [DM](#dm-planlı-veri-modeli) | veri modeli | hata / uyarı | `arch/data.yaml` biçimi bozuk, sahiplik iki yerde, kodda olup planda olmayan tablo ya da alan, planla koddaki tip, null, unique, ref, on_delete ya da enum farkı (hata); planlı ama kodda olmayan ya da okunamayan (uyarı) |
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
@@ -932,6 +933,20 @@ HATA   [DC] arch/decisions.yaml: D-0003 iki kararda: kimlik ve e-posta; birine y
 ```
 
 ✓ Kimliği düzelt (insan onayıyla); eksik kimlikleri `nightshift layout migrate` verir.
+
+### DM: planlı veri modeli
+
+**Ne denetler.** `arch/data.yaml` varsa: biçimi (bilinen anahtarlar, kaba tipler `id, text, int, decimal, bool, date, datetime, enum, json, ref`, ref hedefi bir varlık mı, enum `values` taşıyor mu, feature envanterde ya da `planned`'da mı, bir modül adı iki varlıkta mı) ve sahipliğin `architecture.yaml` `owns`'ta da durup durmadığı (hata). sql profilinde ve standart yerleşimde planı `infra/*/models/*.py` model sınıflarıyla kıyaslar: kodda olup planda olmayan tablo ya da alan, tip, null, unique, ref hedefi, on_delete ya da enum değeri farkı hatadır; planlı ama kodda olmayan tablo ya da alan uyarıdır (fazı henüz gelmemiş olabilir). Birincil anahtar ve `tenant_id` planda yazılmaz; alanı olmayan varlık yalnız sahiplik içindir, kıyasa girmez. Kod yalnız standardın yazım biçiminden okunur (`Mapped[...]` + `mapped_column(...)`, `ForeignKey(..., ondelete=)`, `Enum(<sınıf>)`, `__table_args__` içindeki `UniqueConstraint`); klasik `Column`, tanınmayan tip, okunamayan ya da kendisi tablo olan taban sınıfı, çözülemeyen enum tahmin edilmez, "okunamadı" uyarısıdır. Hata taban listesine girmez. Bütün liste: `nightshift layout data-diff`; ayrıntı [arch-files.md](../arch-files.md#archdatayaml).
+
+**Neden.** Plan sözleşmedir, kod gerçektir: fark ajanın sözüyle değil araçla bulunur. Kasıtlı sapmanın tek yolu planı kararla değiştirmektir; "farkı kabul et" listesi yoktur.
+
+```text
+HATA   [DM] arch/data.yaml: application.status: enum değerleri farklı (planda fazla: accepted) (kodda üye adları kıyaslanır: SQLAlchemy Enum adı saklar)
+HATA   [DM] arch/data.yaml: application.extra: kodda var, planda yok (infra/database/models/application.py): data.yaml'a ekle (kararla) ya da koddan çıkar
+uyarı  [DM] arch/data.yaml: student.name: planlı, kodda alan yok (infra/database/models/student.py) (uyarı)
+```
+
+✓ Kodu plana göre düzelt ya da planı kararla değiştir (insan onayı); sahiplik iki yerdeyse `nightshift layout migrate`.
 
 ### P0–P11: dağıtım
 

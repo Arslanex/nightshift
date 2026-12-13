@@ -9,6 +9,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/architecture.yaml` | Katmanlar, envanter, veri sahipliği, testler | `nightshift layout init`/`scaffold` (script), insan onayıyla elle | Evet, insan onayıyla |
 | `arch/flows/<feature>/<kavram>.yaml` | Akış niyeti (giriş, adımlar, dallar, testler) | Yazar ajan ya da insan; `draft` taslak üretir | Evet; niyet değişikliği onay ister |
 | `arch/decisions.yaml` | Mimari kararlar | Ana oturum, yalnız kullanıcı onayından sonra | Yalnız insan onayıyla |
+| `arch/data.yaml` | Planlı veri modeli: varlıklar, alanlar, ilişkiler, sahip özellik; varsa veri sahipliğinin tek yeri | Ana oturum (`/nightshift:shape`), insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/system.yaml` | Kök mimari: uygulamalar (`apps`), süreçler (`processes`), dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bunların tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
 | `arch/resources.yaml` | (system.yaml yokken) Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/packages/<katman>.<paket>.yaml` | Paket kartı | `nightshift layout facts` (script); `contracts`/`notes` insan; `review` yalnız `nightshift layout review` | Yalnız `contracts` ve `notes` |
@@ -25,7 +26,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
-Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
+Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, planlı veri modeli ve veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/data.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
 
 ---
 
@@ -64,7 +65,7 @@ confine: {}
 |---|---|
 | `standard`, `profile`, `root` | Standart, veri profili, kaynak kökü |
 | `inventory` | Katman başına paket listesi (kapalı yerleşim: listede olmayan paket açılamaz). `features` sırası importu belirler (B3) |
-| `owns` | Her koleksiyon ya da tablo tek feature'ındır; başkası yalnız o feature'ın servisiyle ulaşır (O1). `shared` herkesin |
+| `owns` | Her koleksiyon ya da tablo tek feature'ındır; başkası yalnız o feature'ın servisiyle ulaşır (O1). `shared` herkesin. `arch/data.yaml` varken burada durmaz (sahiplik orada; `nightshift layout migrate` taşır) |
 | `tests` | `root`, `groups` (unit, integration, e2e…), `run`: tek tek test kimliklerini koşan komut (`{ids}`); `env`: faz çıkışının ortam kapısı (`up` zorunlu, `migrate`, `run`, `down`; projenin kendi kabuk komutları, ayrıntı [plan advance](commands/plan.md#nightshift-plan-advance)) |
 | `exceptions` | Gerekçeli istisnalar: `{from: <yol>, to: <ne>, why: "..."}` |
 | `allow_files` | Kapalı yerleşimde adı geçen özel dosyalar |
@@ -134,6 +135,60 @@ decisions:
 **Bağ tek yönlüdür:** karar bağladığı yerleri sayar, bağlanan öğe kararı yazmaz. Bir karar belirli paketleri, akışları ya da dış kaynakları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]`, `flows: ["orders.checkout"]` ve `resources: [mail]` (kaynak kaydındaki adlar) alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar (kaynak bağında: işin dosyası kaynağın infra paketinin yolundaysa); ana oturum kararı kendi cümlesiyle aktarmaz.
 
 `/nightshift:shape` ile yazılan kayıtlar ayrıca gerekçeyi, reddedilen seçeneği, `reversible: true|false` ve varsayımsa `assumption: true` alanlarını taşır. Kullanıcının henüz cevaplamadığı karar `status: open` ile yazılabilir. Geri dönüşü zor (`reversible: false`) bir karar varsayım ya da açıkken faz planı onaylanmaz (`nightshift plan approve`); kullanıcı onaylayınca `assumption` kaldırılır ya da seçim yazılır. Karar değişince eski satır silinmez: `status: superseded` ve `superseded_by: "<yeni kararın kimliği ya da konusu>"` alır, yenisi eklenir. Yerine geçen karar işlere alıntılanmaz; `packages` alanındaki paket kodda duruyorsa `nightshift plan check` temizlik görevi önerir. Standardın "ilk gün karar" istediği konular: tek kiracılı mı çok kiracılı mı (satır `{subject: tenancy, choice: single|multi}`; RLS denetimi bunu okur, [backend/tenancy.md](backend/tenancy.md)), kimlik feature'ının adı, API sürüm kaldırma tarihleri, olay sürümü geçişi, LLM aşım payı.
+
+---
+
+## arch/data.yaml
+
+**Ne:** planlı veri modeli. Her varlık (tablo) için sahip özellik, alanlar ve ilişkiler. Dosya isteğe bağlıdır; **varsa veri sahipliğinin tek yeridir** (`architecture.yaml` `owns` durmaz, O1 sahipliği buradan okur) ve `nightshift layout check` (`DM`) ile `nightshift layout data-diff` planı koddaki model sınıflarıyla kıyaslar.
+**Kim yazar:** ana oturum, bu belgeye göre ve kullanıcının onayıyla; `nightshift layout migrate` eski `owns`'u buraya taşır: her anahtar kendi varlığı olur (`{feature: <ad>}`; repo modülünü modelin varlığına bağlamak istersen sonra onun `modules`'una taşırsın). Bir anahtarın iki sahibi varsa ya da dosyaların yazımı güvenle düzenlenemiyorsa `elle:` der ve hiçbir şey yazmaz.
+**Elle düzenlenir mi:** Yalnız insan onayıyla. Dosyayı değiştiren iş `nightshift close`'da insan onayı ister; alt ajanlar Bash ile yazamaz.
+
+```yaml
+entities:
+  application:
+    feature: applications          # tek sahip; herkesinse "shared"
+    modules: [application_repo]    # isteğe bağlı: model ve repo modülü adı varlık adından farklıysa
+    fields:
+      student_id: {type: ref, to: student, on_delete: restrict}
+      status:     {type: enum, values: [draft, submitted, accepted]}
+      income:     {type: decimal, null: true, pii: true}
+    unique: [[student_id, status]]
+  student:
+    feature: applications
+    fields:
+      email: {type: text, unique: true, pii: true}
+  score: {feature: scoring}        # alanı olmayan varlık: yalnız sahiplik, kıyasa girmez
+```
+
+| Anahtar | Anlamı |
+|---|---|
+| varlık adı | Model modülünün adı (`infra/<paket>/models/<ad>.py`; sahiplik anahtarının kökü) |
+| `feature` | Sahip özellik ya da `shared` |
+| `modules` | Aynı varlığa ait öteki modül adları (ör. repo); O1 bunları da sahibine bağlar |
+| `table` | Tablo adı modülden ayırt edilemiyorsa (bir modülde birden çok tablo) |
+| `fields` | Alan başına `type` (`id, text, int, decimal, bool, date, datetime, enum, json, ref`), `null`, `unique`, `ref` için `to` (varlık) ve `on_delete` (`cascade, restrict, set_null, no_action`), `enum` için `values`, `pii` (kişisel ya da görünürlüğü kısıtlı alan; yalnız beyan, kodla kıyaslanmaz) |
+| `unique` | Birden çok alanlı tekillik grupları |
+
+Kıyas kuralları [DM](backend/rules.md#dm-planlı-veri-modeli)'dedir. Gerçek şema dosyaya yazılmaz, her seferinde koddan hesaplanır. Varlık önce model modülünün adıyla (ya da `modules`), sonra tablo adıyla eşlenir.
+
+**Koddan plan tipine.** Sütun tipi (`mapped_column(String)` …) verilmişse o, yoksa `Mapped[...]` tipi okunur:
+
+| Kod | Plan tipi |
+|---|---|
+| `primary_key=True` | `id` (planda yazılmaz) |
+| `ForeignKey("tablo.id", ondelete=...)` | `ref` (`on_delete` verilmezse `no_action`); hedef tablo adı varlığa çevrilir (`şema.tablo.id` de olur; modeli olmayan tablo için varlığa `table:` yaz) |
+| `str`, `String`, `Text` | `text` |
+| `int`, `Integer`, `BigInteger` | `int` |
+| `float`, `Decimal`, `Numeric`, `Float` | `decimal` |
+| `bool`, `date`, `datetime` | `bool`, `date`, `datetime` |
+| `UUID`, `Uuid` (birincil anahtar değilse) | `id` |
+| `dict`, `list`, `JSON`, `JSONB`, `ARRAY` | `json` |
+| projedeki `Enum` sınıfı ya da `Enum(<sınıf>)` | `enum`; değerler üye **adlarıdır** (SQLAlchemy öyle saklar); `Enum("a", "b", ...)` metinleri doğrudan; `values_callable` okunmaz |
+
+`null` verilmezse `false`'tur; kodda `nullable=` ya da `Optional[...]` / `... | None`'dan okunur. Başka tip (`bytes`, `time`, `LargeBinary`, `Annotated` takma adı, `TypeDecorator`) tahmin edilmez: alan "okunamadı" uyarısı olur, varlığı ve unique'i sayılır, tipi kıyaslanmaz; böyle alanı planda en yakın kaba tiple yaz (ör. ikili veri ve saat için `text`, yapılı veri için `json`). Taban ve mixin sınıflarının alanları `infra/` içinde tek yerde tanımlıysa okunur; tabanı dışarıdan gelen, birden çok yerde tanımlı ya da kendisi tablo olan (kalıtımlı tablo) tablonun eksik alanı ve unique'i söylenmez.
+
+**Var olan projede başlamak.** Dosyayı `entities:` satırıyla aç (dosya yokken kıyas da `migrate` taşıması da kapalıdır). Dosya varken kodda olup planda olmayan her tablo hatadır; önce her tablo için yalnız sahibini yaz (`<ad>: {feature: <sahip>}`; `owns` varsa `nightshift layout migrate` yazar), alanları sonra varlık varlık ekle: alanı olmayan varlık kıyasa girmez.
 
 ---
 

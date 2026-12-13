@@ -875,7 +875,7 @@ def error_codes(idx: Index, feature: str) -> set[str] | None:
 
 
 def owners(cfg) -> dict[str, str] | None:
-    owns = cfg.manifest.get("owns")
+    owns = cfg.owns
     if not owns:
         return None
     out = {}
@@ -903,7 +903,7 @@ def owns_violations(cfg, idx: Index) -> list[tuple[str, str, str]]:
             table = key.split(":")[1]
             owner = own.get(table)
             if owner is None:
-                out.append(("O1", mod.rel, f"'{table}' hiçbir feature'a ait değil (architecture.yaml owns)"))
+                out.append(("O1", mod.rel, f"'{table}' hiçbir feature'a ait değil ({'arch/data.yaml' if cfg.data is not None else 'architecture.yaml owns'})"))
             elif owner not in (feat, "shared"):
                 out.append(("O1", mod.rel, f"'{table}' {owner} feature'ının verisi; {feat} doğrudan kullanamaz ({local})"))
     return out
@@ -1946,7 +1946,7 @@ def concept_lines(cmap: dict, folders: int) -> list[str]:
 def anchor(p: Project, target: str | None, concept: str | None = None, files: bool = False) -> list[str]:
     uses, used = p.graph()
     cfg = p.cfg
-    own = cfg.manifest.get("owns") or {}
+    own = cfg.owns
     if not target:
         lines = []
         for layer in ("infra", "lib", "features", "interface"):

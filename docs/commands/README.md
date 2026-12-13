@@ -87,6 +87,7 @@ Projenin `arch/` haritasını okur, denetler ve yazar. Ayrıntı: [layout.md](la
 | `find` | Bir adın tanımlı olduğu yer | ✓ | — |
 | `errors` | Bir özelliğin hata kodları | ✓ | — |
 | `system` | Dış kaynaklar (`arch/system.yaml` `resources`, yoksa `arch/resources.yaml`): paket, kullananlar, ortam anahtarı, compose; sapmalar | ✓ | — |
+| `data-diff` | Planlı veri modeli (`arch/data.yaml`) ile koddaki tabloların farkı | ✓ | — |
 | `audit` | Sağlık tablosu (yapı, kapsam, test bağı) | ✓ | — |
 | `draft` | Akışı olmayan özellik için akış taslağı | ✓ | — |
 | `review` | Paket kartının insan gözden geçirmesini kaydet | ✓ | — |

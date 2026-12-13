@@ -131,7 +131,7 @@ WRAPPER_VALUE = {"nice": {"-n", "--adjustment"}, "stdbuf": {"-i", "-o", "-e", "-
                  "exec": {"-a"}, "taskpolicy": {"-c", "-d", "-g", "-p", "-t", "-l"}, "arch": {"-e"}, "doas": {"-u", "-C"},
                  "env": {"-u", "-C", "--unset", "--chdir"}}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-STATE = (".claude/work", ".claude/plan", ".claude/discover", ".claude/nightshift", ".claude/crew", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json", "arch/system.yaml")
+STATE = (".claude/work", ".claude/plan", ".claude/discover", ".claude/nightshift", ".claude/crew", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json", "arch/system.yaml", "arch/data.yaml")
 
 
 # Argümanını komut olarak koşturmayan git alt komutları: içlerinde nightshift adı geçmesi serbest (git grep -n crew take)

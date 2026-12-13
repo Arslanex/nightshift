@@ -765,6 +765,29 @@ flowchart LR
   p2 -.-> r3
 ```
 
+### nightshift layout data-diff
+
+**Ne yapar.** Planlı veri modelini (`arch/data.yaml`) koddaki tablolarla kıyaslar ve bütün farkı basar: biçim hataları, kodda olup planda olmayan tablo ve alan, tip, null, unique, ref, on_delete ve enum farkları (hata); planlı ama kodda olmayan ve okunamayan yerler (uyarı). `nightshift layout check`'in `DM` satırlarıyla aynı hesaptır; burada hepsi bir arada ve kısaltılmadan görünür. `arch/data.yaml` yoksa kıyas kapalıdır ve bunu söyler. Kod kıyası yalnız sql profilinde ve standart yerleşimdedir. Yazmaz. Yalnız backend.
+
+**Kim çalıştırır.** Herkes.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout data-diff
+```
+
+**Örnek.**
+
+```text
+$ nightshift layout data-diff
+arch/data.yaml: 3 varlık (2 alanlı, kıyasa giren) · 1 hata · 1 uyarı
+  hata: application.extra: kodda var, planda yok (infra/database/models/application.py): data.yaml'a ekle (kararla) ya da koddan çıkar
+  uyarı: student.name: planlı, kodda alan yok (infra/database/models/student.py)
+```
+
+**Çıkış kodları.** 0 fark yok ya da yalnız uyarı · 1 hata var. **İlgili.** [DM](../backend/rules.md#dm-planlı-veri-modeli), [arch-files.md](../arch-files.md#archdatayaml).
+
 ### nightshift layout resource add
 
 **Ne yapar.** Bir dış kaynağı kaydeder: `arch/system.yaml` `resources` bölümüne satırı yazar (dosya yoksa açar), `--via` paketi envanterde ya da `planned`'da değilse `architecture.yaml` `planned.infra`'ya ekler, `--decision` verilmişse o kararın `resources` alanına kaynağı ekler (karar geçerli değilse uyarır). Hepsi önce hesaplanır ve yeniden okunarak doğrulanır; biri olmazsa hiçbir şey yazılmaz. `--kind` tek sözcük (harf, rakam, `. _ -`), `--env` büyük harf ortam anahtarı olmalı. `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu duruyorsa önce `migrate` ister; aynı adda kaynak varsa reddeder. Yalnız backend.
@@ -781,7 +804,7 @@ nightshift layout resource add <ad> --kind <tür> --via <infra paketi> [--via ..
 
 ### nightshift layout migrate
 
-**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ardından `arch/decisions.yaml`'da kimliği olmayan kararlara sırayla kimlik (`id: D-0001`) verir ve kaynak satırındaki eski `decision:` bağını kararın `resources` alanına taşır (bağ tek yön: karar kaynağı sayar); kararı bulamadığı ya da güvenle yazamadığı bağı `elle:` satırıyla söyler; karar kimlikleri yinelenmişse (`DC`) bağ adımını atlar; bağlanan karar açık ya da yerine geçilmişse uyarır. Son olarak paket içindeki göç klasörünü (eski yer) `src` ve `tests` ile aynı seviyedeki `migrations/`'a taşır ve geçerli `alembic.ini`'yi yeni yere gösterir; hedef doluysa ya da birden çok göç klasörü varsa `elle:` der. Bir yazım ya da taşıma yarıda kalırsa her şey eski hâline döner. Ayrıntı [health-and-ops.md](../backend/health-and-ops.md). Kimliğin ve bağın varlığı ayrıştırılmış kayıttan okunur (tırnak içindeki `#` ya da `id:` şaşırtmaz); her yazım yeniden okunarak doğrulanır. Yorumlar ve satır düzeni korunur; `decisions.yaml`'ın satır sonları (CRLF) da korunur (`system.yaml` LF yazılır). Bütün adımlar önce bellekte hesaplanır, sonra yazılır: bir adım hata verirse hiçbir dosya değişmez. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml), [kimlik](../arch-files.md#archdecisionsyaml).
+**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ardından `arch/decisions.yaml`'da kimliği olmayan kararlara sırayla kimlik (`id: D-0001`) verir ve kaynak satırındaki eski `decision:` bağını kararın `resources` alanına taşır (bağ tek yön: karar kaynağı sayar); kararı bulamadığı ya da güvenle yazamadığı bağı `elle:` satırıyla söyler; karar kimlikleri yinelenmişse (`DC`) bağ adımını atlar; bağlanan karar açık ya da yerine geçilmişse uyarır. Son olarak paket içindeki göç klasörünü (eski yer) `src` ve `tests` ile aynı seviyedeki `migrations/`'a taşır ve geçerli `alembic.ini`'yi yeni yere gösterir; hedef doluysa ya da birden çok göç klasörü varsa `elle:` der. `arch/data.yaml` varsa `architecture.yaml` `owns`'u oraya taşır ([ayrıntı](../arch-files.md#archdatayaml)). Bir yazım ya da taşıma yarıda kalırsa her şey eski hâline döner. Ayrıntı [health-and-ops.md](../backend/health-and-ops.md). Kimliğin ve bağın varlığı ayrıştırılmış kayıttan okunur (tırnak içindeki `#` ya da `id:` şaşırtmaz); her yazım yeniden okunarak doğrulanır. Yorumlar ve satır düzeni korunur; `decisions.yaml`'ın satır sonları (CRLF) da korunur (`system.yaml` LF yazılır). Bütün adımlar önce bellekte hesaplanır, sonra yazılır: bir adım hata verirse hiçbir dosya değişmez. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml), [kimlik](../arch-files.md#archdecisionsyaml).
 
 **Kim çalıştırır.** Ana oturum ve insan.
 

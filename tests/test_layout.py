@@ -1407,6 +1407,202 @@ class MigrationsBesideSrc(unittest.TestCase):
         self.assertTrue((p.root / "src/app/infra/database/migrations/env.py").exists())
 
 
+class DataModel(unittest.TestCase):
+    """arch/data.yaml: planlı veri modeli, sahipliğin tek yeri ve koddaki tablolarla kıyas (DM, layout data-diff)."""
+
+    MODEL = (
+        "import enum\nfrom typing import Optional\n"
+        "from sqlalchemy import Column, Enum, ForeignKey, String, UniqueConstraint\n"
+        "from sqlalchemy.orm import Mapped, mapped_column, relationship\nfrom ..base import Base\n\n"
+        "class Status(enum.Enum):\n    draft = 'draft'\n    submitted = 'submitted'\n\n"
+        "class Application(Base):\n    __tablename__ = 'applications'\n"
+        "    __table_args__ = (UniqueConstraint('student_id', 'period'),)\n"
+        "    id: Mapped[int] = mapped_column(primary_key=True)\n"
+        "    tenant_id: Mapped[int]\n"
+        "    student_id: Mapped[int] = mapped_column(ForeignKey('students.id', ondelete='RESTRICT'))\n"
+        "    period: Mapped[str] = mapped_column(String(20))\n"
+        "    status: Mapped[Status] = mapped_column(Enum(Status))\n"
+        "    note: Mapped[Optional[str]]\n"
+        "    scores: Mapped[list['Score']] = relationship()\n"
+    )
+    STUDENT = ("from sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n\n"
+               "class Student(Base):\n    __tablename__ = 'students'\n"
+               "    id: Mapped[int] = mapped_column(primary_key=True)\n"
+               "    email: Mapped[str] = mapped_column(unique=True)\n")
+    PLAN = ("entities:\n"
+            "  application:\n    feature: applications\n    fields:\n"
+            "      student_id: {type: ref, to: student, on_delete: restrict}\n"
+            "      period: {type: text}\n"
+            "      status: {type: enum, values: [draft, submitted]}\n"
+            "      note: {type: text, null: true}\n"
+            "    unique: [[student_id, period]]\n"
+            "  student:\n    feature: applications\n    fields:\n"
+            "      email: {type: text, unique: true, pii: true}\n")
+
+    def project(self, plan=None):
+        p = Proj(std="backend", profile="sql")
+        p.scaffold("features", "applications")
+        p.scaffold("features", "scoring")
+        p.write("src/app/infra/database/models/application.py", self.MODEL)
+        p.write("src/app/infra/database/models/student.py", self.STUDENT)
+        if plan is not None:
+            p.write("arch/data.yaml", plan)
+        subprocess.run(["git", "init", "-q"], cwd=p.root, check=True)   # CLI git deposu ister
+        return p
+
+    def dm(self, p):
+        errors, warns = p.check()
+        return [m for c, _, m in errors if c == "DM"], [m for c, _, m in warns if c == "DM"]
+
+    def test_without_data_yaml_nothing_is_checked(self):
+        p = self.project()
+        self.assertEqual(self.dm(p), ([], []))
+        lines, n = lay.data_diff(p.root)
+        self.assertIn("kapalı", lines[0])
+        self.assertEqual(n, 0)
+
+    def test_plan_equal_to_code(self):
+        p = self.project(self.PLAN)
+        self.assertEqual(self.dm(p), ([], []))   # birincil anahtar ve tenant_id planda yazılmaz, ilişki alan değil
+        res = p.cli("data-diff")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("plan ve kod eşit", res.stdout)
+
+    def test_differences_are_errors_and_missing_is_warning(self):
+        plan = (self.PLAN.replace("values: [draft, submitted]", "values: [draft, submitted, accepted]")
+                .replace("on_delete: restrict", "on_delete: cascade")
+                .replace("note: {type: text, null: true}", "note: {type: text}")
+                .replace("    unique: [[student_id, period]]\n", "")
+                + "      name: {type: text}\n")
+        p = self.project(plan)
+        p.write("src/app/infra/database/models/payment.py", "from sqlalchemy.orm import Mapped\nfrom ..base import Base\n\n"
+                "class Payment(Base):\n    __tablename__ = 'payments'\n    amount: Mapped[int]\n")
+        errors, warns = self.dm(p)
+        text = "\n".join(errors)
+        self.assertIn("application.status: enum değerleri", text)
+        self.assertIn("application.student_id: on_delete planda cascade, kodda restrict", text)
+        self.assertIn("application.note: null planda False, kodda True", text)
+        self.assertIn("unique (period, student_id) kodda var, planda yok", text)
+        self.assertIn("tablo payments", text)
+        self.assertTrue(any("student.name: planlı, kodda alan yok" in w for w in warns))
+        res = p.cli("data-diff")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("hata: application.status", res.stdout)
+
+    def test_unplanned_field_and_unreadable_column(self):
+        p = self.project(self.PLAN)
+        p.write("src/app/infra/database/models/student.py", self.STUDENT + "    phone = Column(String)\n    nick: Mapped[str]\n")
+        errors, warns = self.dm(p)
+        self.assertTrue(any("student.nick: kodda var, planda yok" in e for e in errors))
+        self.assertTrue(any("phone: klasik Column okunmaz" in w for w in warns))   # tahmin yok: okunamadı denir
+
+    def test_bad_plan_is_reported(self):
+        p = self.project("entities:\n  x:\n    feature: nowhere\n    fields:\n"
+                         "      a: {type: money}\n      b: {type: ref, to: ghost}\n      c: {type: enum}\n      d: {type: ref, to: [x]}\n")
+        errors, _ = self.dm(p)
+        text = "\n".join(errors)
+        for want in ("feature 'nowhere'", "type 'money' geçersiz", "ref hedefi 'ghost'", "enum alanı values"):
+            self.assertIn(want, text)
+
+    def test_ownership_comes_from_data_yaml(self):
+        p = self.project(self.PLAN.replace("  student:\n    feature: applications", "  student:\n    feature: scoring"))
+        p.write("src/app/features/applications/service.py", "from app.infra.database.models.student import Student\n")
+        o1 = [m for c, _, m in p.check()[0] if c == "O1"]
+        self.assertTrue(o1 and "scoring feature'ının verisi" in o1[0], o1)
+        anchor = p.cli("anchor")
+        self.assertRegex(anchor.stdout, r"features/scoring .*veri: student")   # harita da sahipliği data.yaml'dan okur
+
+    def test_owns_in_both_places_is_error_and_migrate_moves_it(self):
+        p = self.project(self.PLAN)
+        m = p.root / "arch/architecture.yaml"
+        m.write_text(m.read_text().replace("owns: {}", "owns:\n  applications: [application, application_repo, student]\n  scoring: [score]"))
+        p.write("src/app/infra/database/repos/application_repo.py", "from ..models.application import Application\n")
+        self.assertTrue(any("sahiplik iki yerde" in e for e in self.dm(p)[0]))
+        p.write("src/app/infra/database/repos/score_repo.py", "from ..models.score import Score\n")
+        m.write_text(m.read_text().replace("scoring: [score]", "scoring: [score, score_repo]"))
+        out = "\n".join(lay.migrate(p.root, False))
+        self.assertIn("owns -> arch/data.yaml (3 yeni varlık", out)
+        self.assertNotIn("owns:", m.read_text())
+        data = (p.root / "arch/data.yaml").read_text()
+        for line in ("  application_repo: {feature: applications}", "  score: {feature: scoring}", "  score_repo: {feature: scoring}"):
+            self.assertIn(line, data)   # her anahtar kendi varlığı: sahiplik kaybolmaz
+        self.assertEqual(self.dm(p), ([], []))   # alanı olmayan varlık (score) kıyasa girmez
+        p.write("src/app/features/applications/service.py", "from app.infra.database.repos.application_repo import Repo\n")
+        self.assertFalse([e for e in p.check()[0] if e[0] == "O1"])   # repo modülü sahibini kaybetmedi
+
+    def test_migrate_refuses_unexpected_shapes(self):
+        for dtext, mtail in (("entities: {application: {feature: applications}}\n", "owns:\n  scoring: [score]\n"),
+                             (self.PLAN, "owns:\n  scoring: [score]\n# yorum\n  applications: [student]"),
+                             ("entities: {}  # boş\nentities: {}\n", "owns:\n  scoring: [score]\n"),
+                             (self.PLAN, "owns:\n  scoring: [score]\n  applications: [score]\n"),
+                             ("entities:\n  student:\n    fields:\n      email: {type: text}\n", "owns:\n  applications: [student]\n"),
+                             ("entities: {}\n", "owns:\n  scoring: score\n")):
+            p = self.project(dtext)
+            m = p.root / "arch/architecture.yaml"
+            before = m.read_text().replace("owns: {}\n", "") + mtail
+            m.write_text(before)
+            data_before = (p.root / "arch/data.yaml").read_text()
+            out = "\n".join(lay.migrate(p.root, False))
+            self.assertIn("elle:", out)   # yazmadan önce yeniden okunur; iki sahipli anahtar: veri kaybı ya da bozuk YAML yok
+            self.assertEqual(m.read_text(), before)
+            self.assertEqual((p.root / "arch/data.yaml").read_text(), data_before)
+
+    def test_code_reading_does_not_guess(self):
+        p = self.project("entities:\n  application: {feature: applications}\n  student:\n    feature: applications\n    fields:\n"
+                         "      email: {type: text, unique: true}\n      photo: {type: text}\n      created_at: {type: datetime}\n"
+                         "      grade: {type: enum, values: [a, b]}\n")
+        p.write("src/app/infra/database/base.py", "from datetime import datetime\nfrom sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column\n"
+                "class Base(DeclarativeBase):\n    pass\n"
+                "class Stamped:\n    created_at: Mapped[datetime] = mapped_column()\n")
+        p.write("src/app/infra/database/models/student.py",
+                "import enum\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base, Stamped\n"
+                "class Grade(enum.Enum):\n    a = enum.auto()\n    b = enum.auto()\n"
+                "class Student(Stamped, Base):\n    __tablename__ = 'students'\n"
+                "    id: Mapped[int] = mapped_column(primary_key=True)\n    email: Mapped[str] = mapped_column(unique=True)\n"
+                "    photo: Mapped[bytes | None] = mapped_column()\n    grade: Mapped[Grade] = mapped_column()\n")
+        errors, warns = self.dm(p)
+        self.assertEqual(errors, [])   # bytes enum sayılmaz; mixin alanı okunur; auto() enum adlarla (a, b) kıyaslanır
+        self.assertTrue(any("photo: tip bytes tanınmadı" in w for w in warns), warns)
+
+    def test_refs_tables_and_inheritance(self):
+        p = self.project("entities:\n  application: {feature: applications}\n  user: {feature: applications, table: users}\n"
+                         "  student:\n    feature: applications\n    table: students\n    fields:\n"
+                         "      user_id: {type: ref, to: user}\n      photo: {type: text, unique: true}\n")
+        p.write("src/app/infra/database/models/student.py",
+                "from sqlalchemy import ForeignKey, LargeBinary\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n"
+                "class Student(Base):\n    __tablename__ = 'students'\n    id: Mapped[int] = mapped_column(primary_key=True)\n"
+                "    user_id: Mapped[int] = mapped_column(ForeignKey('auth.users.id'))\n"
+                "    photo: Mapped[str] = mapped_column(LargeBinary, unique=True)\n"
+                "class Guardian(Base):\n    __tablename__ = 'guardians'\n    id: Mapped[int] = mapped_column(primary_key=True)\n"
+                "class Senior(Student):\n    __tablename__ = 'seniors'\n    id: Mapped[int] = mapped_column(primary_key=True)\n")
+        errors, warns = self.dm(p)
+        text = "\n".join(errors)
+        self.assertNotIn("ref hedefi", text)   # şemalı FK ve modeli olmayan tablo (users -> user)
+        self.assertNotIn("unique", text)       # okunamayan alanın unique'i yine okunur
+        self.assertIn("tablo guardians", text)   # table: veren varlık modülünün öteki tablosunu örtmez
+        self.assertIn("tablo seniors", text)
+        self.assertNotIn("seniors.", text)
+        self.assertTrue(any("sütun tipi LargeBinary tanınmadı" in w for w in warns), warns)
+        self.assertTrue(any("tabanı Student kendisi tablo" in w for w in warns), warns)
+        p.write("arch/data.yaml", "entities:\n  application: {feature: applications}\n  user: {feature: applications, table: users}\n"
+                "  student: {feature: applications, table: students}\n  students: {feature: applications}\n")
+        self.assertTrue(any("'students' tablosu iki varlıkta" in e for e in self.dm(p)[0]))
+
+    def test_migrate_keeps_owns_on_conflict(self):
+        p = self.project(self.PLAN)
+        m = p.root / "arch/architecture.yaml"
+        m.write_text(m.read_text().replace("owns: {}", "owns:\n  scoring: [student]"))
+        out = "\n".join(lay.migrate(p.root, False))
+        self.assertIn("sahibi seç", out)
+        self.assertIn("owns:", m.read_text())
+
+    def test_data_yaml_is_protected(self):
+        sys.path.insert(0, str(PKG / "scripts"))
+        import guard_bash  # noqa: PLC0415
+        self.assertIn("arch/data.yaml", guard_bash.STATE)
+        self.assertIn('"arch/data.yaml"', (PKG / "bin/nightshift").read_text())
+
+
 class TenantRules(unittest.TestCase):
     """Kiracı ayarı transaction'la sınırlı (SQL), kiracı başlıktan alınmaz (her profil); iskeletin UoW'u kurala uyar."""
 
