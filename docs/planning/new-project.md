@@ -57,10 +57,10 @@ sen:   1
 | Faz | Ne | Çıkış ölçütü |
 |---|---|---|
 | Faz 0, yürüyen iskelet | İlk akışın en ince uçtan uca hâli; gerçek giriş, test ve dağıtım hattıyla | "Bir kullanıcı çalışan sistemde şunu yapabiliyor" |
-| Faz 1, ilk kullanılabilir sürüm | Tek kullanıcı tipinin tek sorununu çözen en dar akış | En riskli varsayım sınanmış |
+| Faz 1, ilk kullanılabilir sürüm | Tek kullanıcı tipinin tek sorununu çözen çekirdek akış ve sonraya bırakılmayan öteki iş (tanımı shape Yol A 4. adımda) | En riskli varsayım sınanmış |
 | Sonrakiler | Yalnız başlık ve amaç | Sırası gelince yazılır |
 
-Sonraki fazların paketleri haritada "planlı" olarak durur; kodu görevi gelince açılır. Planlı paket söz değil tahmindir. **Kural:** bir faz arşivlenmeden sonraki etkinleşmez. Sonraki fazlar önceden planlanıp onaylanabilir.
+Sonraki fazların paketleri haritada "planlı" olarak durur; kodu görevi gelince açılır. Planlı paket söz değil tahmindir. **Kural:** bir faz arşivlenmeden sonraki etkinleşmez. Sonraki fazlar önceden planlanıp onaylanabilir (durak fazları hariç; shape "Faz neyi ayırır").
 
 ## Sonra: görevleri yürütmek
 

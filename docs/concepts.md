@@ -85,7 +85,7 @@ nightshift: tur sınırı aşıldı: 2 tur yapıldı; dur ve kullanıcıya sor
 
 ## Faz (P0, P1…)
 
-Faz, planın büyük parçasıdır; kimliği `P` ve sayıdır. `P0` yürüyen iskelettir (ilk akışın en ince uçtan uca hâli), `P1` ilk kullanılabilir sürümdür, sonrakiler yalnız başlık ve amaçtır. Bir faz arşivlenmeden sonraki faz etkinleşmez. Faz, görevleri bittiğinde ve çıkış akışları doğrulandığında kendiliğinden `done` olur. Plan `.claude/plan/` altındadır: `index.yaml`, her faz için `P<n>.yaml`, `backlog.yaml`, `archive/`.
+Faz, planın büyük parçasıdır; kimliği `P` ve sayıdır. `P0` yürüyen iskelettir (ilk akışın en ince uçtan uca hâli), `P1` ilk kullanılabilir sürümdür (tanımı shape Yol A 4. adımda), sonrakiler yalnız başlık ve amaçtır. Fazın nerede bölüneceği shape "Faz neyi ayırır" kuralındadır: katman ya da uygulama adıyla faz açılmaz, ayrı faz yalnız durak ya da büyüklük için açılır. Bir faz arşivlenmeden sonraki faz etkinleşmez. Faz, görevleri bittiğinde ve çıkış akışları doğrulandığında kendiliğinden `done` olur. Plan `.claude/plan/` altındadır: `index.yaml`, her faz için `P<n>.yaml`, `backlog.yaml`, `archive/`.
 
 ## Görev (P1-F01)
 

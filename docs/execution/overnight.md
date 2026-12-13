@@ -19,7 +19,7 @@ onay   P0-F01: risk C3 (sensitive) — onay bekliyor: nightshift plan approve P0
 onay   P0-I01: mimari görev (akış/paket/karar yazar) — onay bekliyor: nightshift plan approve P0 (onaysız kapanışta kullanıcıya sorulur)
 ```
 
-Önce dal kararı alınır (onay o dala bağlanır). Sonra her faz için:
+Önce dal kararı alınır (onay o dala bağlanır). Sonra durak fazı dışındaki her faz için (durak fazı önceden onaylanmaz, `plan advance` orada durur; [shape "Faz neyi ayırır"](../../skills/shape/SKILL.md)):
 
 ```bash
 nightshift plan approve P0 --why "planı onaylıyorum"
