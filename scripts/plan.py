@@ -106,6 +106,11 @@ def flow_id(f: str) -> str:
     return f.split("#", 1)[0]
 
 
+def done_of(ph: dict) -> set[str]:
+    """Fazın bitmiş görevlerinin akışları (dal eki atılır)."""
+    return {flow_id(f) for t in ph["tasks"].values() if t.get("status") == "done" for f in t.get("flows") or []}
+
+
 def package_defs(ap, pkg: str) -> dict:
     """Paketin modüllerinde üst düzeyde tanımlı sınıf ve işlevler: ad -> düğüm."""
     return {n: node for m in ap.idx.mods.values() if m.path == pkg or m.path.startswith(pkg + "/")
@@ -250,19 +255,31 @@ class Plan:
 
     def verified(self, pid: str, ph: dict) -> set[str]:
         """Fazın bitmiş görevlerinin akışları; FR'li fazda önceki fazlarınkiler de (FR'yi önceden doğrulanmış akış karşılar)."""
-        out = {flow_id(f) for t in ph["tasks"].values() if t.get("status") == "done" for f in t.get("flows") or []}
-        if not self.fr_cover(pid)[0]:
-            return out
-        for qid in self.index():
-            if qid != LANE and phase_no(qid) < phase_no(pid):
-                if qid not in self._done:
-                    try:
-                        q = self.load(qid)
-                    except self.c.Refuse:
-                        q = {"tasks": {}}
-                    self._done[qid] = {flow_id(f) for t in q["tasks"].values() if t.get("status") == "done" for f in t.get("flows") or []}
-                out |= self._done[qid]
+        out = done_of(ph)
+        if self.fr_cover(pid)[0]:
+            for qid in self.index():
+                if qid != LANE and phase_no(qid) < phase_no(pid):
+                    out |= self.phase_done(qid)
         return out
+
+    def phase_done(self, qid: str) -> set[str]:
+        """Fazın bitmiş görevlerinin akışları (önbellekli; save temizler). Okunamayan faz boş."""
+        if qid not in self._done:
+            try:
+                self._done[qid] = done_of(self.load(qid))
+            except self.c.Refuse:
+                self._done[qid] = set()
+        return self._done[qid]
+
+    def fr_flows(self, fr: str) -> list[str]:
+        """FR'yi satisfies eden akışlar."""
+        return sorted(f for f, ids in self.reqs()[1].items() if fr in ids)
+
+    def fr_done(self, fr: str) -> bool:
+        """FR karşılandı: onu satisfies eden bir akış herhangi bir fazın bitmiş görevinde. Tahta ve digest bu ölçütü
+        kullanır (kullanıcının gözünden: yapılabiliyor mu); faz kapanışı ise verified ile yalnız o fazı ve öncekileri sayar."""
+        done = set().union(*(self.phase_done(q) for q in self.index() if q != LANE))   # phase_done önbellekli
+        return any(f in done for f in self.fr_flows(fr))
 
     def manifest_error(self) -> str | None:
         """Mimari bildirimi var ama okunamıyorsa nedeni (yoksa None: bildirimsiz proje de plan kurabilir)."""
@@ -912,8 +929,9 @@ class Plan:
                              + (f" ({', '.join(open_[:6])}{', …' if len(open_) > 6 else ''})" if open_ else ""))
                 continue
             lines.append(f"{pid:4} {ph.get('status', 'planned'):8} {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else ""))
+            frs = self.fr_progress(pid)
             if not tasks:
-                lines.append("     görev yok")
+                lines.append("     görev yok" + (f" · {frs}" if frs else ""))
                 continue
             by_tier: dict[int, list[dict]] = {}
             for t in tasks.values():
@@ -928,12 +946,87 @@ class Plan:
             done_flows = self.verified(pid, ph)
             if exit_flows:
                 parts.append(f"çıkış akışı {sum(f in done_flows for f in exit_flows)}/{len(exit_flows)}")
+            if frs:
+                parts.append(frs)
+            gap = self.data_gap(pid) if ph.get("status") == "active" else None
+            if gap:
+                parts.append(gap)
             lines.append("     " + " · ".join(parts))
             counts: dict[str, int] = {}
             for t in tasks.values():
                 counts[t.get("status", "?")] = counts.get(t.get("status", "?"), 0) + 1
             lines.append("     " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        bad = self.reqs()[2]
+        if lines and bad:   # FR satırları ve türeyen çıkış düşer; sessiz kalmasın
+            lines.append(f"{self.std()[0].requirements().FILE} okunamadı ({bad}): FR sayıları gösterilmiyor; nightshift plan check")
+        drafts = self.drafts()
+        if lines and drafts:
+            lines.append(f"onaysız taslak: {', '.join(drafts)} commit'lenmemiş (plan onayı commit'i anar; onaylanınca commit'le)")
         return lines or ["faz yok: nightshift plan phase P1 --title \"...\" --activate"]
+
+    def fr_progress(self, pid: str) -> str:
+        """Tahta satırı: fazın karşılanan FR'leri ("FR 3/5"; ölçüt fr_done); FR'siz fazda boş."""
+        frs = self.fr_cover(pid)[0]
+        return f"FR {sum(map(self.fr_done, frs))}/{len(frs)}" if frs else ""
+
+    def data_gap(self, pid: str) -> str | None:
+        """Tahta parçası: etkin fazın veri kıyasındaki hata sayısı (data-diff --phase). Kod kıyası yapılamayan projede
+        (nosql, eşlemeli) sıfır yazılmaz: yanlış güvence olur. data.yaml yoksa None."""
+        lay, cfg, _ = self.std()
+        if cfg is None or cfg.ts or cfg.data is None:
+            return None
+        try:
+            n = lay.data_diff(self.arch_root, pid)[1]
+        except (lay.LayoutError, ValueError, OSError) as exc:
+            return f"veri kıyası koşmadı ({exc})"
+        if str(cfg.manifest.get("profile") or "") != "sql" or cfg.mapped:
+            return "veri: kod kıyası yok" + (f", {n} plan hatası" if n else "")
+        return f"veri farkı {n}"
+
+    def drafts(self) -> list[str]:
+        """Commit'lenmemiş gereksinim ve veri modeli dosyaları: onaylı plan bunların commit'lenmiş hâline dayanır."""
+        lay = self.std()[0]
+        files = [lay.requirements().FILE, lay.datamodel().FILE]
+        out = self.c.git(["status", "--porcelain", "--", *files], self.project.root)[1]
+        dirty = {ln.split(None, 1)[-1] for ln in out.splitlines() if ln.strip()}   # git çıktısı baştan kırpılmış olabilir
+        return [f for f in files if f in dirty]
+
+    def role_lines(self) -> list[str]:
+        """digest: rol başına kullanıcının gözünden durum, faz sırasıyla; karşılanan FR ✓, öteki planlı fazıyla."""
+        data, _, bad = self.reqs()
+        if data is None or bad:
+            return []
+        rq = self.std()[0].requirements()
+        roles: dict[str, list[str]] = {}
+        for r in sorted(rq.rows(data), key=lambda r: (phase_no(r["phase"]) if PHASE.match(str(r.get("phase"))) else 1 << 30, r["id"])):
+            mark = "✓" if self.fr_done(r["id"]) else f"({r.get('phase') or '?'})"
+            roles.setdefault(str(r.get("actor") or "?"), []).append(f"{r.get('does')} {mark}")
+        return [f"{a}: " + " · ".join(roles[a]) for a in sorted(roles, key=lambda a: (a == rq.SYSTEM, a))]
+
+    def fr_rows(self, phase: str | None) -> list[str]:
+        """plan tasks --reqs: FR başına faz, aktör, akış ve akışın görevi (durumuyla); hesaplanır, yazılmaz."""
+        data, _, bad = self.reqs()
+        rq = self.std()[0].requirements()
+        if bad:
+            raise self.c.Refuse(f"{rq.FILE} okunamadı: {bad}")
+        if data is None:
+            return [f"{rq.FILE} yok: gereksinim listesi kapalı"]
+        by_flow: dict[str, list[str]] = {}
+        for qid in self.index():
+            try:
+                tasks = self.load(qid)["tasks"]
+            except self.c.Refuse:
+                continue
+            for tid, t in tasks.items():
+                for f in t.get("flows") or []:
+                    by_flow.setdefault(flow_id(f), []).append(f"{tid} {t.get('status')}")
+        out = []
+        for r in rq.rows(data):
+            if phase and r.get("phase") != phase:
+                continue
+            how = "; ".join(f"{f}: {', '.join(by_flow.get(f, [])) or 'görev yok'}" for f in self.fr_flows(r["id"])) or "akış yok (akışa satisfies yaz)"
+            out.append(f"{r['id']} {r.get('phase') or '?':3} {r.get('actor') or '?'}: {r.get('does')} — {how}")
+        return out or ["FR yok"]
 
     def select(self, phase: str | None, layer: str | None, kind: str | None, status: str | None, flow: str | None) -> list[str]:
         _, _, pc = self.std()
@@ -1234,6 +1327,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--kind", choices=KINDS)
     s.add_argument("--status", help="virgüllü: todo,taken,waiting,done ...")
     s.add_argument("--flow")
+    s.add_argument("--reqs", action="store_true", help="görev yerine FR listesi: FR başına akış ve akışın görevi (arch/requirements.yaml)")
     s = sub.add_parser("show", help="görev kartı")
     s.add_argument("task")
     s = sub.add_parser("check", help="planı mimariye karşı doğrula")
@@ -1298,6 +1392,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
     pl.require()
     if a.cmd is None:
         print("\n".join(pl.board()))
+        return 0
+    if a.cmd == "tasks" and a.reqs:
+        print("\n".join(pl.fr_rows(a.phase)))
         return 0
     if a.cmd == "tasks":
         rows = pl.select(a.phase, a.layer, a.kind, a.status, a.flow)

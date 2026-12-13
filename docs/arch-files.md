@@ -183,6 +183,8 @@ Durum alanı yoktur: FR'nin karşılanıp karşılanmadığı akışların `sati
 
 **Faz çıkışı.** FR'si olan fazın çıkış akışları o fazın FR'lerini `satisfies` eden akışlardır; o fazda `nightshift plan phase --exit` reddeder. FR'si olmayan faz (ör. P0 iskelet) elle yazılan `--exit`'i kullanır. `nightshift plan check` görevi olan FR'li fazda her FR'nin bir akışın `satisfies`'ında, bu akışların bir görevde (ya da önceki bir fazın bitmiş görevinde) olmasını ister; görevsiz gelecek faz hazırlığı bekler. Faz, görevleri bitince ve çıkış akışlarının hepsi bu fazda ya da önceki bir fazda doğrulanınca biter; arşive geçmeden faz kapısı veri kıyasını ve FR akışlarını ana dalda yeniden sınar ([plan advance](commands/plan.md#nightshift-plan-advance)). Dosya okunamıyorsa hiçbir faz kapanmaz.
 
+**Kim görür.** Writer ve reviewer işin akışlarını karşılayan FR satırlarını ve işin varlıklarının `data.yaml` satırını `nightshift show <iş> --for writer|reviewer` ile alır. Tahta fazın karşılanan FR sayısını (`nightshift plan`), `nightshift plan tasks --reqs` FR başına akışı ve görevi, `nightshift digest` rollere göre listeyi gösterir.
+
 **Var olan projede başlamak.** Dosya yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
 
 ---

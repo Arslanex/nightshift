@@ -769,6 +769,64 @@ def infra_brief(project: Path, files: list[str], work: str = "<iş>") -> list[st
     return out
 
 
+def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<iş>") -> list[str]:
+    """show --for writer|reviewer: işin akışlarını karşılayan FR satırları (kurallarıyla) ve işin dokunduğu varlıkların
+    arch/data.yaml dilimi, kayıttan olduğu gibi. Varlık: FR'nin okuduğu ya da yazdığı, akış adımının kullandığı
+    (infra/<paket>:<ad>) ya da işin model, repo ve koleksiyon dosyası. Planda olmayan alan, tablo ya da kural yetki dışıdır."""
+    rq, dmod, am = requirements(), datamodel(), archmap()
+    reqs, rbad = rq.read(project, NIGHTSHIFT.parse_yaml)
+    data, dbad = dmod.read(project, NIGHTSHIFT.parse_yaml)
+    out = [f"  uyarı: {f} okunamadı ({b}); plan dilimi eksik: tahmin etme" for f, b in ((rq.FILE, rbad), (dmod.FILE, dbad)) if b]
+    ids = {f.split("#")[0] for f in flows}   # dal eki (#not_found) akışın kendisi
+    sat = satisfies_map(project) if reqs is not None and not rbad else {}
+    mine = [r for r in rq.rows(reqs) if any(r["id"] in sat.get(f, []) for f in ids)] if sat else []
+    keys: set[str] = set()
+    for r in mine:
+        keys |= {t.split(".")[0].split("=")[0] for k in ("reads", "writes") for t in rq.targets(r, k)}
+    loaded, fbad = am.load_flows(project, NIGHTSHIFT.parse_yaml)
+    specs = {f["id"]: f.get("spec") for f in loaded}
+    feats = {f"{am.FLOWS_DIR}/{f.split('.')[0]}/" for f in ids}   # yalnız işin akışlarının dosyaları
+    out += [f"  uyarı: {rel}: {msg}; akış adımlarının varlıkları eksik olabilir: tahmin etme"
+            for _, rel, msg in fbad if any(rel.startswith(x) for x in feats)]
+    for f in ids:   # bozuk akış RQ ve F0 denetimine takılır; dilim yalnız okunabileni alır
+        spec = specs.get(f) if isinstance(specs.get(f), dict) else {}
+        steps = spec.get("steps") if isinstance(spec.get("steps"), list) else []
+        if f in specs and (not isinstance(specs[f], dict) or spec.get("steps") not in (None, steps)):
+            out.append(f"  uyarı: akış {f} okunamadı (eşleme ya da steps listesi değil); adımlarının varlıkları eksik: tahmin etme")
+        for step in steps:
+            use = str(step.get("uses") or "") if isinstance(step, dict) else ""
+            if ":" in use:
+                keys.add(use.split(":", 1)[1])
+    for rel in files:   # işin model, repo ya da koleksiyon dosyası (klasörse içindekiler): sahiplik anahtarı (archmap.dep_key)
+        paths = [rel]
+        if rel.endswith("/") or (project / rel).is_dir():
+            here = Path(rel.rstrip("/")).name in am.DATA_DIRS   # klasör models/ repos/ collections/ ise içi
+            paths = [p.relative_to(project).as_posix() for d in am.DATA_DIRS
+                     for p in sorted((project / rel).glob("*.py" if here else f"**/{d}/*.py"))]
+            paths = list(dict.fromkeys(paths))
+        for path in paths:
+            parts = path.split("/")
+            k = am.dep_key("/".join(parts[parts.index("infra"):]).removesuffix(".py")) if "infra" in parts else None
+            if k and ":" in k:
+                keys.add(k.split(":", 1)[1])
+    if mine:
+        raw = reqs.get("rules")
+        rules = {str(x.get("id")): x.get("does") for x in (raw if isinstance(raw, list) else []) if isinstance(x, dict)}
+        out.append(f"  gereksinimler ({rq.FILE}; işin akışlarını karşılayanlar, olduğu gibi):")
+        for r in mine:
+            bits = [f"{k}: {', '.join(rq.targets(r, k))}" for k in ("reads", "writes", "uses") if rq.targets(r, k)]
+            who = f"{r.get('actor')}" + (f", {r['scope']}" if r.get("scope") else "") + (f", {r['trigger']}" if r.get("trigger") else "")
+            out.append(f"    {r['id']} ({who}): {r.get('does')}" + (f"  [{'; '.join(bits)}]" if bits else ""))
+            for rid in rq.targets(r, "rules"):
+                out.append(f"      kural {rid}: {rules.get(rid, '?')}")
+    ents = {n: sp for n, sp in dmod.entities(data).items() if keys & set(dmod.keys_of(n, sp))}
+    if ents:
+        out.append(f"  veri modeli ({dmod.FILE}; planda olmayan alan, tablo ya da kural gerekiyorsa: nightshift block {work} yetki-yok, "
+                   "notta 'mimari öneri: …'):")
+        out += [f"    {n} ({sp.get('feature')}): {dmod.entity_line(sp)}" for n, sp in ents.items()]
+    return out
+
+
 def edit_list(text: str, block: str, layer: str, change) -> str | None:
     """architecture.yaml '<block>:' altındaki '<layer>: [a, b]' satırını change(öğeler) ile yeniden yazar; satır o blokta
     yoksa None. unplan, register ve resource add ortak kullanır."""

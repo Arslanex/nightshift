@@ -48,6 +48,24 @@ def entities(data: dict | None) -> dict[str, dict]:
     return {str(k): v for k, v in ((data or {}).get("entities") or {}).items() if isinstance(v, dict)}
 
 
+def entity_line(spec: dict) -> str:
+    """Varlığın planı tek satırda (show --for): alan tip[→hedef on_delete][değerler] null unique pii; unique grupları."""
+    fields = spec.get("fields") if isinstance(spec.get("fields"), dict) else {}
+    row = []
+    for name, f in fields.items():
+        f = f if isinstance(f, dict) else {}
+        t = str(f.get("type") or "?")
+        if t == "ref":
+            t += f"→{f.get('to')}" + (f" on_delete {f['on_delete']}" if f.get("on_delete") else "")
+        elif t == "enum":
+            vals = f.get("values")
+            t += f"[{'|'.join(map(str, vals if isinstance(vals, list) else []))}]"
+        row.append(f"{name} {t}" + "".join(f" {k}" for k in ("null", "unique", "pii") if f.get(k) is True))
+    raw = spec.get("unique")
+    groups = [g for g in (raw if isinstance(raw, list) else []) if isinstance(g, list)]
+    return ("; ".join(row) or "alan planlanmadı (yalnız sahiplik)") + ("; unique " + ", ".join(f"({', '.join(map(str, g))})" for g in groups) if groups else "")
+
+
 def keys_of(name: str, spec: dict) -> list[str]:
     """Varlığın sahiplik anahtarları: adı ve modules diğer adları (archmap.dep_key kökleri)."""
     mods = spec.get("modules") or []

@@ -1513,6 +1513,12 @@ def show_for(project: Project, rec: dict, role: str) -> None:
                 print(line_)
         except (lay.LayoutError, ValueError, OSError) as exc:   # bozuk bildirim ya da kayıt: rol görsün (stdout)
             print(f"  uyarı: dış kaynak dilimi okunamadı ({exc}); dış kaynak bağlamı eksik: tahmin etme")
+        wt = Path(rec.get("worktree") or "")
+        try:   # planlı gereksinim ve veri, işin dalından (commit'lenmiş plan; ana ağaçtaki taslak değil): writer planlandığı gibi yazar
+            for line_ in lay.plan_brief(wt if wt.name and wt.is_dir() else project.root, rec.get("files") or [], rec.get("flows") or [], rec["id"]):
+                print(line_)
+        except (ValueError, OSError) as exc:
+            print(f"  uyarı: plan dilimi okunamadı ({exc}); gereksinim ve veri bağlamı eksik: tahmin etme")
     if role != "tester":
         hits, unlinked = related_decisions(project, rec)
 
@@ -2098,6 +2104,10 @@ def cmd_digest(project: Project, a) -> int:
     if pl.ready():
         print("plan:")
         print("\n".join("  " + ln for ln in pl.board()))
+        roles = pl.role_lines()
+        if roles:   # kullanıcının gözünden: rol başına ne yapılabiliyor (✓) ve ne hangi fazda gelecek
+            print("rollere göre (arch/requirements.yaml; ✓ doğrulandı, parantezde planlı faz):")
+            print("\n".join("  " + ln for ln in roles))
     pm = plan_module()
     due = pm.backlog_due(sys.modules[__name__], pl, [])
     if due:

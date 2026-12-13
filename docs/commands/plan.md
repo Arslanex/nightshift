@@ -36,7 +36,7 @@ Hatalar `nightshift: <mesaj>` biçiminde stderr'e yazılır. Çıkış kodları:
 
 ### nightshift plan
 
-**Ne yapar.** Argümansız çağrılınca plan tahtasını gösterir: her faz için durum, başlık, hedef, katman başına biten/toplam görev, çıkış akışı sayısı ve durum sayıları. Arşivlenmiş faz tek satırdır. Faz yoksa nasıl açılacağını söyler.
+**Ne yapar.** Argümansız çağrılınca plan tahtasını gösterir: her faz için durum, başlık, hedef, katman başına biten/toplam görev, çıkış akışı sayısı, FR'li fazda karşılanan FR sayısı (`FR 3/5`: akışı bu fazda ya da önce bitmiş görevde doğrulanan), etkin fazda veri kıyasındaki hata sayısı (`veri farkı 0`, `layout data-diff --phase`; kod kıyası olmayan projede, ör. nosql, `veri: kod kıyası yok`) ve durum sayıları. `arch/requirements.yaml` ya da `arch/data.yaml` commit'lenmemişse sonda `onaysız taslak` satırı çıkar: plan onayı commit'lenmiş hâle dayanır. `arch/requirements.yaml` okunamıyorsa FR sayıları yerine bunu söyleyen tek satır çıkar. Arşivlenmiş faz tek satırdır. Faz yoksa nasıl açılacağını söyler.
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -62,7 +62,7 @@ M    şerit    Bakım şeridi: 1 açık, 2 bitmiş (M-I03)
 
 ### nightshift plan tasks
 
-**Ne yapar.** Görevleri tek satırda listeler (kimlik, durum, tür, dokunduğu paketler, başlık, bağlı iş ve beklediği görev). Süzgeçsiz çağrılırsa aktif fazı ve bakım şeridinin açık görevlerini listeler.
+**Ne yapar.** Görevleri tek satırda listeler (kimlik, durum, tür, dokunduğu paketler, başlık, bağlı iş ve beklediği görev). Süzgeçsiz çağrılırsa aktif fazı ve bakım şeridinin açık görevlerini listeler. `--reqs` görev yerine FR listesi verir (faz verilirse yalnız o fazın): FR, faz, aktör, cümle ve onu karşılayan her akış için akışın görevi ve durumu; akışı olmayan FR "akış yok" der.
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -70,6 +70,7 @@ M    şerit    Bakım şeridi: 1 açık, 2 bitmiş (M-I03)
 
 ```bash
 nightshift plan tasks [<faz>] [--layer <katman|kod>] [--kind <tür>] [--status <durum[,durum]>] [--flow <akış>]
+nightshift plan tasks [<faz>] --reqs
 ```
 
 **Örnek.**

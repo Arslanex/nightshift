@@ -1461,6 +1461,17 @@ class DataModel(unittest.TestCase):
         self.assertIn("kapalı", lines[0])
         self.assertEqual(n, 0)
 
+    def test_plan_brief_quotes_the_planned_entities_of_the_work(self):
+        p = self.project(self.PLAN)
+        whole = lay.plan_brief(p.root, ["src/app/infra/database/"], [], "W-1")      # klasör görevi: paketin varlıkları
+        self.assertIn("    application (applications): student_id ref→student on_delete restrict; period text; "
+                      "status enum[draft|submitted]; note text null; unique (student_id, period)", whole)
+        self.assertIn("    student (applications): email text unique pii", whole)
+        one = lay.plan_brief(p.root, ["src/app/infra/database/models/student.py"], [], "W-1")
+        self.assertTrue(any(ln.startswith("    student ") for ln in one))
+        self.assertFalse(any(ln.startswith("    application ") for ln in one))
+        self.assertEqual(lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1"), [])
+
     def test_plan_equal_to_code(self):
         p = self.project(self.PLAN)
         self.assertEqual(self.dm(p), ([], []))   # birincil anahtar ve tenant_id planda yazılmaz, ilişki alan değil

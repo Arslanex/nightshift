@@ -351,6 +351,57 @@ class Plan(unittest.TestCase):
         r.out("plan", "add", "P2", "--title", "Depo", "--touch", "infra/store")
         self.assertIn("W-0002 açıldı", r.out("take", "P2-I01"))  # arşivlenen kimlik yeniden verilmez
 
+    def test_requirements_are_visible_to_agents_and_user(self):
+        r = Repo()
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrules:\n  - {id: R-0001, does: \"en yeni önce\"}\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], rules: [R-0001], phase: P1}\n"
+            "  - {id: FR-0002, feature: downloads, actor: user, does: \"indirme ister\", writes: [downloads], phase: P2}\n")
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        (r.root / "arch/data.yaml").write_text("entities: {}\n")
+        r.out("layout", "migrate")                                           # owns -> arch/data.yaml
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "phase", "P2", "--title", "İndirme")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        board = r.out("plan")
+        self.assertIn("FR 0/1", board)
+        self.assertIn("görev yok · FR 0/1", board)                           # görevsiz faz da kapsamını gösterir
+        self.assertIn("veri: kod kıyası yok", board)                         # nosql: "veri farkı 0" yanlış güvence olurdu
+        self.assertNotIn("onaysız taslak", board)
+        reqs = r.out("plan", "tasks", "--reqs")
+        self.assertIn("FR-0001 P1  user: kitaplığı görür — library.library.browse: P1-F01 todo", reqs)
+        self.assertIn("FR-0002 P2  user: indirme ister — akış yok (akışa satisfies yaz)", reqs)
+        r.commit("görev")
+        r.out("take", "P1-F01")
+        brief = r.out("show", "W-0001", "--for", "writer")
+        for want in ("gereksinimler (arch/requirements.yaml", "FR-0001 (user): kitaplığı görür  [reads: media]",
+                     "kural R-0001: en yeni önce", "veri modeli (arch/data.yaml", "media (library): alan planlanmadı"):
+            self.assertIn(want, brief)
+        self.assertNotIn("FR-0002", brief)                                    # yalnız işin akışını karşılayan FR
+        wflow = r.wt("W-0001") / "arch/flows/library/library.yaml"
+        good = wflow.read_text()
+        wflow.write_text(good.replace("browse:\n", "browse: [1, 2]\nold_browse:\n", 1))   # bozuk akış: dilim çökmez
+        broken = r.out("show", "W-0001", "--for", "reviewer")
+        self.assertIn("uyarı: akış library.library.browse okunamadı", broken)  # sessiz kalmaz
+        wflow.write_text(good)
+        (r.root / "arch/requirements.yaml").write_text((r.root / "arch/requirements.yaml").read_text() + "\n")
+        self.assertIn("onaysız taslak: arch/requirements.yaml commit'lenmemiş", r.out("plan"))
+        self.assertIn("user: kitaplığı görür (P1) · indirme ister (P2)", r.out("digest"))
+        r.commit("taslak")
+        svc = r.wt("W-0001") / "src/app/features/library/service.py"
+        svc.write_text(svc.read_text() + "\n")
+        res = r.finish("W-0001", gates=("test", "flows"))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("FR 1/1", r.out("plan"))                               # tahta ve digest aynı ölçüt
+        self.assertIn("user: kitaplığı görür ✓ · indirme ister (P2)", r.out("digest"))
+        good = (r.root / "arch/requirements.yaml").read_text()
+        (r.root / "arch/requirements.yaml").write_text("- bozuk\n")
+        self.assertIn("arch/requirements.yaml okunamadı", r.out("plan"))
+        (r.root / "arch/requirements.yaml").write_text(good)
+
     def test_requirements_derive_exit_flows_and_coverage(self):
         r = Repo()
         stub_tests(r)
