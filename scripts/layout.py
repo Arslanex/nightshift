@@ -2206,13 +2206,8 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
     tests = cfg.manifest.get("tests") or {}
-    troot = tests.get("root") or (src if cfg.ts else "tests")   # frontend testleri widget klasöründe (kaynak ağacında)
-    run = None
-    if tests.get("run"):   # kapı komutu: {ids} test kökü olur; {report} yalnız verify --run'ındır, rapor seçenekleri düşer
-        toks = shlex.split(str(tests["run"]).replace("{ids}", troot))
-        if any("{report}" in t for t in toks):
-            toks = [t for t in toks if "{report}" not in t and not t.startswith("--reporter")]
-        run = " ".join(toks)
+    troot = NIGHTSHIFT.tests_root(cfg.manifest)   # frontend testleri widget klasöründe (kaynak ağacında)
+    run = NIGHTSHIFT.app_test_command(cfg.project)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     side = _side_areas(project, {top, troot.split("/")[0]}, q)
@@ -2222,7 +2217,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     apps = [app_folder(src), *(ln.split(":")[0].strip() for ln in side if re.match(r"  \S", ln))]
     for d in filter(None, apps):   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
         config += [f"{d}/{x}" for x in deps]
-    common = [f"    rules: {RULES_FILE}", '    lint: ["nightshift layout check"]'] + ([f"    test: {q([run])}"] if run else [])
+    common = [f"    rules: {RULES_FILE}", '    lint: ["nightshift layout check"]'] + ([f"    test: {NIGHTSHIFT.APP_TEST}   # komut architecture.yaml tests.run'dan gelir"] if run else [])
     out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
     if paths:
@@ -2252,7 +2247,8 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         f"- Yerleşim ve import yönü: `nightshift layout check` (standart: {cfg.std}" + (f", profil: {cfg.manifest['profile']}" if cfg.manifest.get("profile") else "") + "). Temiz olmadan teslim yok.",
         "- Mimari haritası `arch/` altındadır; türetilen dosyalar elle düzenlenmez.",
         "- Akışın niyeti `arch/flows/<feature>/<kavram>.yaml`'dadır; kod ona uyar, her dalın testi vardır (`nightshift layout verify`). Akışı dosyayı açmadan oku: `nightshift layout flow <kimlik>`.",
-        *([f"- Test: `{run}`"] if run else ["- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı."]),
+        "- Test: `arch/architecture.yaml` `tests.run` (kapı, faz çıkışı ve `nightshift layout verify --run` aynı komutu koşar)." if run
+        else "- Test komutu `arch/architecture.yaml` `tests.run` alanına yazılmalı.",
         "- Para, yetki, silme ve veri bütünlüğü mantığı aynı işte test alır.", ""])
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
 
@@ -2858,7 +2854,7 @@ def code_command(project: Path, args) -> int:
                 + ("" if args.all or not flows else "  (her satır: --all)"))
             if proj.run_note:
                 say(f"test komutu test koşamadı: {proj.run_note}. Kod değil komut ya da ortam (yorumlayıcı, bağımlılık): "
-                    f"{MANIFEST} tests.run satırını kapının test komutuyla aynı yorumlayıcıya getir; bu dallar ne geçti ne kaldı.")
+                    f"{MANIFEST} tests.run satırını projenin yorumlayıcısıyla (bağımlılıkların kurulu olduğu) koşacak biçimde düzelt; bu dallar ne geçti ne kaldı.")
             if proj.env_note:
                 say("ortam hazır değil: testler bağlanamadı; bu dallar ne geçti ne kaldı, servisleri başlatıp --run'ı yeniden koş.")
                 for line in env_hint(project, proj.env_hosts):

@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -139,6 +140,31 @@ class InitOnExistingProject(unittest.TestCase):
             (root / "frontend").mkdir()                                     # issue #4: aynı depoda frontend ve dağıtım
             (root / "frontend/package.json").write_text('{"scripts": {"test": "vitest run"}}')
             own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
+            self.assertEqual(own["areas"]["code"]["test"], "app")   # test komutunun tek yeri architecture.yaml tests.run
+            (root / ".claude").mkdir(exist_ok=True)
+            (root / ".claude/ownership.yaml").write_text(lay.ownership_draft(root)[0])
+            resolved = lay.NIGHTSHIFT.Project(root).ownership()["areas"]["code"]["test"]
+            self.assertEqual(resolved, [lay.NIGHTSHIFT.app_test_command(root)])
+            self.assertIn("backend/tests", resolved[0])   # {ids} test kökü olur
+            ns = lay.NIGHTSHIFT
+            self.assertEqual(ns.gate_line('uv run pytest -k "not slow" {ids}', "t"), 'uv run pytest -k "not slow" t')   # tırnak korunur
+            self.assertEqual(ns.gate_line("cd web && vitest run --reporter json --outputFile {report} -t 'a b' {ids}", "src"),
+                             "cd web && vitest run -t 'a b' src")
+            self.assertEqual(ns.gate_line("pytest {ids} --junitxml={report} 2>&1 | tee o.log", "t"), "pytest t 2>&1 | tee o.log")
+            self.assertEqual(ns.gate_line("FOO=$(pwd) pytest {ids} --junit-xml {report} -q", "t"), "FOO=$(pwd) pytest t -q")
+            self.assertEqual(ns.gate_line("pytest -x --junitxml={report} {ids}", "t"), "pytest -x t")   # önceki bayrak kalır
+            self.assertEqual(ns.gate_line('vitest run --outputFile "{report}" {ids}', "t"), "vitest run t")
+            self.assertEqual(ns.gate_line("pytest --junitxml out/{report}.xml {ids}", "t"), "pytest t")
+            self.assertEqual(ns.gate_line("vitest run --reporter=dot {ids}", "t"), "vitest run --reporter=dot t")   # {report} yoksa dokunulmaz
+            (root / ".claude/ownership.yaml").write_text('areas:\n  code:\n    paths: ["**"]\n    test: [app, "echo ek"]\n')
+            self.assertEqual(ns.Project(root).ownership()["areas"]["code"]["test"], [resolved[0], "echo ek"])
+            man = root / "arch/architecture.yaml"
+            man.write_text(re.sub(r"(?m)^  run: .*\n", "", man.read_text()))
+            areas = ns.Project(root).ownership()["areas"]
+            self.assertEqual(areas["code"]["test"], ["echo ek"])
+            with self.assertRaises(ns.Refuse) as ctx:   # tests.run yokken test kapısı sessizce düşmez
+                ns.require_test(areas, ["code"])
+            self.assertIn("tests.run yok", str(ctx.exception))
             hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
             for f in ("backend/pyproject.toml", "backend/alembic.ini", "frontend/package.json", "frontend/package-lock.json", "pyproject.toml"):
                 self.assertIn("config", hit(f), f)                          # bağımlılık dosyası kod değil yapılandırma (C3)

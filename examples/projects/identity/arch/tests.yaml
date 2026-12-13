@@ -1,7 +1,6 @@
 # Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).
 # özet: 1 dosya, 6 test · testi bulunmayan giriş 3/3 · testi bulunmayan akış dalı 0/6
 root: "tests"
-run: "python -m pytest -q {ids}"
 kinds:
   unit: {files: 1, tests: 6}
 untested_entries:

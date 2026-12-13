@@ -15,7 +15,7 @@ Kapı, işin kapanabilmesi için geçmesi gereken otomatik denetimdir.
 | Kapı | Ne koşar | Nereden gelir |
 |---|---|---|
 | `lint` | Alanın lint komutları, genellikle `nightshift layout check` (mimari kurallar) ve projenin lint aracı | `.claude/ownership.yaml` içindeki alanın `lint:` satırı |
-| `test` | Alanın test komutu | `.claude/ownership.yaml` içindeki alanın `test:` satırı |
+| `test` | Alanın test komutu | `.claude/ownership.yaml` içindeki alanın `test:` satırı; taslağın yazdığı `test: app` komutu `arch/architecture.yaml` `tests.run`'dan alır (`{ids}` test kökü olur) |
 | `flows` | İşin akışlarının her dalının testi; niyet, kod ve testin birbirini tutması | İş `--flow` ile açıldıysa eklenir |
 
 İş açılırken nightshift dosyaların düştüğü bütün alanların kapılarını toplar ve iş kaydına yazar. `nightshift open` çıktısındaki `kapılar:` satırı bunları gösterir:
@@ -76,13 +76,13 @@ Veritabanı kapalıysa `verify --run` dalları kırmızı değil "koşulamadı" 
 
 ## Projeni hazırlamak
 
-- [ ] **Test komutu `ownership.yaml`'da doğru.** Projenin gerçek komutunu yaz: `uv run pytest -q`, `python -m pytest -q tests`, `npm test` gibi. Her alanın kendi komutu olabilir.
+- [ ] **Test komutu `tests.run`'da doğru.** Projenin gerçek komutunu `arch/architecture.yaml` `tests.run`'a yaz (`uv run pytest -q {ids}`, `npm test -- {ids}` gibi); `ownership.yaml` onu `test: app` ile anar. Bir alana başka komut gerekiyorsa o alanın `test:` satırına liste olarak elle yazılır.
 - [ ] **Komut proje kökünden ve worktree'den çalışıyor.** nightshift komutu işin worktree'sinde koşar; mutlak yol ya da senin kabuğuna özgü takma ad kullanma.
 - [ ] **Testler bugün geçiyor.** Önceden kırmızı olan bir test ilgisiz işleri de kırmızı gösterir. Düzeltilemiyorsa nightshift'e ayrı bir düzeltme işi olarak ver.
 - [ ] **Testler hızlı.** Kapılar her turda yeniden koşar; yavaş bir paket her işi yavaşlatır ve pahalılaştırır.
 - [ ] **Servisler ayakta** (veritabanı, kuyruk). Test bunlara bağlanıyorsa onları sen başlatırsın; ajanlar `docker compose` koşamaz.
 - [ ] **`.env` tam.** `nightshift env check` eksikleri değer göstermeden söyler. Tester `.env`'i okuyamaz; eksik değişken kapıyı etkiliyorsa raporunda adıyla yazar.
-- [ ] **Akış testleri için `tests.run`.** `arch/architecture.yaml` içindeki `tests.run` alanı `verify --run`'ın komutudur. Proje aracınla aynı olsun.
+- [ ] **`tests.run` tek komut.** Aynı alan görev kapısının (`test: app`), faz çıkışının ve `verify --run`'ın komutudur; değiştirince açık işler `nightshift rescope W-xxxx` ile yeni komutu alır.
 
 ## Yazar da test yazar
 

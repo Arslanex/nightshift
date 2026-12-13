@@ -159,7 +159,7 @@ $ nightshift layout verify identity.identity.register --run
    ? dal ok       test_register_ok  tests/unit/features/identity/test_service.py:19  koşulamadı: No module named pytest
    ? dal taken    test_register_email_taken  tests/unit/features/identity/test_service.py:24  koşulamadı: No module named pytest
 verify: 0/1 akış tam; 1 akışın testi koşulamadı  (her satır: --all)
-test komutu test koşamadı: No module named pytest. Kod değil komut ya da ortam (yorumlayıcı, bağımlılık): arch/architecture.yaml tests.run satırını kapının test komutuyla aynı yorumlayıcıya getir; bu dallar ne geçti ne kaldı.
+test komutu test koşamadı: No module named pytest. Kod değil komut ya da ortam (yorumlayıcı, bağımlılık): arch/architecture.yaml tests.run satırını projenin yorumlayıcısıyla (bağımlılıkların kurulu olduğu) koşacak biçimde düzelt; bu dallar ne geçti ne kaldı.
 ```
 
 (Çıkış kodu 1.)
@@ -887,7 +887,7 @@ areas:
     risk: C3
     rules: .claude/rules/project.md
     lint: ["nightshift layout check"]
-    test: ["python -m pytest -q tests"]
+    test: app   # komut architecture.yaml tests.run'dan gelir
   arch:                 # mimari haritası, kurallar ve bu dosya: yapısal değişiklik
     paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]
 …

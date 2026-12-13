@@ -287,12 +287,11 @@ public:
 
 ### arch/tests.yaml
 
-Test türleri (unit, integration, e2e, smoke, özel) için dosya ve test sayısı, testi olmayan girişler ve `verified`. `verified` yalnız `nightshift layout facts --run` testleri gerçekten koşunca dolar (sonuç, commit, tarih); koşulmamışsa hiçbir şey doğrulanmış sayılmaz.
+Test türleri (unit, integration, e2e, smoke, özel) için dosya ve test sayısı, testi olmayan girişler ve `verified`. Test komutu burada yazılmaz: tek yeri `architecture.yaml` `tests.run`. `verified` yalnız `nightshift layout facts --run` testleri gerçekten koşunca dolar (sonuç, commit, tarih); koşulmamışsa hiçbir şey doğrulanmış sayılmaz.
 
 ```yaml
 # özet: 1 dosya, 6 test · testi bulunmayan giriş 3/3 · testi bulunmayan akış dalı 0/6
 root: "tests"
-run: "python -m pytest -q {ids}"
 kinds:
   unit: {files: 1, tests: 6}
 untested_entries:
@@ -370,11 +369,11 @@ Listeyi yazmadan görmek: `nightshift layout baseline --list` (kural ve pakete g
 
 ## arch/product.md
 
-**Ne:** ürünün düz dille tanımı: kim için, hangi sorun, başarı ölçüsü, özellik kartları, faz planı. `/nightshift:shape` bu dosyayı yazar; sonraki istekler bu kartlara bağlanır.
+**Ne:** ürünün düz dille tanımı: kim için, hangi sorun, başarı ölçüsü, özellik kartları, fazların listesi (kimlik ve başlık; amaç ve çıkış ölçütü yalnız `.claude/plan`'da durur, `nightshift plan` gösterir). `/nightshift:shape` bu dosyayı yazar; sonraki istekler bu kartlara bağlanır.
 **Kim yazar:** ana oturum, kullanıcıyla konuşarak ve onayıyla. Alt ajanlar yazamaz (koruma engeller). Var olan projede bir kez geriye dönük yazılır (koddan çıkan özellik haritası kullanıcıya doğrulatılır).
 **Elle düzenlenir mi:** Evet, insan onayıyla.
 
-Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına kart: amaç, kullanan, veri, dış servis, bağlı olduğu özellik, faz) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
+Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına kart: amaç, kullanan, slug (feature paketinin adı), bağlı olduğu özellik, faz; veri sahipliği `architecture.yaml` `owns`'ta, dış servis `system.yaml` `resources`'ta durur, kartta tekrar edilmez) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
 
 ---
 
@@ -505,7 +504,7 @@ areas:
     risk: C3
     rules: .claude/rules/project.md
     lint: ["nightshift layout check"]
-    test: ["python3 tests/runner.py tests"]
+    test: app   # komut architecture.yaml tests.run'dan gelir
   arch:                 # mimari haritası, kurallar ve bu dosya: yapısal değişiklik
     paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]
     risk: C3
@@ -516,7 +515,7 @@ areas:
     risk: C2
     rules: .claude/rules/project.md
     lint: ["nightshift layout check"]
-    test: ["python3 tests/runner.py tests"]
+    test: app   # komut architecture.yaml tests.run'dan gelir
   docs:
     paths: ["docs/**", "*.md"]
     exclude: ["arch/**", ".claude/**"]
@@ -535,7 +534,7 @@ risk:
 | `areas.<ad>.paths` / `exclude` | Alana giren yollar (glob) ve çıkarılanlar |
 | `areas.<ad>.risk` | Risk sınıfı; `risk:` tablosuna işaret eder |
 | `areas.<ad>.rules` | Alanın kural dosyası (`.claude/rules/…`) |
-| `areas.<ad>.lint` / `test` | Kapı komutları; bir işin dosyaları birden çok alana düşerse hepsinin komutu koşar |
+| `areas.<ad>.lint` / `test` | Kapı komutları; bir işin dosyaları birden çok alana düşerse hepsinin komutu koşar. `test: app` test komutunu `architecture.yaml` `tests.run`'dan alır (`{ids}` test kökü olur): komut tek yerde durur, orada değişince kapı da değişir. Taslak bunu yazar; başka bir komut gerekiyorsa elle yazılır (düz metin tek komuttur, liste birden çok; listede `app` de geçebilir) |
 | `areas.<ad>.locks` | Aynı anda tek işin tutabileceği kaynak adları |
 | `unowned` | Hiçbir alana girmeyen ama bilerek serbest bırakılan yollar (`nightshift unowned` listeler) |
 | `risk.<sınıf>` | `review` ve `approval` bayrakları: inceleme ve insan onayı gerekir mi |

@@ -268,12 +268,10 @@ def tests_doc(p, am, verified: str = "") -> str:
             if isinstance(oc, dict):
                 branches += 1
                 missing += str(oc.get("test")) in ("eksik", "TODO", "None") or not p.tests.get(str(oc.get("test")))
-    run = (p.cfg.manifest.get("tests") or {}).get("run") or "-"
     out = ["# Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).",
            f"# özet: {sum(v[0] for v in kinds.values())} dosya, {sum(v[1] for v in kinds.values())} test · "
            f"testi bulunmayan giriş {len(untested)}/{len(es)} · testi bulunmayan akış dalı {missing}/{branches}",
            f"root: {q(am.tests_root(p.cfg).relative_to(p.cfg.project).as_posix())}",
-           f"run: {q(run)}",
            "kinds:"]
     for k in [*[k for k in KNOWN_KINDS if k in kinds], *sorted(k for k in kinds if k not in KNOWN_KINDS)]:
         files_n, tests_n = kinds[k]

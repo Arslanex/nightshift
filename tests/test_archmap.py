@@ -499,7 +499,8 @@ class Contradictions(unittest.TestCase):
             made = lay.init(root, "frontend", None, None)
             self.assertTrue(any("package.json, tsconfig.json yok" in m for m in made))
             own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
-            test = own["areas"]["code"]["test"][0]
+            self.assertEqual(own["areas"]["code"]["test"], "app")   # komut tests.run'dan çözülür
+            test = lay.NIGHTSHIFT.app_test_command(root)
             self.assertNotIn("{report}", test)
             self.assertNotIn("--reporter", test)
             self.assertTrue(test.endswith(" src"), test)

@@ -34,7 +34,7 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `nightshift:write
 7. `nightshift close <W-xxxx>` çalıştır. Reddederse çıktıdaki her eksiği gider (rapor bayatsa tester'ı yeniden çağır) ya da kullanıcıya sor.
 8. Kapanan işlerin commit kimliklerini ve dal adlarını (`nightshift/W-xxxx`) kullanıcıya bildir. Plansız işte birleştirme, push ve PR kullanıcının kararıdır; onaylı plan yürütülürken iş yerelde birleşir (`plan.md`), push ve PR yine kullanıcının.
 
-Kullanıcı `.claude/ownership.yaml`'da kapı komutunu ya da sınıfı değiştirdiyse açık iş `nightshift rescope W-xxxx` ile yeni hâli alır; sonra tester'ı yeniden çağır. Yazar kapsam dışı bir dosyaya takıldıysa (ör. değişen fonksiyonun eski testi) işi iptal etme: plansız işte `nightshift rescope W-xxxx --file <yol> --why "<neden>"`, plan görevinde `plan.md`.
+Kullanıcı `.claude/ownership.yaml`'da kapı komutunu ya da sınıfı, ya da `arch/architecture.yaml` `tests.run`'ı değiştirdiyse açık iş `nightshift rescope W-xxxx` ile yeni hâli alır; sonra tester'ı yeniden çağır. Yazar kapsam dışı bir dosyaya takıldıysa (ör. değişen fonksiyonun eski testi) işi iptal etme: plansız işte `nightshift rescope W-xxxx --file <yol> --why "<neden>"`, plan görevinde `plan.md`.
 
 Dur ve sor (plansız işte; onaylı plan yürütülürken bunlar kenara alınır, `plan.md`): production'a dokunan istek, onay gerektiren risk sınıfı (6. adım), onaylı bir kararla çelişki, iş kaydı dışına yazma ihtiyacı, herhangi bir `nightshift block` durumu. Bir ajan `nightshift block` yazdıysa `nightshift status` ile engelin durumunu ve sorusunu oku, soruyu kullanıcıya aynen ilet; cevap gelince `nightshift claim <W-xxxx>` ile işi geri al.
 

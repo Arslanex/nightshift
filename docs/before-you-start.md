@@ -91,7 +91,7 @@ nightshift sürekli `nightshift`, `git` ve test komutları çalıştırır. Bunl
 }
 ```
 
-Test komutunu kendi projenin komutuyla değiştir (`uv run pytest`, `npm test` gibi; hangisi olduğunu `arch/architecture.yaml` içindeki `tests.run` alanında ve `.claude/ownership.yaml` içindeki `test` satırında görürsün). Dağıtım araçları kullanıyorsan (`docker`, `ssh`, `kubectl` gibi) onları da `deny` listesine ekle.
+Test komutunu kendi projenin komutuyla değiştir (`uv run pytest`, `npm test` gibi; hangisi olduğunu `arch/architecture.yaml` içindeki `tests.run` alanında görürsün; `.claude/ownership.yaml` onu `test: app` ile anar). Dağıtım araçları kullanıyorsan (`docker`, `ssh`, `kubectl` gibi) onları da `deny` listesine ekle.
 
 **Geniş `git` izni `git push`'u da kapsar.** `Bash(git *)` yazdığında push de izinli olur. Bu yüzden `deny` kuralları şarttır: push, PR açmak ve sürüm yayımlamak senin kararındır. Deny kuralları komutun yazılışına bakar; `git -C . push` gibi başka yazılış eşleşmez. Asıl güvence ana oturumun izin tablosudur ([safety.md](architecture/safety.md#ana-oturumun-izin-tablosu)); alt ajanlarda ayrıca guard push'u engeller.
 

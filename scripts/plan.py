@@ -1387,13 +1387,10 @@ def skipped_tests(output: str) -> tuple[int, list[str]]:
     return count, names
 
 
-def exit_command(run: str, root: str) -> str:
+def exit_command(c, run: str, root: str) -> str:
     """Faz çıkış komutu: tests.run kabukta olduğu gibi koşar ({ids} test kökü). Rapor seçenekleri düşer; pytest'e -rs
     (atlananların adı ve nedeni) pytest sözcüğünün hemen arkasına eklenir, boru ya da && sonrasına değil."""
-    import shlex
-    line = run.replace("{ids}", root)
-    if "{report}" in line:   # rapor seçenekleri yalnız verify --run'ındır (görev kapısıyla aynı ayıklama)
-        line = " ".join(t for t in shlex.split(line) if "{report}" not in t and not t.startswith("--reporter"))
+    line = c.gate_line(run, root)   # görev kapısıyla aynı yerleştirme ve ayıklama
     if not re.search(r"(?:^|\s)-r\w", line):
         line = re.sub(r"(?:^|(?<=[\s/]))pytest(?=\s|$)", "pytest -rs", line, count=1)   # komut olarak pytest (pytest-env klasörü değil)
     return line
@@ -1432,9 +1429,9 @@ def exit_tests(c, pl: Plan, project) -> str | None:
     tests = (cfg.manifest.get("tests") or {}) if cfg else {}
     if not tests.get("run"):
         return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
-    root = tests.get("root") or (cfg.src.relative_to(cfg.project).as_posix() if cfg.ts else "tests")   # kapıdaki gibi göreli
+    root = c.tests_root(cfg.manifest)   # kapıdaki gibi göreli
     env = tests.get("env") or {}
-    line = exit_command(str(env.get("run") or tests["run"]), str(root))
+    line = exit_command(c, str(env.get("run") or tests["run"]), str(root))
     limit = float(project.setting("gate_timeout_minutes"))
     if gate_missing(cfg):
         print(f"uyarı: {GATE_MISSING}", flush=True)

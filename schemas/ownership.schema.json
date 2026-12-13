@@ -24,7 +24,7 @@
           "checks": {"type": "array", "items": {"type": "string"}},
           "risk": {"type": "string"},
           "locks": {"type": "array", "items": {"type": "string"}},
-          "test": {"type": "array", "items": {"type": "string"}},
+          "test": {"type": ["array", "string"], "items": {"type": "string"}, "description": "kapı test komutları (düz metin tek komuttur); app öğesi architecture.yaml tests.run olur"},
           "lint": {"type": "array", "items": {"type": "string"}}
         }
       }

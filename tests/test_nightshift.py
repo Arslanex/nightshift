@@ -473,6 +473,23 @@ class RescopeOutsidePlanTests(Base):
         self.assertEqual(self.r.nightshift("scope", "W-0001", cwd=self.r.wt()).returncode, 0)   # artık kapsam içinde
         self.assertEqual(self.r.open("src/b.py", title="ikinci").returncode, 5)   # kilit yeni dosyayı taşır
 
+    def test_test_app_without_tests_run_refuses_without_writing(self):
+        self.r.open("src/a.py")
+        own = self.r.root / ".claude/ownership.yaml"
+        own.write_text(own.read_text().replace('test: ["python3 -m unittest"]', "test: app"))
+        (self.r.root / "arch").mkdir(exist_ok=True)
+        (self.r.root / "arch/architecture.yaml").write_text("standard: backend\nroot: src\n")   # tests.run yok
+        before = next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text()
+        res = self.r.nightshift("rescope", "W-0001", "--file", "src/b.py", "--why", "x")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("tests.run yok", res.stderr)
+        self.assertEqual(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text(), before)   # ret kayda dokunmaz
+        self.assertEqual(self.r.open("src/c.py", title="iki").returncode, 2)   # yeni iş de açılmaz
+        (self.r.root / "arch/architecture.yaml").write_text("standard: backend\nroot: src\ntests:\n  run: \"python3 -m unittest {ids}\"\n")
+        res = self.r.open("src/c.py", title="üç")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("python3 -m unittest tests", res.stdout)
+
     def test_rescope_file_raises_class_and_checks_overlap_and_path(self):
         self.r.open("src/a.py")
         self.assertEqual(self.r.open("migrations/0001.py", title="göç", area="db").returncode, 0)

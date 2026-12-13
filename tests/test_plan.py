@@ -1,5 +1,6 @@
 """nightshift plan testleri: kimlik, katman sırası, çakışma, kayıt dosyaları, bağımlılık dalları, bayrak, arşiv.
 Çalıştır: python3 -m unittest discover tests"""
+import importlib.machinery
 import importlib.util
 import os
 import re
@@ -1073,7 +1074,10 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("mimari bildirimi okunamadı", r.nightshift("plan", "check", ok=False).stdout)
 
     def test_exit_command_keeps_shell_syntax_and_places_rs_after_pytest(self):
-        ec = PLAN.exit_command
+        loader = importlib.machinery.SourceFileLoader("ns_core", str(NIGHTSHIFT))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_core", loader))
+        loader.exec_module(core)
+        ec = lambda run, root: PLAN.exit_command(core, run, root)
         self.assertEqual(ec("DATABASE_URL=x?y uv run pytest -q {ids} | tee out.log", "tests"),
                          "DATABASE_URL=x?y uv run pytest -rs -q tests | tee out.log")
         self.assertEqual(ec("python -m pytest -q -ra {ids}", "tests"), "python -m pytest -q -ra tests")      # -r zaten var
@@ -1081,6 +1085,7 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(ec("npx vitest run {ids} --reporter=json --outputFile={report}", "src"), "npx vitest run src")
         self.assertEqual(ec("cd pytest-env && .venv/bin/pytest -q {ids}", "tests"), "cd pytest-env && .venv/bin/pytest -rs -q tests")
         self.assertEqual(ec("pytest {ids}", "tests"), "pytest -rs tests")
+        self.assertEqual(ec('uv run pytest -k "not slow" {ids}', "tests"), 'uv run pytest -rs -k "not slow" tests')   # tırnak korunur
 
     def test_archive_says_exit_tests_did_not_run_for_unmerged_branches(self):
         """Elle yürütülen fazda birleştirme kullanıcının kararı: archive fazı arşivler ama testleri fazın kodu olmadan

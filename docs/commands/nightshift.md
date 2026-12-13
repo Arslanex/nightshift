@@ -453,7 +453,7 @@ $ nightshift rescope W-0001 --file migrations/0002.py --why "göç gerekiyor"
 W-0001 kapsamı genişledi: migrations/0002.py
 ```
 
-Kapı komutu değişirse (burada `.claude/ownership.yaml`'daki `test` komutu değişti) eski tester raporu eski komutladır; `nightshift rescope` bunu söyler ve kapıların yeniden koşulmasını ister:
+Kapı komutu değişirse (burada `.claude/ownership.yaml`'daki `test` komutu ya da `test: app` ise `architecture.yaml` `tests.run` değişti) eski tester raporu eski komutladır; `nightshift rescope` bunu söyler ve kapıların yeniden koşulmasını ister:
 
 ```text
 $ nightshift rescope W-0004

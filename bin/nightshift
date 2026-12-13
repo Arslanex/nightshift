@@ -299,6 +299,54 @@ def find_root() -> Path:
     return job_root(Path(top).resolve()) or Path(top).resolve()
 
 
+APP_TEST = "app"   # ownership.yaml `test: app`: kapı test komutu architecture.yaml tests.run'dan gelir
+
+
+def read_manifest(root: Path) -> dict | None:
+    """arch/architecture.yaml (ya da eski kök konumu); yoksa ya da okunamıyorsa None."""
+    path = next((p for p in (root / "arch" / "architecture.yaml", root / "architecture.yaml") if p.is_file()), None)
+    try:
+        man = parse_yaml(path.read_text(encoding="utf-8")) if path else None
+    except ValueError:
+        return None
+    return man if isinstance(man, dict) else None
+
+
+def tests_root(man: dict) -> str:
+    """Test kökü (depo kökünden göreli): tests.root; yoksa frontend'de kaynak kökü (testler widget klasöründe), backend'de tests."""
+    tests = man.get("tests") if isinstance(man.get("tests"), dict) else {}
+    root = tests.get("root") or (man.get("root") if man.get("standard") == "frontend" else None) or "tests"
+    return Path(str(root)).as_posix()
+
+
+def gate_line(run: str, target: str) -> str:
+    """tests.run'dan koşulacak satır: {ids} hedef olur; {report} yalnız verify --run'ındır, rapor seçenekleri düşer."""
+    line = str(run).replace("{ids}", target)
+    # rapor sözcükleri metin üstünde silinir (kabuk metnine, tırnağa, yönlendirmeye dokunulmaz): {report} taşıyan sözcük ve
+    # ayrı yazılmışsa önündeki bayrak (--junitxml {report}), --reporter ve değeri
+    if "{report}" not in line:
+        return line   # olduğu gibi
+    line = re.sub(r"\s+--reporter(?:=\S+|\s+(?!-)[^\s|&;]+)", "", line)
+    line = re.sub(r"\s+--?[\w-]+\s+(?=[^\s-])[^\s|&;]*\{report\}[^\s|&;]*", "", line)   # ayrı yazılmış değer: bayrağıyla birlikte
+    line = re.sub(r"\s+[^\s|&;]*\{report\}[^\s|&;]*", "", line)   # tek sözcük (--junitxml={report})
+    return line
+
+
+def require_test(areas: dict, names) -> None:
+    """`test: app` yazılı alanda tests.run çözülemiyorsa iş açılmaz ve yeniden kapsanmaz (test kapısı sessizce düşmesin)."""
+    bad = [n for n in dict.fromkeys(names) if isinstance(areas.get(n), dict) and areas[n].get("test_missing")]
+    if bad:
+        raise Refuse(f"alan {', '.join(bad)}: test: app yazılı ama architecture.yaml tests.run yok ya da dosya okunamıyor; "
+                     "tests.run'ı yaz ya da alanın test komutunu elle yaz (test kapısı koşulamaz)", 2)
+
+
+def app_test_command(root: Path) -> str | None:
+    """Kapının test komutu (tests.run, test kökünün tamamı için); tests.run yoksa ya da bildirim okunamıyorsa None."""
+    man = read_manifest(root)
+    run = (man.get("tests") or {}).get("run") if man and isinstance(man.get("tests"), dict) else None
+    return gate_line(run, tests_root(man)) if run else None
+
+
 class Project:
     def __init__(self, root: Path):
         self.root = root
@@ -308,9 +356,21 @@ class Project:
         self.ownership_path = root / ".claude" / "ownership.yaml"
 
     def ownership(self) -> dict:
+        """Sahiplik dosyası; alanın `test: app` değeri architecture.yaml tests.run'dan çözülür (test komutunun tek yeri)."""
         if not self.ownership_path.exists():
             return {}
-        return parse_yaml(self.ownership_path.read_text(encoding="utf-8")) or {}
+        own = parse_yaml(self.ownership_path.read_text(encoding="utf-8")) or {}
+        areas = own.get("areas") if isinstance(own, dict) else None
+        for row in (areas.values() if isinstance(areas, dict) else ()):
+            test = row.get("test") if isinstance(row, dict) else None
+            if isinstance(test, str):   # düz metin tek komuttur
+                test = row["test"] = [test]
+            if isinstance(test, list) and APP_TEST in test:
+                run = app_test_command(self.root)
+                row["test"] = [c for t in test for c in ([run] if t == APP_TEST else [t]) if c]
+                if not run:   # kapı sessizce düşmesin: iş açan ve yeniden kapsayan bunu görüp durur
+                    row["test_missing"] = True
+        return own
 
     def setting(self, key: str):
         return self.ownership().get(key, DEFAULTS[key])
@@ -642,6 +702,7 @@ def cmd_open(project: Project, a) -> int:
     # lint ve test komutu yine koşmalı); verilen --area da katılır
     all_areas = own.get("areas") or {}
     hit = list(dict.fromkeys([*([area] if area in all_areas else []), *(n for f in files for n in path_areas(all_areas, f))])) if all_areas else []
+    require_test(all_areas, hit)
     commands: dict[str, list[str]] = {}
     for g in ("lint", "test"):
         commands[g] = list(dict.fromkeys(c for n in hit for c in (all_areas[n].get(g) or [])))
@@ -784,6 +845,7 @@ def rescope_from_ownership(project: Project, rec: dict, a, quiet: bool = False) 
     onu izler (dosya rescope --file ile eklenir). Sınıf ancak yükselir. Çağıran mutex'i tutar."""
     areas = project.ownership().get("areas") or {}
     files = rec.get("files") or []
+    require_test(areas, [n for f in files for n in path_areas(areas, f)])
     commands = {}
     for g in ("lint", "test"):
         cmds = [c for n in dict.fromkeys(n for f in files for n in path_areas(areas, f)) for c in (areas[n].get(g) or [])]
@@ -836,6 +898,8 @@ def rescope(project: Project, a) -> int:
             if wrong:
                 raise Refuse("kapsam genişlemedi, yol büyük olasılıkla yanlış:\n  " + "\n  ".join(wrong)
                              + "\nYolu düzelt; yol gerçekten yeniyse --new-dirs ekle.", 2)
+            areas = project.ownership().get("areas") or {}
+            require_test(areas, [n for f in [*have, *added] for n in path_areas(areas, f)])   # ret kayda dokunmadan önce
             if added:
                 widen(project, rec, added, [], a, None)
             rescope_from_ownership(project, rec, a, quiet=True)   # yeni dosyanın alanı kapı komutu getirebilir
@@ -860,6 +924,7 @@ def rescope(project: Project, a) -> int:
             rec["gates"] = gates + (["flows"] if flows else [])
             print(f"{a.id} akışları: {', '.join(flows) or 'yok'}")
         areas = project.ownership().get("areas") or {}
+        require_test(areas, [n for f in [*(rec.get("files") or []), *added] for n in path_areas(areas, f)])
         commands = {}   # kapı komutları sahiplik dosyasının bugünkü hâlinden (insan test komutunu değiştirdiyse açık iş izler)
         for g in ("lint", "test"):
             cmds = [c for n in dict.fromkeys(n for f in [*(rec.get("files") or []), *added] for n in path_areas(areas, f))
