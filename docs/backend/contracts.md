@@ -44,6 +44,7 @@ Akış düzeyi alanlar:
 | `outcomes` | Dallar. `ok` dalı zorunludur. |
 | `summary` | İsteğe bağlı: akışı insan dilinde anlatan tek cümle (`/nightshift:describe` yazar). |
 | `intent` | İsteğe bağlı niyet başlığı: `problem`, `who`, `success`, `out_of_scope` (şekillendirmede yazılır; koda karşı denetlenmez). |
+| `satisfies` | İsteğe bağlı: akışın karşıladığı gereksinimler (`[FR-0001]`, `arch/requirements.yaml`'dan). Koda karşı denetlenmez; faz çıkışı buradan türer ([arch-files.md](../arch-files.md#archrequirementsyaml)). |
 
 Adım alanları (her adım tek satırdır; `uses`, `call` ya da `check` zorunlu):
 

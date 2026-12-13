@@ -9,6 +9,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/architecture.yaml` | Katmanlar, envanter, veri sahipliği, testler | `nightshift layout init`/`scaffold` (script), insan onayıyla elle | Evet, insan onayıyla |
 | `arch/flows/<feature>/<kavram>.yaml` | Akış niyeti (giriş, adımlar, dallar, testler) | Yazar ajan ya da insan; `draft` taslak üretir | Evet; niyet değişikliği onay ister |
 | `arch/decisions.yaml` | Mimari kararlar | Ana oturum, yalnız kullanıcı onayından sonra | Yalnız insan onayıyla |
+| `arch/requirements.yaml` | Roller, ortak iş kuralları ve gereksinim (FR) satırları; fazın kapsamı FR'lerin `phase` alanıdır | Ana oturum (`/nightshift:shape`), insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/data.yaml` | Planlı veri modeli: varlıklar, alanlar, ilişkiler, sahip özellik; varsa veri sahipliğinin tek yeri | Ana oturum (`/nightshift:shape`), insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/system.yaml` | Kök mimari: uygulamalar (`apps`), süreçler (`processes`), dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bunların tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
 | `arch/resources.yaml` | (system.yaml yokken) Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
@@ -26,7 +27,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
-Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, planlı veri modeli ve veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/data.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
+Temel ilke: **aynı bilgi iki dosyada durmaz.** Gereksinim `requirements.yaml`'da, niyet `flows/`'ta, karar `decisions.yaml`'da, planlı veri modeli ve veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/data.yaml`, `arch/requirements.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
 
 ---
 
@@ -105,6 +106,8 @@ link:
     not_found: {error: not_found, test: test_link_unknown_media}
 ```
 
+Akış `satisfies: [FR-0001]` ile karşıladığı gereksinimleri anar ([arch/requirements.yaml](#archrequirementsyaml)); koda karşı denetlenmez, faz çıkışı buradan türer.
+
 Alanların tam anlamı, komutlar (`flow`, `verify`, `plan`, `draft`, `flow-diff`) ve örnekler: [backend/contracts.md](backend/contracts.md). Baştan sona bir akışın yazılışı: [backend/walkthrough.md](backend/walkthrough.md).
 
 ---
@@ -135,6 +138,52 @@ decisions:
 **Bağ tek yönlüdür:** karar bağladığı yerleri sayar, bağlanan öğe kararı yazmaz. Bir karar belirli paketleri, akışları ya da dış kaynakları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]`, `flows: ["orders.checkout"]` ve `resources: [mail]` (kaynak kaydındaki adlar) alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar (kaynak bağında: işin dosyası kaynağın infra paketinin yolundaysa); ana oturum kararı kendi cümlesiyle aktarmaz.
 
 `/nightshift:shape` ile yazılan kayıtlar ayrıca gerekçeyi, reddedilen seçeneği, `reversible: true|false` ve varsayımsa `assumption: true` alanlarını taşır. Kullanıcının henüz cevaplamadığı karar `status: open` ile yazılabilir. Geri dönüşü zor (`reversible: false`) bir karar varsayım ya da açıkken faz planı onaylanmaz (`nightshift plan approve`); kullanıcı onaylayınca `assumption` kaldırılır ya da seçim yazılır. Karar değişince eski satır silinmez: `status: superseded` ve `superseded_by: "<yeni kararın kimliği ya da konusu>"` alır, yenisi eklenir. Yerine geçen karar işlere alıntılanmaz; `packages` alanındaki paket kodda duruyorsa `nightshift plan check` temizlik görevi önerir. Standardın "ilk gün karar" istediği konular: tek kiracılı mı çok kiracılı mı (satır `{subject: tenancy, choice: single|multi}`; RLS denetimi bunu okur, [backend/tenancy.md](backend/tenancy.md)), kimlik feature'ının adı, API sürüm kaldırma tarihleri, olay sürümü geçişi, LLM aşım payı.
+
+---
+
+## arch/requirements.yaml
+
+**Ne:** ürünün yetenekleri: kim (`actor`), ne yapar (`does`), hangi veriyi okur ve yazar, hangi kuralı ve dış kaynağı kullanır, hangi fazda gelir. Dosya isteğe bağlıdır; varsa `nightshift layout check` (`RQ`) başvurularını denetler ve **faz çıkış akışları elle yazılmaz**: fazın FR'lerini `satisfies` eden akışlardan türer.
+**Kim yazar:** ana oturum, kullanıcının onayıyla.
+**Elle düzenlenir mi:** Yalnız insan onayıyla. Dosyayı değiştiren iş `nightshift close`'da insan onayı ister; alt ajanlar Bash ile yazamaz.
+
+```yaml
+actors: [student, reviewer, system]      # rollerin tek yeri
+rules:
+  - {id: R-0001, does: "her başvuruyu 3 değerlendirici puanlar; eşitlikte gelir düşük olan önde"}
+requirements:   # aşağıdaki data.yaml örneğinin varlıklarıyla
+  - {id: FR-0001, feature: applications, actor: student, scope: own, does: "hesap açar", writes: [student], phase: P1}
+  - {id: FR-0002, feature: applications, actor: student, scope: own, does: "taslak başvuru oluşturur", writes: [application], phase: P1}
+  - {id: FR-0003, feature: applications, actor: student, scope: own, does: "başvuruyu gönderir; dönem kapalıysa gönderemez", writes: [application.status=submitted], phase: P1}
+  - {id: FR-0004, feature: scoring, actor: reviewer, scope: assigned, does: "kendine atanan başvuruyu puanlar", reads: [application], writes: [score], rules: [R-0001], phase: P1}
+  - {id: FR-0005, feature: applications, actor: reviewer, scope: assigned, does: "puanlanan başvuruyu kabul eder", writes: [application.status=accepted], phase: P2}
+```
+
+Kişisel veri (`pii`) taşıyan her varlık için `arch/decisions.yaml`'da onaylı saklama kararı durur (örnekte `application` için de):
+
+```yaml
+decisions:
+  - {subject: "retention:student", choice: "mezuniyetten 1 yıl sonra silinir"}
+```
+ `uses` kaynak kaydındaki adları anar (`nightshift layout resource add`).
+
+| Alan | Anlamı |
+|---|---|
+| `id` | `FR-0001` (kural `R-0001`) |
+| `feature` | Özellik adı (feature paketi) |
+| `actor` | `actors`'tan bir rol; `system` zamanlanmış ya da olayla tetiklenen iştir (`trigger: event:<olay>` ya da `schedule:<zaman>`); `data.yaml`'da `user.role` enum'u varsa her rolü bir FR açar (`writes: [user.role=<rol>]`; ilk değer `user`'ı yazan kayıt FR'siyle açılır, tohumlanan ilk yönetici `system` FR'sidir) |
+| `scope` | `own`, `assigned`, `all`: kimin verisine dokunur; kişisel veri (`pii`) okuyan ya da yazan FR'de zorunlu |
+| `does` | Kullanıcıya gösterilen düz cümle |
+| `writes`, `reads` | Varlık, `varlık.alan` ya da durum geçişi `varlık.alan=değer` (`arch/data.yaml`'dan); üçünden (`reads`, `writes`, `uses`) biri dolu olmalı |
+| `uses` | Kaynak kaydındaki adlar (e-posta, dosya deposu, ödeme) |
+| `rules` | Kullandığı ortak kurallar |
+| `phase` | `P<n>`; fazın kapsamı budur ("MVP", "v1" faz başlığında yaşar) |
+
+Durum alanı yoktur: FR'nin karşılanıp karşılanmadığı akışların `satisfies`'ından ve bitmiş görevlerden hesaplanır. Vazgeçilen FR silinir (geçmiş git'te), değişen yerinde düzeltilir. Denetimler [RQ](backend/rules.md#rq-gereksinimler)'dedir.
+
+**Faz çıkışı.** FR'si olan fazın çıkış akışları o fazın FR'lerini `satisfies` eden akışlardır; o fazda `nightshift plan phase --exit` reddeder. FR'si olmayan faz (ör. P0 iskelet) elle yazılan `--exit`'i kullanır. `nightshift plan check` görevi olan FR'li fazda her FR'nin bir akışın `satisfies`'ında, bu akışların bir görevde (ya da önceki bir fazın bitmiş görevinde) olmasını ister; görevsiz gelecek faz hazırlığı bekler. Faz, görevleri bitince ve çıkış akışlarının hepsi bu fazda ya da önceki bir fazda doğrulanınca biter. Dosya okunamıyorsa hiçbir faz kapanmaz.
+
+**Var olan projede başlamak.** Dosya yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
 
 ---
 

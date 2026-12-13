@@ -33,7 +33,10 @@ def read(project: Path, parse) -> tuple[dict | None, str | None]:
     if not path.is_file():
         return None, None
     try:
-        data = parse(path.read_text(encoding="utf-8")) or {}
+        text = path.read_text(encoding="utf-8")
+        if len(re.findall(r"(?m)^entities\s*:", text)) > 1:   # okuyucu yalnız sonuncuyu görür
+            return None, "entities anahtarı birden çok kez yazılmış"
+        data = parse(text) or {}
     except (OSError, ValueError) as exc:
         return None, f"okunamadı: {exc}"
     if not isinstance(data, dict) or not isinstance(data.get("entities") or {}, dict):
@@ -61,8 +64,8 @@ def owns(data: dict) -> dict[str, list[str]]:
     return out
 
 
-def problems(data: dict, features: list[str]) -> list[str]:
-    """data.yaml biçim hataları (DM, hata)."""
+def problems(data: dict, features: list[str] | None) -> list[str]:
+    """data.yaml biçim hataları (DM, hata); features None ise (manifest yok) özellik adı denetlenmez."""
     out: list[str] = []
     extra = sorted(set(data) - {"entities"})
     if extra:
@@ -82,8 +85,8 @@ def problems(data: dict, features: list[str]) -> list[str]:
         feat = spec.get("feature")
         if not feat:
             out.append(f"{name}: feature yok (sahip özellik ya da shared)")
-        elif feat != "shared" and feat not in features:
-            out.append(f"{name}: feature '{feat}' envanterde ya da planned'da yok")
+        elif feat != "shared" and features is not None and feat not in features:
+            out.append(f"{name}: feature '{feat}' envanterde ya da planned'da yok (architecture.yaml planned.features'a ekle)")
         mods = spec.get("modules")
         if mods is not None and (not isinstance(mods, list) or not all(isinstance(m, str) and NAME.match(m) for m in mods)):
             out.append(f"{name}: modules modül adları listesi olmalı ([application_repo, ...])")

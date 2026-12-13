@@ -50,6 +50,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
 | [SY](#sy-kök-mimari) | kök mimari | hata / uyarı | `arch/system.yaml` okunamıyor, bir bilgi iki yerde duruyor, apps/processes başvurusu ya da veritabanı türü yanlış (hata); süreç kod kanıtıyla uyuşmuyor (uyarı) |
 | [DC](#dc-karar-kimliği) | karar kaydı | hata / uyarı | karar kimliği bozuk ya da iki kararda (hata); `superseded_by` ya da `resources` bilinmeyen yeri anıyor (uyarı) |
+| [RQ](#rq-gereksinimler) | gereksinimler | hata / uyarı | `arch/requirements.yaml` biçimi, başvuruları ve data.yaml ile veri kuralları |
 | [DM](#dm-planlı-veri-modeli) | veri modeli | hata / uyarı | `arch/data.yaml` biçimi bozuk, sahiplik iki yerde, kodda olup planda olmayan tablo ya da alan, planla koddaki tip, null, unique, ref, on_delete ya da enum farkı (hata); planlı ama kodda olmayan ya da okunamayan (uyarı) |
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
@@ -933,6 +934,26 @@ HATA   [DC] arch/decisions.yaml: D-0003 iki kararda: kimlik ve e-posta; birine y
 ```
 
 ✓ Kimliği düzelt (insan onayıyla); eksik kimlikleri `nightshift layout migrate` verir.
+
+### RQ: gereksinimler
+
+**Ne denetler.** `arch/requirements.yaml` varsa; `architecture.yaml` yokken de (şekillendirme kurulumdan önce; git deposu gerekir) koşar, o zaman `arch/data.yaml` biçimi de denetlenir ama özellik adı denetlenmez. Yalnız yapısal alanlardan çıkar, `does` cümlesinden çıkarım yapmaz.
+- Biçim: bilinen anahtarlar, `FR-0001` ve `R-0001` kimlikleri tekil, `phase` `P<n>`, `scope` `own | assigned | all`, `trigger` yalnız `system` aktöründe ve `event:` ya da `schedule:` ile; `reads`, `writes` ve `uses` üçü de boş olamaz (hata).
+- Başvurular: aktör `actors`'ta, kural `rules`'ta, `uses` kaynak kaydında (kayıt varsa), `feature` envanterde ya da `planned`'da (manifest varsa), akışın `satisfies` ile andığı FR dosyada (hata).
+- `arch/data.yaml` varsa: `reads`/`writes`'taki varlık, `varlık.alan` ve durum geçişi `varlık.alan=değer` planda olmalı (değer enum'un değerlerinden); alanı planlı her varlığı en az bir FR yazmalı; ref hedefini ilk yazan FR'nin fazı ref'in doğduğu fazdan sonra olamaz (zorunlu ref varlıkla doğar, `null: true` ref onu açıkça yazan FR'nin fazında); `pii` alanlı varlığın onaylı `subject: retention:<varlık>` kararı olmalı ve `pii` alana (varlık anılmışsa varlığa) dokunan FR'de `scope` olmalı; `user.role` enum'u varsa `system` dışındaki her aktörün hesabını açan FR olmalı (ilk değer `user`'ı yazan FR'yle açılır) (hata).
+- Uyarı: enum'un ilk değeri dışında hiçbir FR'nin `writes` ile ulaşmadığı değer; FR'nin `feature`'ı yazdığı varlığın sahibi değil (meşru olabilir: sahibin servisiyle yazar); alanı olmayan ya da `shared` varlığı hiçbir FR yazmıyor (kademeli benimseme).
+
+Hata taban listesine girmez. Ayrıntı [arch-files.md](../arch-files.md#archrequirementsyaml).
+
+**Neden.** Gereksinimler planın sözleşmesidir: anılan her şey bir dosyada planlı olmalı; aksi hâlde ajan eksiği uydurur.
+
+```text
+HATA   [RQ] arch/requirements.yaml: FR-0004: writes 'application.status=won': 'won' application.status değerlerinde yok (draft, submitted)
+HATA   [RQ] arch/requirements.yaml: student: kişisel veri var ama onaylı saklama kararı yok (arch/decisions.yaml subject: retention:student)
+uyarı  [RQ] arch/requirements.yaml: application.status: hiçbir FR'nin ulaşmadığı değer: rejected (ilk değer varsayılan sayılır) (uyarı)
+```
+
+✓ FR'yi, varlığı ya da kararı düzelt (insan onayıyla).
 
 ### DM: planlı veri modeli
 

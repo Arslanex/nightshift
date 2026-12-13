@@ -1150,7 +1150,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
             problems.append(f"mimari bildirimi okunamadı: {exc}")
         reasons = []
         changed = git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines() if rec.get("base") else []
-        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml"):
+        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml"):
             if name in changed:
                 reasons.append(f"{name} değişti")
         try:

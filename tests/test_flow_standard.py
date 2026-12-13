@@ -254,7 +254,7 @@ class TextsTeachTheStandard(unittest.TestCase):
         ref = re.compile(r"\bflows?: (\[[^\]]*\]|\"[^\"]*\")")
         for proj in sorted(d for d in EXAMPLES.iterdir() if (d / "arch/flows").is_dir()):
             cfg = lay.load(proj)
-            ids = {f["id"] for f in lay.archmap().load_flows(cfg)[0]}
+            ids = {f["id"] for f in lay.archmap().load_flows(cfg.project, cfg.parse_yaml)[0]}
             with self.subTest(proj.name):
                 for path in sorted((proj / "arch").rglob("*.yaml")):
                     if "flows" in path.relative_to(proj).parts:

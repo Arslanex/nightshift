@@ -351,6 +351,39 @@ class Plan(unittest.TestCase):
         r.out("plan", "add", "P2", "--title", "Depo", "--touch", "infra/store")
         self.assertIn("W-0002 açıldı", r.out("take", "P2-I01"))  # arşivlenen kimlik yeniden verilmez
 
+    def test_requirements_derive_exit_flows_and_coverage(self):
+        r = Repo()
+        stub_tests(r)
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n"
+            "  - {id: FR-0002, feature: library, actor: user, does: \"bağlantı alır\", reads: [media], phase: P1}\n")
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        r.out("plan", "init")
+        r.commit("plan")
+        self.assertIn("elle yazılmaz", r.nightshift("plan", "phase", "P1", "--title", "K", "--exit", "library.library.browse", ok=False).stderr)
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Bağlantı", "--touch", "features/library", "--flow", "library.library.link")
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertIn("P1: FR-0002 hiçbir akışın satisfies'ında yok", res.stdout)
+        self.assertIn("çıkış akışı library.library.browse hiçbir görevde yok", res.stdout)   # çıkış FR-0001'den türedi
+        flows.write_text(flows.read_text().replace("link:\n", "link:\n  satisfies: [FR-0002]\n", 1))
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.commit("akışlar")
+        self.assertNotIn("FR-0", r.nightshift("plan", "check", ok=False).stdout)
+        self.assertIn("çıkış akışı 0/2", r.out("plan"))
+        r.out("plan", "phase", "P0", "--title", "İskelet", "--exit", "library.library.add")   # FR'siz faz: çıkış elle
+        self.assertIn("çıkış akışı library.library.add hiçbir görevde yok", r.nightshift("plan", "check", ok=False).stdout)
+        r.out("plan", "phase", "P2", "--title", "Sonra")
+        (r.root / "arch/requirements.yaml").write_text((r.root / "arch/requirements.yaml").read_text()
+            + "  - {id: FR-0003, feature: library, actor: user, does: \"ekler\", writes: [media], phase: P2}\n")
+        self.assertNotIn("P2:", r.nightshift("plan", "check", ok=False).stdout)   # görevsiz gelecek faz hazırlığı bekler
+        (r.root / "arch/requirements.yaml").write_text("actors: [user]\nactors: [x]\n")
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertIn("arch/requirements.yaml okunamadı", res.stdout)
+        self.assertIn("okunamadı", r.nightshift("plan", "phase", "P1", "--exit", "library.library.browse", ok=False).stderr)
+
     def test_check_catches_plan_and_architecture_contradictions(self):
         r = Repo()
         r.out("plan", "init")

@@ -24,7 +24,7 @@ Aşağıdaki çıktılar `examples/projects` altındaki `identity` (backend), `d
 
 ### nightshift layout check
 
-**Ne yapar.** Kapalı kurallar listesini bütün projeye uygular (katman içe aktarmaları, adlar, `__init__` amacı, türetilmiş dosyaların güncelliği, akış tutarlılığı, taban...). Her bulgunun kural kodu köşeli parantezdedir. Tabandaki eski hatalar sayılmaz, yalnız sayısı yazılır.
+**Ne yapar.** Kapalı kurallar listesini bütün projeye uygular (katman içe aktarmaları, adlar, `__init__` amacı, türetilmiş dosyaların güncelliği, akış tutarlılığı, taban...). Her bulgunun kural kodu köşeli parantezdedir. Tabandaki eski hatalar sayılmaz, yalnız sayısı yazılır. `arch/architecture.yaml` yokken `arch/requirements.yaml` varsa yalnız gereksinimleri ([RQ](../backend/rules.md#rq-gereksinimler)) ve `arch/data.yaml` biçimini denetler (şekillendirme kurulumdan önce).
 
 **Kim çalıştırır.** Herkes. Writer'ın `lint` kapısı budur (`nightshift gate W-xxxx lint`).
 

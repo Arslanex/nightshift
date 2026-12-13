@@ -144,6 +144,8 @@ class Plan:
         self.dir = project.root / ".claude" / "plan"
         self.arch_root = arch_root or project.root
         self._std = None
+        self._reqs = None
+        self._done: dict[str, set[str]] = {}   # faz -> bitmiş görevlerinin akışları (save boşaltır)
 
     # ── dosyalar ──
     @property
@@ -182,6 +184,7 @@ class Plan:
         return ph
 
     def save(self, pid: str, ph: dict) -> None:
+        self._done.pop(pid, None)
         write_atomic(self.phase_path(pid), render_phase(self.c, pid, ph))
 
     def live(self) -> dict:
@@ -216,6 +219,43 @@ class Plan:
                 cfg = None
             self._std = (lay, cfg, ((cfg.core.get("plan") if cfg else None) or {}))
         return self._std
+
+    # ── gereksinimler: FR'si olan fazın çıkışı FR'lerden türer ──
+    def reqs(self) -> tuple[dict | None, dict[str, list[str]], str | None]:
+        """(arch/requirements.yaml verisi, akış -> satisfies FR'leri, okuma hatası); dosya yoksa (None, {}, None)."""
+        if self._reqs is None:
+            lay = self.std()[0]
+            data, bad = lay.requirements().read(self.arch_root, self.c.parse_yaml)
+            self._reqs = (data, lay.satisfies_map(self.arch_root) if data is not None else {}, bad)
+        return self._reqs
+
+    def fr_cover(self, pid: str) -> tuple[list[str], list[str], list[str]]:
+        """(fazın FR'leri, onları satisfies eden akışlar = çıkış, hiçbir akışın karşılamadığı FR'ler)."""
+        data, sat, _ = self.reqs()
+        frs = self.std()[0].requirements().of_phase(data, pid) if data is not None else []
+        have = {x for ids in sat.values() for x in ids}
+        return frs, sorted(f for f, ids in sat.items() if set(frs) & set(ids)), [f for f in frs if f not in have]
+
+    def exits(self, pid: str, ph: dict) -> list[str]:
+        """Çıkış akışları: fazın FR'si varsa FR'lerden türer (elle yazılmaz); FR'siz fazda (ör. P0 iskelet) ph.exit."""
+        frs, derived, _ = self.fr_cover(pid)
+        return derived if frs else list(ph.get("exit") or [])
+
+    def verified(self, pid: str, ph: dict) -> set[str]:
+        """Fazın bitmiş görevlerinin akışları; FR'li fazda önceki fazlarınkiler de (FR'yi önceden doğrulanmış akış karşılar)."""
+        out = {flow_id(f) for t in ph["tasks"].values() if t.get("status") == "done" for f in t.get("flows") or []}
+        if not self.fr_cover(pid)[0]:
+            return out
+        for qid in self.index():
+            if qid != LANE and phase_no(qid) < phase_no(pid):
+                if qid not in self._done:
+                    try:
+                        q = self.load(qid)
+                    except self.c.Refuse:
+                        q = {"tasks": {}}
+                    self._done[qid] = {flow_id(f) for t in q["tasks"].values() if t.get("status") == "done" for f in t.get("flows") or []}
+                out |= self._done[qid]
+        return out
 
     def manifest_error(self) -> str | None:
         """Mimari bildirimi var ama okunamıyorsa nedeni (yoksa None: bildirimsiz proje de plan kurabilir)."""
@@ -550,7 +590,7 @@ class Plan:
                         t.pop("on", None)
                     dirty = True
                     changed.append(f"{tid} {st}")
-            if ph.get("status") == "active" and ph["tasks"] and self.phase_complete(ph):
+            if ph.get("status") == "active" and ph["tasks"] and self.phase_complete(ph, pid):
                 ph["status"] = "done"
                 row["status"] = "done"
                 dirty = True
@@ -560,14 +600,13 @@ class Plan:
         self.write_index(index)
         return changed
 
-    def phase_complete(self, ph: dict) -> bool:
-        tasks = ph["tasks"].values()
-        if not all(t.get("status") in FINISHED for t in tasks):
+    def phase_complete(self, ph: dict, pid: str) -> bool:
+        if not all(t.get("status") in FINISHED for t in ph["tasks"].values()) or self.orphaned(ph):
             return False
-        if self.orphaned(ph):
+        if self.reqs()[2] or self.fr_cover(pid)[2]:   # gereksinimler okunamıyor ya da FR'si akışsız: kapanmaz
             return False
-        verified = {flow_id(f) for t in tasks if t.get("status") == "done" for f in t.get("flows") or []}
-        return all(flow_id(f) in verified for f in ph.get("exit") or [])
+        done = self.verified(pid, ph)
+        return all(flow_id(f) in done for f in self.exits(pid, ph))
 
     def orphaned(self, ph: dict) -> list[str]:
         """Kapanışta ertelenen eksiklerden teslim edecek görevi düşürülmüş olanlar: faz bunlarla bitmiş sayılmaz.
@@ -826,8 +865,8 @@ class Plan:
                 if ts:
                     label = ", ".join(names.get(n, [])) or f"sıra {n}"
                     parts.append(f"{label}: {sum(t.get('status') == 'done' for t in ts)}/{len(ts)}")
-            exit_flows = [flow_id(f) for f in ph.get("exit") or []]
-            done_flows = {flow_id(f) for t in tasks.values() if t.get("status") == "done" for f in t.get("flows") or []}
+            exit_flows = [flow_id(f) for f in self.exits(pid, ph)]
+            done_flows = self.verified(pid, ph)
             if exit_flows:
                 parts.append(f"çıkış akışı {sum(f in done_flows for f in exit_flows)}/{len(exit_flows)}")
             lines.append("     " + " · ".join(parts))
@@ -1034,6 +1073,15 @@ class Plan:
                 flow_specs = {f["id"]: f["spec"] for f in ap.flows if isinstance(f["spec"], dict)}
             except Exception:  # noqa: BLE001
                 flows_known = None
+        rdata, _, rbad = self.reqs()
+        rfile = lay.requirements().FILE
+        if rbad:
+            errors.append(f"{rfile} okunamadı: {rbad} (faz çıkışı ve FR kapsamı denetlenemez; faz kapanmaz)")
+        rq = lay.requirements()
+        stray = sorted({r["phase"] for r in rq.rows(rdata) if isinstance(r.get("phase"), str) and rq.PHASE.match(r["phase"])}
+                       - set(self.index()))   # bozuk phase RQ'da söylenir
+        if stray:
+            warnings.append(f"{rfile}: FR'lerin andığı faz planda yok: {', '.join(stray)} (nightshift plan phase <faz> --title …)")
         bad = self.c.read_decisions(self.project)[1]
         if bad:   # hata değil: onaylı planı kilitlemez; faz onayı ve geçişi okunana kadar durur
             warnings.append(f"arch/decisions.yaml okunamadı: {bad} (faz onayı ve geçişi kayıt düzelene kadar durur)")
@@ -1054,7 +1102,15 @@ class Plan:
                          for t in q["tasks"].values() if t.get("kind") == "arch" and t.get("status") != "dropped"
                          for p in t.get("touches") or []}
             covered = {flow_id(f) for t in live.values() for f in t.get("flows") or []}
-            for f in ph.get("exit") or []:
+            frs, _, uncovered = self.fr_cover(pid)   # şerit (M) FR'nin P<n> fazı olamaz: boş döner
+            if frs:   # FR'li faz: görevleri yazılınca her FR bir akışta ve çıkış akışları bir görevde (8.5); görevsiz faz hazırlığı bekler
+                if ph.get("exit"):
+                    warnings.append(f"{pid}: elle yazılmış exit yok sayılır (fazın FR'si var, çıkış onlardan türer): "
+                                    f"nightshift plan phase {pid} --clear-exit")
+                if live:
+                    covered |= self.verified(pid, ph)
+                    errors += [f"{pid}: {fr} hiçbir akışın satisfies'ında yok (akışı yaz: satisfies: [{fr}])" for fr in uncovered]
+            for f in (self.exits(pid, ph) if live or not frs else []):
                 if flow_id(f) not in covered:
                     errors.append(f"{pid}: çıkış akışı {f} hiçbir görevde yok")
             errors += [f"{pid}: {o}" for o in self.orphaned(ph)]
@@ -1231,6 +1287,12 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             if a.clear_exit:
                 ph["exit"] = []
             if a.exit:
+                rfile, rbad = c.layout_module().requirements().FILE, pl.reqs()[2]
+                if rbad:
+                    raise c.Refuse(f"{rfile} okunamadı ({rbad}): önce düzelt", 2)
+                if pl.fr_cover(a.id)[0]:
+                    raise c.Refuse(f"{a.id} fazının FR'si var ({rfile}): çıkış akışları elle yazılmaz, FR'leri satisfies eden "
+                                   "akışlardan türer (akışa satisfies: [FR-…] yaz)", 2)
                 bad = [x for x in a.exit if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+(#[a-z][a-z0-9_-]*)?", x)]
                 if bad:
                     raise c.Refuse(f"--exit akış kimliği alır (<feature>.<kavram>.<akış>, ör. teams.teams.create): {bad[0]!r}. "

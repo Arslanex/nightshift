@@ -330,6 +330,50 @@ def datamodel():
     return _load("datamodel")
 
 
+def requirements():
+    """Gereksinimler (arch/requirements.yaml): roller, iş kuralları, FR satırları."""
+    return _load("requirements")
+
+
+def satisfies_map(project: Path) -> dict[str, list[str]]:
+    """Akış kimliği -> `satisfies` ile andığı FR'ler (manifest gerekmez; okunamayan akışı F0 söyler)."""
+    flows, _ = archmap().load_flows(project, NIGHTSHIFT.parse_yaml)
+    return {f["id"]: [str(x) for x in f["spec"]["satisfies"]] for f in flows
+            if isinstance(f["spec"], dict) and isinstance(f["spec"].get("satisfies"), list)}
+
+
+def requirement_problems(project: Path, cfg: "Cfg | None" = None) -> tuple[list[Violation], list[Violation]]:
+    """RQ: arch/requirements.yaml biçimi ve başvuruları (varlık, alan, enum değeri, aktör, kural, kaynak, akış).
+    Manifest yokken de koşar (şekillendirme kurulumdan önce): o zaman özellik adı denetlenmez."""
+    rq = requirements()
+    data, bad = rq.read(project, NIGHTSHIFT.parse_yaml)
+    if bad:
+        return [("RQ", rq.FILE, bad)], []
+    sat = satisfies_map(project)
+    if data is None:
+        return [("RQ", f"{archmap().FLOWS_DIR}/{f.split('.')[0]}", f"akış {f} satisfies anıyor ama {rq.FILE} yok") for f in sat if sat[f]], []
+    dmod = datamodel()
+    out: list[Violation] = []
+    if cfg is not None:
+        ddata = cfg.data
+    else:   # manifest yok: data.yaml'ı burada oku; biçimini (özellik adı hariç) de söyle, yoksa varlık kuralları sessizce kapanır
+        ddata, dbad = dmod.read(project, NIGHTSHIFT.parse_yaml)
+        if dbad:
+            out.append(("DM", dmod.FILE, dbad))
+        elif ddata is not None:
+            out += [("DM", dmod.FILE, m) for m in dmod.problems(ddata, None)]
+    res, rbad = read_resources(project)
+    rows, cbad = NIGHTSHIFT.read_decisions_file(project / decisions().FILE)
+    if cbad:   # okunamayan karar dosyası saklama kararını sessizce yok saymasın
+        out.append(("RQ", decisions().FILE, f"okunamadı: {cbad} (saklama kararları denetlenemez)"))
+    retention = {str(d.get("subject"))[len("retention:"):] for d in ([] if cbad else decisions().valid(rows))
+                 if str(d.get("subject") or "").startswith("retention:")}
+    feats = None if cfg is None else cfg.inventory.get("features", []) + cfg.planned.get("features", [])
+    errs, warns = rq.problems(data, entities=None if ddata is None else dmod.entities(ddata), features=feats,
+                              resources=None if rbad or res is None else set(res), retention=retention, satisfies=sat)
+    return out + [("RQ", rq.FILE, m) for m in errs], [("RQ", rq.FILE, m + " (uyarı)") for m in warns]
+
+
 def system():
     """Kök mimari (arch/system.yaml): dış kaynaklar ve dağıtım senaryosunun tek yeri."""
     return _load("system")
@@ -2151,9 +2195,11 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     check.deploy_codes = {r for r, _, _ in d_errors}
     dc_errors, dc_warns = decision_problems(cfg.project)   # taban listesine girmez
     dm_errors, dm_warns = data_problems(cfg)   # taban listesine girmez: plan gerçeğe eşit tutulur
+    # gereksinimler backend'in arch/'ıyla birlikte denetlenir; frontend projesinde ikinci kez basılmaz
+    rq_errors, rq_warns = requirement_problems(cfg.project, cfg) if not cfg.ts else ([], [])
     check.sy_source = bool(sy)
     sm_errors, sm_warns = system_map_violations(cfg) if not sy else ([], [])
-    d_errors, d_warns = sy + sm_errors + dc_errors + dm_errors + d_errors, sm_warns + dc_warns + dm_warns + d_warns
+    d_errors, d_warns = sy + sm_errors + dc_errors + rq_errors + dm_errors + d_errors, sm_warns + dc_warns + rq_warns + dm_warns + d_warns
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -3561,12 +3607,23 @@ def main(argv: list[str], project: Path) -> int:
     args = p.parse_args(argv)
     try:
         if args.cmd == "check":
-            errors, warns = check(project)
+            # manifest yokken (şekillendirme kurulumdan önce) yalnız gereksinimler denetlenir
+            bare = not manifest_path(project).exists() and (project / requirements().FILE).is_file()
+            errors, warns = requirement_problems(project) if bare else check(project)
+            cfg = None if bare else load(project)
+            if bare and not args.json:
+                for kind, rows in (("HATA  ", errors), ("uyarı ", warns)):
+                    for r, path, msg in rows:
+                        print(f"{kind} [{r}] {path}: {msg}")
+                print(f"layout: {len(errors)} hata, {len(warns)} uyarı ({MANIFEST} yok: yalnız gereksinimler denetlendi)")
+            if bare:
+                if args.json:
+                    print(json.dumps({"root": None, "errors": errors, "warnings": warns, "baseline": 0}, ensure_ascii=False, indent=2))
+                return 1 if errors else 0
             if args.json:
-                src = load(project).src.relative_to(project).as_posix()   # kod yolları bu köke göredir
+                src = cfg.src.relative_to(project).as_posix()   # kod yolları bu köke göredir
                 print(json.dumps({"root": src, "errors": errors, "warnings": warns, "baseline": getattr(check, "hidden", 0)}, ensure_ascii=False, indent=2))
             else:
-                cfg = load(project)
                 if cfg.mapped:
                     list_files(cfg)
                 # tek akış (stdout): hatalar önce, sonra uyarılar; '| grep' hiçbirini kaçırmaz

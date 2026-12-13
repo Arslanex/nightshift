@@ -118,7 +118,7 @@ bitti   nightshift layout verify passwordreset.passwordreset.request tam, nights
 
 ### nightshift plan check
 
-**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: mimari bildiriminin (`arch/architecture.yaml`) okunabilmesi (okunamazsa `plan add` de görev eklemez: katman ve dosyalar ondan gelir), çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, girişi belirsiz akış (akışı taşıyan görev girişi de yazar; girişi henüz kodda olmayan akışta aynı fazda girişin paketine, ör. `interface/api`, dokunan ama akışı taşımayan görev varsa uyarı; `plan approve` da gösterir; girişi o yazacaksa akışı ona da bağlayan `plan edit` komutuyla: iki görev aynı akışı taşıyınca alttaki girişi üsttekine erteler), fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı). Kararlara da bakar: onay bekleyen geri dönüşü zor karar (faz onayını tutar) ve yerine geçen (`status: superseded`) kararın `packages` alanındaki paket kodda duruyor, ona dokunan açık görev yoksa temizlik görevi önerisi (uyarı).
+**Ne yapar.** Planı denetler. `HATA` satırları faz onayını ve ilerlemeyi engeller; `uyarı` satırları bilgi verir; `onay` satırları kapanışta insan onayı isteyecek görevleri gösterir. Denetler: `arch/requirements.yaml` okunabilmesi ve FR kapsamı ([arch-files.md](../arch-files.md#archrequirementsyaml)); mimari bildiriminin (`arch/architecture.yaml`) okunabilmesi (okunamazsa `plan add` de görev eklemez: katman ve dosyalar ondan gelir), çıkış akışının hiçbir görevde olmaması, taşıyıcı görevi olmayan yetim akışlar, olmayan katman ya da envanterde olmayan paket, `after` döngüsü ve olmayan/düşürülmüş `after`, çok katmana dokunan görev, tersine katman sırası, olmayan akış, aynı fazdaki başka görevin paketini kullanan akışta `after` eksikliği, girişi belirsiz akış (akışı taşıyan görev girişi de yazar; girişi henüz kodda olmayan akışta aynı fazda girişin paketine, ör. `interface/api`, dokunan ama akışı taşımayan görev varsa uyarı; `plan approve` da gösterir; girişi o yazacaksa akışı ona da bağlayan `plan edit` komutuyla: iki görev aynı akışı taşıyınca alttaki girişi üsttekine erteler), fazda 40'tan çok görev (`P1: 41 görev (> 40): fazı böl` uyarısı). Kararlara da bakar: onay bekleyen geri dönüşü zor karar (faz onayını tutar) ve yerine geçen (`status: superseded`) kararın `packages` alanındaki paket kodda duruyor, ona dokunan açık görev yoksa temizlik görevi önerisi (uyarı).
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -179,7 +179,7 @@ nightshift plan phase <P1> [--title "<başlık>"] [--goal "<hedef>"] [--exit <ak
 | Bayrak | Anlamı |
 |---|---|
 | `--title`, `--goal` | Başlık ve düz cümleyle hedef |
-| `--exit` | Çıkış akışı kimliği (`<feature>.<kavram>.<ad>`). Düz cümle kabul etmez; cümle `--goal`'a yazılır |
+| `--exit` | Çıkış akışı kimliği (`<feature>.<kavram>.<ad>`). Düz cümle kabul etmez; cümle `--goal`'a yazılır. Fazın `arch/requirements.yaml`'da FR'si varsa reddedilir: çıkış FR'lerden türer ([arch-files.md](../arch-files.md#archrequirementsyaml)) |
 | `--clear-exit` | Çıkış akışlarını temizler |
 | `--activate` | Fazı etkin yapar |
 

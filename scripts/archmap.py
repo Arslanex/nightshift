@@ -933,13 +933,13 @@ def flow_file_of(ident: str) -> str:
     return f"{FLOWS_DIR}/{parts[0]}/{'.'.join(parts[1:-1])}.yaml"
 
 
-def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
+def load_flows(project: Path, parse) -> tuple[list[dict], list[tuple[str, str, str]]]:
     """arch/flows/<feature>/<kavram yolu>.yaml -> [{id, feature, file, name, key, spec}], şema hataları.
     Kimlik: <feature>.<kavram yolu>.<anahtar>; name = <kavram yolu>.<anahtar>; key = dosyadaki kısa ad."""
     flows, errors, seen = [], [], {}
-    base = cfg.project / FLOWS_DIR
+    base = project / FLOWS_DIR
     for path in sorted(base.rglob("*.yaml")) if base.is_dir() else []:
-        rel = path.relative_to(cfg.project).as_posix()
+        rel = path.relative_to(project).as_posix()
         parts = flow_file_parts(rel)
         if parts is None:
             errors.append(("F0", rel, f"akış dosyası {FLOWS_DIR}/<feature>/<kavram>.yaml yerinde olmalı; alt kavram "
@@ -952,7 +952,7 @@ def load_flows(cfg) -> tuple[list[dict], list[tuple[str, str, str]]]:
             errors.append(("F0", rel, f"klasör ve dosya adı parçaları küçük harf, rakam ve '_' olur (kod paketi gibi): {', '.join(bad)}"))
             continue
         try:
-            data = cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
+            data = parse(path.read_text(encoding="utf-8")) or {}
         except ValueError as exc:
             errors.append(("F0", rel, f"okunamadı: {exc}"))
             continue
@@ -1020,9 +1020,12 @@ def schema_problems(cfg, flow: dict) -> list[str]:
     out = []
     if "TODO" in json.dumps(_no_descriptions(spec), ensure_ascii=False):   # açıklama cümlesinde "TODO" serbest metindir
         out.append("taslakta doldurulmamış TODO var (do, uses, entry ya da test)")
-    extra = set(spec) - {"entry", "service", "steps", "outcomes", "intent", "summary"}
+    extra = set(spec) - {"entry", "service", "steps", "outcomes", "intent", "summary", "satisfies"}
     if extra:
         out.append(f"bilinmeyen alan: {', '.join(sorted(extra))}")
+    sat = spec.get("satisfies", [])
+    if not (isinstance(sat, list) and all(isinstance(x, str) and re.fullmatch(r"FR-\d{4}", x) for x in sat)):
+        out.append("satisfies karşıladığı gereksinimlerin listesi olmalı ([FR-0001])")
     if "summary" in spec and not (isinstance(spec["summary"], str) and spec["summary"].strip()):
         out.append("summary akışı anlatan bir cümle olmalı")
     if "intent" in spec:      # şekillendirmede yazılan niyet: sorun, kim, ölçü, kapsam dışı (koda karşı denetlenmez)
@@ -1133,7 +1136,7 @@ class Project:
         self.cfg = cfg
         self.rels = rels
         self.idx = Index(cfg).load(rels)
-        self.flows, self.flow_errors = load_flows(cfg)
+        self.flows, self.flow_errors = load_flows(cfg.project, cfg.parse_yaml)
         self._routes = None
         self._tests = None
         self.env_note = ""  # verify --run: ortam hazır değilse ilk hata satırı

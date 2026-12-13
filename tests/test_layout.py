@@ -1601,6 +1601,87 @@ class DataModel(unittest.TestCase):
         import guard_bash  # noqa: PLC0415
         self.assertIn("arch/data.yaml", guard_bash.STATE)
         self.assertIn('"arch/data.yaml"', (PKG / "bin/nightshift").read_text())
+        self.assertIn("arch/requirements.yaml", guard_bash.STATE)
+        self.assertIn('"arch/requirements.yaml"', (PKG / "bin/nightshift").read_text())
+
+
+class Requirements(unittest.TestCase):
+    """arch/requirements.yaml: roller, kurallar, FR satırları ve data.yaml ile başvuruları (RQ)."""
+
+    MODEL, STUDENT, PLAN = DataModel.MODEL, DataModel.STUDENT, DataModel.PLAN
+    project = DataModel.project
+    REQS = ("actors: [student, admin, system]\n"
+            "rules:\n  - {id: R-0001, does: \"dönem kapalıysa gönderilmez\"}\n"
+            "requirements:\n"
+            "  - {id: FR-0001, feature: applications, actor: student, scope: own, does: \"kayıt olur\", writes: [student], phase: P1}\n"
+            "  - {id: FR-0002, feature: applications, actor: student, scope: own, does: \"taslak açar\", writes: [application], phase: P1}\n"
+            "  - {id: FR-0003, feature: applications, actor: student, scope: own, does: \"gönderir\", "
+            "writes: [application.status=submitted], rules: [R-0001], phase: P1}\n")
+
+    def rq(self, p):
+        errors, warns = p.check()
+        return [m for c, _, m in errors if c == "RQ"], [m for c, _, m in warns if c == "RQ"]
+
+    def test_consistent_requirements_pass(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml", self.REQS)
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: \"retention:student\", choice: \"mezuniyetten 1 yıl sonra silinir\"}\n")
+        self.assertEqual(self.rq(p), ([], []))
+
+    def test_references_and_data_rules(self):
+        p = self.project(self.PLAN + "  user:\n    feature: applications\n    fields:\n      role: {type: enum, values: [student, admin]}\n")
+        p.write("arch/requirements.yaml", self.REQS.replace("phase: P1}\n  - {id: FR-0002", "phase: P2}\n  - {id: FR-0002")
+                + "  - {id: FR-0004, feature: scoring, actor: judge, does: \"puanlar\", reads: [student, student.name], writes: [application.status=won], "
+                  "rules: [R-0009], uses: [mail], phase: P1}\n"
+                  "  - {id: FR-0005, feature: scoring, actor: admin, scope: all, does: \"listeler\", phase: P1, trigger: \"event:x\"}\n")
+        p.write("arch/system.yaml", "resources: {}\n")
+        errors, warns = self.rq(p)
+        text = "\n".join(errors)
+        for want in ("aktör 'judge' actors'ta yok", "kural R-0009 rules'ta yok", "kaynak 'mail' kaynak kaydında yok",
+                     "student.name data.yaml'da alan değil", "'won' application.status değerlerinde yok",
+                     "FR-0005: reads, writes ve uses üçü de boş", "FR-0005: trigger yalnız system", "user: hiçbir FR yazmıyor",
+                     "student: kişisel veri var ama onaylı saklama kararı yok", "ref hedefi student P2'de yazılıyor",
+                     "rol admin: hiçbir FR writes'ında user.role=admin yok", "kişisel veri (student) okuyan ya da yazan FR'de scope"):
+            self.assertIn(want, text)
+        self.assertTrue(any("scoring özelliği application'i yazıyor ama sahibi applications" in w for w in warns), warns)
+
+    def test_gradual_adoption_is_not_red(self):
+        p = self.project(self.PLAN + "  score: {feature: scoring}\n"
+                         "  user:\n    feature: applications\n    fields:\n      role: {type: enum, values: [student, admin]}\n"
+                         "      team_id: {type: ref, to: team, null: true}\n"
+                         "  team:\n    feature: applications\n    fields:\n      name: {type: text}\n")
+        p.write("arch/requirements.yaml", self.REQS.replace("writes: [student], phase: P1}", "writes: [student, user], phase: P1}")
+                + "  - {id: FR-0004, feature: applications, actor: system, does: \"ilk yöneticiyi tohumlar\", writes: [user.role=admin], phase: P1}\n"
+                  "  - {id: FR-0005, feature: applications, actor: admin, scope: all, does: \"takım kurar\", writes: [team, user.team_id], phase: P2}\n"
+                  "  - {id: FR-0006, feature: applications, actor: admin, scope: all, does: \"ödeme alır\", uses: [pay], phase: P2}\n")
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: \"retention:student\", choice: \"1 yıl\"}\n")
+        errors, warns = self.rq(p)
+        self.assertEqual(errors, [])   # varsayılan rol kayıtla açılır; boş bırakılabilen ref kendi fazında dolar; uses yeter
+        self.assertIn("score: hiçbir FR yazmıyor (uyarı)", warns)   # yalnız sahiplik: kademeli benimseme
+
+    def test_flow_satisfies_must_name_a_requirement(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml", self.REQS)
+        p.write("arch/flows/applications/applications.yaml",
+                "submit:\n  entry: POST /v1/applications\n  service: ApplicationService.submit\n  satisfies: [FR-0003, FR-0099]\n"
+                "  steps: []\n  outcomes:\n    ok: {returns: ApplicationOut, test: test_submit}\n")
+        self.assertIn("akış applications.applications.submit: satisfies FR-0099 requirements'ta yok", self.rq(p)[0])
+
+    def test_check_runs_without_manifest(self):
+        p = Proj(std="backend", profile="sql")
+        (p.root / lay.MANIFEST).unlink()
+        subprocess.run(["git", "init", "-q"], cwd=p.root, check=True)
+        p.write("arch/requirements.yaml", "actors: [student]\nrequirements:\n  - {id: FR-0001, feature: x, actor: ghost, does: d, writes: [a], phase: P1}\n")
+        res = p.cli("check")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("[RQ] arch/requirements.yaml: FR-0001: aktör 'ghost' actors'ta yok", res.stdout)
+        p.write("arch/data.yaml", "entities:\n  a: {}\n")
+        self.assertIn("[DM] arch/data.yaml: a: feature yok", p.cli("check").stdout)   # manifestsiz de data.yaml biçimi
+        p.write("arch/data.yaml", "entities:\n  a: {feature: x}\nentities:\n  b: {feature: x}\n")
+        self.assertIn("entities anahtarı birden çok kez yazılmış", p.cli("check").stdout)
+        p.write("arch/decisions.yaml", "- {subject: x}\n")
+        self.assertIn("arch/decisions.yaml: okunamadı", p.cli("check").stdout)   # kök decisions: unutulunca sessiz kalmaz
+        self.assertIn("yalnız gereksinimler denetlendi", res.stdout)
 
 
 class TenantRules(unittest.TestCase):
