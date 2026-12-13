@@ -683,7 +683,7 @@ class Resources(unittest.TestCase):
                      "authsaas kaldırıldı ama kararı bağlı değil",
                      "cache: bilinmeyen alan colour",
                      "cache: env büyük harfli",
-                     "cache: via infra/cache envanterde yok"):
+                     "cache: via infra/cache envanterde ya da planned'da yok"):
             self.assertIn(part, text)
         self.assertNotIn("db:", text)
         self.assertNotIn("infra/authsaas: hiçbir", text)   # kaldırılan kaynağın paketi ayrıca 'bağsız' sayılmaz
@@ -871,6 +871,114 @@ class DecisionIds(unittest.TestCase):
         self.assertEqual(self.dc(), ([], ["D-0001 s: resources sms kaynak kaydında yok (uyarı)"]))
 
 
+class SystemMap(unittest.TestCase):
+    """system.yaml apps ve processes, sistem haritası (layout map) ve resource add."""
+
+    def setUp(self):
+        self.p = Proj(std="backend", profile="sql")
+        self.p.scaffold("infra", "mailer")
+        subprocess.run(["git", "init", "-q"], cwd=self.p.root, check=True)
+
+    def sy(self):
+        errs, warns = self.p.check()[:2]
+        return sorted(e[2] for e in errs if e[0] == "SY"), sorted(w[2] for w in warns if w[0] == "SY")
+
+    def test_apps_and_processes_are_checked(self):
+        self.p.write("arch/system.yaml", "apps:\n  backend: {standard: backend, dir: .}\n  web: {standard: mobile, dir: web}\n"
+                                          "processes:\n  api: {app: backend, runs: [infra/mailer], calls: [cron]}\n"
+                                          "  w: {app: ghost, runs: [worker/nope]}\n"
+                                          "resources:\n  db: {kind: mongodb, via: [infra/database]}\n")
+        errs, warns = self.sy()
+        self.assertTrue(any("apps.web: standard 'mobile' geçersiz" in e for e in errs), errs)
+        self.assertTrue(any("processes.api: calls cron processes'te yok" in e for e in errs), errs)
+        self.assertTrue(any("processes.w: app ghost apps'te yok" in e for e in errs), errs)
+        self.assertTrue(any("resources.db: kind mongodb veritabanı profiliyle (sql) uyuşmuyor" in e for e in errs), errs)
+        self.assertTrue(any("apps.web: klasör yok: web" in w for w in warns), warns)
+
+    def test_processes_against_runtime_evidence(self):
+        self.p.write("arch/system.yaml", "processes:\n  api: {runs: [infra/mailer]}\n  worker: {runs: [worker/nope]}\n")
+        self.p.write("arch/runtime.yaml", "processes:\n  api: {entry: x.py}\n  cli: {entry: y.py}\n")
+        errs, warns = self.sy()
+        self.assertEqual(errs, [])
+        self.assertIn("processes.worker: kodda bu adla süreç yok (arch/runtime.yaml: api, cli); adı koddakiyle eşle ya da süreci aç "
+                      "(giriş dosyası, sonra nightshift layout facts) (uyarı)", warns)
+        self.assertIn("kodda süreç var ama processes'te yok: cli (arch/runtime.yaml); processes'e ekle (uyarı)", warns)
+        self.assertIn("processes.worker: runs worker/nope envanterde, planned'da ya da depoda yok (uyarı)", warns)
+        self.p.write("src/app/worker/__init__.py", "")
+        self.p.write("arch/system.yaml", "processes:\n  worker: {runs: [worker]}\n")   # worker klasörü kaynak kökünde: bilinen
+        self.p.write("arch/runtime.yaml", "processes: {}\n")   # boş kanıt da kanıttır
+        self.assertEqual(self.sy()[1], ["processes.worker: kodda bu adla süreç yok (arch/runtime.yaml: süreç yok); adı koddakiyle eşle "
+                                        "ya da süreci aç (giriş dosyası, sonra nightshift layout facts) (uyarı)"])
+        self.p.write("arch/system.yaml", "apps:\n  b: {standard: backend, dir: .}\n  web: frontend\nprocesses:\n  api: {app: web}\n")
+        self.assertTrue(any("apps.web: {standard" in e for e in self.sy()[0]))   # bozuk uygulama satırı çökertmez
+
+    def test_map_draws_apps_processes_and_derived_links(self):
+        self.p.write("arch/system.yaml", "apps:\n  backend: {standard: backend, dir: .}\n"
+                                          "processes:\n  api: {app: backend, runs: [infra/mailer], calls: [worker]}\n  worker: {app: backend}\n"
+                                          "resources:\n  mail: {kind: email-api, via: [infra/mailer]}\n  old: {kind: sms, status: removed}\n")
+        out = self.p.cli("map")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        for line in ("flowchart LR", 'subgraph a0["backend (backend, .)"]', 'p1["api<br/>infra/mailer"]',
+                     'r3[("mail: email-api")]', 'r4[("old: sms (kaldırıldı)")]', "p1 --> p2", "p1 -.-> r3"):
+            self.assertIn(line, out.stdout)
+        self.assertNotIn("p2 -.->", out.stdout)
+        self.p.write("arch/system.yaml", 'processes:\n  a-b: {calls: [a_b]}\n  a_b: {runs: [worker]}\n'
+                                          'resources:\n  q: {kind: \'po"stg\', via: mailer}\n')
+        self.p.write("src/app/worker/jobs.py", "from app.infra.mailer import x\n")
+        out = self.p.cli("map").stdout
+        self.assertIn("p0 --> p1", out)   # a-b ile a_b ayrı düğüm
+        self.assertIn('r2[("q: po#quot;stg")]', out)
+        self.assertIn("p1 -.-> r2", out)   # paket olmayan klasör (worker) importlarıyla bağ
+
+    def test_resource_add_writes_row_planned_and_decision_link(self):
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: e-posta, choice: ses, id: D-0001}\n")
+        before = {f: (self.p.root / f).read_text() for f in ("arch/architecture.yaml", "arch/decisions.yaml")}
+        dry = self.p.cli("resource", "add", "sms", "--kind", "sms-api", "--via", "sms", "--env", "SMS_KEY", "--decision", "D-0001", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse((self.p.root / "arch/system.yaml").exists())
+        self.assertEqual({f: (self.p.root / f).read_text() for f in before}, before)
+        out = self.p.cli("resource", "add", "sms", "--kind", "sms-api", "--via", "infra/sms", "--env", "SMS_KEY", "--decision", "e-posta")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("  sms: {kind: sms-api, via: [infra/sms], env: [SMS_KEY]}\n", (self.p.root / "arch/system.yaml").read_text())
+        self.assertIn("infra: [sms]", (self.p.root / "arch/architecture.yaml").read_text().split("planned:", 1)[1])
+        self.assertIn("{subject: e-posta, choice: ses, id: D-0001, resources: [sms]}", (self.p.root / "arch/decisions.yaml").read_text())
+        rs = [w[2] for w in self.p.check()[1] if w[0] == "RS"]
+        self.assertFalse(any("envanterde" in m for m in rs), rs)   # planned paket via olarak geçerli
+        again = self.p.cli("resource", "add", "mail", "--kind", "email-api", "--via", "mailer")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("mailer", (self.p.root / "arch/architecture.yaml").read_text().split("planned:", 1)[1])   # envanterde: planned'a yazılmaz
+        self.assertEqual(self.p.cli("resource", "add", "sms", "--kind", "x", "--via", "sms").returncode, 2)
+        self.assertEqual(self.p.cli("resource", "add", "q", "--kind", "x", "--via", "q", "--decision", "D-0099").returncode, 2)
+        self.assertNotIn("  q:", (self.p.root / "arch/system.yaml").read_text())
+        for bad in (["--kind", "postgres, env: [EVIL]"], ["--kind", ""], ["--kind", 'p"g'], ["--kind", "x", "--env", "A], x: [B"]):
+            res = self.p.cli("resource", "add", "inj", "--via", "inj", *bad)
+            self.assertEqual(res.returncode, 2, (bad, res.stdout))
+        self.assertNotIn("inj", (self.p.root / "arch/system.yaml").read_text())
+        self.p.cli("resource", "add", "dup", "--kind", "x", "--via", "dup", "--via", "infra/dup")
+        self.assertIn("infra: [sms, dup]", (self.p.root / "arch/architecture.yaml").read_text())   # tekrarlanan via bir kez
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: eski, choice: x, id: D-0002, status: superseded}\n")
+        self.assertIn("uyarı: D-0002 eski geçerli değil", self.p.cli("resource", "add", "old", "--kind", "x", "--via", "mailer", "--decision", "D-0002").stdout)
+        self.p.write("arch/resources.yaml", "resources: {}\n")
+        res = self.p.cli("resource", "add", "z", "--kind", "x", "--via", "z")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("önce nightshift layout migrate", res.stderr)
+
+    def test_resource_add_waits_for_migrate_and_keeps_indent(self):
+        self.p.write("arch/architecture.yaml", (self.p.root / "arch/architecture.yaml").read_text() + "deploy:\n  scenario: single\n")
+        res = self.p.cli("resource", "add", "db", "--kind", "postgres", "--via", "database")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("önce nightshift layout migrate", res.stderr)
+        self.assertFalse((self.p.root / "arch/system.yaml").exists())
+        self.p.write("arch/architecture.yaml", (self.p.root / "arch/architecture.yaml").read_text().split("deploy:")[0])
+        self.p.write("arch/system.yaml", "resources:\n    mail: {kind: email-api, via: mailer}\n")
+        self.assertEqual(self.p.cli("resource", "add", "db", "--kind", "postgres", "--via", "database").returncode, 0)
+        self.assertIn("    db: {kind: postgres, via: [infra/database]}\n", (self.p.root / "arch/system.yaml").read_text())
+        self.p.write("arch/system.yaml", "resources:\n  a: {kind: x, via: mailer}\n")
+        self.p.write("arch/runtime.yaml", "processes: [")
+        self.p.write("arch/system.yaml", "processes:\n  api: {}\n")
+        self.assertTrue(any("arch/runtime.yaml okunamadı" in w for w in self.sy()[1]))
+
+
 class SystemYaml(unittest.TestCase):
     """Kök mimari: arch/system.yaml dış kaynakların ve dağıtım senaryosunun tek yeridir; eski yerler taşınır (migrate),
     ikisi birden duruyorsa SY hatası."""
@@ -931,7 +1039,7 @@ class SystemYaml(unittest.TestCase):
         self.assertNotEqual(self.p.cli("migrate").returncode, 0)   # iki yerde: elle seçilir
 
     def test_reader_and_providers(self):
-        for text, msg in (("apps: {}\n", "bilinmeyen bölüm: apps"),
+        for text, msg in (("foo: {}\n", "bilinmeyen bölüm: foo"),
                           ("resources: {}\nresources: {}\n", "bölüm birden çok kez yazılmış: resources"),
                           ("- a\n", "kök bir eşleme olmalı")):
             self.p.write("arch/system.yaml", text)
@@ -954,7 +1062,7 @@ class SystemYaml(unittest.TestCase):
         out = self.p.cli("system")
         self.assertIn("arch/system.yaml resources bölümü yok", out.stdout)
         self.assertNotEqual(self.p.cli("system", "--resource", "db").returncode, 0)
-        self.p.write("arch/system.yaml", "apps: {}\n")
+        self.p.write("arch/system.yaml", "foo: {}\n")
         self.assertEqual(self.p.cli("system").returncode, 2)   # okunamayan dosya "yok" sayılmaz
         self.assertEqual(self.rs(), [])   # SY söyler, RS tekrar etmez
         for text, msg in (("resources: [a, b]\n", "resources bir eşleme olmalı"),
@@ -998,7 +1106,7 @@ class SystemYaml(unittest.TestCase):
         self.assertIn("staged", self.p.cli("deploy").stdout)   # okuma eski yerdeki bloğu gösterir (SY ayrıca söyler)
         self.assertNotIn("P0", self.p.rules())
         out = self.p.cli("check")
-        self.assertIn("not: SY (tek kaynak)", out.stdout)
+        self.assertIn("not: SY tabana girmez. Düzeltmek: nightshift layout migrate", out.stdout)
         self.assertNotIn("nightshift:deployer", out.stdout.split("not: SY")[1].split("\n")[0])
 
 

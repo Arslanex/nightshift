@@ -381,7 +381,7 @@ def resource_warnings(cfg: Cfg, files: dict[str, str], inputs=None) -> list[Viol
     live = None if dbad else ({str(d.get(k)) for d in dc.valid(rows_d) for k in ("id", "subject") if d.get(k)},
                               {n for d in dc.valid(rows_d) for n in dc.as_list(d.get("resources"))},
                               {n for d in rows_d for n in dc.as_list(d.get("resources"))})
-    return rs.warnings(rows, cfg.inventory.get("infra", []), code, example, has_example, live, file)
+    return rs.warnings(rows, cfg.inventory.get("infra", []), code, example, has_example, live, file, cfg.planned.get("infra", []))
 
 
 def migrate(project: Path, dry: bool) -> list[str]:
@@ -443,6 +443,170 @@ def migrate(project: Path, dry: bool) -> list[str]:
         if body is None:
             path.unlink()
     return out + ["yazıldı: " + ", ".join(sorted(str(p.relative_to(project)) for p in writes)) + "; sonra nightshift layout check"]
+
+
+RUNTIME = "arch/runtime.yaml"
+
+
+def runtime_processes(project: Path) -> set[str] | None:
+    """Koddan türetilen süreç adları (arch/runtime.yaml processes); dosya yoksa ya da okunamazsa None
+    (okunamayan dosyayı system_map_violations ayrıca söyler)."""
+    path = project / RUNTIME
+    try:
+        data = NIGHTSHIFT.parse_yaml(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except ValueError:
+        return None
+    procs = data.get("processes") if isinstance(data, dict) else None
+    return set(map(str, procs)) if isinstance(procs, dict) else None
+
+
+def system_map_violations(cfg: Cfg) -> tuple[list[Violation], list[Violation]]:
+    """system.yaml apps ve processes denetimi, kaynak türü ile veritabanı profili (SY; uyarılar ayrı)."""
+    sy = system()
+    data, bad = sy.read(cfg.project, NIGHTSHIFT.parse_yaml)
+    if bad or not data:
+        return [], []
+    packages = {f"{layer}/{p}" for src in (cfg.inventory, cfg.planned) for layer, names in src.items() for p in names}
+    runtime = runtime_processes(cfg.project)
+    errs, warns = sy.map_problems(cfg.project, cfg.src, data, packages, runtime, str(cfg.manifest.get("profile") or "") or None)
+    if runtime is None and "processes" in data and (cfg.project / RUNTIME).is_file():
+        warns.append(f"{RUNTIME} okunamadı; süreçler kodla karşılaştırılmadı (nightshift layout facts yeniden üretir)")
+    return [("SY", sy.FILE, m) for m in errs], [("SY", sy.FILE, m + " (uyarı)") for m in warns]
+
+
+def system_map(cfg: Cfg) -> list[str]:
+    """layout map: Mermaid sistem haritası. processes yazılmamışsa koddaki süreçler (arch/runtime.yaml) bağsız çizilir;
+    resources yazılmamışsa kaynak kaydı okunur."""
+    sy, am = system(), archmap()
+    data, bad = sy.read(cfg.project, NIGHTSHIFT.parse_yaml)
+    if bad:
+        raise LayoutError(f"{sy.FILE} {bad}")
+    data = data or {}
+    rows = data.get("resources") if "resources" in data else (read_resources(cfg.project)[0] or {})
+    rows = {n: r for n, r in rows.items() if isinstance(r, dict)} if isinstance(rows, dict) else {}
+    apps = {n: a for n, a in sy.section(data, "apps").items() if isinstance(a, dict)}
+    procs = {n: p for n, p in sy.section(data, "processes").items() if isinstance(p, dict)}
+    note = []
+    if "processes" not in data:
+        found = runtime_processes(cfg.project)
+        procs = {n: {} for n in sorted(found or ())}
+        note.append(f"%% processes {sy.FILE}'da yok: " + (f"koddaki süreçler ({RUNTIME}) bağsız gösterildi" if found
+                    else f"koddan süreç türetilmedi ({RUNTIME} yok ya da boş; nightshift layout facts)"))
+    proj = am.Project(cfg, list_files(cfg))
+    uses = dict(proj.graph()[0])
+    dirs = {r.strip("/") for sp in procs.values() for r in sy.names(sp.get("runs"))} - set(uses)
+    for mod in proj.idx.mods.values():   # paket olmayan klasörler (worker, interface/http): içindeki modüllerin importları
+        top = next((d for d in dirs if mod.path == d or mod.path.startswith(d + "/")), None)
+        if top:
+            for tpath, tname in mod.imports.values():
+                dst = am.pkg_key(proj.idx.resolve(tpath, tname)[0])
+                if dst:
+                    uses.setdefault(top, set()).add(dst)
+    out = sy.mermaid(apps, procs, rows, uses, resources().via_names)
+    return out[:1] + note + out[1:]
+
+
+def edit_list(text: str, block: str, layer: str, change) -> str | None:
+    """architecture.yaml '<block>:' altındaki '<layer>: [a, b]' satırını change(öğeler) ile yeniden yazar; satır o blokta
+    yoksa None. unplan, register ve resource add ortak kullanır."""
+    lines = text.splitlines(keepends=True)
+    span = deploymap().block_span(lines, block)   # bloğun içindeki sütun 0 yorumları da blokta sayılır
+    if span is None:
+        return None
+    begin, end = (sum(len(ln) for ln in lines[:i]) for i in span)
+    m = re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$").search(text, begin, end)
+    if not m:
+        return None
+    items = change([i.strip() for i in m.group(2).split(",") if i.strip()])
+    return text[:m.start()] + f"{m.group(1)}[{', '.join(items)}]{m.group(3)}" + text[m.end():]
+
+
+VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
+def resource_add(project: Path, name: str, kind: str, vias: list[str], envs: list[str], decision: str | None,
+                 dry: bool) -> list[str]:
+    """layout resource add: kaynak satırı (system.yaml resources), envanterde olmayan via için planned.infra ve kararın
+    resources bağı birlikte yazılır. Önce hepsi hesaplanır ve yeniden okunarak doğrulanır; biri olmazsa hiçbir şey yazılmaz."""
+    sy, dc, parse = system(), decisions(), NIGHTSHIFT.parse_yaml
+    cfg = load(project)
+    if (project / sy.OLD_RESOURCES).is_file() or (not (project / sy.FILE).is_file() and sy.manifest_has_deploy(project, deploymap())):
+        raise LayoutError(f"kaynak kaydı ya da deploy bloğu eski yerinde ({sy.OLD_RESOURCES}, {MANIFEST} deploy:); "
+                          f"önce nightshift layout migrate (ikisi de {sy.FILE}'a taşınır)")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", name):
+        raise LayoutError(f"kaynak adı geçersiz: {name} (küçük harf, rakam, - ve _)")
+    if not VALUE.fullmatch(kind):
+        raise LayoutError(f"--kind geçersiz: {kind!r} (tek sözcük: harf, rakam, . _ -; örnek postgres, redis, email-api)")
+    bad_env = [e for e in envs if not ENV_KEY.fullmatch(e)]
+    if bad_env:
+        raise LayoutError(f"--env geçersiz: {', '.join(bad_env)} (büyük harf ortam anahtarı, örnek DATABASE_URL)")
+    vias = list(dict.fromkeys(v.strip().removeprefix("infra/").strip("/") for v in vias if v.strip()))
+    if not vias:
+        raise LayoutError("--via gerekli: kaynağı kullanan infra paketinin adı")
+    for v in vias:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", v):
+            raise LayoutError(f"infra paket adı geçersiz: {v}")
+    envs = list(dict.fromkeys(envs))
+    path = project / sy.FILE
+    data, bad = sy.read(project, parse)
+    if bad:
+        raise LayoutError(f"{sy.FILE} {bad}")
+    if name in sy.section(data or {}, "resources"):
+        raise LayoutError(f"{name} kaynak kaydında zaten var ({sy.FILE}); satırı elle düzelt")
+    want = {"kind": kind, "via": [f"infra/{v}" for v in vias], **({"env": envs} if envs else {})}
+    row = "{" + ", ".join(f"{k}: [{', '.join(v)}]" if isinstance(v, list) else f"{k}: {v}" for k, v in want.items()) + "}"
+    try:
+        new_sy = sy.add_row(sy.raw(path) if path.is_file() else sy.HEAD, name, row, parse, deploymap())
+        after = sy.section(parse(sy.body(new_sy)) or {}, "resources").get(name)
+    except ValueError as exc:
+        raise LayoutError(f"{sy.FILE}: kaynak satırı yazılamadı ({exc}); elle ekle") from None
+    if not isinstance(after, dict) or {k: ([str(x) for x in v] if isinstance(v, list) else str(v)) for k, v in after.items()} != want:
+        raise LayoutError(f"{sy.FILE}: kaynak satırı güvenle yazılamadı; elle ekle")
+    out = [f"{sy.FILE}: resources.{name}" + ("" if path.is_file() else " (dosya açılır)")]
+    writes = {path: new_sy}
+    plan = [v for v in vias if v not in cfg.inventory.get("infra", []) + cfg.planned.get("infra", [])]
+    if plan:
+        mpath = getattr(cfg, "manifest_file", None) or manifest_path(project)
+        mtext = mpath.read_text(encoding="utf-8")
+        if re.search(r"(?m)^planned:", mtext):
+            mtext = edit_list(mtext, "planned", "infra", lambda items: items + plan)
+            if mtext is None:
+                raise LayoutError(f"{MANIFEST}: planned bloğunda 'infra: [...]' satırı yok; ekle ya da paketi önce aç "
+                                  f"(nightshift layout scaffold infra {plan[0]})")
+        else:
+            mtext = mtext.rstrip("\n") + f"\nplanned:\n  infra: [{', '.join(plan)}]\n"
+        try:
+            got = sy.section(parse(mtext) or {}, "planned")
+        except ValueError:
+            got = {}
+        if not all(v in (got.get("infra") or []) for v in plan):
+            raise LayoutError(f"{MANIFEST}: planned.infra güvenle yazılamadı; elle ekle")
+        writes[mpath] = mtext
+        out.append(f"{MANIFEST}: planned.infra += {', '.join(plan)} (paket kodda açılınca scaffold planned'dan çıkarır)")
+    if decision:
+        dpath = project / dc.FILE
+        dtext = dpath.read_bytes().decode("utf-8-sig") if dpath.is_file() else ""
+        try:
+            rows = dc.rows_of(dtext, parse)
+        except ValueError as exc:
+            raise LayoutError(f"{dc.FILE} okunamadı ({exc})") from None
+        index, why = dc.resolve(rows, decision)
+        if index is None:
+            raise LayoutError(f"--decision {decision}: {why}; önce kararı yaz (insan onayıyla)")
+        try:
+            writes[dpath] = dc.add_resource(dtext, index, name, parse)
+        except ValueError as exc:
+            raise LayoutError(str(exc)) from None
+        out.append(f"{dc.FILE}: {dc.label(rows[index])} resources += {name}")
+        if not dc.valid([rows[index]]):
+            out.append(f"uyarı: {dc.label(rows[index])} geçerli değil ({dc.status(rows[index])}); kaynak geçerli bir kararla bağlanmalı")
+    if dry:
+        return ["--dry-run: aşağıdakiler yazılacak, hiçbir şey yazılmadı"] + out
+    for p_, body in writes.items():
+        p_.parent.mkdir(parents=True, exist_ok=True)
+        p_.write_text(body, encoding="utf-8")
+    return out + ["yazıldı; sonra nightshift layout check (kod okumuyorsa ortam anahtarı uyarısı beklenir)"]
 
 
 def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
@@ -1681,7 +1845,9 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
                                           where.relative_to(cfg.project).as_posix())  # taban listesine girmez: blok bir tercihtir
     check.deploy_codes = {r for r, _, _ in d_errors}
     dc_errors, dc_warns = decision_problems(cfg.project)   # taban listesine girmez
-    d_errors, d_warns = sy + dc_errors + d_errors, dc_warns + d_warns
+    check.sy_source = bool(sy)
+    sm_errors, sm_warns = system_map_violations(cfg) if not sy else ([], [])
+    d_errors, d_warns = sy + sm_errors + dc_errors + d_errors, sm_warns + dc_warns + d_warns
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -1946,13 +2112,10 @@ def unplan(cfg: Cfg, layer: str, name: str) -> bool:
     if name not in cfg.planned.get(layer, []):
         return False
     path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
-    text = path.read_text(encoding="utf-8")
-    start = re.search(r"(?m)^planned:", text)
-    m = start and re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$").search(text, start.end())
-    if not m:
+    text = edit_list(path.read_text(encoding="utf-8"), "planned", layer, lambda items: [i for i in items if i != name])
+    if text is None:
         raise LayoutError(f"{MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı; {name} adını elle çıkar")
-    items = [i.strip() for i in m.group(2).split(",") if i.strip() and i.strip() != name]
-    path.write_text(text[:m.start()] + f"{m.group(1)}[{', '.join(items)}]{m.group(3)}" + text[m.end():], encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     cfg.planned[layer].remove(name)
     return True
 
@@ -1960,16 +2123,14 @@ def unplan(cfg: Cfg, layer: str, name: str) -> bool:
 def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
     path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
     text = path.read_text(encoding="utf-8")
-    pat = re.compile(rf"(?m)^(\s+{re.escape(layer)}:\s*)\[(.*)\](\s*(?:#.*)?)$")
-    start = re.search(r"(?m)^inventory:", text)
-    m = pat.search(text, start.end() if start else 0)
-    if not m:
-        raise LayoutError(f"{MANIFEST} içinde 'inventory.{layer}: [...]' satırı bulunamadı; adı elle ekle")
-    items = [i.strip() for i in m.group(2).split(",") if i.strip()]
-    if name in items:
+    if name in (cfg.inventory.get(layer) or []):
         return False
-    items = [name, *items] if position == "first" else [*items, name]
-    path.write_text(text[: m.start()] + f"{m.group(1)}[{', '.join(items)}]{m.group(3)}" + text[m.end():], encoding="utf-8")
+    new = edit_list(text, "inventory", layer, lambda items: items if name in items else [name, *items] if position == "first" else [*items, name])
+    if new is None:
+        raise LayoutError(f"{MANIFEST} içinde 'inventory.{layer}: [...]' satırı bulunamadı; adı elle ekle")
+    if new == text:
+        return False
+    path.write_text(new, encoding="utf-8")
     return True
 
 
@@ -2602,7 +2763,7 @@ def code_command(project: Path, args) -> int:
                 say("\n".join(resources().view(rows, args.resource, cfg.inventory.get("infra", []), used,
                                                 lambda pkg: [af.with_version(proj, e) for e in af._externals(proj, pkg)],
                                                 code, example, compose_services(cfg.project), resource_warnings(cfg, files, inputs),
-                                                file)))
+                                                file, cfg.planned.get("infra", []))))
             except ValueError as exc:
                 raise LayoutError(str(exc)) from None
             return 0
@@ -3031,6 +3192,15 @@ def main(argv: list[str], project: Path) -> int:
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
     b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
+    sub.add_parser("map", help="sistem haritası (Mermaid): uygulamalar, süreçler, kaynaklar ve aralarındaki bağlar. Yazmaz")
+    ra = sub.add_parser("resource", help="kaynak kaydı: resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]")
+    ra.add_argument("action", choices=["add"])
+    ra.add_argument("name", help="kaynak adı (küçük harf; örnek db, mail)")
+    ra.add_argument("--kind", required=True, help="kaynak türü, tek sözcük (postgres, redis, email-api)")
+    ra.add_argument("--via", action="append", required=True, help="infra paketi (tekrarlanabilir)")
+    ra.add_argument("--env", action="append", default=[], help="bağlantı ortam anahtarı (tekrarlanabilir)")
+    ra.add_argument("--decision", help="kaynağı bağlayan kararın kimliği ya da konusu")
+    ra.add_argument("--dry-run", action="store_true")
     mg = sub.add_parser("migrate", help="arch/resources.yaml'ı ve architecture.yaml deploy bloğunu arch/system.yaml'a taşır (metin olduğu gibi)")
     mg.add_argument("--dry-run", action="store_true")
     sy = sub.add_parser("system", help="dış kaynaklar (arch/system.yaml ya da arch/resources.yaml): kaynak → infra paketi → kullananlar → ortam anahtarı → compose; sapmalar. Yazmaz")
@@ -3114,7 +3284,8 @@ def main(argv: list[str], project: Path) -> int:
                         print(f"not: {', '.join(fresh)} tabanda hiç yok; nightshift sürümü yeni kural getirdiyse bu eski kod demektir. "
                               "Tabana almak insan kararıdır: nightshift layout baseline --accept-growth (ya da önce düzelt)")
                 if any(r == "SY" for r, _, _ in errors):
-                    print("not: SY (tek kaynak) tabana girmez. Düzeltmek: nightshift layout migrate ya da kopyalardan birini elle sil (insan onayıyla)")
+                    print("not: SY tabana girmez. Düzeltmek: " + ("nightshift layout migrate ya da kopyalardan birini elle sil (insan onayıyla)"
+                          if getattr(check, "sy_source", False) else "arch/system.yaml'ı düzelt (insan onayıyla; docs/arch-files.md#archsystemyaml)"))
                 if any(r == "DC" for r, _, _ in errors):
                     print("not: DC (karar kimliği) tabana girmez. Düzeltmek: arch/decisions.yaml'da kimliği düzelt (insan onayıyla)")
                 if dep := sorted({r for r, _, _ in errors} & getattr(check, "deploy_codes", set())):
@@ -3263,6 +3434,15 @@ def main(argv: list[str], project: Path) -> int:
             return 0
         if args.cmd == "deploy":
             print("\n".join(deploy_report(project)))
+            return 0
+        if args.cmd in ("map", "resource") and load(project).ts:
+            raise LayoutError(f"{args.cmd} frontend için yok; sistem haritası ve kaynak kaydı backend projesinde tutulur")
+        if args.cmd == "map":
+            print("\n".join(system_map(load(project))))
+            return 0
+        if args.cmd == "resource":
+            for line in resource_add(project, args.name, args.kind, args.via, args.env, args.decision, args.dry_run):
+                print(line)
             return 0
         if args.cmd == "migrate":
             try:

@@ -48,7 +48,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [T1](#t1-test-paketi-eksik) | test paketi eksik | uyarı | Test klasöründe `__init__.py` yok |
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
-| [SY](#sy-kök-mimari) | kök mimari | hata | `arch/system.yaml` okunamıyor ya da bir bilgi iki yerde duruyor |
+| [SY](#sy-kök-mimari) | kök mimari | hata / uyarı | `arch/system.yaml` okunamıyor, bir bilgi iki yerde duruyor, apps/processes başvurusu ya da veritabanı türü yanlış (hata); süreç kod kanıtıyla uyuşmuyor (uyarı) |
 | [DC](#dc-karar-kimliği) | karar kaydı | hata / uyarı | karar kimliği bozuk ya da iki kararda (hata); `superseded_by` ya da `resources` bilinmeyen yeri anıyor (uyarı) |
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
@@ -911,7 +911,7 @@ uyarı  [RS] src/app/infra/storage: hiçbir kaynağa bağlı değil: arch/resour
 
 ### SY: kök mimari
 
-**Ne denetler.** `arch/system.yaml` varsa: okunabilir mi, yalnız `resources` ve `deploy` bölümleri mi var, aynı bilgi eski yerde de duruyor mu (`arch/resources.yaml`, `architecture.yaml` `deploy:` bloğu), `providers` ortamları `deploy.environments`'ta mı. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml).
+**Ne denetler.** `arch/system.yaml` varsa: okunabilir mi, yalnız `apps`, `processes`, `resources` ve `deploy` bölümleri mi var, aynı bilgi eski yerde de duruyor mu (`arch/resources.yaml`, `architecture.yaml` `deploy:` bloğu), `providers` ortamları `deploy.environments`'ta mı; uygulama standardı geçerli mi, süreç bilinen uygulamayı ve süreci mi anıyor, veritabanı kaynağının türü profille uyumlu mu (hata). Uyarı: uygulama klasörü yok, süreç envanterde, `planned`'da ya da kaynak kökünde olmayan kodu çalıştırıyor, süreç `arch/runtime.yaml` kanıtıyla uyuşmuyor. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml).
 
 **Neden.** Aynı bilgi iki dosyada durursa biri bayatlar ve hangisinin geçerli olduğu bilinmez.
 

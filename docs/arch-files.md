@@ -139,12 +139,19 @@ decisions:
 
 ## arch/system.yaml
 
-**Ne:** kök mimari, insan onaylı niyet. Bugün iki bölüm taşır: `resources` (dış kaynaklar, biçimi aşağıdaki [arch/resources.yaml](#archresourcesyaml) ile aynı) ve `deploy` (dağıtım senaryosu, biçimi [deploy/overview.md](deploy/overview.md)'deki blokla aynı). Dosya isteğe bağlıdır; **varsa bu iki bilginin tek yeridir**: `arch/resources.yaml` ve `architecture.yaml` içindeki `deploy:` bloğu artık durmaz.
+**Ne:** kök mimari, insan onaylı niyet; kodda görünmeyen sistem bilgisi. Dört bölüm taşır: `apps` (depodaki uygulamalar), `processes` (çalışan süreçler), `resources` (dış kaynaklar, biçimi aşağıdaki [arch/resources.yaml](#archresourcesyaml) ile aynı) ve `deploy` (dağıtım senaryosu, biçimi [deploy/overview.md](deploy/overview.md)'deki blokla aynı). Her bölüm isteğe bağlıdır. Dosya isteğe bağlıdır; **varsa bu bilgilerin tek yeridir**: `arch/resources.yaml` ve `architecture.yaml` içindeki `deploy:` bloğu artık durmaz.
 **Kim yazar:** ana oturum, kullanıcının onayıyla; `nightshift layout deploy-init` deploy bölümünü buraya yazar.
 **Elle düzenlenir mi:** Yalnız insan onayıyla.
 
 ```yaml
 # Kök mimari: insan onaylı niyet.
+apps:
+  backend: {standard: backend, dir: "."}
+  web:     {standard: frontend, dir: frontend}
+processes:
+  api:    {app: backend, runs: [interface/api]}
+  worker: {app: backend, runs: [worker]}
+  web:    {app: web, calls: [api]}
 resources:
   db:   {kind: postgres, via: [infra/database], env: [DATABASE_URL]}
   mail: {kind: email-api, via: [infra/mailer], env: [MAIL_TOKEN], providers: {development: mailtrap, production: ses}}
@@ -153,13 +160,16 @@ deploy:
   environments: [development, production]
 ```
 
-- `via` tek ad ya da liste olabilir; `infra/` öneki yazılabilir (`via: mailer` ile `via: [infra/mailer]` aynıdır). Bu iki yazım `arch/resources.yaml`'da da geçerlidir.
+- `apps`: uygulama başına `standard` (backend | frontend), `dir` (depodaki klasör), isteğe bağlı `arch` ve `repo` (ayrı depo; klasör denetlenmez).
+- `processes`: süreç başına `app` (çok uygulamalı depoda zorunlu), `runs` (çalıştırdığı kod: envanter ya da `planned` paketi `katman/paket`, ya da kaynak kökündeki bir klasör, `worker` gibi), `calls` (çağırdığı süreçler; süreçler arası tek niyet bağı). Süreçten kaynağa bağ yazılmaz: `runs` kodundan import zinciriyle kaynağın infra paketine ulaşılıyorsa `nightshift layout map` çizer. Bu yüzden HTTP süreci için yüzey paketini yaz (`interface/api`): taşıma çekirdeği (`interface/http`) feature'ları import etmez, bağlama `bootstrap`'ta olur. Süreç adı koddan türetilen adla (`arch/runtime.yaml`: FastAPI uygulaması `api`, `worker` girişi `worker`) aynı olmalı; değilse `check` iki yönde uyarır.
+- Kaynağı eklemek: `nightshift layout resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]` kaynak satırını, envanterde olmayan paket için `planned.infra`'yı ve kararın `resources` bağını birlikte yazar. `--kind` tek sözcüktür, `--env` büyük harf ortam anahtarıdır.
+- `via` tek ad ya da liste olabilir; envanterdeki ya da `planned` altındaki bir infra paketi olmalı; `infra/` öneki yazılabilir (`via: mailer` ile `via: [infra/mailer]` aynıdır). Bu iki yazım `arch/resources.yaml`'da da geçerlidir.
 - `providers` ortam başına sağlayıcıdır, yalnız bu dosyada yazılır; ortamlar dağıtım senaryosunun ortamları olmalı (`deploy.environments`, yazılmamışsa senaryonun varsayılanları; `SY` hatası). `deploy` bölümü yoksa denetlenmez.
 - Eski yerlerden taşımak: `nightshift layout migrate` (`--dry-run` önce gösterir). `arch/resources.yaml` dosyanın tamamıyla (yorumları dahil), deploy bloğu hemen üstündeki yorumlarla taşınır. `resources` dışında üst anahtar taşıyan dosyayı ya da iki yerde de duran bölümü taşımaz, hiçbir şey yazmaz; insan düzeltir.
 - `system.yaml` varken eski yerde deploy bloğu duruyorsa `deploy-init` ikinci blok açmaz, önce `migrate` ister.
 - Kaynak satırı karar taşımaz: kaldırma kararı kaynağı `resources: [<ad>]` alanıyla sayar ([arch/decisions.yaml](#archdecisionsyaml)). Eski `decision:` alanını `migrate` kararın `resources` listesine taşır ve satırdan siler (karar kayıtta yoksa elle yapılacağını söyler); taşınmamış alan `RS` uyarısıdır.
 
-`SY` (hata): dosya okunamıyor, bilinmeyen bölüm ya da yinelenen bölüm var, `system.yaml` varken `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu da duruyor, ya da `providers` bildirilmemiş bir ortamı anıyor. Taban listesine girmez.
+`SY` (hata): dosya okunamıyor, bilinmeyen bölüm ya da yinelenen bölüm var, `system.yaml` varken `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu da duruyor, `providers` bildirilmemiş bir ortamı anıyor, `apps`/`processes` satırı bozuk ya da bilinmeyen standart, uygulama veya süreç anıyor, ya da veritabanı kaynağının `kind`'ı profille uyuşmuyor (`sql` profilinde `mongodb` gibi). `SY` uyarısı: uygulama klasörü yok; süreç envanterde, `planned`'da ya da kaynak kökünde olmayan kodu çalıştırıyor (tek uygulamada); süreç `arch/runtime.yaml`'daki kod kanıtıyla uyuşmuyor (kanıt varsa). Taban listesine girmez.
 
 ---
 

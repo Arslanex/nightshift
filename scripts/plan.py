@@ -1561,7 +1561,8 @@ BACKLOG_HEAD = "# Birikim: paket + konu başına tek madde. Liste: nightshift pl
 
 
 def next_backlog_id(items: list[dict]) -> str:
-    return f"B{max([int(m.group(1)) for x in items if (m := re.fullmatch(r'B(\d+)', str(x.get('id') or '')))] or [0]) + 1}"
+    nums = [int(m.group(1)) for x in items if (m := re.fullmatch(r"B(\d+)", str(x.get("id") or "")))]
+    return f"B{max(nums or [0]) + 1}"
 
 
 def backlog_items(c, pl: Plan) -> list[dict]:

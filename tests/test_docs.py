@@ -108,6 +108,25 @@ class Docs(unittest.TestCase):
         for name in ("guide.md", "architecture.md", "backend-layers.md", "getting-started.md", "workflows", "agents.md", "safety.md", "internals.md"):
             self.assertFalse((DOCS / name).exists(), f"docs/{name} yeni belgelere dağıtılmalı")
 
+class OldPython(unittest.TestCase):
+    """Desteklenen en eski sürümler (3.10+) 3.12'nin f-string genişlemesini (iç içe aynı tırnak, ifadede ters bölü) tanımaz."""
+
+    def test_sources_compile_on_older_python(self):
+        import shutil
+        def older(p: str) -> bool:
+            if not shutil.which(p):
+                return False
+            out = subprocess.run([p, "-c", "import sys; print(sys.version_info < (3, 12))"], capture_output=True, text=True)
+            return out.stdout.strip() == "True"
+        old = next((p for p in ("python3.10", "python3.11", "/usr/bin/python3") if older(p)), None)
+        if not old:
+            self.skipTest("3.12'den eski python yok")
+        root = Path(__file__).resolve().parent.parent
+        files = [str(p) for p in sorted((root / "scripts").glob("*.py"))] + [str(root / "bin" / "nightshift")]
+        code = "import sys\nfor f in sys.argv[1:]:\n    compile(open(f, encoding='utf-8').read(), f, 'exec')\n"
+        res = subprocess.run([old, "-c", code, *files], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

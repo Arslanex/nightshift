@@ -116,7 +116,7 @@ def via_names(spec: dict) -> set[str]:
 
 
 def warnings(rows: dict, infra: list[str], code: dict[str, str], example: set[str], has_example: bool,
-             decisions: tuple[set[str], set[str], set[str]] | None, file: str = FILE) -> list[tuple[str, str, str]]:
+             decisions: tuple[set[str], set[str], set[str]] | None, file: str = FILE, planned=()) -> list[tuple[str, str, str]]:
     """RS (uyarı): kayıt ile kod, örnek ortam dosyası ve karar kaydı uyuşmuyor. decisions: (geçerli kararların kimlik ve
     konuları, geçerli kararların resources alanında anılan kaynaklar, bütün kararlarınkiler); None: karar kaydı
     okunamadı, bağ denetlenmez."""
@@ -178,8 +178,8 @@ def warnings(rows: dict, infra: list[str], code: dict[str, str], example: set[st
         if not vias:
             warn(f"{name}: via yok; kaynağı kullanan infra paketinin adını yaz")
         for via in vias:
-            if via not in infra:
-                warn(f"{name}: via infra/{via} envanterde yok; paketi aç (nightshift layout scaffold infra {via}) ya da adı düzelt")
+            if via not in infra and via not in planned:
+                warn(f"{name}: via infra/{via} envanterde ya da planned'da yok; paketi aç (nightshift layout scaffold infra {via}) ya da adı düzelt")
         missing = [e for e in envs if e not in code]
         if missing:
             warn(f"{name}: kayıttaki ortam anahtarını kod okumuyor: {', '.join(missing)}; Settings'e alan ekle ya da kayıttan çıkar")
@@ -206,7 +206,7 @@ def compose_match(name: str, spec: dict, services: list[tuple[str, dict]]) -> li
 
 
 def view(rows: dict | None, only: str | None, infra: list[str], used: dict[str, set[str]], externals,
-         code: dict[str, str], example: set[str], services: list[tuple[str, dict]], warns: list, file: str = FILE) -> list[str]:
+         code: dict[str, str], example: set[str], services: list[tuple[str, dict]], warns: list, file: str = FILE, planned=()) -> list[str]:
     """nightshift layout system: kaynak → infra paketi → kullanan paketler → ortam anahtarı → compose servisi; sapmalar."""
     if rows is None:
         if only:
@@ -235,7 +235,7 @@ def view(rows: dict | None, only: str | None, infra: list[str], used: dict[str, 
         lines.append(head)
         for via in sorted(via_names(spec)) if isinstance(spec.get("via"), (str, list)) else []:
             ext = externals(f"infra/{via}") if via in infra else []
-            lines.append(f"  paket    infra/{via}" + ("" if via in infra else " (envanterde yok)")
+            lines.append(f"  paket    infra/{via}" + ("" if via in infra else " (planned)" if via in planned else " (envanterde yok)")
                          + (f"; dış kütüphane: {', '.join(ext)}" if ext else ""))
             users = sorted(used.get(f"infra/{via}", ()))
             if users:

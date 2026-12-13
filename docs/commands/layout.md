@@ -14,9 +14,9 @@ Bu belge mimari standardı denetleyen, haritayı okuyan ve iskelet açan `nights
 Davranışlar:
 
 - İş worktree'sinde çağrılırsa o ağaç denetlenir, değilse proje kökü.
-- Önyüz (frontend) projelerinde okuma `anchor` ve `verify` ile yapılır; `check`, `facts`, `flow-diff`, `packages`, `baseline --list` ve `scaffold` da çalışır. `flow`, `plan`, `impact`, `api`, `find`, `errors`, `system` ve `audit` çalışmaz: `<komut> frontend için yok; anchor ve verify var` (`audit` için `nightshift layout verify kullan`) deyip 2 ile çıkar; yazan `baseline` `taban listesi yalnız backend için`, `draft`, `draft --sync` ve `reviews` da 2 ile çıkar (`draft`: `feature envanterde yok`). Widget kimlikleri `widgets.<ad>` biçimindedir.
+- Önyüz (frontend) projelerinde okuma `anchor` ve `verify` ile yapılır; `check`, `facts`, `flow-diff`, `packages`, `baseline --list` ve `scaffold` da çalışır. `flow`, `plan`, `impact`, `api`, `find`, `errors`, `system` ve `audit` çalışmaz (`map` ve `resource` da: `sistem haritası ve kaynak kaydı backend projesinde tutulur`): `<komut> frontend için yok; anchor ve verify var` (`audit` için `nightshift layout verify kullan`) deyip 2 ile çıkar; yazan `baseline` `taban listesi yalnız backend için`, `draft`, `draft --sync` ve `reviews` da 2 ile çıkar (`draft`: `feature envanterde yok`). Widget kimlikleri `widgets.<ad>` biçimindedir.
 - Standart hatası (`LayoutError`) `nightshift layout: <mesaj>` yazar ve **2** ile çıkar. `check` ve `verify` ise bulgu varsa **1** ile çıkar.
-- Rol izinleri: okuma kümesi `check audit anchor flow flow-diff verify plan impact draft api find errors packages system` (ve `baseline --list`) tüm ajanlara açıktır. `scaffold` ve `draft --sync` yalnız writer'a; `deploy` yalnız deployer'a; `audit --write-tests` ve geri kalanı (`init`, `deploy-init`, `migrate`, `ownership`, `baseline`, `facts`, `review`, `reviews`, `flows-migrate`) yalnız ana oturum ve insana. Ayrıntı: [nightshift.md](nightshift.md#kim-hangi-komutu-çalıştırabilir).
+- Rol izinleri: okuma kümesi `check audit anchor flow flow-diff verify plan impact draft api find errors packages system map` (ve `baseline --list`) tüm ajanlara açıktır. `scaffold` ve `draft --sync` yalnız writer'a; `deploy` yalnız deployer'a; `audit --write-tests` ve geri kalanı (`init`, `deploy-init`, `migrate`, `resource add`, `ownership`, `baseline`, `facts`, `review`, `reviews`, `flows-migrate`) yalnız ana oturum ve insana. Ayrıntı: [nightshift.md](nightshift.md#kim-hangi-komutu-çalıştırabilir).
 
 Aşağıdaki çıktılar `examples/projects` altındaki `identity` (backend), `downloader` (çok feature'lı backend) ve `player` (frontend) örnek projelerinin kopyalarında gerçekten koşuldu. Mutlak yollar `<proje>` ile değiştirildi, uzun çıktı `…` satırıyla kesildi; başka satıra dokunulmadı. Bazı örnekler bilerek bozulmuş bir kopyada koşuldu (ör. bir akışın testi silinmiş); metin bunu söyler.
 
@@ -737,6 +737,47 @@ sapma yok
 Compose servisinin adı kaynağın adı, paketi ya da türüyse, ya da imaj adı türüyle aynıysa (`postgres:16` → `kind: postgres`) eşleşir.
 
 **Çıkış kodları.** 0 · 2 kaynak kayıtta yok, kayıt yokken `--resource` verildi ya da kayıt okunamadı.
+
+### nightshift layout map
+
+**Ne yapar.** Sistem haritasını Mermaid olarak basar: `arch/system.yaml`'daki uygulamalar (kutu), süreçler, kaynaklar (kaldırılan işaretli), süreçler arası çağrı (`calls`, düz ok) ve süreçten kaynağa türetilen bağ (kesik ok: sürecin `runs` kodundan import zinciriyle kaynağın infra paketine ulaşılıyor). Düğüm kimlikleri sıra numarasıdır (`a0`, `p1`, `r3`); adlar etikette durur. `processes` yoksa koddaki süreçleri (`arch/runtime.yaml`) bağsız gösterir ve bunu `%%` yorum satırıyla söyler; `resources` yoksa kaynak kaydını okur. Yazmaz. Yalnız backend.
+
+**Kim çalıştırır.** Herkes.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout map
+```
+
+**Örnek.**
+
+```text
+$ nightshift layout map
+flowchart LR
+  subgraph a0["backend (backend, .)"]
+    p1["api<br/>interface/api"]
+    p2["worker<br/>worker"]
+  end
+  r3[("db: postgres")]
+  p1 --> p2
+  p1 -.-> r3
+  p2 -.-> r3
+```
+
+### nightshift layout resource add
+
+**Ne yapar.** Bir dış kaynağı kaydeder: `arch/system.yaml` `resources` bölümüne satırı yazar (dosya yoksa açar), `--via` paketi envanterde ya da `planned`'da değilse `architecture.yaml` `planned.infra`'ya ekler, `--decision` verilmişse o kararın `resources` alanına kaynağı ekler (karar geçerli değilse uyarır). Hepsi önce hesaplanır ve yeniden okunarak doğrulanır; biri olmazsa hiçbir şey yazılmaz. `--kind` tek sözcük (harf, rakam, `. _ -`), `--env` büyük harf ortam anahtarı olmalı. `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu duruyorsa önce `migrate` ister; aynı adda kaynak varsa reddeder. Yalnız backend.
+
+**Kim çalıştırır.** Ana oturum ve insan (kararla birlikte, insan onayıyla).
+
+**Söz dizimi.**
+
+```bash
+nightshift layout resource add <ad> --kind <tür> --via <infra paketi> [--via ..] [--env <ANAHTAR> ..] [--decision D-xxxx] [--dry-run]
+```
+
+**Çıkış kodları.** 0 · 2 kayıt yazılamıyor (eski dosya duruyor, ad var, karar yok ya da güvenle yazılamıyor; hiçbir şey yazılmaz).
 
 ### nightshift layout migrate
 

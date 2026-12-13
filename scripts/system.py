@@ -1,6 +1,6 @@
-"""Kök mimari: arch/system.yaml, insan onaylı niyet. Bugün iki bölüm taşır: resources (dış kaynaklar, eski
-arch/resources.yaml) ve deploy (dağıtım senaryosu, eski architecture.yaml deploy bloğu). Dosya isteğe bağlıdır; varsa
-bu iki bilginin tek yeridir. Biçim: docs/arch-files.md#archsystemyaml. Satır işleri deploymap'in blok yardımcılarıyla
+"""Kök mimari: arch/system.yaml, insan onaylı niyet. Dört bölüm taşır: apps (uygulamalar), processes (süreçler),
+resources (dış kaynaklar, eski arch/resources.yaml) ve deploy (dağıtım senaryosu, eski architecture.yaml deploy bloğu). Dosya isteğe bağlıdır; varsa
+bu bilgilerin tek yeridir. Biçim: docs/arch-files.md#archsystemyaml. Satır işleri deploymap'in blok yardımcılarıyla
 yapılır (dm parametresi)."""
 import re
 from pathlib import Path
@@ -8,8 +8,11 @@ from pathlib import Path
 FILE = "arch/system.yaml"
 OLD_RESOURCES = "arch/resources.yaml"
 MANIFEST = "arch/architecture.yaml"
-SECTIONS = ("resources", "deploy")
-HEAD = "# Kök mimari: insan onaylı niyet. Dış kaynaklar ve dağıtım senaryosu burada durur (docs/arch-files.md#archsystemyaml).\n"
+SECTIONS = ("apps", "processes", "resources", "deploy")
+STANDARDS = ("backend", "frontend")
+DB_KIND = {"postgres": "sql", "postgresql": "sql", "mysql": "sql", "mariadb": "sql", "sqlite": "sql",
+           "mongo": "nosql", "mongodb": "nosql", "dynamodb": "nosql", "firestore": "nosql"}
+HEAD = "# Kök mimari: insan onaylı niyet. Uygulamalar, süreçler, dış kaynaklar ve dağıtım senaryosu burada durur (docs/arch-files.md#archsystemyaml).\n"
 MARK = re.compile(r"\A(\s*#[^\n]*\n)*\s*---[ \t]*\n")   # yorumlar ve belge işareti
 _TOP = re.compile(r"(?m)^[\"']?([A-Za-z_][\w-]*)[\"']?\s*:")
 
@@ -202,3 +205,172 @@ def drop_decision(text: str, name: str, parse, dm, dc) -> str:
         raise ValueError(f"{FILE}: {name} satırında decision alanı güvenle silinemedi; elle sil")
     return out
 
+
+
+
+def names(v) -> list[str]:
+    return [str(v)] if isinstance(v, str) else [str(x) for x in v] if isinstance(v, list) else []
+
+
+def section(data: dict, key: str) -> dict:
+    v = data.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def _apps(project: Path, apps, errors: list, warns: list) -> dict:
+    """apps satırları; geçerli (eşleme olan) satırlar döner."""
+    if apps is not None and not isinstance(apps, dict):
+        errors.append("apps bir eşleme olmalı (ad: {standard, dir})")
+        return {}
+    good = {}
+    for name, spec in (apps or {}).items():
+        if not isinstance(spec, dict):
+            errors.append(f"apps.{name}: {{standard: backend|frontend, dir: <klasör>}} olmalı")
+            continue
+        good[name] = spec
+        if str(spec.get("standard") or "") not in STANDARDS:
+            errors.append(f"apps.{name}: standard {spec.get('standard')!r} geçersiz ({', '.join(STANDARDS)})")
+        unknown = sorted(set(map(str, spec)) - {"standard", "dir", "arch", "repo"})
+        if unknown:
+            errors.append(f"apps.{name}: bilinmeyen alan {', '.join(unknown)} (standard, dir, arch, repo)")
+        d = str(spec.get("dir") or ".")
+        if not spec.get("repo") and not (project / d).is_dir():
+            warns.append(f"apps.{name}: klasör yok: {d}")
+    return good
+
+
+def runs_known(src: Path, run: str, packages: set[str]) -> bool:
+    """runs girdisi envanter ya da planned paketi, ya da kaynak kökünde duran bir klasör (worker, interface/http gibi)."""
+    run = run.strip("/")
+    return run in packages or (src / run).is_dir()
+
+
+def _processes(src: Path, procs, apps: dict, raw_apps: dict, multi: bool, packages: set[str], errors: list, warns: list) -> dict:
+    if procs is not None and not isinstance(procs, dict):
+        errors.append("processes bir eşleme olmalı (ad: {app, runs, calls})")
+        return {}
+    good = {}
+    for name, spec in (procs or {}).items():
+        if not isinstance(spec, dict):
+            errors.append(f"processes.{name}: {{app, runs: [<katman/paket>], calls: [<süreç>]}} olmalı")
+            continue
+        good[name] = spec
+        unknown = sorted(set(map(str, spec)) - {"app", "runs", "calls"})
+        if unknown:
+            errors.append(f"processes.{name}: bilinmeyen alan {', '.join(unknown)} (app, runs, calls)")
+        app = spec.get("app")
+        if raw_apps and app is not None and str(app) not in raw_apps:
+            errors.append(f"processes.{name}: app {app} apps'te yok")
+        if multi and app is None:
+            errors.append(f"processes.{name}: çok uygulamalı depoda app yazılmalı ({', '.join(apps)})")
+        for c in names(spec.get("calls")):
+            if c not in procs:
+                errors.append(f"processes.{name}: calls {c} processes'te yok")
+        if not multi:
+            for r in names(spec.get("runs")):
+                if not runs_known(src, r, packages):
+                    warns.append(f"processes.{name}: runs {r} envanterde, planned'da ya da depoda yok")
+    return good
+
+
+def _evidence(procs: dict, apps: dict, multi: bool, runtime: set[str]) -> list[str]:
+    """Bildirilen süreçler ile koddan türetilen süreç adları (arch/runtime.yaml). Kod yalnız backend'den türetilir."""
+    def backend(spec: dict) -> bool:
+        app = apps.get(str(spec.get("app")))
+        return not multi or app is None or app.get("standard") == "backend"
+    mine = {n for n, sp in procs.items() if backend(sp)}
+    where = f"arch/runtime.yaml: {', '.join(sorted(runtime)) or 'süreç yok'}"
+    out = [f"processes.{n}: kodda bu adla süreç yok ({where}); adı koddakiyle eşle ya da süreci aç "
+           "(giriş dosyası, sonra nightshift layout facts)" for n in sorted(mine - runtime)]
+    out += [f"kodda süreç var ama processes'te yok: {n} (arch/runtime.yaml); processes'e ekle" for n in sorted(runtime - set(procs))]
+    return out
+
+
+def map_problems(project: Path, src: Path, data: dict, packages: set[str], runtime: set[str] | None,
+                 profile: str | None) -> tuple[list[str], list[str]]:
+    """apps, processes ve kaynak türü denetimi: (hatalar, uyarılar). src: kaynak kökü (runs klasörleri);
+    runtime: koddan türetilen süreç adları (None: arch/runtime.yaml yok, karşılaştırma yapılmaz)."""
+    errors, warns = [], []
+    apps = _apps(project, data.get("apps"), errors, warns)
+    multi = len(apps) > 1
+    procs = _processes(src, data.get("processes"), apps, section(data, "apps"), multi, packages, errors, warns)
+    if "processes" in data and runtime is not None:
+        warns += _evidence(procs, apps, multi, runtime)
+    if profile in ("sql", "nosql"):
+        for name, spec in section(data, "resources").items():
+            if not isinstance(spec, dict) or str(spec.get("status") or "active").lower() == "removed":
+                continue
+            kind = DB_KIND.get(str(spec.get("kind") or "").lower())
+            if kind and kind != profile:
+                errors.append(f"resources.{name}: kind {spec.get('kind')} veritabanı profiliyle ({profile}) uyuşmuyor")
+    return errors, warns
+
+
+def _reach(uses: dict[str, set[str]], runs: list[str]) -> set[str]:
+    seen, todo = set(), [r.strip("/") for r in runs]
+    while todo:
+        pkg = todo.pop()
+        if pkg not in seen:
+            seen.add(pkg)
+            todo += sorted(uses.get(pkg, ()))
+    return seen
+
+
+def mermaid(apps: dict, procs: dict, rows: dict, uses: dict[str, set[str]], vias) -> list[str]:
+    """Sistem haritası (Mermaid): uygulamalar, süreçler, kaynaklar; süreçler arası çağrı (niyet, düz ok) ve süreçten
+    kaynağa türetilen bağ (kesik ok: runs paketlerinden import zinciri kaynağın infra paketine ulaşıyor)."""
+    ids: dict[tuple[str, str], str] = {}
+    def nid(kind: str, name: str) -> str:   # sıra numaralı kimlik: a-b ile a_b çakışmaz
+        return ids.setdefault((kind, name), f"{kind}{len(ids)}")
+    def label(text: str) -> str:
+        return '"' + str(text).replace("&", "#amp;").replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;") + '"'
+    out = ["flowchart LR"]
+    single = next(iter(apps)) if len(apps) == 1 else ""
+    groups: dict[str, list[str]] = {}
+    for n, sp in procs.items():
+        groups.setdefault(str(sp.get("app") or single), []).append(n)
+    for app in list(apps) + [a for a in groups if a not in apps]:
+        pad = "    " if app else "  "
+        if app:
+            spec = apps.get(app) or {}
+            head = "%s (%s, %s)" % (app, spec.get("standard", "?"), spec.get("dir", "."))
+            out.append(f"  subgraph {nid('a', app)}[{label(head)}]")
+        for n in groups.get(app, []):
+            runs = ", ".join(names(procs[n].get("runs")))
+            out.append(f"{pad}{nid('p', n)}[{label(n)[:-1]}" + (f"<br/>{label(runs)[1:-1]}" if runs else "") + '"]')
+        if app:
+            out.append("  end")
+    for n, sp in rows.items():
+        removed = str(sp.get("status") or "").lower() == "removed"
+        text = "%s: %s" % (n, sp.get("kind", "?")) + (" (kaldırıldı)" if removed else "")
+        out.append(f"  {nid('r', n)}[({label(text)})]")
+    for n, sp in procs.items():
+        for c in names(sp.get("calls")):
+            if c in procs:
+                out.append(f"  {nid('p', n)} --> {nid('p', c)}")
+        seen = _reach(uses, names(sp.get("runs")))
+        for r, rs in rows.items():
+            if any(f"infra/{v}" in seen for v in vias(rs)):
+                out.append(f"  {nid('p', n)} -.-> {nid('r', r)}")
+    return out
+
+
+def add_row(text: str, name: str, row: str, parse, dm) -> str:
+    """resources bölümüne bir satır ekler (bölüm yoksa açar); bölüm tek satırda yazılmışsa ValueError."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    span = dm.block_span(lines, "resources")
+    if span is None:
+        lines += ["resources:\n", f"  {name}: {row}\n"]
+    elif re.match(r"^resources\s*:\s*(\{\s*\}|\[\s*\]|null|~)?\s*(#.*)?$", lines[span[0]].rstrip("\r\n")):
+        lines[span[0]] = "resources:\n"
+        child = next((ln for ln in lines[span[0] + 1:span[1]] if ln.strip() and not ln.lstrip().startswith("#")), "  ")
+        indent = child[:len(child) - len(child.lstrip())] or "  "
+        end = span[1]
+        while end > span[0] + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines.insert(end, f"{indent}{name}: {row}\n")
+    else:
+        raise ValueError(f"{FILE}: resources bölümü tek satırda yazılmış; satıra aç, sonra yeniden koş")
+    return "".join(lines)
