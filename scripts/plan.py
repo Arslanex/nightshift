@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PHASE = re.compile(r"^P(\d+)$")
@@ -92,9 +93,16 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def approval(ph: dict) -> dict:
-    """Fazın plan onayı; bozuk ya da elle yazılmış (eşleme olmayan) değer onay sayılmaz."""
+    """Fazın plan onayı: görev listesi ya da kapsam kaydı taşıyan eşleme; bozuk ya da elle yazılmış değer onay sayılmaz."""
     ap = ph.get("approved")
-    return ap if isinstance(ap, dict) and isinstance(ap.get("tasks"), list) else {}
+    if not isinstance(ap, dict):
+        return {}
+    if isinstance(ap.get("tasks"), list):
+        return ap
+    if isinstance(ap.get("scope"), dict):   # görevsiz kapsam onayı: yazıcı boş listeyi atlar; yerinde doldurulur (tek görev onayı ekler)
+        ap["tasks"] = []
+        return ap
+    return {}
 
 
 def phase_no(pid: str) -> int:
@@ -158,6 +166,7 @@ class Plan:
         self._std = None
         self._reqs = None
         self._done: dict[str, set[str]] = {}   # faz -> bitmiş görevlerinin akışları (save boşaltır)
+        self._scope: dict = {}   # kapsam onayı: commit -> (FR'ler, satisfies), (commit, "drift"), (faz, görev) -> neden
 
     # ── dosyalar ──
     @property
@@ -197,6 +206,7 @@ class Plan:
 
     def save(self, pid: str, ph: dict) -> None:
         self._done.pop(pid, None)
+        self._scope.clear()
         write_atomic(self.phase_path(pid), render_phase(self.c, pid, ph))
 
     def live(self) -> dict:
@@ -564,8 +574,11 @@ class Plan:
             self.save(pid, ph)
             why = (f"onay gerekçesi değişti ({before or 'yok'} → {now or 'yok'})" if now != before
                    else f"onaylı kapsam genişledi (+{', '.join(widened)}; {now})")
-            notes.append(f"{why}: {tid} onaydan çıktı; kullanıcı onaylarsa nightshift plan approve {pid} --why \"<sözü>\""
-                         + (f" ya da kapanışta nightshift approve {t['work']}" if t.get("work") else ""))
+            if self.in_scope(pid, ph, tid):   # kapsam onaylı fazda yeni hâli de kapsam içiyse yeniden onay gerekmez
+                notes.append(f"{why}: {tid} görev listesinden çıktı ama kapsam onayının içinde kalıyor (nightshift plan check {pid})")
+            else:
+                notes.append(f"{why}: {tid} onaydan çıktı; kullanıcı onaylarsa {self.reapprove_hint(pid, approval(ph).get('scope'))} --why \"<sözü>\""
+                             + (f" ya da kapanışta nightshift approve {t['work']}" if t.get("work") else ""))
         return notes
 
     def set_task(self, tid: str, **fields) -> None:
@@ -734,9 +747,114 @@ class Plan:
         return None
 
     def approval_gaps(self, pid: str, ph: dict) -> list[str]:
-        """Plan onayının kapsamadığı canlı görevler (onaydan sonra eklenenler)."""
-        covered = set(approval(ph).get("tasks") or [])
-        return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and tid not in covered)
+        """Plan onayının kapsamadığı canlı görevler: onaydan sonra eklenen ve kapsam onayının koşullarını sağlamayanlar."""
+        return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and self.late(ph, tid)
+                      and self.out_of_scope(pid, ph, tid) is not None)
+
+    def late(self, ph: dict, tid: str) -> bool:
+        """Görev onaydan sonra eklendi (onay kaydının görev listesinde yok)."""
+        return tid not in (approval(ph).get("tasks") or [])
+
+    def in_scope(self, pid: str, ph: dict, tid: str) -> bool:
+        """Onaydan sonra eklenen görev kapsam onayıyla kapsanıyor (take, close ve plan check aynı yanıtı alır)."""
+        return bool(approval(ph).get("scope")) and self.late(ph, tid) and self.out_of_scope(pid, ph, tid) is None
+
+    def approval_areas(self) -> dict[str, str]:
+        """Onay isteyen alanlar (sahiplik tablosu): alan -> sınıf. Kapsam onayında kullanıcı bunları tek tek onaylar."""
+        areas = self.project.ownership().get("areas") or {}
+        return {n: str(a.get("risk") or "sınıfsız") for n, a in areas.items()
+                if isinstance(a, dict) and self.c.requires_for(self.project, a.get("risk")).get("approval")}
+
+    def scope_snapshot(self, commit: str) -> tuple[dict | None, dict[str, list[str]]]:
+        """Onaylanan commit'teki gereksinimler ve akışların satisfies'ı: kapsam oradan okunur (sonradan akışa eklenen
+        satisfies kapsamı genişletmez). Okunamazsa (None, {})."""
+        if commit not in self._scope:
+            lay = self.std()[0]
+            with tempfile.TemporaryDirectory() as tmp:
+                arch = subprocess.run(["git", "archive", commit, "arch"], cwd=self.project.root, capture_output=True)
+                ok = arch.returncode == 0 and subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, capture_output=True).returncode == 0
+                data, bad = lay.requirements().read(Path(tmp), self.c.parse_yaml) if ok else (None, "okunamadı")
+                self._scope[commit] = (None, {}) if bad or data is None else (data, lay.satisfies_map(Path(tmp)))
+        return self._scope[commit]
+
+    def scope_drift(self, commit: str) -> bool:
+        """Gereksinim ya da veri modeli dosyası onaylanan commit'ten beri değişti (commit'lenmemiş ve izlenmeyen dahil)."""
+        key = (commit, "drift")
+        if key not in self._scope:
+            lay = self.std()[0]
+            files = [lay.requirements().FILE, lay.datamodel().FILE]
+            changed = self.c.git(["diff", "--quiet", commit, "--", *files], self.project.root)[0] != 0
+            untracked = self.c.git(["ls-files", "--others", "--exclude-standard", "--", *files], self.project.root)[1]
+            self._scope[key] = changed or bool(untracked)
+        return self._scope[key]
+
+    def out_of_scope(self, pid: str, ph: dict, tid: str) -> str | None:
+        """Onaydan sonra eklenen görev kapsam onayıyla kapsanıyor mu; kapsanmıyorsa nedeni, kapsanıyorsa None.
+        Koşullar (hepsi): gereksinim ve veri modeli onaylı commit'ten beri değişmedi; görevin akışları, onaylı commit'te
+        fazın FR'lerini karşılıyordu (akışsız görevi kapsam içi açık bir görev bekliyor); yeni paket açmıyor; mimari görev
+        değil; onay isteyen her alanı (dokunduğu her yolun) kapsam onayında ayrıca onaylandı."""
+        key = (pid, tid)
+        if key not in self._scope:
+            self._scope[key] = "after zincirinde döngü"   # hesap sürerken kendine dönen zincir kapsam dışıdır
+            self._scope[key] = self._out_of_scope(pid, ph, tid)
+        return self._scope[key]
+
+    def _out_of_scope(self, pid: str, ph: dict, tid: str) -> str | None:
+        sc = approval(ph).get("scope")
+        if not isinstance(sc, dict) or not sc.get("commit"):
+            return "kapsam onayı yok"
+        commit, t = str(sc["commit"]), ph["tasks"][tid]
+        lay, cfg, _ = self.std()
+        if self.scope_drift(commit):
+            return f"{lay.requirements().FILE} ya da {lay.datamodel().FILE} kapsam onayından ({commit[:8]}) sonra değişti"
+        if t.get("kind") == "arch":
+            return "mimari görev"
+        data, sat = self.scope_snapshot(commit)
+        if data is None:
+            return f"onaylı commit {commit[:8]} okunamadı"
+        frs = set(lay.requirements().of_phase(data, pid))
+        flows = [flow_id(f) for f in t.get("flows") or []]
+        if flows:
+            off = [f for f in flows if not frs & set(sat.get(f, []))]
+            if off:
+                return f"akışı onaylı commit'te fazın FR'lerini karşılamıyor: {', '.join(off)}"
+        elif not any(tid in (u.get("after") or []) and u.get("flows") and u.get("status") not in FINISHED
+                     and self.out_of_scope(pid, ph, uid) is None for uid, u in ph["tasks"].items() if uid != tid):
+            return "akışı yok ve kapsam içi açık bir görev onu beklemiyor"
+        if cfg is None:
+            return "mimari bildirimi yok: yeni paket denetlenemez"
+        src = cfg.src.relative_to(cfg.project).as_posix()
+        new = [p for p in t.get("touches") or [] if self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
+        if new:
+            return f"yeni paket açıyor: {', '.join(new)}"
+        if self.risky(tid, t):
+            try:
+                files, shared = self.task_files(t, tid)
+            except self.c.Refuse as exc:
+                return f"alan hesaplanamadı: {exc}"
+            areas, need = self.project.ownership().get("areas") or {}, self.approval_areas()
+            for f in dict.fromkeys(files + shared):
+                hits = self.c.path_areas(areas, f)
+                if not hits:
+                    return f"alansız yol {f}: onay isteyen alan belirlenemedi"
+                missing = [n for n in hits if n in need and n not in (sc.get("classes") or [])]
+                if missing:
+                    return f"onay isteyen alan {', '.join(missing)} kapsam onayında onaylanmadı"
+        return None
+
+    def scope_preview(self, pid: str) -> list[str]:
+        """Kapsam onayından önce kullanıcıya gösterilecekler: fazın FR'leri (cümlesiyle), onay isteyen alanlar, takas."""
+        data, _, _ = self.reqs()
+        rq = self.std()[0].requirements()
+        rows = {r["id"]: r for r in rq.rows(data)} if data is not None else {}
+        out = [f"{pid} kapsamı (onaylanırsa bu FR'lerin hazırlığında eklenen görev yeniden onay istemez):"]
+        out += [f"  {fr} ({rows[fr].get('actor')}): {rows[fr].get('does')}" for fr in self.fr_cover(pid)[0] if fr in rows]
+        areas = self.approval_areas()
+        out += [f"  alan {n} ({risk}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır" for n, risk in areas.items()]
+        out.append("  takas: gece hazırlanan görevlerde davranış ayrıntısını ajan varsayar; sabah değiştirirsen ilgili akışlar yeniden yazılır")
+        out.append("  her zaman durur: kapsam dışı görev, yeni paket, mimari görev, onaylanmamış alan, geri dönüşü zor soru; "
+                   "requirements.yaml ya da data.yaml değişirse kapsam düşer")
+        return out
 
     def decisions(self) -> list[dict]:
         return self.c.read_decisions(self.project)[0]
@@ -791,7 +909,10 @@ class Plan:
                            f"--touch {pkg} (paket bilerek kalıyorsa kararın packages alanından çıkar)")
         return out
 
-    def approve_phase(self, pid: str, why: str, who: str) -> tuple[dict, list[str], list[str]]:
+    def approve_phase(self, pid: str, why: str, who: str, classes: list[str] | None = None) -> tuple[dict, list[str], list[str]]:
+        """Faz onayı; classes verilirse (boş liste de) kapsam onayı: görevsiz faz da onaylanır, kayıt onaylanan commit'i
+        ve kullanıcının açıkça onayladığı alanları taşır (FR listesi ve satisfies commit'ten okunur, kopyalanmaz)."""
+        scope = classes is not None
         errors, warnings = self.check(pid)
         if errors:
             raise self.c.Refuse(f"{pid} onaylanamaz, plan hataları:\n  " + "\n  ".join(errors) + f"\n(nightshift plan check {pid})")
@@ -800,8 +921,10 @@ class Plan:
         if ph.get("status") == "done":
             raise self.c.Refuse(f"{pid} zaten bitti")
         live = {tid: t for tid, t in ph["tasks"].items() if t.get("status") != "dropped"}
-        if not live:
-            raise self.c.Refuse(f"{pid} fazında görev yok; önce nightshift plan add")
+        if scope:
+            self.scope_refusal(pid, classes)
+        elif not live:
+            raise self.c.Refuse(f"{pid} fazında görev yok; önce nightshift plan add (ya da FR'li fazı --scope ile onayla)")
         risky = []
         for tid, t in live.items():
             reason = self.risky(tid, t)
@@ -811,8 +934,34 @@ class Plan:
                 t["status"] = "todo"
         ph["approved"] = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project),
                           "tasks": sorted(live), "risky": [r.split(":")[0] for r in risky]}
+        if scope:
+            ph["approved"]["scope"] = {"commit": self.c.git(["rev-parse", "HEAD"], self.project.root)[1], "classes": sorted(set(classes))}
         self.save(pid, ph)
         return ph, risky, warnings
+
+    def scope_refusal(self, pid: str, classes: list[str]) -> None:
+        """Kapsam onayının ön koşulları (önizleme de bunları ister)."""
+        if Path(self.arch_root).resolve() != Path(self.project.root).resolve():
+            raise self.c.Refuse("kapsam onayı ana kopyada verilir (worktree'den değil)")
+        bad = self.reqs()[2]
+        if bad:
+            raise self.c.Refuse(f"{pid} kapsamı onaylanamaz: {self.std()[0].requirements().FILE} okunamadı ({bad})")
+        if not self.fr_cover(pid)[0]:
+            raise self.c.Refuse(f"{pid} fazında FR yok: kapsam FR'lerle tanımlanır; görevleri yazıp nightshift plan approve {pid} ile onayla")
+        drafts = self.drafts()
+        if drafts:
+            raise self.c.Refuse(f"{pid} kapsamı onaylanamaz: {', '.join(drafts)} commit'lenmemiş; kapsam kaydı commit'i anar, önce commit'le")
+        known = self.approval_areas()
+        wrong = [x for x in classes if x not in known]
+        if wrong:
+            raise self.c.Refuse(f"bilinmeyen alan: {', '.join(wrong)}; onay isteyen alanlar: {', '.join(known) or 'yok'}")
+
+    @staticmethod
+    def reapprove_hint(pid: str, sc) -> str:
+        """Yeniden onay komutu: kapsam onaylı fazda (sc: onay kaydının scope'u) kapsamı ve onaylı alanları korur."""
+        if isinstance(sc, dict):
+            return f"nightshift plan approve {pid} --scope" + "".join(f" --class {x}" for x in sc.get("classes") or [])
+        return f"nightshift plan approve {pid}"
 
     def next_planned(self) -> str | None:
         rows = [pid for pid, r in self.index().items() if not r.get("archive") and r.get("status") == "planned"]
@@ -840,7 +989,10 @@ class Plan:
             reasons.append(f"ana dala birleşmeyen iş: {', '.join(self.stuck_merges())} (her yeni iş onu birleştirmeye çalışır; kullanıcı çözer)")
         ap = approval(ph)
         if ap and tid not in (ap.get("tasks") or []):
-            reasons.append(f"plan onayından sonra eklendi; kullanıcı onaylayınca başlar (nightshift plan approve {tid} ya da faz)")
+            why = self.out_of_scope(TASK.match(tid).group(1), ph, tid) if ap.get("scope") else ""
+            if why is not None:   # None: kapsam içi
+                reasons.append("plan onayından sonra eklendi" + (f" (kapsam dışı: {why})" if why else "")
+                               + f"; kullanıcı onaylayınca başlar (nightshift plan approve {tid} ya da faz)")
         lo, hi = self.tiers(t)
         # yan uygulama (side/...) katman sırasına girmez: sırası yalnız --after ile (ör. ekran API görevinden sonra)
         lower = [] if self.side_only(t) or ph.get("status") == "lane" else sorted(   # şerit görevleri birbirinden bağımsız
@@ -928,7 +1080,8 @@ class Plan:
                 lines.append(f"{pid:4} şerit    {ph.get('title', '')}: {len(open_)} açık, {len(tasks) - len(open_)} bitmiş"
                              + (f" ({', '.join(open_[:6])}{', …' if len(open_) > 6 else ''})" if open_ else ""))
                 continue
-            lines.append(f"{pid:4} {ph.get('status', 'planned'):8} {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else ""))
+            lines.append(f"{pid:4} {ph.get('status', 'planned'):8} {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else "")
+                         + (" (kapsam onaylı)" if approval(ph).get("scope") else ""))
             frs = self.fr_progress(pid)
             if not tasks:
                 lines.append("     görev yok" + (f" · {frs}" if frs else ""))
@@ -1357,7 +1510,11 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--drop-after", action="append", default=[], help="kaldırılacak after bağı (beklenen görev gereksizleşti)")
     s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
     s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
-    s.add_argument("--why", required=True)
+    s.add_argument("--why", help="kullanıcının sözü (onayda gerekli)")
+    s.add_argument("--scope", action="store_true", help="fazı FR kapsamıyla onayla (görevsiz faz da); hazırlıkta eklenen kapsam içi görev yeniden onay istemez")
+    s.add_argument("--class", dest="cls", action="append", default=[], metavar="ALAN",
+                   help="--scope ile: kullanıcının açıkça onayladığı onay isteyen alan, sahiplik tablosundaki adıyla (yinelenebilir)")
+    s.add_argument("--preview", action="store_true", help="--scope ile: onaydan önce kullanıcıya gösterilecekleri bas, yazma")
     sub.add_parser("advance", help="biten fazı birleştir, testleri koş, arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
     s = sub.add_parser("accept-skip", help="faz çıkışında atlanan bir testi kullanıcının sözüyle kabul et (ana oturum)")
     s.add_argument("phase")
@@ -1418,11 +1575,20 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                     ap = approval(ph)
                     if tid in (ap.get("tasks") or []) and tid in (ap.get("risky") or []):
                         print(f"onay   {tid}: {reason} — plan onayıyla sormadan kapanır (reviewer yine inceler)")
+                    elif pl.in_scope(pid, ph, tid):
+                        print(f"onay   {tid}: {reason} — kapsam onayı: sormadan kapanır (reviewer yine inceler)")
                     else:
                         print(f"onay   {tid}: {reason} — onay bekliyor: nightshift plan approve {tid if pid == LANE else pid} (onaysız kapanışta kullanıcıya sorulur)")
-            gaps = pl.approval_gaps(pid, ph) if approval(ph) else []
+            ap = approval(ph)
+            gaps = pl.approval_gaps(pid, ph) if ap else []
             if gaps:
-                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} (nightshift plan approve {pid} ile yeniden onaylat)")
+                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} ({pl.reapprove_hint(pid, ap.get('scope'))} ile yeniden onaylat)")
+                if ap.get("scope"):
+                    for tid in gaps:   # out_of_scope önbellekli: approval_gaps'in hesabı yeniden kullanılır
+                        print(f"       {tid}: kapsam dışı: {pl.out_of_scope(pid, ph, tid)}")
+            inside = [tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and pl.in_scope(pid, ph, tid)]
+            if inside:
+                print(f"onay   {pid}: kapsam onayı: {', '.join(inside)} (onaydan sonra eklendi, yeniden onay istemez)")
         print(f"plan check: {len(errors)} hata, {len(warnings)} uyarı")
         return 1 if errors else 0
     with project.mutex():
@@ -1482,10 +1648,32 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             return 0
         if a.cmd == "approve" and a.task == LANE:
             raise c.Refuse("bakım şeridinin plan onayı yok: görevleri tek tek onaylanır (nightshift plan approve M-..)", 2)
+        if a.cmd == "approve" and (a.cls or a.preview) and not a.scope:
+            raise c.Refuse("--class ve --preview yalnız --scope ile", 2)
+        if a.cmd == "approve" and a.scope and not PHASE.match(a.task):
+            raise c.Refuse("--scope yalnız faz için (P<n>)", 2)
+        if a.cmd == "approve" and a.preview:   # onaydan önce kullanıcıya gösterilir; kayıt yazmaz
+            pl.scope_refusal(a.task, a.cls)
+            print("\n".join(pl.scope_preview(a.task)))
+            return 0
+        if a.cmd == "approve" and not a.why:
+            raise c.Refuse("--why gerekli: kullanıcının sözü", 2)
         if a.cmd == "approve" and PHASE.match(a.task):
-            ph, risky, warnings = pl.approve_phase(a.task, a.why, who)
-            project.event(who, a.task, "plan", why=f"plan onaylandı: {a.why}", data={"kind": "plan_approved", "tasks": ph["approved"]["tasks"]})
-            print(f"{a.task} planı onaylandı: {len(ph['approved']['tasks'])} görev")
+            before = approval(pl.load(a.task)).get("scope")
+            ph, risky, warnings = pl.approve_phase(a.task, a.why, who, a.cls if a.scope else None)
+            sc = ph["approved"].get("scope")
+            project.event(who, a.task, "plan", why=f"{'kapsam' if sc else 'plan'} onaylandı: {a.why}",
+                          data={"kind": "plan_approved", "tasks": ph["approved"]["tasks"], **({"scope": sc} if sc else {})})
+            if sc:
+                frs = pl.fr_cover(a.task)[0]
+                print(f"{a.task} kapsamı onaylandı: {len(frs)} FR ({', '.join(frs)}), commit {sc['commit'][:8]}, {len(ph['approved']['tasks'])} görev")
+                for name, risk in pl.approval_areas().items():   # her onay isteyen alan ayrı satır: kullanıcı neyi onayladığını görsün
+                    print(f"  alan {name} ({risk}): " + ("onaylandı, hazırlıkta eklenen görev sormadan kapanır" if name in sc["classes"]
+                                                        else "onaylanmadı, bu alana dokunan eklenen görev yeniden onay ister"))
+            else:
+                print(f"{a.task} planı onaylandı: {len(ph['approved']['tasks'])} görev")
+                if before:
+                    print(f"  not: kapsam onayı kalktı (yeniden: {pl.reapprove_hint(a.task, before)})")
             for r in risky:
                 print(f"  onaylı riskli görev {r}")
             for w in warnings:   # onayı engellemez ama kullanıcı görmeden geçmesin
@@ -1791,7 +1979,7 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
         raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa nightshift plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
     gaps = pl.approval_gaps(nxt, ph)
     if gaps:
-        raise c.Refuse(f"{nxt} onayından sonra eklenen görevler onaysız: {', '.join(gaps)}; kullanıcıya sor, nightshift plan approve {nxt}", c.EXIT_LIMIT)
+        raise c.Refuse(f"{nxt} onayından sonra eklenen görevler onaysız: {', '.join(gaps)}; kullanıcıya sor, {pl.reapprove_hint(nxt, approval(ph).get('scope'))}", c.EXIT_LIMIT)
     errors, _ = pl.check(nxt)
     if errors:
         raise c.Refuse(f"{nxt} plan hataları var; etkinleşmedi:\n  " + "\n  ".join(errors), c.EXIT_LIMIT)

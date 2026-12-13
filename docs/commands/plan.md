@@ -36,7 +36,7 @@ Hatalar `nightshift: <mesaj>` biçiminde stderr'e yazılır. Çıkış kodları:
 
 ### nightshift plan
 
-**Ne yapar.** Argümansız çağrılınca plan tahtasını gösterir: her faz için durum, başlık, hedef, katman başına biten/toplam görev, çıkış akışı sayısı, FR'li fazda karşılanan FR sayısı (`FR 3/5`: akışı bu fazda ya da önce bitmiş görevde doğrulanan), etkin fazda veri kıyasındaki hata sayısı (`veri farkı 0`, `layout data-diff --phase`; kod kıyası olmayan projede, ör. nosql, `veri: kod kıyası yok`) ve durum sayıları. `arch/requirements.yaml` ya da `arch/data.yaml` commit'lenmemişse sonda `onaysız taslak` satırı çıkar: plan onayı commit'lenmiş hâle dayanır. `arch/requirements.yaml` okunamıyorsa FR sayıları yerine bunu söyleyen tek satır çıkar. Arşivlenmiş faz tek satırdır. Faz yoksa nasıl açılacağını söyler.
+**Ne yapar.** Argümansız çağrılınca plan tahtasını gösterir: her faz için durum, başlık, hedef, katman başına biten/toplam görev, çıkış akışı sayısı, FR'li fazda karşılanan FR sayısı (`FR 3/5`: akışı bu fazda ya da önce bitmiş görevde doğrulanan), etkin fazda veri kıyasındaki hata sayısı (`veri farkı 0`, `layout data-diff --phase`; kod kıyası olmayan projede, ör. nosql, `veri: kod kıyası yok`) ve durum sayıları. `arch/requirements.yaml` ya da `arch/data.yaml` commit'lenmemişse Kapsam onaylı faz satırı `(kapsam onaylı)` der. Sonda `onaysız taslak` satırı çıkar: plan onayı commit'lenmiş hâle dayanır. `arch/requirements.yaml` okunamıyorsa FR sayıları yerine bunu söyleyen tek satır çıkar. Arşivlenmiş faz tek satırdır. Faz yoksa nasıl açılacağını söyler.
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -269,6 +269,7 @@ nightshift: görev kendini bekleyemez
 **Ne yapar.** İki biçimi var:
 
 - **Faz onayı** (`P1`): planı denetler (hata varsa reddeder), geri dönüşü zor ama kullanıcının onaylamadığı karar varsa reddeder (çıkış 3; `arch/decisions.yaml`'da `reversible: false` ile `assumption: true` ya da `status: open`; `no`/`yes`, büyük harf de tanınır; kayıt okunamıyorsa da reddeder: plan bu kararların üstüne kurulur), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `nightshift approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
+- **Kapsam onayı** (`P1 --scope`): fazı FR kapsamıyla bir kerede onaylar; görevi olmayan faz da onaylanır. Önce `--scope --preview` kullanıcıya gösterilecekleri basar, kayıt yazmaz: fazın FR'leri cümleleriyle, onay isteyen her alan ayrı satırda ve gece hazırlığının takası. Faz denetimi ve karar denetimi faz onayındaki gibidir; ayrıca ana kopyada çağrılır, fazın FR'si olmalı, `arch/requirements.yaml` okunabilmeli ve o dosyayla `arch/data.yaml` commit'lenmiş olmalı. Kayıt bugünkü onay alanlarına ek olarak `scope: {commit, classes}` taşır: onaylanan commit (FR listesi ve akışların `satisfies`'ı oradan okunur, kopyalanmaz; onaydan sonra akışa eklenen `satisfies` kapsamı genişletmez) ve kullanıcının `--class <alan>` ile açıkça onayladığı onay isteyen alanlar (sahiplik tablosundaki adıyla; türetilmez). Onaydan sonra eklenen görev şu koşulların hepsinde yeniden onay istemez: `requirements.yaml` ve `data.yaml` onaylı commit'ten beri değişmedi (commit'lenmemiş ve izlenmeyen değişiklik de sayılır); görevin akışları onaylı commit'te fazın FR'lerini karşılıyordu (akışsız görevi kapsam içi açık bir görev `after` ile bekliyor); yeni paket açmıyor; mimari görev değil; dokunduğu her yolun onay isteyen her alanı `--class` ile onaylandı (alansız yol kapsam dışıdır). Kapsamsız `plan approve P<n>` kapsam kaydını kaldırır ve bunu söyler; ipuçları kapsamı koruyan komutu (`--scope --class …`) verir. Bu görev `take` ile başlar, `advance` sıradaki fazı onun için tutmaz, kapanışta plan onayıyla kapanır (inceleme yine şart); `plan check` onu `kapsam onayı` diye, kapsam dışını nedeniyle gösterir.
 - **Görev onayı** (`P1-I01`): `proposed` görevi `todo` yapar; bu onay yalnız görevi başlatır. Görev riskliyse (`arch` türü ya da onay isteyen risk sınıfı) kapanışta insan onayı yine istenir; riskli değilse sınıfı onay istemez (akış niyeti, API sözleşmesi gibi değişiklikler yine insana gider).
 
 Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan bu söz gelmeden onaylamaz.
@@ -279,6 +280,8 @@ Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan b
 
 ```bash
 nightshift plan approve <P1|P1-I01> --why "<kullanıcının sözü>"
+nightshift plan approve <P1> --scope [--class <alan> ...] --preview
+nightshift plan approve <P1> --scope [--class <alan> ...] --why "<kullanıcının sözü>"
 ```
 
 **Örnek.**

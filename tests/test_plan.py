@@ -868,6 +868,82 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("insan onayı yok", r.nightshift("close", "W-0002", ok=False).stderr)
         self.assertIn("W-0002 insan onayı bekliyor", r.out("digest"))
 
+    def scoped_repo(self, ownership=RISKY):
+        """FR'li iki faz (P1 etkin), owns data.yaml'a taşınmış; commit'lenmemiş."""
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(ownership)
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n"
+            "  - {id: FR-0002, feature: downloads, actor: user, does: \"indirme ister\", writes: [downloads], phase: P2}\n")
+        for rel, key, fr in (("library/library.yaml", "browse", "FR-0001"), ("downloads/downloads.yaml", "request", "FR-0002")):
+            f = r.root / "arch/flows" / rel
+            f.write_text(f.read_text().replace(f"{key}:\n", f"{key}:\n  satisfies: [{fr}]\n", 1))
+        (r.root / "arch/data.yaml").write_text("entities: {}\n")
+        r.out("layout", "migrate")
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "phase", "P2", "--title", "İndirme")
+        return r
+
+    def test_scope_approval_covers_tasks_added_inside_the_approved_scope(self):
+        r = self.scoped_repo()
+        self.assertIn("commit'lenmemiş", r.nightshift("plan", "approve", "P1", "--scope", "--why", "evet", ok=False).stderr)
+        r.commit("plan")
+        self.assertIn("bilinmeyen alan: auth", r.nightshift("plan", "approve", "P1", "--scope", "--class", "auth", "--why", "evet", ok=False).stderr)
+        self.assertIn("yalnız --scope ile", r.nightshift("plan", "approve", "P1", "--class", "store", "--why", "evet", ok=False).stderr)
+        preview = r.out("plan", "approve", "P1", "--scope", "--preview")              # onaydan önce: kullanıcı neyi onaylıyor
+        for want in ("FR-0001 (user): kitaplığı görür", "alan store (C3): bu alana dokunan görev ancak --class store", "takas: gece hazırlanan"):
+            self.assertIn(want, preview)
+        self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())
+        out = r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, kapsamı ve depo alanını onaylıyorum")
+        for want in ("P1 kapsamı onaylandı: 1 FR (FR-0001)", "0 görev", "alan store (C3): onaylandı"):
+            self.assertIn(want, out)
+        self.assertIn("P1   active   Kütüphane (kapsam onaylı)", r.out("plan"))
+        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))
+        add = lambda *x: re.search(r"P1-\w+", r.out("plan", "add", "P1", *x)).group(0)
+        f01 = add("--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        i01 = add("--title", "Depo", "--touch", "infra/store")
+        check = r.out("plan", "check", "P1")
+        self.assertIn(f"onay   P1: kapsam onayı: {f01}", check)                     # FR'si kapsamda: yeniden onay yok
+        self.assertIn(f"{i01}: kapsam dışı: akışı yok ve kapsam içi açık bir görev onu beklemiyor", check)
+        r.out("plan", "edit", f01, "--after", i01)
+        check = r.out("plan", "check", "P1")
+        self.assertIn(f"onay   {i01}: risk C3 (store) — kapsam onayı: sormadan kapanır", check)
+        self.assertNotIn("onaysız", check)
+        f02 = add("--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request")
+        req = r.root / "arch/flows/downloads/downloads.yaml"                         # onaydan sonra satisfies eklemek kapsamı genişletmez
+        req.write_text(req.read_text().replace("satisfies: [FR-0002]", "satisfies: [FR-0002, FR-0001]", 1))
+        f03 = add("--title", "Yeni", "--touch", "features/zzz", "--flow", "library.library.browse")
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout                    # features/zzz ayrıca plan hatası
+        self.assertIn(f"{f02}: kapsam dışı: akışı onaylı commit'te fazın FR'lerini karşılamıyor: downloads.downloads.request", check)
+        self.assertIn("nightshift plan approve P1 --scope --class store ile yeniden onaylat", check)   # ipucu kapsamı korur
+        self.assertIn(f"{f03}: kapsam dışı: yeni paket açıyor: features/zzz", check)
+        r.out("plan", "drop", f03, "--why", "deneme")
+        r.commit("görevler")
+        self.assertIn(f"kapsam dışı: akışı onaylı commit'te", r.nightshift("take", f02, ok=False).stderr)
+        r.out("take", i01)                                                              # kapsam içi: başlar
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        self.assertIn("(onay: plan P1)", r.out("close", "W-0001"))                        # kapanışta da kapsam onayı
+        (r.root / "arch/requirements.yaml").write_text((r.root / "arch/requirements.yaml").read_text().replace("kitaplığı görür", "kitaplığı süzer"))
+        r.commit("gereksinim değişti")
+        self.assertIn(f"{f01}: kapsam dışı: arch/requirements.yaml ya da arch/data.yaml kapsam onayından", r.out("plan", "check", "P1"))
+
+    def test_scope_exemption_needs_every_touched_approval_area_and_a_clean_plan(self):
+        two = RISKY.replace("risk:\n  C0:", "  plans:\n    paths: [\"src/app/lib/media_plan/**\"]\n    rules: .claude/rules/backend.md\n"
+                            "    risk: C3\n    test: [\"true\"]\nrisk:\n  C0:", 1)
+        r = self.scoped_repo(two)
+        r.commit("plan")
+        r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, yalnız depo")
+        out = r.out("plan", "add", "P1", "--title", "İki alan", "--touch", "features/library", "--touch", "infra/store",
+                    "--touch", "lib/media_plan", "--flow", "library.library.browse")
+        both = re.search(r"P1-\w+", out).group(0)
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertIn(f"{both}: kapsam dışı: onay isteyen alan plans kapsam onayında onaylanmadı", check)   # store onaylı, plans değil
+        r.git("rm", "-q", "--cached", "arch/data.yaml")                                  # izlenmeyen dosya da kapsamı düşürür
+        self.assertIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
+
     def test_widening_an_approved_risky_task_needs_the_human_again(self):
         r = Repo()
         (r.root / ".claude" / "ownership.yaml").write_text(RISKY)

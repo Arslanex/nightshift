@@ -1081,8 +1081,11 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
     except Refuse:
         return None
     ap = plan_module().approval(ph)
-    # yalnız onayda açıkça gösterilen riskli görevler: sonradan riskli çıkan görev kullanıcıya sorulur
-    if task not in (ap.get("tasks") or []) or task not in (ap.get("risky") or []):
+    # yalnız onayda açıkça gösterilen riskli görevler ya da kapsam onayının alanını onayladığı, sonradan eklenen kapsam içi
+    # görev: sonradan riskli çıkan onaylı görev ve kapsam dışı görev kullanıcıya sorulur
+    shown = task in (ap.get("tasks") or []) and task in (ap.get("risky") or [])
+    scoped = the_plan(project).in_scope(pid, ph, task)
+    if not (shown or scoped):
         return None
     own = set(rec.get("flows") or [])
 
@@ -1956,6 +1959,11 @@ def cmd_next(project: Project, a) -> int:
                 print(f"  {pl.task_line(tid, t)}" if key == "ready" else f"  {tid:8} {'; '.join(why)}")
     if not any(res.values()):
         print("dağıtılacak görev yok")
+        for pid, ph in pl.live().items():   # kapsam onaylı, görevsiz etkin faz: sıradaki iş hazırlıktır
+            if ph.get("status") == "active" and plan_module().approval(ph).get("scope") and not any(
+                    t.get("status") != "dropped" for t in ph["tasks"].values()):
+                print(f"{pid} kapsam onaylı ama görevi yok: fazın hazırlığı (görevleri yaz: nightshift plan add {pid} ...; "
+                      f"kapsam içi görev yeniden onay istemez, nightshift plan check {pid})")
     lane = plan_module().LANE + "-"   # şerit görevi faz geçişini tutmaz
     if not any(not tid.startswith(lane) for key in ("ready", "running", "resume") for tid, _, _ in res[key]):
         index = pl.index()
@@ -1965,7 +1973,8 @@ def cmd_next(project: Project, a) -> int:
         active = [p for p, r in index.items() if not r.get("archive") and r.get("status") == "active" and p not in closing]
         ended = closing
         nxt = pl.next_planned()
-        ready_next = bool(nxt) and bool(plan_module().approval(pl.load(nxt)))
+        nph = pl.load(nxt) if nxt else None   # advance'in istediği gibi: onaylı ve onaysız görevi yok
+        ready_next = bool(nph) and bool(plan_module().approval(nph)) and not pl.approval_gaps(nxt, nph)
         if not active and (ended or ready_next):
             print(f"faz geçişi: nightshift plan advance (biten: {', '.join(ended) or 'yok'}; sıradaki: {nxt + ' onaylı' if ready_next else 'yok ya da onaysız, geçişten sonra dur'})")
         elif not active and nxt:
@@ -2237,7 +2246,9 @@ def phase_summary(project: Project, pl, pid: str) -> None:
     cell = lambda x: " ".join(str(x or "").split()).replace("|", "/")
     lines = [f"# {pid} — {ph.get('title') or ''}", ""]
     if ap:
-        lines += [f"Plan onayı: {cell(ap.get('why'))} ({ap.get('by') or '?'}, {ap.get('at') or '?'})", ""]
+        sc = ap.get("scope") if isinstance(ap.get("scope"), dict) else None
+        lines += [f"Plan onayı: {cell(ap.get('why'))} ({ap.get('by') or '?'}, {ap.get('at') or '?'})"
+                  + (f"; kapsam onayı, commit {str(sc.get('commit'))[:8]}, onaylı alanlar: {', '.join(sc.get('classes') or []) or 'yok'}" if sc else ""), ""]
     lines += ["| görev | iş | başlık | özet |", "|---|---|---|---|"]
     for tid, t in ph["tasks"].items():   # görevin her işi (iptal edilip yeniden alınan dahil) ayrı satır
         mine = sorted((w for w in works if w[0].get("task") == tid), key=lambda w: w[0].get("id"))
