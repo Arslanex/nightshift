@@ -941,7 +941,7 @@ engel sayıları: bagimlilik-bekliyor=1
 
 **Kim çalıştırır.** Ana oturum ve dört ajan. Ajanların ilk adımı `nightshift show <W-xxxx> --for <rol>`: ana oturum görev mesajına yalnız iş kimliğini, isteği ve bulguları yazar; bağlamın geri kalanı iş kaydından gelir.
 
-**Rol bağlamı (`--for writer|tester|reviewer|deployer`).** Proje kökü, worktree, dal, base, plan görevi; yazar ve dağıtım yazarı için kural dosyaları, dosyalar, kapılar, işe bağlı kararlar ve düzeltme turunda kapatılacak bulgular; tester için kapılar; inceleyici için ayrıca kontrol dosyaları, tester raporunun commit'i, inceleyici modeli, önceki incelemenin commit'i ve notu. Kural ve kontrol dosyaları işin dosyalarının düştüğü bütün alanlardandır. Kararlar `arch/decisions.yaml`'dan olduğu gibi alıntılanır: bir kararın `packages` alanındaki paket işin bir dosyasının yolunda geçiyorsa ya da `flows` alanı işin akışıysa (feature öneki de olur) karar işe bağlıdır. Bağı olmayan kararlar "genel kararlar" başlığıyla yine olduğu gibi alıntılanır; `assumption: true` olan satır "varsayım" diye işaretlenir.
+**Rol bağlamı (`--for writer|tester|reviewer|deployer`).** Proje kökü, worktree, dal, base, plan görevi; yazar ve dağıtım yazarı için kural dosyaları, dosyalar, kapılar, işe bağlı kararlar ve düzeltme turunda kapatılacak bulgular; tester için kapılar; inceleyici için ayrıca kontrol dosyaları, tester raporunun commit'i, inceleyici modeli, önceki incelemenin commit'i ve notu. Kural ve kontrol dosyaları işin dosyalarının düştüğü bütün alanlardandır. Kararlar `arch/decisions.yaml`'dan olduğu gibi alıntılanır: bir kararın `packages` alanındaki paket işin bir dosyasının yolunda geçiyorsa ya da `flows` alanı işin akışıysa (feature öneki de olur) karar işe bağlıdır. Bağı olmayan kararlar "genel kararlar" başlığıyla yine olduğu gibi alıntılanır; `assumption: true` olan satır "varsayım" diye işaretlenir. Kararın `resources` alanındaki kaynağın infra paketine iş dokunuyorsa karar yine işe bağlıdır. Yazar ve inceleyici için iş bir infra paketine dokunuyorsa "dış kaynaklar" satırı gelir: paketin kaynağı (`arch/system.yaml`: tür, ortam anahtarları, kaldırıldıysa işareti), kullandığı dış kütüphane ve kurulu sürümü, paketi kullananlar. Orada olmayan kaynak, SDK ya da anahtar gerekiyorsa yazar `nightshift block <iş> yetki-yok` ile durur.
 
 **Söz dizimi.**
 
@@ -983,6 +983,18 @@ W-0002 [in_progress] Girişte hatalı parola sayacı  (bağlam: writer)
     - Kilitleme: beş hatalı denemeden sonra 15 dakika  (neden: kaba kuvvet)
   genel kararlar (paket ya da akış bağı yok; işine dokunanı uygula):
     - Kiracı modeli: tek kiracılı  (neden: tek şirket)
+```
+
+İş bir infra paketine dokunuyorsa (kısaltılmış):
+
+```text
+$ nightshift show W-0003 --for writer
+  ...
+  dosyalar: src/app/infra/mailer/client.py
+  dış kaynaklar (arch/system.yaml; burada olmayan kaynak, SDK ya da ortam anahtarı gerekiyorsa: nightshift block W-0003 yetki-yok):
+    infra/mailer: mail email-api, env MAIL_TOKEN
+      kütüphane: httpx 0.27.0
+      kullananlar: features/identity
 ```
 
 Engelli ve rapor bağlanmış bir plan görevi işinde açık engel ve son raporlar da yazılır (dosya listesi `…` ile kesildi):

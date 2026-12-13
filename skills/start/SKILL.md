@@ -13,7 +13,7 @@ Bu akışı sen yürütürsün; ayrı orkestratör yok. Roller `nightshift:write
    - `nightshift layout anchor` tek ekranlık haritayı verir (paketler, amaçları, bağımlılıklar, akış sayıları). İlgili paket için `nightshift layout anchor <katman/paket>`.
    - İstek bir feature akışını ekliyor, değiştiriyor ya da akışı olmayan bir feature'a dokunuyorsa önce bu becerinin klasöründeki `flows.md`'yi oku: niyet önce yazılır, niyet değişikliği insan onayı ister.
    - Okuma araçları (anchor, flow, api, find, errors, plan, verify) `agents/writer.md`'de anlatılır; sen de aynılarını kullan, dosya açma. Büyük feature'da `anchor <paket> <kavram>` ve `api <paket> <Ad>` ile daralt.
-   - Sıra hep alttan üste: önce kullanılan (infra, lib), sonra kullanan (feature, giriş). `nightshift layout packages` kartların durumunu verir; dokunacağın paketin kartı `bayat` ya da `bekliyor` ise kartına güvenme, `api` ile koddan oku ve kullanıcıya kartın gözden geçirilmesini öner (`nightshift layout review` insan kararıdır).
+   - Sıra hep alttan üste: önce kullanılan (infra, lib), sonra kullanan (feature, giriş). `nightshift layout packages` paket kartlarının durumunu verir; dokunacağın paketin kartı `bayat` ya da `bekliyor` ise kartına güvenme, `api` ile koddan oku ve kullanıcıya kartın gözden geçirilmesini öner (`nightshift layout review` insan kararıdır).
    - `nightshift layout plan <akış>` eksikleri inşa sırasıyla verir; dosya listesini oradan çıkar.
    - Var olan kodu değiştiren istekte `nightshift layout impact <dosyalar>` etkilenen paketleri, akışları ve testleri verir. Etkilenen her akış işin akışıdır.
    `arch/architecture.yaml` yoksa kod tabanı haritasını oku ya da `grep`/`rg` ile ara; kullanıcıya `/nightshift:discover` ile keşfi öner. Dosya listesini yazılı çıkar.

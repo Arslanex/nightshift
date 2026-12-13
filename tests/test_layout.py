@@ -989,6 +989,21 @@ class SystemMap(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("önce nightshift layout migrate", res.stderr)
 
+    def test_infra_brief_for_writer_shows_resource_library_and_users(self):
+        self.p.write("src/app/infra/mailer/client.py", "import httpx\n")
+        self.assertEqual(self.p.cli("resource", "add", "mail", "--kind", "email-api", "--via", "mailer", "--env", "MAIL_TOKEN").returncode, 0)
+        out = lay.infra_brief(self.p.root, ["src/app/infra/mailer/client.py", "src/app/core/x.py"], "W-0009")
+        self.assertIn("nightshift block W-0009 yetki-yok", out[0])
+        self.assertIn("    infra/mailer: mail email-api, env MAIL_TOKEN", out)
+        self.assertIn("      kütüphane: httpx", out)
+        self.assertEqual(lay.infra_brief(self.p.root, ["src/app/core/x.py"]), [])   # infra paketi yoksa dilim yok
+        self.assertIn("    infra/database: kaynak kaydı yok", lay.infra_brief(self.p.root, ["src/app/infra/database/x.py"]))
+        self.assertEqual(lay.infra_brief(self.p.root, ["src/app/infra/__init__.py", "src/app/infra/"]), [])   # infra kökü paket değil
+        self.assertIn("infra/mailer:", "\n".join(lay.infra_brief(self.p.root, ["src/app/infra/mailer/"])))
+        (self.p.root / "arch/system.yaml").write_text("resources: [1, 2]\n", encoding="utf-8")
+        with self.assertRaises(lay.LayoutError):   # bozuk kayıt "kaynak kaydı yok" diye görünmez
+            lay.infra_brief(self.p.root, ["src/app/infra/mailer/client.py"])
+
     def test_resource_add_waits_for_migrate_and_keeps_indent(self):
         self.p.write("arch/architecture.yaml", (self.p.root / "arch/architecture.yaml").read_text() + "deploy:\n  scenario: single\n")
         res = self.p.cli("resource", "add", "db", "--kind", "postgres", "--via", "database")

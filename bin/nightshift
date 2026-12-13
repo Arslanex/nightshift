@@ -1506,6 +1506,13 @@ def show_for(project: Project, rec: dict, role: str) -> None:
         prev = latest_report(events, "reviewer")
         if prev and (prev.get("data") or {}).get("verdict") == "düzeltilmeli":
             print(f"  düzeltme turu {rec.get('rounds', 0)}/{rec.get('max_rounds', '?')}; kapatılacak bulgular (son inceleme): {prev.get('why') or '-'}")
+    if role in ("writer", "reviewer"):
+        lay = layout_module()
+        try:
+            for line_ in lay.infra_brief(project.root, rec.get("files") or [], rec["id"]):
+                print(line_)
+        except (lay.LayoutError, ValueError, OSError) as exc:   # bozuk bildirim ya da kayıt: rol görsün (stdout)
+            print(f"  uyarı: dış kaynak dilimi okunamadı ({exc}); dış kaynak bağlamı eksik: tahmin etme")
     if role != "tester":
         hits, unlinked = related_decisions(project, rec)
 

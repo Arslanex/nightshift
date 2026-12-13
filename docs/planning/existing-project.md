@@ -69,7 +69,7 @@ Dosyaları gözden geçirip commit'lemek **senin** işindir.
 İlk kullanımda bağlama adımı çalışır:
 
 1. **Risk alanları.** Hangi bölümlere dokunan işin onayını isteyeceği gösterilir; eksik ya da fazlayı düzeltirsin.
-2. **Özellik haritası.** Her özelliğin kartı koddan doldurulur; sana yalnız amaç satırları toplu gösterilir.
+2. **Özellik haritası.** Her özelliğin özellik kartı koddan doldurulur; sana yalnız amaç satırları toplu gösterilir.
 3. **Ürün belgesi.** Koddan çıkmayanlar tek turda sorulur: kim için, başarı ölçüsü, bilerek yapılmayanlar, sıradaki yön.
 4. **Dağıtım.** `nightshift layout check` P0 uyarısı veriyorsa dağıtım senaryosu konuşulur.
 5. **Eski kararlar.** Koddan görünen geri alınmaz kararlar tek tek sorulur: "Kod şunu yapıyor; bu bilinçli bir karar mı?" Yalnız onayladığın gerekçesiyle `arch/decisions.yaml`'a yazılır.

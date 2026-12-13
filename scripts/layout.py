@@ -506,6 +506,42 @@ def system_map(cfg: Cfg) -> list[str]:
     return out[:1] + note + out[1:]
 
 
+def infra_brief(project: Path, files: list[str], work: str = "<iş>") -> list[str]:
+    """show --for writer|reviewer: işin dokunduğu infra paketleri için kaynak satırı (tür, ortam anahtarları, durum),
+    dış kütüphane ve kurulu sürümü, paketi kullananlar. Kaynakta olmayan SDK ya da anahtar gerekiyorsa yetki yoktur."""
+    if not has_manifest(project):
+        return []
+    cfg = load(project)
+    if cfg.ts:
+        return []
+    src = cfg.src.relative_to(cfg.project).as_posix() + "/"
+    def key(rel: str) -> str | None:   # mapped projede gerçek yol mantıksal yola çevrilir
+        rel = (cfg.view.logical(rel) or rel) if cfg.mapped else rel
+        k = archmap().pkg_key(rel)
+        part = k.split("/") if k else []
+        return k if len(part) == 2 and part[0] == "infra" and part[1] and "." not in part[1] else None
+    pkgs = list(dict.fromkeys(k for f in files if f.startswith(src) for k in [key(f[len(src):].rstrip("/"))] if k))
+    if not pkgs:
+        return []
+    rows, bad = read_resources(project)
+    file = resource_file(project)
+    if bad:
+        raise LayoutError(f"{file}: {bad}")
+    rows = rows or {}
+    proj = archmap().Project(cfg, list_files(cfg))
+    used, af = proj.graph()[1], archfacts()
+    out = [f"  dış kaynaklar ({file}; burada olmayan kaynak, SDK ya da ortam anahtarı gerekiyorsa: nightshift block {work} yetki-yok):"]
+    for pkg in pkgs:
+        out.append(f"    {pkg}: " + ("; ".join(resources().package_rows(pkg, rows)) or "kaynak kaydı yok"))
+        libs = [af.with_version(proj, e) for e in af._externals(proj, pkg)]
+        if libs:
+            out.append(f"      kütüphane: {', '.join(libs)}")
+        users = sorted(used.get(pkg, ()))
+        if users:
+            out.append(f"      kullananlar: {', '.join(users[:10])}" + (f" (+{len(users) - 10})" if len(users) > 10 else ""))
+    return out
+
+
 def edit_list(text: str, block: str, layer: str, change) -> str | None:
     """architecture.yaml '<block>:' altındaki '<layer>: [a, b]' satırını change(öğeler) ile yeniden yazar; satır o blokta
     yoksa None. unplan, register ve resource add ortak kullanır."""

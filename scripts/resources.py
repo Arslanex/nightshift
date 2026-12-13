@@ -104,6 +104,20 @@ def _status(spec: dict) -> str:
     return str(spec.get("status") or "active").strip().lower()
 
 
+def package_rows(pkg: str, rows: dict) -> list[str]:
+    """Bir infra paketinin (infra/<ad>) kaynak satırları, paket eksenli kısa biçim (show --for dilimi):
+    "<ad> <tür>, env A, B (kaldırıldı)". view kaynak eksenlidir; ikisi aynı alan okuyucularını kullanır."""
+    name = pkg.split("/", 1)[-1]
+    out = []
+    for n, spec in rows.items():
+        if not isinstance(spec, dict) or name not in via_names(spec):
+            continue
+        envs = _envs(spec)
+        out.append(f"{n} {spec.get('kind') or '?'}" + (f", env {', '.join(envs)}" if envs else "")
+                   + (" (kaldırıldı)" if _status(spec) == "removed" else ""))
+    return out
+
+
 def _via_name(v) -> str:
     v = str(v or "").strip()
     return v[len("infra/"):] if v.startswith("infra/") else v

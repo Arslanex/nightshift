@@ -9,7 +9,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/architecture.yaml` | Katmanlar, envanter, veri sahipliği, testler | `nightshift layout init`/`scaffold` (script), insan onayıyla elle | Evet, insan onayıyla |
 | `arch/flows/<feature>/<kavram>.yaml` | Akış niyeti (giriş, adımlar, dallar, testler) | Yazar ajan ya da insan; `draft` taslak üretir | Evet; niyet değişikliği onay ister |
 | `arch/decisions.yaml` | Mimari kararlar | Ana oturum, yalnız kullanıcı onayından sonra | Yalnız insan onayıyla |
-| `arch/system.yaml` | Kök mimari: dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bu ikisinin tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
+| `arch/system.yaml` | Kök mimari: uygulamalar (`apps`), süreçler (`processes`), dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bunların tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
 | `arch/resources.yaml` | (system.yaml yokken) Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/packages/<katman>.<paket>.yaml` | Paket kartı | `nightshift layout facts` (script); `contracts`/`notes` insan; `review` yalnız `nightshift layout review` | Yalnız `contracts` ve `notes` |
 | `arch/entries.yaml` | Dışa açık her giriş | `nightshift layout facts` | Hayır (türetilir) |
@@ -373,7 +373,7 @@ Listeyi yazmadan görmek: `nightshift layout baseline --list` (kural ve pakete g
 **Kim yazar:** ana oturum, kullanıcıyla konuşarak ve onayıyla. Alt ajanlar yazamaz (koruma engeller). Var olan projede bir kez geriye dönük yazılır (koddan çıkan özellik haritası kullanıcıya doğrulatılır).
 **Elle düzenlenir mi:** Evet, insan onayıyla.
 
-Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına kart: amaç, kullanan, slug (feature paketinin adı), bağlı olduğu özellik, faz; veri sahipliği `architecture.yaml` `owns`'ta, dış servis `system.yaml` `resources`'ta durur, kartta tekrar edilmez) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
+Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına özellik kartı: amaç, kullanan, slug (feature paketinin adı), bağlı olduğu özellik, faz; veri sahipliği `architecture.yaml` `owns`'ta, dış servis `system.yaml` `resources`'ta durur, kartta tekrar edilmez) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
 
 ---
 
