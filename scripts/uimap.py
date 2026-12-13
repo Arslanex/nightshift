@@ -97,7 +97,7 @@ class Backend:
         am = lay.archmap()
         proj = am.Project(cfg, lay.list_files(cfg))
         self.routes: dict[str, dict] = {}
-        values: dict[tuple[str, bool], dict[str, str]] = {}
+        values: dict = {}
         for f in proj.flows:
             spec = f["spec"] if isinstance(f["spec"], dict) else {}
             ep = str(spec.get("entry") or "")
@@ -106,11 +106,8 @@ class Backend:
             codes = {}
             for branch, out in (spec.get("outcomes") or {}).items():
                 if isinstance(out, dict) and out.get("error"):
-                    key = (f["feature"], out.get("from") == "entry")   # girişin kodu (from: entry) başka feature'da olabilir
-                    if key not in values:
-                        values[key] = am._code_values(proj.idx, *key)
                     name = str(out["error"])
-                    codes[values[key].get(name, name)] = branch
+                    codes[am.branch_values(proj.idx, f["feature"], out, values).get(name, name)] = branch
             self.routes[norm_ep(ep)] = {"flow": f["id"], "entry": ep, "codes": codes}
 
 

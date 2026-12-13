@@ -191,6 +191,16 @@ class Contradictions(unittest.TestCase):
         self.assertTrue(row["dallar"][0], row)
         self.assertNotIn("hata kodları", row)
         self.assertIn("unauthenticated", {d for r, _, d in lay.check(p.root)[0] if r == "F8"}.__str__())   # HTTP durumu yine istenir
+        (p.root / "src/app/features/guard/errors.py").write_text('class GuardErrorCode:\n    unauthenticated = "auth_required"\n')
+        status = p.root / "src/app/interface/http/errors.py"
+        status.write_text(status.read_text().replace("STATUS: dict[str, int] = {", 'STATUS: dict[str, int] = {"auth_required": 401, ', 1))
+        self.assertFalse([d for r, _, d in lay.check(p.root)[0] if r == "F8" and "auth_required" in d])
+        plan = [d for _, k, d, _ in lay.archmap().plan(p.project(), "identity.identity.login") if k == "giriş"]
+        self.assertFalse([d for d in plan if "unauthenticated" in d], plan)               # plan da değeri başka feature'dan çevirir
+        (p.root / "src/app/features/other").mkdir()                                        # aynı ad iki feature'da farklı değerle: belirsiz
+        (p.root / "src/app/features/other/__init__.py").write_text("")
+        (p.root / "src/app/features/other/errors.py").write_text('class OtherErrorCode:\n    unauthenticated = "other_unauth"\n')
+        self.assertIn("tek bir feature", p.verify("identity.identity.login")["hata kodları"][1])
         p.edit(flow, "from: entry,", "from: service,")
         self.assertIn("from yalnız 'entry'", p.verify("identity.identity.login")["şema"][1])
 

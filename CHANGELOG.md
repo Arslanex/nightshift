@@ -9,7 +9,9 @@
 - `ownership` taslağı uygulama klasöründeki bağımlılık ve kilit dosyalarını (`backend/pyproject.toml`, `backend/alembic.ini`, `frontend/package.json`, `frontend/package-lock.json` …) ayrıca `config` alanına koyar: değişiklikleri C3 (onay) olur, kod alanının kapıları da koşar. Kökte `package-lock.json` ve `pnpm-lock.yaml` da config'te.
 - Frontend `api.backend` göreli yolu iş worktree'sinde (`<proje>-wt/W-xxxx`) tutmazsa ana projeye göre çözülür; uç ve hata kodu denetimi worktree'de de çalışır.
 - Akış dalında `from: entry` (yalnız HTTP girişli akış): hatayı servis değil girişin bağımlılığı atar (ör. kimlik doğrulamanın 401/403'ü, `Depends`). verify ve `layout plan` bu dalı servisten beklemez; kod başka bir feature'ın (ör. kimlik) `errors.py`'sinde olabilir. Hata kodu tablosu, HTTP durumu (F8) ve test yine istenir; frontend aynı kodu backend'in bildirdiği kod olarak görür.
-- Yapılmayanlar: bir depoda birden çok standart, tek `.claude` ve uygulama başına `arch/` (#5'in özü); `deploy-init`'in uygulama başına iş akışı yazması; `from: entry` dalının giriş bağımlılığında gerçekten atıldığının denetimi.
+- `layout plan` çağrılan feature'dan geçen dalı (`via`) servisten beklemez (verify ile aynı).
+- `deploy-init` çok uygulamalı depoda `docs`, `e2e`, `scripts`, `tools`, `tests` klasörlerini paket tanımıyla uygulama saymaz.
+- Yapılmayanlar: iç içe uygulama klasörü (`apps/api/src/app`) için `deploy-init` üst klasörü (`apps`) alır, `--app` ile verilir; bir depoda birden çok standart, tek `.claude` ve uygulama başına `arch/` (#5'in özü); `deploy-init`'in uygulama başına iş akışı yazması; `from: entry` dalının giriş bağımlılığında gerçekten atıldığının denetimi.
 
 ## 1.14.0
 

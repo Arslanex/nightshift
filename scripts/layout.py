@@ -1926,12 +1926,12 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     side = _side_areas(project, {top, troot.split("/")[0]}, q)
-    config = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
-              "tsconfig*.json", ".gitignore", "seed/**"]
-    py, js = ("pyproject.toml", "requirements*.txt", "alembic.ini", "*.lock"), ("package.json", "package-lock.json", "pnpm-lock.yaml", "tsconfig*.json", "*.lock")
-    apps = {app_folder(src): js if cfg.ts else py, **{ln.split(":")[0].strip(): js for ln in side if re.match(r"  \S", ln)}}
-    for d, names in apps.items():   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
-        config += [f"{d}/{x}" for x in names] if d else []
+    deps = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
+            "tsconfig*.json"]
+    config = deps + [".gitignore", "seed/**"]
+    apps = [app_folder(src), *(ln.split(":")[0].strip() for ln in side if re.match(r"  \S", ln))]
+    for d in filter(None, apps):   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
+        config += [f"{d}/{x}" for x in deps]
     common = [f"    rules: {RULES_FILE}", '    lint: ["nightshift layout check"]'] + ([f"    test: {q([run])}"] if run else [])
     out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]

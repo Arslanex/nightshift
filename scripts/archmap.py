@@ -1226,13 +1226,14 @@ class Project:
             rows.append(("sıra", *self.order_status(flow)))
         errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
         at_entry = entry_errors(spec)
-        served = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error") and oc.get("from") != "entry"]
+        served = served_errors(spec)
         known = error_codes(self.idx, flow["feature"])
         anywhere = set(_code_values(self.idx, flow["feature"], anywhere=True)) if at_entry else set()
         via = d.get("via") or []
         unknown = [e for e in errors if known is not None and e not in known and e not in via and not (e in at_entry and e in anywhere)]
         if unknown:
-            rows.append(("hata kodları", False, f"ErrorCode listesinde yok: {', '.join(unknown)}"))
+            hint = " (from: entry kodu akışın feature'ında, core'da ya da tek bir feature'da olmalı)" if set(unknown) & at_entry else ""
+            rows.append(("hata kodları", False, f"ErrorCode listesinde yok: {', '.join(unknown)}{hint}"))
         if d["service"] is not None:
             undeclared = [c for c in d["codes"] if c not in errors]
             unraised = [e for e in served if e not in d["codes"] and e not in via]   # çağrılan feature'dan geçen dal da atılmıştır; from: entry dalını giriş atar
@@ -1433,15 +1434,12 @@ class Project:
             return []
         status = self.http_status()
         out = []
-        values: dict[tuple[str, bool], dict] = {}
+        values: dict = {}
         for f in flows:
             for name, oc in (f["spec"].get("outcomes") or {}).items():
                 if not isinstance(oc, dict) or not oc.get("error"):
                     continue
-                key = (f["feature"], oc.get("from") == "entry")   # girişin kodu başka feature'da olabilir
-                if key not in values:
-                    values[key] = _code_values(self.idx, *key)
-                vals = values[key]
+                vals = branch_values(self.idx, f["feature"], oc, values)
                 if str(oc["error"]) not in vals and str(oc["error"]) not in vals.values():
                     continue  # kod henüz yazılmadı: niyet çelişki değildir; plan 'giriş' adımında STATUS satırını ister
                 code = vals.get(str(oc["error"]), str(oc["error"]))
@@ -2735,16 +2733,36 @@ def entry_errors(spec: dict) -> set[str]:
             if isinstance(oc, dict) and oc.get("from") == "entry" and oc.get("error")}
 
 
+def served_errors(spec: dict) -> list[str]:
+    """Servisin atması beklenen hata kodları (from: entry dalı hariç)."""
+    return [oc["error"] for oc in (spec.get("outcomes") or {}).values()
+            if isinstance(oc, dict) and oc.get("error") and oc.get("from") != "entry"]
+
+
 def _code_values(idx: Index, feature: str, anywhere: bool = False) -> dict[str, str]:
     """Hata kodu adı -> değeri (ör. not_found -> download_not_found). anywhere: girişin bağımlılığının kodu başka bir
-    feature'ın (ör. identity) errors modülünde olabilir; önce akışın feature'ı ve core, sonra öteki feature'lar."""
+    feature'ın (ör. identity) errors modülünde olabilir; önce akışın feature'ı ve core, sonra öteki feature'lar. Öteki
+    feature'larda aynı ad farklı değerle birden çok kez geçerse ad belirsizdir ve alınmaz."""
     out = {}
-    others = sorted(p for p in idx.by_path if re.fullmatch(r"features/[^/]+/errors", p)) if anywhere else []
-    for path in (f"features/{feature}/errors", "core/errors", *others):
+    for path in (f"features/{feature}/errors", "core/errors"):
         mod = idx.by_path.get(path)
         for name, value, _ in _code_entries(mod) if mod else ():
             out.setdefault(name, value)
+    if anywhere:
+        seen: dict[str, set[str]] = {}
+        for path in sorted(p for p in idx.by_path if re.fullmatch(r"features/[^/]+/errors", p)):
+            for name, value, _ in _code_entries(idx.by_path[path]):
+                seen.setdefault(name, set()).add(value)
+        out.update({n: next(iter(v)) for n, v in seen.items() if n not in out and len(v) == 1})
     return out
+
+
+def branch_values(idx: Index, feature: str, oc, cache: dict) -> dict[str, str]:
+    """Dalın hata kodu adı -> değeri tablosu: from: entry dalının kodu başka feature'da olabilir."""
+    key = (feature, isinstance(oc, dict) and oc.get("from") == "entry")
+    if key not in cache:
+        cache[key] = _code_values(idx, *key)
+    return cache[key]
 
 
 def _guess_test(tests: dict, meth: str, code: str | None, taken: set[str] = frozenset(),
@@ -2796,8 +2814,7 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
             for u in [u for u in spec["steps"] if u.get("uses")]:
                 if not present(u["uses"], d["deps"]):
                     need("adım", f"{spec['service']}: '{u.get('do') or u.get('call') or ''}' ({u['uses']}) kodda yok", f["id"])
-            served = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error") and oc.get("from") != "entry"]
-            for e in served:   # from: entry dalını girişin bağımlılığı atar; çağrılan feature'dan geçen dal da atılmıştır
+            for e in served_errors(spec):   # from: entry dalını girişin bağımlılığı atar; çağrılan feature'dan geçen dal da atılmıştır
                 if e not in d["codes"] and e not in (d.get("via") or []):
                     need("dal", f"{spec['service']}: {e} dalı kodda yok", f["id"])
         known = error_codes(p.idx, f["feature"])
@@ -2812,9 +2829,9 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
             need("giriş", detail, f["id"])
         if p.entry_kind(str(spec.get("entry") or "")) in set(p.cfg.core.get("http_borne") or []):
             status = p.http_status() or {}
-            values = _code_values(p.idx, f["feature"])
+            values: dict = {}
             for oc in spec["outcomes"].values():
-                if oc.get("error") and values.get(str(oc["error"]), str(oc["error"])) not in status:
+                if oc.get("error") and branch_values(p.idx, f["feature"], oc, values).get(str(oc["error"]), str(oc["error"])) not in status:
                     need("giriş", f"interface/http/errors.py STATUS: {oc['error']} -> HTTP durumu", f["id"])
         for name, oc in spec["outcomes"].items():
             if not p.tests.get(str(oc["test"])):

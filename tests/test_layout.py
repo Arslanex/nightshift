@@ -144,6 +144,8 @@ class InitOnExistingProject(unittest.TestCase):
                 self.assertIn("config", hit(f), f)                          # bağımlılık dosyası kod değil yapılandırma (C3)
             self.assertEqual(hit("frontend/src/App.tsx"), ["frontend"])
             self.assertEqual(lay.deploymap().detect_apps(root), [])                       # öneri satırı yalnız Dockerfile'lı klasör
+            (root / "e2e").mkdir()
+            (root / "e2e/package.json").write_text("{}")                                  # yardımcı klasör uygulama değil
             self.assertEqual(lay.deploymap().detect_apps(root, manifests=True), ["frontend"])   # ilk blokta paket tanımından
             out = lay.deploy_init(root, "local-prod", [], None, None, None, True)
             self.assertIn("iskelet (yazılacak): frontend/Dockerfile", out)

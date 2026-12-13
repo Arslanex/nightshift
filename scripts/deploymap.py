@@ -860,6 +860,7 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
 
 
 APP_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")
+NOT_APPS = ("docs", "e2e", "scripts", "tools", "tests")   # paket tanımı olsa da uygulama sayılmayan yardımcı klasörler
 
 
 def detect_apps(project: Path, manifests: bool = False) -> list[str]:
@@ -869,7 +870,7 @@ def detect_apps(project: Path, manifests: bool = False) -> list[str]:
     return sorted(d.name for d in project.iterdir()
                   if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules")
                   and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))
-                       or (manifests and any((d / f).is_file() for f in APP_MANIFESTS))))
+                       or (manifests and d.name not in NOT_APPS and any((d / f).is_file() for f in APP_MANIFESTS))))
 
 
 # ── Test ve geliştirme servisleri (nightshift layout facts -> arch/runtime.yaml; verify --run ortam notu) ──
