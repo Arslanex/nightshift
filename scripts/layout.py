@@ -314,27 +314,71 @@ def resources():
     return _RESOURCES
 
 
+_SYSTEM = None
+
+
+def system():
+    """Kök mimari (arch/system.yaml): dış kaynaklar ve dağıtım senaryosunun tek yeri."""
+    global _SYSTEM
+    if _SYSTEM is None:
+        loader = importlib.machinery.SourceFileLoader("nightshift_system", str(PKG / "scripts" / "system.py"))
+        spec = importlib.util.spec_from_loader("nightshift_system", loader)
+        _SYSTEM = importlib.util.module_from_spec(spec)
+        loader.exec_module(_SYSTEM)
+    return _SYSTEM
+
+
+def deploy_source(project: Path) -> tuple[Path, object]:
+    """Deploy bloğunun dosyası ve değeri (system.yaml varsa oradan); system.yaml okunamazsa LayoutError."""
+    try:
+        return system().deploy_source(project, NIGHTSHIFT.parse_yaml)
+    except ValueError as exc:
+        raise LayoutError(str(exc)) from None
+
+
+def resource_file(project: Path) -> str:
+    """Kaynak kaydının yeri: arch/system.yaml varsa orası (resources bölümü), yoksa arch/resources.yaml."""
+    return system().FILE if (project / system().FILE).is_file() else resources().FILE
+
+
+def read_resources(project: Path) -> tuple[dict | None, str | None]:
+    """Kaynak kaydı ve okunamadıysa nedeni: system.yaml varsa resources bölümü (bölüm yoksa kayıt yok), yoksa resources.yaml."""
+    rs, sy = resources(), system()
+    if not (project / sy.FILE).is_file():
+        return rs.read(project, NIGHTSHIFT.parse_yaml)
+    data, bad = sy.read(project, NIGHTSHIFT.parse_yaml)
+    if bad:
+        return None, bad
+    if "resources" not in data:
+        return None, None
+    twice = rs.duplicates(sy.body(sy.raw(project / sy.FILE)))
+    if twice:
+        return None, f"aynı kaynak birden çok kez yazılmış: {', '.join(twice)}"
+    return rs.rows_of(data["resources"])
+
+
 def resource_inputs(cfg: Cfg, files: dict[str, str]):
     """Kayıt ve karşılaştırılacak kanıt: (kayıt, okuma hatası, kodun ortam anahtarları, örnek ortam anahtarları, örnek var mı)."""
     rs, dm = resources(), deploymap()
-    rows, bad = rs.read(cfg.project, NIGHTSHIFT.parse_yaml)
+    rows, bad = read_resources(cfg.project)
     env_files = dm._walk(cfg.project)["env"]
     return rows, bad, rs.code_env(files, dm.env_reads), dm.example_keys(env_files), bool(env_files)
 
 
 def resource_warnings(cfg: Cfg, files: dict[str, str], inputs=None) -> list[Violation]:
     """RS (issue #15, uyarı): arch/resources.yaml varsa kodla, örnek ortam dosyasıyla ve karar kaydıyla karşılaştırılır."""
-    rs = resources()
-    if inputs is None and not (cfg.project / rs.FILE).is_file():
+    rs, sy = resources(), system()
+    file = resource_file(cfg.project)
+    if inputs is None and not (cfg.project / file).is_file():
         return []
     rows, bad, code, example, has_example = inputs or resource_inputs(cfg, files)
-    if bad:
-        return [("RS", rs.FILE, f"{bad} (uyarı)")]
+    if bad:   # system.yaml'ın kendisi okunamıyorsa SY söyler; bölümün içeriği bozuksa RS
+        return [] if file == sy.FILE and sy.read(cfg.project, NIGHTSHIFT.parse_yaml)[1] else [("RS", file, f"{bad} (uyarı)")]
     if rows is None:
         return []
     decisions, dbad = NIGHTSHIFT.read_decisions_file(cfg.project / "arch/decisions.yaml")
     live = None if dbad else {str(d.get("subject")) for d in decisions if str(d.get("status") or "").strip().lower() not in ("superseded", "open")}
-    return rs.warnings(rows, cfg.inventory.get("infra", []), code, example, has_example, live)
+    return rs.warnings(rows, cfg.inventory.get("infra", []), code, example, has_example, live, file)
 
 
 def compose_services(project: Path) -> list[tuple[str, dict]]:
@@ -1554,8 +1598,15 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     """Taban listesindeki (bilinen, eski) ihlaller düşülür; yenileri hata."""
     check.hidden = 0   # taban listesinin gizlediği, hâlâ duran eski hata sayısı (özet satırı için)
     cfg, errors, warns = raw_check(project)
-    d_errors, d_warns = deploymap().check(cfg.project, cfg.manifest.get("deploy"), str(cfg.manifest.get("profile") or "") == "sql")  # taban listesine girmez: blok bir tercihtir
+    sy = system().errors(cfg.project, NIGHTSHIFT.parse_yaml, deploymap())   # tek kaynak: taban listesine girmez
+    try:
+        where, block = system().deploy_source(cfg.project, NIGHTSHIFT.parse_yaml)
+    except ValueError:
+        where, block = cfg.project / system().FILE, None   # SY zaten söyler
+    d_errors, d_warns = deploymap().check(cfg.project, block, str(cfg.manifest.get("profile") or "") == "sql",
+                                          where.relative_to(cfg.project).as_posix())  # taban listesine girmez: blok bir tercihtir
     check.deploy_codes = {r for r, _, _ in d_errors}
+    d_errors = sy + d_errors
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -1615,7 +1666,10 @@ def path_problems(project: Path, abs_path: Path) -> list[str]:
         top = ""
     dm = deploymap()
     if top.startswith(dm.ROOT + "/"):   # dağıtım dosyası: deploy standardının kapalı yerleşimi
-        block = cfg.manifest.get("deploy")
+        try:
+            block = deploy_source(cfg.project)[1]
+        except LayoutError as exc:
+            return [f"[SY] {exc}"]
         try:
             spec = dm.parse_spec(block) if block is not None else None
         except ValueError as exc:
@@ -2463,13 +2517,17 @@ def code_command(project: Path, args) -> int:
             files = {r: (cfg.src / cfg.real(r)).read_text(encoding="utf-8", errors="replace") for r in list_files(cfg)}
             inputs = resource_inputs(cfg, files)
             rows, bad, code, example, _ = inputs
+            file = resource_file(cfg.project)
             if bad:
-                raise LayoutError(f"{resources().FILE}: {bad}")
+                raise LayoutError(f"{file}: {bad}")
+            if rows is None and file == system().FILE:   # dosya var, bölüm yok
+                file += " resources bölümü"
             af, used = archfacts(), proj.graph()[1]
             try:
                 say("\n".join(resources().view(rows, args.resource, cfg.inventory.get("infra", []), used,
                                                 lambda pkg: [af.with_version(proj, e) for e in af._externals(proj, pkg)],
-                                                code, example, compose_services(cfg.project), resource_warnings(cfg, files, inputs))))
+                                                code, example, compose_services(cfg.project), resource_warnings(cfg, files, inputs),
+                                                file)))
             except ValueError as exc:
                 raise LayoutError(str(exc)) from None
             return 0
@@ -2687,8 +2745,7 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
 def deploy_report(project: Path) -> list[str]:
     """nightshift layout deploy: senaryo, zorunlu dosyaların durumu, komutlar, kurala uymayanlar ve taşıma önerileri."""
     dm = deploymap()
-    path = manifest_path(project)
-    block = read_yaml(path).get("deploy") if path.exists() else None
+    where, block = deploy_source(project)
     lines: list[str] = []
     spec = None
     if block is None:
@@ -2699,7 +2756,7 @@ def deploy_report(project: Path) -> list[str]:
         try:
             spec = dm.parse_spec(block)
         except ValueError as exc:
-            raise LayoutError(f"deploy bloğu geçersiz: {exc}")
+            raise LayoutError(f"deploy bloğu geçersiz ({where.relative_to(project).as_posix()}): {exc}")
         lines.append(f"deploy: {spec.scenario} · ortamlar: {', '.join(spec.envs)} · kenar: {', '.join(spec.edge) or 'yok'} · "
                      f"izleme: {'var' if spec.monitoring else 'yok'} · uygulamalar: {', '.join(spec.apps) or 'bildirilmemiş'}")
         lines.append("dosyalar (✓ var, ✗ yok, … iskelet doldurulmamış):")
@@ -2735,10 +2792,15 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
                 apps: list[str] | None, dry: bool) -> list[str]:
     """deploy: bloğunu yazar (insan kararı) ve eksik zorunlu dosyaların iskeletini açar; var olan dosyaya dokunmaz."""
     dm = deploymap()
-    path = manifest_path(project)
-    if not path.exists():
+    manifest = manifest_path(project)
+    if not manifest.exists():
         raise LayoutError(f"{MANIFEST} yok; önce nightshift layout init ya da /nightshift:discover")
-    prev = read_yaml(path).get("deploy")
+    path, prev = deploy_source(project)   # system.yaml'da blok varsa ya da eski yerde yoksa system.yaml'a yazılır
+    sy_path = project / system().FILE
+    if sy_path.is_file() and path != sy_path:
+        if prev is not None:   # ikinci blok açılmaz: önce taşı
+            raise LayoutError(f"deploy bloğu {MANIFEST}'da, {system().FILE} varken; önce nightshift layout migrate")
+        path = sy_path
     prev = prev if isinstance(prev, dict) else {}
     # verilmeyen seçenek eski bloktan gelir: yeniden koşmak önceki kararları silmez
     if not envs:
@@ -2750,7 +2812,7 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if monitoring is None:
         monitoring = bool(prev.get("monitoring")) if prev else found_mon
     if apps is None:
-        root = str(read_yaml(path).get("root") or "")
+        root = str(read_yaml(manifest).get("root") or "")
         root_top = root.strip("./").split("/")[0]
         # paket tanımıyla tahmin (Dockerfile'ı henüz olmayan frontend) yalnız çok uygulamalı depoda ve ilk blokta (issue #4)
         apps = list(prev.get("apps") or []) or dm.detect_apps(project, manifests=not prev and bool(app_folder(root)))
@@ -2785,7 +2847,7 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
             out.append(f"iskelet açılmadı: {rel} (var olan {', '.join(v.name for v in variants)} tek Dockerfile'a çevrilir; P7)")
             continue
         missing.append(rel)
-    if str(read_yaml(path).get("profile") or "") == "sql" and not (project / dm.ROLES).exists() \
+    if str(read_yaml(manifest).get("profile") or "") == "sql" and not (project / dm.ROLES).exists() \
             and not any("CREATE ROLE" in dm._read(project / r) for r in dm.files(project) if r.startswith(f"{dm.ROOT}/data/")):
         out.append(f"veritabanı rolleri{' (yazılacak)' if dry else ''}: {dm.ROLES} (göç rolü ve uygulama rolü; .env'e "
                    "MIGRATION_DB_USER, MIGRATION_DB_PASSWORD, APP_DB_USER, APP_DB_PASSWORD ve MIGRATION_DATABASE_URL ekle)")
@@ -2894,7 +2956,9 @@ def main(argv: list[str], project: Path) -> int:
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
     b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
-    sy = sub.add_parser("system", help="dış kaynaklar (arch/resources.yaml): kaynak → infra paketi → kullananlar → ortam anahtarı → compose; sapmalar. Yazmaz")
+    mg = sub.add_parser("migrate", help="arch/resources.yaml'ı ve architecture.yaml deploy bloğunu arch/system.yaml'a taşır (metin olduğu gibi)")
+    mg.add_argument("--dry-run", action="store_true")
+    sy = sub.add_parser("system", help="dış kaynaklar (arch/system.yaml ya da arch/resources.yaml): kaynak → infra paketi → kullananlar → ortam anahtarı → compose; sapmalar. Yazmaz")
     sy.add_argument("--resource", metavar="AD", help="yalnız bu kaynak")
     i = sub.add_parser("init", help="architecture.yaml kur")
     i.add_argument("standard")
@@ -2974,6 +3038,8 @@ def main(argv: list[str], project: Path) -> int:
                     if fresh:   # sürüm yükseltmesi yeni kural getirdiyse kullanıcı ne yapacağını bilsin
                         print(f"not: {', '.join(fresh)} tabanda hiç yok; nightshift sürümü yeni kural getirdiyse bu eski kod demektir. "
                               "Tabana almak insan kararıdır: nightshift layout baseline --accept-growth (ya da önce düzelt)")
+                if any(r == "SY" for r, _, _ in errors):
+                    print("not: SY (tek kaynak) tabana girmez. Düzeltmek: nightshift layout migrate ya da kopyalardan birini elle sil (insan onayıyla)")
                 if dep := sorted({r for r, _, _ in errors} & getattr(check, "deploy_codes", set())):
                     print(f"not: dağıtım kuralları ({', '.join(dep)}) tabana girmez (deploy bloğu bir tercihtir). Düzeltmek: "
                           "nightshift layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (nightshift:deployer)")
@@ -3120,6 +3186,12 @@ def main(argv: list[str], project: Path) -> int:
             return 0
         if args.cmd == "deploy":
             print("\n".join(deploy_report(project)))
+            return 0
+        if args.cmd == "migrate":
+            try:
+                print("\n".join(system().migrate(project, NIGHTSHIFT.parse_yaml, args.dry_run, deploymap())))
+            except ValueError as exc:
+                raise LayoutError(str(exc)) from None
             return 0
         if args.cmd == "deploy-init":
             edge = None if args.edge is None else [e for e in args.edge if e != "none"]

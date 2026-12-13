@@ -6,7 +6,7 @@ Bu belge nightshift'in `deploy/` klasörü standardının insan için özetidir:
 
 **Bir dosyanın adı, hangi senaryoda olursa olsun aynıdır;** senaryo yalnız hangi dosyaların var olacağını söyler. Örneğin production compose dosyası her zaman `deploy/docker/compose.production.yaml`'dır. Standart şu düzeni varsayar: Docker Compose, GitHub Actions, ortam başına bir sunucu; nginx ve cloudflare isteğe bağlı kenardır. Başka bir CI ya da barındırma kullanan proje `deploy:` bloğunu yazmaz; o zaman P4 (sır dosyası) hata verir; blok yokken P4 dışındaki kodlar (P0 ve yanlış yerdeki dosya bulguları) yalnız uyarı olarak sürer; blok yazılınca ilgili kodlar hata olur.
 
-Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır ve bir mimari karardır:
+Senaryo `deploy:` bloğunda yazılıdır (`arch/system.yaml` varsa orada, yoksa `arch/architecture.yaml` içinde) ve bir mimari karardır:
 
 ```yaml
 deploy:

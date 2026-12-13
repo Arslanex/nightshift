@@ -33,7 +33,7 @@ Ayrıca kenar (nginx, Cloudflare Tunnel ya da ikisi) ve izleme istenip istenmedi
    …
    var olan dosyalara dokunulmadı
    ```
-2. **Onay ve yazma.** Sen onaylarsan aynı komut `--dry-run` olmadan koşar: `deploy:` bloğu `arch/architecture.yaml`'a yazılır ve eksik dosyaların iskeleti açılır.
+2. **Onay ve yazma.** Sen onaylarsan aynı komut `--dry-run` olmadan koşar: `deploy:` bloğu yazılır (`arch/system.yaml` varsa oraya, yoksa `arch/architecture.yaml`'a) ve eksik dosyaların iskeleti açılır.
 3. **Var olan projede taşıma.** `nightshift layout deploy` dosyaların nerede olması gerektiğini önerir. Blok yazılınca yerinde olmayan dosya `P2` hatasıdır; bu yüzden taşımalar ilk deployer görevi olur.
 4. **İçeriği deployer yazar.** `/nightshift:start` dağıtım dosyalarını `nightshift:deployer` ajanına verir. Deployer resmi dokümana (Docker, nginx, Cloudflare, GitHub Actions) göre yazar, dosyaları statik doğrular ve commit'ler. Detay: [../architecture/agents.md](../architecture/agents.md#deployer).
 5. **Doğrulama.** Deployer yalnız şunları koşar: `docker compose ... config --quiet`, `cloudflared tunnel ... ingress validate`, `bash -n`, `shellcheck`, `actionlint`, `hadolint`, `yamllint`, `nightshift layout check` (işinin dosyalarında P1–P9 hatası kalmamalı).

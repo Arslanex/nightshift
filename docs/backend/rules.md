@@ -48,7 +48,8 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [T1](#t1-test-paketi-eksik) | test paketi eksik | uyarı | Test klasöründe `__init__.py` yok |
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
-| [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | `arch/resources.yaml` kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
+| [SY](#sy-kök-mimari) | kök mimari | hata | `arch/system.yaml` okunamıyor ya da bir bilgi iki yerde duruyor |
+| [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
@@ -895,7 +896,7 @@ uyarı  [DB] src/app/infra/database/engine.py: create_engine hide_parameters=Tru
 
 ### RS: dış kaynak kaydı
 
-**Ne denetler.** Yalnız `arch/resources.yaml` varsa, kaydı kodla, örnek ortam dosyasıyla ve karar kaydıyla; hangi alanın nasıl denetlendiği [arch-files.md](../arch-files.md#archresourcesyaml) tablosunda. Bozuk kayıt (eşleme değil, yinelenen anahtar ya da kaynak, bilinmeyen alan, geçersiz `status`) da RS'dir.
+**Ne denetler.** Yalnız kaynak kaydı varsa (`arch/system.yaml` `resources` bölümü, yoksa `arch/resources.yaml`), kaydı kodla, örnek ortam dosyasıyla ve karar kaydıyla; hangi alanın nasıl denetlendiği [arch-files.md](../arch-files.md#archresourcesyaml) tablosunda. Bozuk kayıt (eşleme değil, yinelenen anahtar ya da kaynak, bilinmeyen alan, geçersiz `status`) da RS'dir.
 
 **Neden.** Terk edilen sağlayıcının paketi kodda kalır, bağlantı anahtarı dağıtımda eksik kalır ve çalışma anında ortaya çıkar; "bu proje dışarıda kimle konuşuyor" sorusu beş dosya okunarak cevaplanır. Kayıt isteğe bağlı olduğu için uyarıdır.
 
@@ -906,6 +907,18 @@ uyarı  [RS] src/app/infra/storage: hiçbir kaynağa bağlı değil: arch/resour
 ```
 
 ✓ Her dış kaynak bir satır, `via` ile paketine bağlı; `nightshift layout system` zinciri ve sapmaları gösterir.
+
+### SY: kök mimari
+
+**Ne denetler.** `arch/system.yaml` varsa: okunabilir mi, yalnız `resources` ve `deploy` bölümleri mi var, aynı bilgi eski yerde de duruyor mu (`arch/resources.yaml`, `architecture.yaml` `deploy:` bloğu), `providers` ortamları `deploy.environments`'ta mı. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml).
+
+**Neden.** Aynı bilgi iki dosyada durursa biri bayatlar ve hangisinin geçerli olduğu bilinmez.
+
+```text
+HATA   [SY] arch/resources.yaml: arch/system.yaml varken dış kaynaklar orada durur; bu dosya iki kaynak demektir: nightshift layout migrate
+```
+
+✓ `nightshift layout migrate` eski yerleri taşır.
 
 ### P0–P11: dağıtım
 

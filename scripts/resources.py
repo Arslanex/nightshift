@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 FILE = "arch/resources.yaml"
-KEYS = {"kind", "via", "env", "status", "decision", "note"}
+KEYS = {"kind", "via", "env", "status", "decision", "note"}   # system.yaml'da ayrıca providers
 STATUSES = ("active", "removed")
 ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 SETTINGS = "config/settings.py"
@@ -13,7 +13,8 @@ PROCESS = {"telemetry"}   # süreç kurulumu (kayıt yapılandırması); dışar
 
 
 def read(project: Path, parse) -> tuple[dict | None, str | None]:
-    """Kayıt ve okunamadıysa nedeni. Dosya yoksa (None, None): kayıt isteğe bağlıdır."""
+    """arch/resources.yaml kaydı ve okunamadıysa nedeni. Dosya yoksa (None, None): kayıt isteğe bağlıdır.
+    system.yaml varken kayıt onun resources bölümüdür; onu layout.read_resources okur."""
     path = project / FILE
     if not path.is_file():
         return None, None
@@ -38,7 +39,11 @@ def read(project: Path, parse) -> tuple[dict | None, str | None]:
         return {}, None
     if not isinstance(data, dict):
         return None, "kök bir eşleme olmalı: resources: {ad: {kind, via, env}}"
-    rows = data.get("resources")
+    return rows_of(data.get("resources"))
+
+
+def rows_of(rows) -> tuple[dict | None, str | None]:
+    """resources bölümünün değeri -> kayıt."""
     if rows is None:
         return {}, None
     if not isinstance(rows, dict):
@@ -99,47 +104,57 @@ def _status(spec: dict) -> str:
     return str(spec.get("status") or "active").strip().lower()
 
 
+def _via_name(v) -> str:
+    v = str(v or "").strip()
+    return v[len("infra/"):] if v.startswith("infra/") else v
+
+
 def _vias(spec: dict) -> set[str]:
+    """Kaynağı kullanan infra paketleri: tek ad ya da liste; "infra/" öneki yazılabilir."""
     via = spec.get("via")
-    return {str(v) for v in via} if isinstance(via, list) else {str(via or "")}
+    return {_via_name(v) for v in via} - {""} if isinstance(via, list) else {_via_name(via)} - {""}
 
 
 def warnings(rows: dict, infra: list[str], code: dict[str, str], example: set[str], has_example: bool,
-             decisions: set[str] | None) -> list[tuple[str, str, str]]:
+             decisions: set[str] | None, file: str = FILE) -> list[tuple[str, str, str]]:
     """RS (uyarı): kayıt ile kod, örnek ortam dosyası ve karar kaydı uyuşmuyor. decisions: geçerli karar konuları
     (None: karar kaydı okunamadı, bağ denetlenmez)."""
     out: list[tuple[str, str, str]] = []
 
     def warn(msg: str) -> None:
-        out.append(("RS", FILE, msg + " (uyarı)"))
+        out.append(("RS", file, msg + " (uyarı)"))
     specs = {n: s for n, s in rows.items() if isinstance(s, dict)}
     live = [s for s in specs.values() if _status(s) == "active"]
-    live_via = {str(s.get("via") or "") for s in live}
+    live_via = {v for s in live for v in _vias(s)}
     live_env = {e for s in live for e in _envs(s)}
     bound = {v for s in specs.values() for v in _vias(s)}   # geçersiz satır da paketini bağlar: tek uyarı yeter
     for name, spec in rows.items():
         if name not in specs:
             warn(f"{name}: kaynak bir eşleme olmalı ({{kind, via, env}})")
             continue
-        extra = sorted(map(str, set(spec) - KEYS))
+        keys = KEYS if file == FILE else KEYS | {"providers"}
+        extra = sorted(map(str, set(spec) - keys))
         if extra:
-            warn(f"{name}: bilinmeyen alan {', '.join(extra)}; alanlar: {', '.join(sorted(KEYS))}")
+            warn(f"{name}: bilinmeyen alan {', '.join(extra)}; alanlar: {', '.join(sorted(keys))}"
+                 + (" (providers yalnız arch/system.yaml'da)" if "providers" in extra else ""))
         status = _status(spec)
         if status not in STATUSES:
             warn(f"{name}: status {status!r} geçersiz; {' ya da '.join(STATUSES)}")
             continue
-        if not isinstance(spec.get("via") or "", str):
-            warn(f"{name}: via tek paket adı olmalı (ör. via: mailer)")
+        raw = spec.get("via")
+        if not (raw is None or isinstance(raw, str) or (isinstance(raw, list) and all(isinstance(v, str) for v in raw))):
+            warn(f"{name}: via paket adı ya da paket adları listesi olmalı (ör. via: mailer, via: [infra/mailer])")
             continue
         envs = _envs(spec)
         bad = [e for e in envs if not ENV_NAME.fullmatch(e)]
         if bad:
             warn(f"{name}: env büyük harfli ortam anahtarları listesi olmalı: {', '.join(bad)}")
         envs = [e for e in envs if ENV_NAME.fullmatch(e)]
-        via = str(spec.get("via") or "")
+        vias = sorted(_vias(spec))
         if status == "removed":   # etkin bir kaynağın da kullandığı paket ve anahtar sayılmaz (sağlayıcı değişimi)
-            if via in infra and via not in live_via:
-                warn(f"{name} kaldırıldı ama infra/{via} paketi duruyor: paketi ve kullanımlarını sil")
+            for via in vias:
+                if via in infra and via not in live_via:
+                    warn(f"{name} kaldırıldı ama infra/{via} paketi duruyor: paketi ve kullanımlarını sil")
             left = [e for e in envs if e in code and e not in live_env]
             if left:
                 warn(f"{name} kaldırıldı ama kod hâlâ okuyor: {', '.join(f'{e} ({code[e]})' for e in left)}")
@@ -152,10 +167,11 @@ def warnings(rows: dict, infra: list[str], code: dict[str, str], example: set[st
             elif decisions is not None and subject not in decisions:
                 warn(f"{name}: kararı arch/decisions.yaml'da yok ya da geçerli değil (açık, yerine geçilmiş): {subject}")
             continue
-        if not via:
+        if not vias:
             warn(f"{name}: via yok; kaynağı kullanan infra paketinin adını yaz")
-        elif via not in infra:
-            warn(f"{name}: via infra/{via} envanterde yok; paketi aç (nightshift layout scaffold infra {via}) ya da adı düzelt")
+        for via in vias:
+            if via not in infra:
+                warn(f"{name}: via infra/{via} envanterde yok; paketi aç (nightshift layout scaffold infra {via}) ya da adı düzelt")
         missing = [e for e in envs if e not in code]
         if missing:
             warn(f"{name}: kayıttaki ortam anahtarını kod okumuyor: {', '.join(missing)}; Settings'e alan ekle ya da kayıttan çıkar")
@@ -165,13 +181,13 @@ def warnings(rows: dict, infra: list[str], code: dict[str, str], example: set[st
             warn(f"{name}: bağlantı anahtarı {where}: {', '.join(missing)}")
     for pkg in infra:
         if pkg not in bound and pkg not in PROCESS:
-            out.append(("RS", f"infra/{pkg}", f"hiçbir kaynağa bağlı değil: {FILE}'a kaynağını yaz (via: {pkg}) (uyarı)"))
+            out.append(("RS", f"infra/{pkg}", f"hiçbir kaynağa bağlı değil: {file}'a kaynağını yaz (via: {pkg}) (uyarı)"))
     return out
 
 
 def compose_match(name: str, spec: dict, services: list[tuple[str, dict]]) -> list[str]:
     """Kaynağa denk gelen compose servisleri: adı kaynağın adı, paketi ya da türü; ya da imaj adı türüyle aynı (postgres:16)."""
-    keys = {name, str(spec.get("via") or ""), str(spec.get("kind") or "")} - {""}
+    keys = ({name, str(spec.get("kind") or "")} | _vias(spec)) - {""}
     out = []
     for rel, sv in services:
         image = str(sv.get("image") or "").split("@")[0].rsplit("/", 1)[-1].split(":")[0]
@@ -182,12 +198,12 @@ def compose_match(name: str, spec: dict, services: list[tuple[str, dict]]) -> li
 
 
 def view(rows: dict | None, only: str | None, infra: list[str], used: dict[str, set[str]], externals,
-         code: dict[str, str], example: set[str], services: list[tuple[str, dict]], warns: list) -> list[str]:
+         code: dict[str, str], example: set[str], services: list[tuple[str, dict]], warns: list, file: str = FILE) -> list[str]:
     """nightshift layout system: kaynak → infra paketi → kullanan paketler → ortam anahtarı → compose servisi; sapmalar."""
     if rows is None:
         if only:
-            raise ValueError(f"{FILE} yok; --resource kayıttaki kaynağı arar")
-        lines = [f"{FILE} yok. Kaynak olabilecek infra paketleri (türü ve anahtarları sen yaz):"]
+            raise ValueError(f"{file} yok; --resource kayıttaki kaynağı arar")
+        lines = [f"{file} yok. Kaynak olabilecek infra paketleri (türü ve anahtarları sen yaz):"]
         for pkg in infra:
             if pkg not in PROCESS:
                 ext = externals(f"infra/{pkg}")
@@ -209,8 +225,7 @@ def view(rows: dict | None, only: str | None, infra: list[str], used: dict[str, 
         if _status(spec) == "removed":
             head += f"  KALDIRILDI (karar: {spec.get('decision') or '?'})"
         lines.append(head)
-        via = spec.get("via") or ""
-        if via and isinstance(via, str):
+        for via in sorted(_vias(spec)) if isinstance(spec.get("via"), (str, list)) else []:
             ext = externals(f"infra/{via}") if via in infra else []
             lines.append(f"  paket    infra/{via}" + ("" if via in infra else " (envanterde yok)")
                          + (f"; dış kütüphane: {', '.join(ext)}" if ext else ""))
@@ -219,6 +234,8 @@ def view(rows: dict | None, only: str | None, infra: list[str], used: dict[str, 
                 lines.append(f"  kullanan {', '.join(users)}")
         for e in _envs(spec):
             lines.append(f"  ortam    {e}: kod {code.get(e, 'okumuyor')}; örnek ortam {'var' if e in example else 'yok'}")
+        if isinstance(spec.get("providers"), dict):
+            lines.append("  sağlayıcı " + ", ".join(f"{k}: {v}" for k, v in spec["providers"].items()))
         if spec.get("note"):
             lines.append(f"  not      {spec['note']}")
         for c in compose_match(name, spec, services):

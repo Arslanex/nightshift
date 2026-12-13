@@ -1,6 +1,6 @@
 """nightshift deploy standardı: deploy/ klasörünün kapalı yerleşimi, senaryoya göre zorunlu dosyalar ve taşıma önerileri.
 
-Senaryo arch/architecture.yaml içindeki deploy: bloğundan okunur (insan kararı; /nightshift:shape sorar):
+Senaryo deploy: bloğundan okunur (arch/system.yaml varsa orada, yoksa arch/architecture.yaml içinde) (insan kararı; /nightshift:shape sorar):
   deploy:
     scenario: staged            # single | local-prod | staged
     environments: [development, staging, production]   # isteğe bağlı; staged'de qa eklenebilir
@@ -616,7 +616,7 @@ def secret_files(project: Path) -> list[str]:
 P4_TEXT = "sır dosyası depoda: gerçek .env sunucuda ya da CI sırlarında durur; depoda yalnız .env.example (.gitignore'a ekle)"
 
 
-def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
+def check(project: Path, block, sql: bool = False, where: str = "arch/architecture.yaml") -> tuple[list, list]:
     """(hatalar, uyarılar): her biri (kod, yol, ileti). Blok yoksa yalnız P0 uyarısı ve P4 hatası.
     sql: projenin profili sql; blok varsa veritabanı rolleri de denetlenir (P10). Blok varsa kodla uyum da (P11)."""
     kept = tracked(project)
@@ -625,7 +625,7 @@ def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
     if block is None:
         if any(r.startswith(ROOT + "/") for r in present):
             g = guess(project)
-            warns.append(("P0", ROOT, "deploy/ var ama arch/architecture.yaml'da deploy: bloğu yok; senaryo kullanıcıyla seçilir "
+            warns.append(("P0", ROOT, f"deploy/ var ama {where}'da deploy: bloğu yok; senaryo kullanıcıyla seçilir "
                           f"(/nightshift:shape){f', dosyalardan tahmin: {g}' if g else ''}; taşıma önerileri: nightshift layout deploy (uyarı)"))
         for rel in present:   # bloksuz: sır dosyası hata; yanlış yerdeki seed yalnız uyarı (blok seçilince hata)
             for c, m in classify(rel, None):
@@ -634,7 +634,7 @@ def check(project: Path, block, sql: bool = False) -> tuple[list, list]:
     try:
         spec = parse_spec(block)
     except ValueError as exc:
-        return [("P9", "arch/architecture.yaml", f"deploy bloğu geçersiz: {exc}")], warns
+        return [("P9", where, f"deploy bloğu geçersiz: {exc}")], warns
     for rel in present:
         errors += [(c, rel, m) for c, m in classify(rel, spec)]
     errors = collapse_seed(errors)
@@ -833,14 +833,18 @@ def block_text(spec: Spec) -> str:
     return "\n".join(lines) + "\n"
 
 
-def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
-    """architecture.yaml metninde deploy: bloğunu yazar ya da değiştirir. (yeni metin, eski blok ya da None)."""
-    lines = text.splitlines(keepends=True)
-    start = next((i for i, ln in enumerate(lines) if re.match(r"^[\"']?deploy[\"']?:(\s|$)", ln)), None)
-    new = block_text(spec)
+def key_line(key: str) -> re.Pattern:
+    """Sütun 0'daki üst anahtar satırı (tırnaklı ya da iki noktadan önce boşluklu yazım dahil)."""
+    return re.compile(rf"^[\"']?{re.escape(key)}[\"']?\s*:(\s|$)")
+
+
+def block_span(lines: list[str], key: str, lead: bool = False) -> tuple[int, int] | None:
+    """Üst anahtar bloğunun satır aralığı [başlangıç, bitiş): girintili satırlar ve bloğun içindeki sütun 0 yorumları dahil,
+    ardındaki boş satırlar hariç. lead: hemen üstündeki yorum satırları da bloğa katılır (taşırken yorum kaybolmasın)."""
+    pat = key_line(key)
+    start = next((i for i, ln in enumerate(lines) if pat.match(ln)), None)
     if start is None:
-        sep = "" if not text or text.endswith("\n") else "\n"
-        return text + sep + new, None
+        return None
     end = start + 1
     while end < len(lines):
         ln = lines[end]
@@ -855,6 +859,20 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
         break
     while end > start + 1 and not lines[end - 1].strip():   # bloğun ardındaki boş satırlar yerinde kalır
         end -= 1
+    while lead and start > 0 and lines[start - 1].startswith("#"):
+        start -= 1
+    return start, end
+
+
+def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
+    """Metinde (architecture.yaml ya da system.yaml) deploy: bloğunu yazar ya da değiştirir. (yeni metin, eski blok ya da None)."""
+    lines = text.splitlines(keepends=True)
+    span = block_span(lines, "deploy")
+    new = block_text(spec)
+    if span is None:
+        sep = "" if not text or text.endswith("\n") else "\n"
+        return text + sep + new, None
+    start, end = span
     old = "".join(lines[start:end])
     return "".join(lines[:start]) + new + "".join(lines[end:]), old
 

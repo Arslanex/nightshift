@@ -16,7 +16,7 @@ Davranışlar:
 - İş worktree'sinde çağrılırsa o ağaç denetlenir, değilse proje kökü.
 - Önyüz (frontend) projelerinde okuma `anchor` ve `verify` ile yapılır; `check`, `facts`, `flow-diff`, `packages`, `baseline --list` ve `scaffold` da çalışır. `flow`, `plan`, `impact`, `api`, `find`, `errors`, `system` ve `audit` çalışmaz: `<komut> frontend için yok; anchor ve verify var` (`audit` için `nightshift layout verify kullan`) deyip 2 ile çıkar; yazan `baseline` `taban listesi yalnız backend için`, `draft`, `draft --sync` ve `reviews` da 2 ile çıkar (`draft`: `feature envanterde yok`). Widget kimlikleri `widgets.<ad>` biçimindedir.
 - Standart hatası (`LayoutError`) `nightshift layout: <mesaj>` yazar ve **2** ile çıkar. `check` ve `verify` ise bulgu varsa **1** ile çıkar.
-- Rol izinleri: okuma kümesi `check audit anchor flow flow-diff verify plan impact draft api find errors packages system` (ve `baseline --list`) tüm ajanlara açıktır. `scaffold` ve `draft --sync` yalnız writer'a; `deploy` yalnız deployer'a; `audit --write-tests` ve geri kalanı (`init`, `deploy-init`, `ownership`, `baseline`, `facts`, `review`, `reviews`, `flows-migrate`) yalnız ana oturum ve insana. Ayrıntı: [nightshift.md](nightshift.md#kim-hangi-komutu-çalıştırabilir).
+- Rol izinleri: okuma kümesi `check audit anchor flow flow-diff verify plan impact draft api find errors packages system` (ve `baseline --list`) tüm ajanlara açıktır. `scaffold` ve `draft --sync` yalnız writer'a; `deploy` yalnız deployer'a; `audit --write-tests` ve geri kalanı (`init`, `deploy-init`, `migrate`, `ownership`, `baseline`, `facts`, `review`, `reviews`, `flows-migrate`) yalnız ana oturum ve insana. Ayrıntı: [nightshift.md](nightshift.md#kim-hangi-komutu-çalıştırabilir).
 
 Aşağıdaki çıktılar `examples/projects` altındaki `identity` (backend), `downloader` (çok feature'lı backend) ve `player` (frontend) örnek projelerinin kopyalarında gerçekten koşuldu. Mutlak yollar `<proje>` ile değiştirildi, uzun çıktı `…` satırıyla kesildi; başka satıra dokunulmadı. Bazı örnekler bilerek bozulmuş bir kopyada koşuldu (ör. bir akışın testi silinmiş); metin bunu söyler.
 
@@ -711,7 +711,7 @@ nightshift layout: feature envanterde yok: nope (envanter: identity)
 
 ### nightshift layout system
 
-**Ne yapar.** Dış kaynakları (`arch/resources.yaml`) koddan türetilen kanıtla tek ekranda gösterir: kaynak → infra paketi (dış kütüphane ve sürümü) → onu kullanan paketler → bağlantı ortam anahtarı (kodda nerede, örnek ortam dosyasında var mı) → compose servisi ve portu. Kaynağa bağlı olmayan ortam anahtarlarını ve `RS` sapmalarını sona ekler. Yazmaz. Kayıt yoksa kaynak olabilecek infra paketlerini (dış kütüphaneleriyle) ve koddaki ortam anahtarlarını listeler; kaydı insan yazar.
+**Ne yapar.** Dış kaynakları (`arch/system.yaml` `resources` bölümü, yoksa `arch/resources.yaml`) koddan türetilen kanıtla tek ekranda gösterir: kaynak → infra paketi (dış kütüphane ve sürümü) → onu kullanan paketler → bağlantı ortam anahtarı (kodda nerede, örnek ortam dosyasında var mı) → compose servisi ve portu. Kaynağa bağlı olmayan ortam anahtarlarını ve `RS` sapmalarını sona ekler. Yazmaz. Kayıt yoksa kaynak olabilecek infra paketlerini (dış kütüphaneleriyle) ve koddaki ortam anahtarlarını listeler; kaydı insan yazar.
 
 **Kim çalıştırır.** Herkes.
 
@@ -737,6 +737,20 @@ sapma yok
 Compose servisinin adı kaynağın adı, paketi ya da türüyse, ya da imaj adı türüyle aynıysa (`postgres:16` → `kind: postgres`) eşleşir.
 
 **Çıkış kodları.** 0 · 2 kaynak kayıtta yok, kayıt yokken `--resource` verildi ya da kayıt okunamadı.
+
+### nightshift layout migrate
+
+**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml).
+
+**Kim çalıştırır.** Ana oturum ve insan.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout migrate [--dry-run]
+```
+
+**Çıkış kodları.** 0 · 2 system.yaml okunamıyor ya da bölüm iki yerde.
 
 ### nightshift layout packages
 
@@ -1283,7 +1297,7 @@ Eksik dosyalar ve doldurulmamış iskeletler `nightshift layout check`'te `[P1]`
 
 ### nightshift layout deploy-init
 
-**Ne yapar.** Dağıtım iskeletini ve `deploy:` bloğunu yazar. Senaryolar: `single` (tek sunucu, tek uygulama), `local-prod` (kendi makinen), `staged` (hazırlık ve üretim ortamı).
+**Ne yapar.** Dağıtım iskeletini ve `deploy:` bloğunu yazar (blok `arch/system.yaml` varsa oraya, yoksa `architecture.yaml`'a; `system.yaml` varken blok hâlâ eski yerdeyse yazmaz, önce `nightshift layout migrate`). Senaryolar: `single` (tek sunucu, tek uygulama), `local-prod` (kendi makinen), `staged` (hazırlık ve üretim ortamı).
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 

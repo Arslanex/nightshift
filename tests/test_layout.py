@@ -747,7 +747,7 @@ class Resources(unittest.TestCase):
                                             "  authsaas: {via: authsaas, status: removed, decision: kimlik}\n")
         self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: kimlik, choice: kendi, status: Superseded}\n")
         msgs = [m for _, m in self.rs()]
-        self.assertIn("mail: via tek paket adı olmalı (ör. via: mailer) (uyarı)", msgs)
+        self.assertFalse([m for m in msgs if m.startswith("mail:")], msgs)   # liste via geçerlidir (system.yaml biçimi)
         self.assertFalse([m for m in msgs if "okunamadı" in m or "hiçbir" in m], msgs)   # --- soyulur; liste via paketi bağlar
         self.assertTrue([m for m in msgs if "kararı arch" in m], msgs)   # büyük harfli durum da yerine geçilmiş sayılır
 
@@ -757,6 +757,137 @@ class Resources(unittest.TestCase):
         block = block[block.index("```yaml") + 7:]
         self.p.write("arch/resources.yaml", block[:block.index("```")])
         self.assertFalse([m for _, m in self.rs() if "okunamadı" in m or "bilinmeyen" in m or "eşleme" in m])
+
+
+class SystemYaml(unittest.TestCase):
+    """Kök mimari: arch/system.yaml dış kaynakların ve dağıtım senaryosunun tek yeridir; eski yerler taşınır (migrate),
+    ikisi birden duruyorsa SY hatası."""
+
+    def setUp(self):
+        self.p = Proj(std="backend", profile="sql")
+        self.p.scaffold("infra", "mailer", "client")
+        settings = self.p.root / "src/app/config/settings.py"
+        settings.write_text(settings.read_text().replace('    log_level: str = "INFO"\n',
+                            '    log_level: str = "INFO"\n    database_url: str\n    mail_token: str = ""\n'))
+        self.p.write(".env.example", "DATABASE_URL=x\nMAIL_TOKEN=\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.p.root, check=True)
+
+    def sy(self):
+        return sorted((e[1], e[2]) for e in self.p.check()[0] if e[0] == "SY")
+
+    def rs(self):
+        return sorted((w[1], w[2]) for w in self.p.check()[1] if w[0] == "RS")
+
+    def test_migrate_moves_both_and_check_reads_new_home(self):
+        self.p.write("arch/resources.yaml", "# kaynaklar\nresources:\n  db: {kind: postgres, via: database, env: [DATABASE_URL]}\n"
+                                            "  mail: {kind: email-api, via: [infra/mailer], env: [MAIL_TOKEN]}\n")
+        self.assertEqual(self.p.cli("deploy-init", "single").returncode, 0)
+        self.assertEqual(self.rs(), [])
+        dry = self.p.cli("migrate", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertFalse((self.p.root / "arch/system.yaml").exists())
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertFalse((self.p.root / "arch/resources.yaml").exists())
+        manifest = (self.p.root / "arch/architecture.yaml").read_text()
+        self.assertNotIn("deploy:", manifest)
+        text = (self.p.root / "arch/system.yaml").read_text()
+        self.assertIn("resources:\n  db: {kind: postgres", text)
+        self.assertIn("\n  scenario: single", text.split("deploy:", 1)[1])
+        self.assertEqual(self.sy(), [])
+        self.assertEqual(self.rs(), [])
+        self.assertNotIn("P9", self.p.rules())   # deploy bloğu yeni yerinden okunur
+        self.assertIn("taşınacak bir şey yok", self.p.cli("migrate").stdout)
+        res = self.p.cli("deploy-init", "single", "--app", "src")   # yeniden yazım yeni yere gider
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("arch/system.yaml: deploy bloğu", res.stdout)
+        self.assertNotIn("deploy:", (self.p.root / "arch/architecture.yaml").read_text())
+        out = self.p.cli("system", "--resource", "mail")
+        self.assertIn("paket    infra/mailer", out.stdout)
+
+    def test_two_homes_is_an_error(self):
+        self.p.write("arch/system.yaml", "resources:\n  db: {kind: postgres, via: database, env: [DATABASE_URL]}\n")
+        self.p.write("arch/resources.yaml", "resources: {}\n")
+        self.assertIn("arch/resources.yaml", [w for w, _ in self.sy()])
+        self.assertEqual(self.p.cli("deploy-init", "single").returncode, 0)   # system.yaml varken blok oraya yazılır
+        self.assertIn("deploy:", (self.p.root / "arch/system.yaml").read_text())
+        (self.p.root / "arch/resources.yaml").unlink()
+        self.assertEqual(self.sy(), [])
+        m = self.p.root / "arch/architecture.yaml"
+        m.write_text(m.read_text() + "deploy:\n  scenario: single\n  environments: [development, production]\n")
+        self.assertIn("arch/architecture.yaml", [w for w, _ in self.sy()])
+        self.assertNotEqual(self.p.cli("migrate").returncode, 0)   # iki yerde: elle seçilir
+
+    def test_reader_and_providers(self):
+        for text, msg in (("apps: {}\n", "bilinmeyen bölüm: apps"),
+                          ("resources: {}\nresources: {}\n", "bölüm birden çok kez yazılmış: resources"),
+                          ("- a\n", "kök bir eşleme olmalı")):
+            self.p.write("arch/system.yaml", text)
+            self.assertTrue(any(msg in m for _, m in self.sy()), (text, self.sy()))
+        self.p.write("arch/system.yaml", "resources:\n  mail: {kind: email-api, via: mailer, env: [MAIL_TOKEN], "
+                                          "providers: {development: mailtrap, staging: ses}}\n"
+                                          "deploy:\n  scenario: single\n  environments: [development, production]\n")
+        self.assertEqual(self.sy(), [("arch/system.yaml", "mail: providers ortamı bildirilmemiş: staging (ortamlar: development, production)")])
+        self.assertIn("mailer", self.p.cli("system").stdout)
+        self.assertIn("sağlayıcı development: mailtrap", self.p.cli("system", "--resource", "mail").stdout)
+        self.p.write("arch/system.yaml", "resources:\n  mail: {kind: email-api, via: mailer, env: [MAIL_TOKEN], "
+                                          "providers: {development: mailtrap, production: ses}}\ndeploy: {scenario: single}\n")
+        self.assertEqual(self.sy(), [])   # ortamlar yazılmamışsa senaryonun ortamları sayılır
+        self.p.write("arch/resources.yaml", "resources:\n  mail: {via: mailer, env: [MAIL_TOKEN], providers: {development: x}}\n")
+        (self.p.root / "arch/system.yaml").unlink()
+        self.assertTrue(any("bilinmeyen alan providers" in m and "yalnız arch/system.yaml" in m for _, m in self.rs()), self.rs())
+        (self.p.root / "arch/resources.yaml").unlink()
+        self.p.write("arch/system.yaml", "deploy:\n  scenario: single\n  environments: [development, production]\n")
+        self.assertEqual(self.rs(), [])   # resources bölümü yoksa kayıt yok: RS susar
+        out = self.p.cli("system")
+        self.assertIn("arch/system.yaml resources bölümü yok", out.stdout)
+        self.assertNotEqual(self.p.cli("system", "--resource", "db").returncode, 0)
+        self.p.write("arch/system.yaml", "apps: {}\n")
+        self.assertEqual(self.p.cli("system").returncode, 2)   # okunamayan dosya "yok" sayılmaz
+        self.assertEqual(self.rs(), [])   # SY söyler, RS tekrar etmez
+        for text, msg in (("resources: [a, b]\n", "resources bir eşleme olmalı"),
+                          ("resources:\n  db: {via: database}\n  db: {via: mailer}\n", "aynı kaynak birden çok kez yazılmış: db")):
+            self.p.write("arch/system.yaml", text)   # bölümün içeriği bozuksa SY değil RS söyler
+            self.assertEqual(self.sy(), [])
+            self.assertTrue(any(msg in m for _, m in self.rs()), (text, self.rs()))
+
+    def test_migrate_keeps_comments_and_refuses_loss(self):
+        self.p.write("arch/resources.yaml", "# kaynaklar: insan onaylı\n---\nresources:\n  db: {kind: postgres, via: database, env: [DATABASE_URL]}\n# son not\n")
+        m = self.p.root / "arch/architecture.yaml"
+        m.write_text(m.read_text() + "# dağıtım kararı (insan)\n\"deploy\":\n  scenario: single\n")
+        self.p.write("arch/system.yaml", "# SİSTEM BAŞ\n---\n")
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        text = (self.p.root / "arch/system.yaml").read_text()
+        for part in ("# SİSTEM BAŞ", "# kaynaklar: insan onaylı", "# son not", "# dağıtım kararı (insan)\n\"deploy\":"):
+            self.assertIn(part, text)
+        self.assertNotIn("dağıtım kararı", m.read_text())
+        self.assertEqual(self.sy(), [])
+        res = self.p.cli("deploy-init", "single")   # tırnaklı anahtar da aynı blok sayılır: ikinci blok açılmaz
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.sy(), [])
+        for text, msg in (("db: {kind: postgres}\n", "resources dışında üst anahtar taşıyor (db)"), ("- db\n", "resources: anahtarı olmadan"),
+                          ("resources: {}\nnotes: x\n", "resources dışında üst anahtar")):
+            (self.p.root / "arch/system.yaml").unlink(missing_ok=True)
+            self.p.write("arch/resources.yaml", text)
+            out = self.p.cli("migrate")
+            self.assertEqual(out.returncode, 2, out.stdout)
+            self.assertIn(msg, out.stderr)
+            self.assertTrue((self.p.root / "arch/resources.yaml").exists())   # hiçbir şey silinmez
+            self.assertFalse((self.p.root / "arch/system.yaml").exists())
+
+    def test_deploy_init_refuses_second_block(self):
+        self.assertEqual(self.p.cli("deploy-init", "staged").returncode, 0)   # eski yerde
+        self.p.write("arch/system.yaml", "resources: {}\n")
+        res = self.p.cli("deploy-init", "single")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("nightshift layout migrate", res.stderr)
+        self.assertNotIn("deploy", (self.p.root / "arch/system.yaml").read_text())
+        self.assertIn("staged", self.p.cli("deploy").stdout)   # okuma eski yerdeki bloğu gösterir (SY ayrıca söyler)
+        self.assertNotIn("P0", self.p.rules())
+        out = self.p.cli("check")
+        self.assertIn("not: SY (tek kaynak)", out.stdout)
+        self.assertNotIn("nightshift:deployer", out.stdout.split("not: SY")[1].split("\n")[0])
 
 
 class LibRules(unittest.TestCase):

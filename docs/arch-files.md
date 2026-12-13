@@ -9,7 +9,8 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/architecture.yaml` | Katmanlar, envanter, veri sahipliği, testler | `nightshift layout init`/`scaffold` (script), insan onayıyla elle | Evet, insan onayıyla |
 | `arch/flows/<feature>/<kavram>.yaml` | Akış niyeti (giriş, adımlar, dallar, testler) | Yazar ajan ya da insan; `draft` taslak üretir | Evet; niyet değişikliği onay ister |
 | `arch/decisions.yaml` | Mimari kararlar | Ana oturum, yalnız kullanıcı onayından sonra | Yalnız insan onayıyla |
-| `arch/resources.yaml` | Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
+| `arch/system.yaml` | Kök mimari: dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bu ikisinin tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
+| `arch/resources.yaml` | (system.yaml yokken) Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/packages/<katman>.<paket>.yaml` | Paket kartı | `nightshift layout facts` (script); `contracts`/`notes` insan; `review` yalnız `nightshift layout review` | Yalnız `contracts` ve `notes` |
 | `arch/entries.yaml` | Dışa açık her giriş | `nightshift layout facts` | Hayır (türetilir) |
 | `arch/auth.yaml` | Kimlik doğrulama kanıtları | `nightshift layout facts` | Hayır (türetilir) |
@@ -24,7 +25,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
-Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, dış kaynak `resources.yaml`'da, geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
+Temel ilke: **aynı bilgi iki dosyada durmaz.** Niyet `flows/`'ta, karar `decisions.yaml`'da, dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
 
 ---
 
@@ -134,7 +135,34 @@ Bir karar belirli paketleri ya da akışları bağlıyorsa satıra isteğe bağl
 
 ---
 
+## arch/system.yaml
+
+**Ne:** kök mimari, insan onaylı niyet. Bugün iki bölüm taşır: `resources` (dış kaynaklar, biçimi aşağıdaki [arch/resources.yaml](#archresourcesyaml) ile aynı) ve `deploy` (dağıtım senaryosu, biçimi [deploy/overview.md](deploy/overview.md)'deki blokla aynı). Dosya isteğe bağlıdır; **varsa bu iki bilginin tek yeridir**: `arch/resources.yaml` ve `architecture.yaml` içindeki `deploy:` bloğu artık durmaz.
+**Kim yazar:** ana oturum, kullanıcının onayıyla; `nightshift layout deploy-init` deploy bölümünü buraya yazar.
+**Elle düzenlenir mi:** Yalnız insan onayıyla.
+
+```yaml
+# Kök mimari: insan onaylı niyet.
+resources:
+  db:   {kind: postgres, via: [infra/database], env: [DATABASE_URL]}
+  mail: {kind: email-api, via: [infra/mailer], env: [MAIL_TOKEN], providers: {development: mailtrap, production: ses}}
+deploy:
+  scenario: single
+  environments: [development, production]
+```
+
+- `via` tek ad ya da liste olabilir; `infra/` öneki yazılabilir (`via: mailer` ile `via: [infra/mailer]` aynıdır). Bu iki yazım `arch/resources.yaml`'da da geçerlidir.
+- `providers` ortam başına sağlayıcıdır, yalnız bu dosyada yazılır; ortamlar dağıtım senaryosunun ortamları olmalı (`deploy.environments`, yazılmamışsa senaryonun varsayılanları; `SY` hatası). `deploy` bölümü yoksa denetlenmez.
+- Eski yerlerden taşımak: `nightshift layout migrate` (`--dry-run` önce gösterir). `arch/resources.yaml` dosyanın tamamıyla (yorumları dahil), deploy bloğu hemen üstündeki yorumlarla taşınır. `resources` dışında üst anahtar taşıyan dosyayı ya da iki yerde de duran bölümü taşımaz, hiçbir şey yazmaz; insan düzeltir.
+- `system.yaml` varken eski yerde deploy bloğu duruyorsa `deploy-init` ikinci blok açmaz, önce `migrate` ister.
+
+`SY` (hata): dosya okunamıyor, bilinmeyen bölüm ya da yinelenen bölüm var, `system.yaml` varken `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu da duruyor, ya da `providers` bildirilmemiş bir ortamı anıyor. Taban listesine girmez.
+
+---
+
 ## arch/resources.yaml
+
+**Not:** `arch/system.yaml` varsa kaynaklar onun `resources` bölümündedir ve bu dosya durmaz (`SY`).
 
 **Ne:** projenin dışarıda kimle konuştuğu: kaynak başına bir satır (veritabanı, önbellek, e-posta sağlayıcısı, ödeme, telemetri). Kaynağı kullanan servisler ve kütüphaneler yazılmaz; paket kartlarından türetilir (elle yazılan eşleme ilk değişiklikte bayatlar).
 **Kim yazar:** ana oturum, kullanıcının onayıyla (`/nightshift:shape`). Dosya isteğe bağlıdır; yoksa hiçbir şey denetlenmez.

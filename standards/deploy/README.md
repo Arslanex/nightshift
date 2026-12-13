@@ -4,7 +4,7 @@
 
 Bu standart şu düzeni varsayar: Docker Compose, GitHub Actions, ortam başına bir sunucu; nginx ve cloudflare isteğe bağlı kenardır. Başka bir CI ya da barındırma kullanan proje `deploy:` bloğunu yazmaz; o zaman yalnız P0 uyarısı ve P4 (sır dosyası) hatası kalır.
 
-Senaryo `arch/architecture.yaml` içindeki `deploy:` bloğunda yazılıdır. Bu blok bir mimari karardır: nightshift'in şekillendirme adımı (`/nightshift:shape`) kullanıcıya sorar, `nightshift layout deploy-init` komutu yazar. Blok yoksa P4 dışındaki bütün kurallar yalnız uyarır.
+Senaryo `deploy:` bloğunda yazılıdır (`arch/system.yaml` varsa orada, yoksa `arch/architecture.yaml` içinde). Bu blok bir mimari karardır: nightshift'in şekillendirme adımı (`/nightshift:shape`) kullanıcıya sorar, `nightshift layout deploy-init` komutu yazar. Blok yoksa P4 dışındaki bütün kurallar yalnız uyarır.
 
 ```yaml
 deploy:
