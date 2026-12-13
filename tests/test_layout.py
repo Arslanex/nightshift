@@ -29,7 +29,7 @@ KINDS = {"infra": {"store": "store"}, "lib": {}}
 
 
 class Proj:
-    def __init__(self, example: str | None = None, std: str | None = None, profile: str | None = None):
+    def __init__(self, example: str | None = None, std: str | None = None, profile: str | None = None, root: str | None = None):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name).resolve()
         if example:
@@ -37,7 +37,7 @@ class Proj:
             (self.root / "arch/architecture.yaml").write_text((EXAMPLES / f"{example}.yaml").read_text())
             (self.root / "src" / "app").mkdir(parents=True)
         else:
-            lay.init(self.root, std, profile, "src/app" if std == "backend" else "src")
+            lay.init(self.root, std, profile, root or ("src/app" if std == "backend" else "src"))
 
     def __del__(self):
         self.tmp.cleanup()
@@ -200,8 +200,10 @@ class InitOnExistingProject(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             made = lay.init(root, "backend", "sql", "src/app")
-            for rel in ("engine.py", "uow.py", "base.py", "models/__init__.py", "repos/__init__.py", "migrations/__init__.py"):
+            for rel in ("engine.py", "uow.py", "base.py", "models/__init__.py", "repos/__init__.py"):
                 self.assertTrue((root / "src/app/infra/database" / rel).exists(), rel)
+            self.assertFalse((root / "src/app/infra/database/migrations").exists())   # göçler src ile aynı seviyede
+            self.assertTrue((root / "alembic.ini").exists())
             self.assertFalse((root / "src/app/infra/database/client.py").exists())
             self.assertTrue(any("bağımlılık dosyası yok" in m for m in made))
             with self.assertRaises(lay.LayoutError):
@@ -1305,6 +1307,106 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(json.loads(p.cli("check", "--json").stdout)["errors"][0][0], "A1")
 
 
+class MigrationsBesideSrc(unittest.TestCase):
+    """Göçler src ve tests ile aynı seviyede (migrations/); init alembic.ini yazar, eski yer uyarılır ve migrate taşır."""
+
+    def test_init_writes_alembic_ini_beside_src_and_no_migrations_in_package(self):
+        p = Proj(std="backend", profile="sql")
+        ini = (p.root / "alembic.ini").read_text()
+        self.assertIn("script_location = %(here)s/migrations", ini)
+        self.assertIn("prepend_sys_path = %(here)s/src", ini)
+        self.assertIn("[loggers]", ini)   # alembic init'in env.py'si fileConfig ister
+        self.assertFalse((p.root / "src/app/infra/database/migrations").exists())
+        self.assertFalse(Proj(std="backend", profile="nosql").root.joinpath("alembic.ini").exists())
+        self.assertIn('"**/migrations/**"', lay.ownership_draft(p.root)[0])   # klasör açılmadan da veri alanının
+
+    def test_root_migrations_are_checked_and_old_place_is_moved(self):
+        p = Proj(std="backend", profile="sql")
+        down = "\n\ndef downgrade():\n    op.execute('select 1')\n"
+        p.write("migrations/versions/0001_a.py", "def upgrade():\n    pass\n")
+        self.assertTrue(any(f == "migrations/versions/0001_a.py" for c, f, _ in p.check()[1] if c == "MG"))   # yeni yer denetlenir (MG)
+        (p.root / "migrations/versions/0001_a.py").unlink()
+        (p.root / "migrations/versions").rmdir()
+        (p.root / "migrations").rmdir()
+        p.write("src/app/infra/database/migrations/env.py", "import app\n")
+        p.write("src/app/infra/database/migrations/versions/0001_a.py", "def upgrade():\n    pass" + down)
+        p.write("alembic.ini", "[alembic]\nscript_location = src/app/infra/database/migrations\nprepend_sys_path = .\n")
+        warn = [m for c, f, m in p.check()[1] if f == "src/app/infra/database/migrations"]
+        self.assertTrue(warn and "nightshift layout migrate" in warn[0])
+        dry = lay.migrate(p.root, True)
+        self.assertIn("göçler: src/app/infra/database/migrations -> migrations", "\n".join(dry))
+        self.assertTrue((p.root / "src/app/infra/database/migrations").exists())   # dry-run dokunmaz
+        lay.migrate(p.root, False)
+        self.assertTrue((p.root / "migrations/versions/0001_a.py").exists())
+        self.assertFalse((p.root / "src/app/infra/database/migrations").exists())
+        ini = (p.root / "alembic.ini").read_text()
+        self.assertIn("script_location = %(here)s/migrations", ini)
+        self.assertIn("prepend_sys_path = %(here)s/src", ini)
+        self.assertFalse([m for c, f, m in p.check()[1] if f == "src/app/infra/database/migrations"])
+        self.assertIn("taşınacak bir şey yok", "\n".join(lay.migrate(p.root, False)))
+
+    def old_layout(self, root="src/app", ini_dir=""):
+        p = Proj(std="backend", profile="sql", root=root)
+        base = f"{root}/infra/database/migrations"
+        p.write(f"{base}/__init__.py", "")
+        p.write(f"{base}/env.py", "import app\n")
+        p.write(f"{base}/versions/0001_a.py", "def upgrade():\n    pass\n\n\ndef downgrade():\n    op.execute('x')\n")
+        for stale in p.root.rglob("alembic.ini"):
+            stale.unlink()
+        p.write(f"{ini_dir}alembic.ini", f"[alembic]\nscript_location = {base[len(ini_dir):]}\nprepend_sys_path = .\n\n[other]\nscript_location = keep\n")
+        return p, base
+
+    def test_migrate_rolls_back_when_a_write_fails(self):
+        p, base = self.old_layout()
+        before = (p.root / "alembic.ini").read_text()
+        (p.root / "alembic.ini").chmod(0o444)
+        try:
+            with self.assertRaises(ValueError):
+                lay.migrate(p.root, False)
+        finally:
+            (p.root / "alembic.ini").chmod(0o644)
+        self.assertTrue((p.root / base / "env.py").exists())   # klasör yerinde
+        self.assertFalse((p.root / "migrations").exists())
+        self.assertEqual((p.root / "alembic.ini").read_text(), before)
+
+    def test_migrate_updates_the_monorepo_root_ini_and_only_its_alembic_section(self):
+        p, base = self.old_layout(root="backend/src/app")
+        out = "\n".join(lay.migrate(p.root, False))
+        self.assertIn("backend/src/app/infra/database/migrations -> backend/migrations", out)
+        ini = (p.root / "alembic.ini").read_text()   # geçerli ini kökte: ikinci bir ini açılmaz, kök ini yeni yeri gösterir
+        self.assertFalse((p.root / "backend/alembic.ini").exists())
+        self.assertIn("script_location = %(here)s/backend/migrations", ini)
+        self.assertIn("prepend_sys_path = %(here)s/backend/src", ini)
+        self.assertIn("[other]\nscript_location = keep", ini)
+        self.assertFalse((p.root / "backend/migrations/__init__.py").exists())   # göç klasörü paket değil
+
+    def test_migrate_moves_version_locations_and_env_engine_is_checked(self):
+        p, base = self.old_layout()
+        p.write("alembic.ini", f"[alembic]\nscript_location = {base}\nversion_locations = {base}/versions\n")
+        p.write(f"{base}/env.py", "from sqlalchemy import engine_from_config\nengine = engine_from_config({}, prefix='sqlalchemy.')\n")
+        lay.migrate(p.root, False)
+        self.assertIn("version_locations = %(here)s/migrations/versions", (p.root / "alembic.ini").read_text())
+        self.assertTrue(any(c == "DB" and f == "migrations/env.py" for c, f, _ in p.check()[1]))   # göç motoru da denetlenir
+
+    def test_nosql_inner_migrations_are_not_moved(self):
+        p = Proj(std="backend", profile="nosql")
+        p.write("src/app/infra/store/migrations/m001.py", "x = 1\n")
+        self.assertIn("taşınacak bir şey yok", "\n".join(lay.migrate(p.root, False)))   # yasak yol (A4) taşınarak örtülmez
+        self.assertFalse((p.root / "alembic.ini").exists())
+
+    def test_init_points_sys_path_at_the_app_folder_when_there_is_no_src(self):
+        p = Proj(std="backend", profile="sql", root="app")
+        self.assertIn("prepend_sys_path = %(here)s\n", (p.root / "alembic.ini").read_text())
+
+    def test_migrate_refuses_when_target_exists(self):
+        p = Proj(std="backend", profile="sql")
+        p.write("src/app/infra/database/migrations/env.py", "import app\n")
+        p.write("migrations/README", "x\n")
+        out = "\n".join(lay.migrate(p.root, False))
+        self.assertIn("elle: migrations zaten var", out)
+        self.assertTrue((p.root / "src/app/infra/database/migrations/env.py").exists())
+
+
 class TenantRules(unittest.TestCase):
     """Kiracı ayarı transaction'la sınırlı (SQL), kiracı başlıktan alınmaz (her profil); iskeletin UoW'u kurala uyar."""
 
@@ -1321,7 +1423,7 @@ class TenantRules(unittest.TestCase):
         compile(test, "test_rls.py", "exec")
         self.assertTrue((self.p.root / "tests/integration/infra/__init__.py").exists())
         self.assertFalse([w for w in self.p.check()[1] if w[0] == "T1"])                        # iskelet kendi kuralına uyar
-        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        rel = "migrations/versions/0002_rls.py"
         down = "\n\ndef downgrade():\n    op.execute('select 1')\n"
         policy = "CREATE POLICY t ON notes USING (true)"
         mg = lambda i: [m for r, _, m in self.p.check()[i] if r == "MG"]
@@ -1336,7 +1438,7 @@ class TenantRules(unittest.TestCase):
         self.p.write("deploy/data/README.md", "CREATE ROLE app LOGIN NOSUPERUSER\n")                     # açıklama rol değil
         self.p.write("deploy/data/postgres/initdb/00-ro.sql", "-- CREATE ROLE x LOGIN NOSUPERUSER\nCREATE ROLE ro NOLOGIN;\n")
         self.assertEqual(mg(0), [])
-        self.p.write("src/app/infra/database/migrations/versions/0003_doc.py",
+        self.p.write("migrations/versions/0003_doc.py",
                      '"""Uygulama rolü sonra CREATE ROLE app LOGIN ile ayrılacak."""\n\ndef upgrade():\n    pass  # CREATE ROLE b LOGIN\n' + down)
         self.assertEqual(mg(0), [])                                                            # göçün açıklaması rol değil
         self.p.write("deploy/data/postgres/initdb/01-roles.sh", "psql -c 'create role app login password x nosuperuser'\n")
@@ -1421,7 +1523,7 @@ class TenantRules(unittest.TestCase):
     def test_scaffold_has_rls_guard_and_migration_without_force_warns(self):
         self.assertIn("def rls_problems", (self.p.root / "src/app/infra/database/rls.py").read_text())
         self.assertEqual([e for e in self.p.check()[0]], [])
-        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        rel = "migrations/versions/0002_rls.py"
         body = "\n\ndef downgrade():\n    op.execute('drop policy t on notes')\n"
         policy = "CREATE POLICY t ON notes USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)"
         self.p.write(rel, f'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n    op.execute("{policy}")' + body)
@@ -1463,13 +1565,13 @@ class TenantRules(unittest.TestCase):
     def test_rls_without_policy_warns_lockout_not_force(self):
         """issue #12: politikasız RLS tablosunu sahibi olmayan uygulama rolü hiç göremez (Postgres'te denendi: 0 satır,
         hata yok). FORCE önerilmez (sahibi de kilitler); politika sonraki göçte yazılırsa uyarı kalkar."""
-        rel = "src/app/infra/database/migrations/versions/0002_rls.py"
+        rel = "migrations/versions/0002_rls.py"
         body = "\n\ndef downgrade():\n    op.execute('alter table notes disable row level security')\n"
         self.p.write(rel, 'def upgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")' + body)
         got = [m for r, _, m in self.p.check()[1] if r == "MG"]
         self.assertTrue(any("politika" in m and "notes" in m for m in got), got)
         self.assertFalse(any("FORCE" in m for m in got), got)
-        self.p.write("src/app/infra/database/migrations/versions/0003_policy.py",
+        self.p.write("migrations/versions/0003_policy.py",
                      'def upgrade():\n    op.execute("CREATE POLICY app_all ON notes TO app USING (true)")'
                      '\n\n\ndef downgrade():\n    op.execute("DROP POLICY app_all ON notes")\n')
         got = [m for r, _, m in self.p.check()[1] if r == "MG"]
@@ -1477,7 +1579,7 @@ class TenantRules(unittest.TestCase):
 
     def mg(self, *files):
         """Göç sürümlerini yazar, MG iletilerini döner (önceki sürümler silinir)."""
-        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        vdir = self.p.root / "migrations/versions"
         vdir.mkdir(parents=True, exist_ok=True)
         for f in vdir.glob("0*.py"):
             f.unlink()
@@ -1503,7 +1605,7 @@ class TenantRules(unittest.TestCase):
         self.assertEqual(self.mg('    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n',
                                  '    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n'), [])   # issue #12
         self.assertEqual(self.mg('    # ALTER TABLE notes ENABLE ROW LEVEL SECURITY\n    pass\n'), [])
-        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        vdir = self.p.root / "migrations/versions"
         (vdir / "0001_x.py").write_text('def upgrade():\n    op.execute("ALTER TABLE notes DISABLE ROW LEVEL SECURITY")\n\n\n'
                                         'def downgrade():\n    op.execute("ALTER TABLE notes ENABLE ROW LEVEL SECURITY")\n')
         self.assertEqual([m for r, _, m in self.p.check()[1] if r == "MG"], [])
@@ -1514,7 +1616,7 @@ class TenantRules(unittest.TestCase):
     def test_rls_outside_upgrade_loop_names_and_hash_order(self):
         """İkinci inceleme turu: modül sabitindeki ya da yardımcıdaki SQL de okunur (yalnız downgrade okunmaz); döngüde
         p_{t} adlı politika "politikası yok" dedirtmez; alembic'in onaltılık dosya adlarında DISABLE sırası önemsizdir."""
-        vdir = self.p.root / "src/app/infra/database/migrations/versions"
+        vdir = self.p.root / "migrations/versions"
         vdir.mkdir(parents=True, exist_ok=True)
         down = "\n\n\ndef downgrade():\n    raise NotImplementedError('veri')\n"
 
@@ -1600,7 +1702,7 @@ class ShortRules(unittest.TestCase):
         self.p.write("src/app/features/orders/helpers.py", "X = 1\n")
 
     def test_migration_without_downgrade_warns(self):
-        rel = "src/app/infra/database/migrations/versions/0001_orders_add.py"
+        rel = "migrations/versions/0001_orders_add.py"
         cases = {"def upgrade():\n    pass\n": True,
                  'def upgrade():\n    pass\n\n\ndef downgrade():\n    """geri"""\n    pass\n': True,
                  "def upgrade():\n    pass\n\n\ndef downgrade():\n    op.drop_column('orders', 'x')\n": False,

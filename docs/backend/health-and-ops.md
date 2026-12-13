@@ -125,10 +125,11 @@ Göçler (şema değişiklikleri, `alembic`) yalnız SQL profilinde vardır. NoS
 
 ### Yer ve ad
 
-- Varsayılan yer `infra/database/migrations/versions/`. Göç kökü paket dışında da olabilir: `alembic.ini` (kaynak kökünden proje köküne doğru aranır; monorepo'da `backend/alembic.ini`) `script_location = migrations` derse `migrations/env.py` ve `migrations/versions/` kullanılır, MG kuralı orayı okur. Dosya adı `<sıra>_<feature>_<ne>.py`: `0007_orders_add_status.py`. Alembic `env.py` ve `versions/` birlikte göç kökündedir; proje kökündeki `alembic.ini` oraya işaret eder.
+- Yer: `src` ve `tests` ile aynı seviyedeki `migrations/` (`env.py`, `versions/`). Yanındaki `alembic.ini` (kaynak kökünden proje köküne doğru aranır; monorepo'da `backend/alembic.ini`) `script_location = %(here)s/migrations` ve `prepend_sys_path = %(here)s/src` taşır; `env.py` uygulamanın modellerini bu yolla içe alır. `layout init backend --profile sql` `alembic.ini`'yi yazar, klasörü ilk veri görevi `alembic init migrations` ile açar. `alembic.ini` yoksa da `migrations/versions/` okunur. Dosya adı `<sıra>_<feature>_<ne>.py`: `0007_orders_add_status.py`. Alembic `env.py` ve `versions/` birlikte göç kökündedir.
 - Göç, modeli değiştiren görevin içinde yazılır.
+- Göç klasörü yoksa ilk veri görevi `alembic init migrations` koşar (`alembic.ini` korunur) ve `env.py`'yi düzenler: bağlantı adresi `os.environ["MIGRATION_DATABASE_URL"]`'den (tablo sahibi rol), `target_metadata` uygulamanın tablo tabanından (`from app.infra.database.base import Base`); motor `hide_parameters=True` ile kurulur (`check` DB uyarısı `env.py`'de de bakar).
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `arch/architecture.yaml` `owns` alanındadır). İki feature'ı etkileyen değişiklik iki göçtür. Bu kural bir tariftir: `check` denetlemez, inceleyici arar.
-- Paket içindeki göç dosyaları `infra/database` içinde yalnız `migrations/*.py` ve `migrations/versions/*.py` kalıplarına uyan yollarda durabilir; kaynak kökünün başka yerinde göç dosyası tutulmaz (paket dışı kök yukarıdaki gibi `alembic.ini` ile).
+- Eski yer `infra/database/migrations/` hâlâ okunur, ama `check` MG uyarısı verir ("göçler kaynak paketinin içinde"); `nightshift layout migrate` klasörü `migrations/`'a taşır ve `alembic.ini`'yi yeni yere gösterir. Kaynak kökünün başka yerinde göç dosyası tutulmaz.
 
 ### Geri alma ve MG uyarısı
 
@@ -145,7 +146,7 @@ def downgrade() -> None:
 ```
 
 ```
-uyarı  [MG] src/app/infra/database/migrations/versions/0002_orders_drop_note.py: downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini raise NotImplementedError("...") ile yaz (uyarı)
+uyarı  [MG] migrations/versions/0002_orders_drop_note.py: downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini raise NotImplementedError("...") ile yaz (uyarı)
 ```
 
 Düzeltme: geri alınabiliyorsa gerçek karşıtı yazın (`alter table orders add column note text`). Geri alınamıyorsa (silinen verinin geri gelmemesi gibi) nedenini açıkça söyleyin; bu boş sayılmaz ve uyarı kalkar:

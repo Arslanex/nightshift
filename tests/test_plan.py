@@ -245,6 +245,17 @@ class Plan(unittest.TestCase):
         self.assertNotIn("library.library.browse", rec)
         self.assertNotIn("- flows", rec)
 
+    def test_data_model_task_owns_the_not_yet_created_migration_folder_next_to_alembic_ini(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP.replace(
+            "areas:\n", 'areas:\n  data:\n    paths: ["src/app/infra/store/**", "**/migrations/**"]\n    risk: C0\n    locks: [migrations]\n', 1))
+        (r.root / "alembic.ini").write_text("[alembic]\nscript_location = %(here)s/migrations\n")
+        r.commit("ini")
+        r.out("plan", "init")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Alan", "--touch", "infra/store")
+        self.assertIn("dosya   migrations/", r.out("plan", "show", "P1-I01"))   # init klasörü açmaz; ilk veri görevi açar
+
     def test_data_model_task_owns_the_migration_folder_outside_src(self):
         r = Repo()
         (r.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP.replace(

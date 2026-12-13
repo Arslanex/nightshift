@@ -145,7 +145,7 @@ HATA   [A3] src/app/features/orders: zorunlu dosya yok: __init__.py
 
 ### A4: profil ve birim şekli
 
-**Ne denetler.** (1) Profilin veri paketi kapalı bir dosya kümesi taşır: SQL `infra/database` (`__init__.py, engine.py, uow.py, rls.py, base.py, notify.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py`; `engine.py` ve `uow.py` zorunlu), NoSQL `infra/store` (`__init__.py, client.py, indexes.py, tenant.py, outbox.py, leases.py, collections/*.py, repos/*.py`; `client.py`, `indexes.py`, `tenant.py` zorunlu). (2) Her yüzey ve `worker` tek giriş dosyası, sabit klasörler ve tek seviye taşır. (3) NoSQL'de `**/migrations/**`, `**/alembic/**`, `infra/**/models/**` yasak yoldur. (4) Uyarı: veri paketi ve `telemetry` dışındaki infra paketi istemci şeklini taşır: rol dosyaları, zorunlu `client.py`, paket içi tek yön ([infra.md](infra.md#client)). Eşlemeli yerleşimde (4) bakılmaz.
+**Ne denetler.** (1) Profilin veri paketi kapalı bir dosya kümesi taşır: SQL `infra/database` (`__init__.py, engine.py, uow.py, rls.py, base.py, notify.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py`; son ikisi eski göç yeri, yeni projede göçler kaynak kökünün dışındaki `migrations/`'tadır; `engine.py` ve `uow.py` zorunlu), NoSQL `infra/store` (`__init__.py, client.py, indexes.py, tenant.py, outbox.py, leases.py, collections/*.py, repos/*.py`; `client.py`, `indexes.py`, `tenant.py` zorunlu). (2) Her yüzey ve `worker` tek giriş dosyası, sabit klasörler ve tek seviye taşır. (3) NoSQL'de `**/migrations/**`, `**/alembic/**`, `infra/**/models/**` yasak yoldur. (4) Uyarı: veri paketi ve `telemetry` dışındaki infra paketi istemci şeklini taşır: rol dosyaları, zorunlu `client.py`, paket içi tek yön ([infra.md](infra.md#client)). Eşlemeli yerleşimde (4) bakılmaz.
 
 **Neden.** Profilin yapısı bütün projelerde aynı kalsın; yüzeyin açtığı her şey `app.py`'de görünsün.
 
@@ -854,7 +854,7 @@ uyarı  [BL] arch/baseline.json: 2 eski ihlal düzelmiş: nightshift layout base
 
 ### MG: göç
 
-**Ne denetler.** `infra/*/migrations/versions/*.py` dosyalarında (göç kökü paket dışındaysa kökteki `alembic.ini` `script_location`'ının gösterdiği klasörün `versions/*.py` dosyalarında da) (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, göçler `downgrade()` gövdesi olmadan birlikte okunarak (modül sabitleri ve yardımcılar dahil; bir göçte `DISABLE` edilen tablo sayılmaz; yorumlar okunmaz; `ENABLE …, FORCE …` tek deyimde yazılabilir): politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor. Tablo adı koddan geliyorsa (`f"ALTER TABLE {t} …"`) ad bilinmez: politika denetlenmez, FORCE sayıyla denetlenir.
+**Ne denetler.** Göç kökünün `versions/*.py` dosyalarında (`alembic.ini` `script_location`'ının gösterdiği klasör; varsayılan `src` ile aynı seviyedeki `migrations/`; eski yer `infra/*/migrations/versions/*.py` de okunur, ama ayrıca "göçler kaynak paketinin içinde" uyarısı verir ve `nightshift layout migrate` taşır) (1) `downgrade` yok ya da gövdesi boş (yalnız `pass`/docstring); (2) RLS açılan tablo, göçler `downgrade()` gövdesi olmadan birlikte okunarak (modül sabitleri ve yardımcılar dahil; bir göçte `DISABLE` edilen tablo sayılmaz; yorumlar okunmaz; `ENABLE …, FORCE …` tek deyimde yazılabilir): politikası (`CREATE POLICY … ON <tablo>`) olan tabloda `FORCE ROW LEVEL SECURITY` yok; (3) politikası hiç olmayan tabloda RLS açılıyor. Tablo adı koddan geliyorsa (`f"ALTER TABLE {t} …"`) ad bilinmez: politika denetlenmez, FORCE sayıyla denetlenir.
 
 Kiracı modeli `arch/decisions.yaml`'daki `{subject: tenancy, choice: single|multi}` satırından okunur. Tek kiracılıda FORCE istenmez. Karar yazılıysa ve dağıtım iki rolü kuruyorsa (`deploy/data/` altında `CREATE ROLE` taşıyan betik) politikasız RLS tablosu **hatadır**: "uygulama bu tabloları okuyamaz". İki rol, `deploy/data` altındaki bir `.sh`/`.sql` betiğinde (1 MB'a kadar) ya da göçte superuser olmayan bir giriş rolü kuran deyimden anlaşılır: `CREATE USER` ya da `LOGIN`'li `CREATE ROLE` (çok satırlı olabilir, `SUPERUSER` yazılmamış; deploy-init'in `01-roles.sh`'ı gibi). Bilerek yalnız sahibin kullandığı politikasız tablo için göçe aynı satırda gerekçeli bir yorum yazılır: `# rls-owner-only: <tablo> <gerekçe>`; aynı tablo iskeletin RLS testindeki `IGNORE` listesine de yazılır (biri göç denetimi, öteki canlı katalog denetimi içindir). Karar yoksa ve göçler RLS açıyorsa "kiracı modeli kararı yok" uyarısı çıkar; hata, karar yazılınca etkinleşir. Kayıt okunamıyorsa ya da iki etkin `tenancy` satırı çelişiyorsa uyarı çıkar ve kurallar kararsız denetlenir.
 
@@ -863,8 +863,8 @@ Kiracı modeli `arch/decisions.yaml`'daki `{subject: tenancy, choice: single|mul
 ✗
 
 ```text
-uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: orders. FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
-uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_add.py: downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini raise NotImplementedError("...") ile yaz (uyarı)
+uyarı  [MG] migrations/versions/0001_orders_add.py: RLS politikalı tabloda FORCE ROW LEVEL SECURITY yok: orders. FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
+uyarı  [MG] migrations/versions/0001_orders_add.py: downgrade yok ya da boş: göç geri alınabilmeli; geri alınamıyorsa nedenini raise NotImplementedError("...") ile yaz (uyarı)
 ```
 
 ✓
@@ -883,7 +883,7 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 
 ### DB: veritabanı motoru
 
-**Ne denetler.** `infra/` altında `create_engine`, `create_async_engine`, `engine_from_config` ya da `async_engine_from_config` çağrısı sabit `hide_parameters=True` olmadan yapılıyor (`hide_parameters=False` ya da bir değişken de uyarılır; açık anahtar olmadan `**seçenekler` ile verilen çağrı denetlenmez).
+**Ne denetler.** `infra/` altında ve göç kökünün `env.py`'sinde (`migrations/env.py`) `create_engine`, `create_async_engine`, `engine_from_config` ya da `async_engine_from_config` çağrısı sabit `hide_parameters=True` olmadan yapılıyor (`hide_parameters=False` ya da bir değişken de uyarılır; açık anahtar olmadan `**seçenekler` ile verilen çağrı denetlenmez).
 
 **Neden.** SQLAlchemy hata metnine ve INFO kaydına SQL parametrelerini yazar. Tekil anahtar çakışması gibi sıradan bir hata, e-posta gibi kişisel veriyi kayda taşır. SQL iskeletinin `infra/database/engine.py` dosyası bunu ve `pool_pre_ping=True`'yu varsayılan açar.
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 from pathlib import Path
 
@@ -361,6 +362,9 @@ class Plan:
                     d = "/".join(parts[: hit + 1]) + "/"
                     if d not in found:
                         found.append(d)
+            if not found:   # göç klasörü henüz açılmadı: alembic.ini'nin yanındaki migrations/ (src ve tests ile aynı seviye)
+                found = [(os.path.dirname(rel) + "/" if "/" in rel else "") + "migrations/"
+                         for rel in listing.splitlines() if rel.split("/")[-1] == "alembic.ini"]
             self._migrations = found
         return [d for d in self._migrations if not d.startswith(pkg_dir)]
 

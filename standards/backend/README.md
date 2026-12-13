@@ -198,7 +198,7 @@ Kinds: `features` flat | engine (engine: lib motorunu kullanan feature; `wiring.
 
 | SQL'de | NoSQL'de |
 |---|---|
-| `models/` + göç (`infra/database/migrations/`, alembic `env.py` ve `versions/`; proje kökündeki `alembic.ini` oraya işaret eder) | `collections/` + tek `indexes.py` kaydı |
+| `models/`; göçler paketin dışında, `src` ve `tests` ile aynı seviyede (`migrations/`: alembic `env.py` ve `versions/`; yanındaki `alembic.ini` oraya işaret eder) | `collections/` + tek `indexes.py` kaydı |
 | UnitOfWork | Çoklu belge transaction'ı yok: idempotency anahtarı + `outbox.py` |
 | RLS | Taban repo (`tenant.py`) her sorguya kiracı anahtarını ekler |
 | `SKIP LOCKED` kuyruk | İş = belge, `leases.py` ile koşullu güncellemeyle kira |
@@ -355,7 +355,7 @@ worker/kinds.py            "orders.on_payment_paid" -> features/orders runner'ı
 
 ### Veritabanı göçü
 
-- Göçler varsayılan olarak `infra/database/migrations/versions/`'tadır. Göç kökü paketin dışında da olabilir: proje kökündeki `alembic.ini` `script_location`'ı kaynak kökü dışındaki bir klasörü gösterirse (ör. `migrations/`, içinde `env.py` ve `versions/`) MG kuralı o kökü okur. Paket dışı kök, göçü çalışma zamanı imajından ve uygulama rolünden ayırır; `alembic upgrade head` ve `downgrade` kökte yapılandırmasız çalışır. Dosya adı `<sıra>_<feature>_<ne>.py` (ör. `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
+- Göçler `src` ve `tests` ile aynı seviyededir: `migrations/` (`env.py`, `script.py.mako`, `versions/`); yanındaki `alembic.ini` `script_location = %(here)s/migrations` ve `prepend_sys_path = %(here)s/src` taşır (monorepo'da `backend/alembic.ini`, `backend/migrations/`). `layout init backend --profile sql` bu `alembic.ini`'yi yazar; klasörü ilk veri görevi `alembic init migrations` ile açar (var olan `alembic.ini` korunur). Göç uygulamanın parçası değil, dağıtım adımıdır: tablo sahibi rolle koşar, çalışma zamanı paketi onu içe almaz. Eski yer (`infra/database/migrations/`) hâlâ okunur ama `check` MG uyarısı verir; `nightshift layout migrate` taşır. Dosya adı `<sıra>_<feature>_<ne>.py` (ör. `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `architecture.yaml` `owns`). İki feature'ı etkileyen değişiklik iki göçtür.
 - Her göçün geri alması (`downgrade`) yazılır; yoksa ya da boşsa `nightshift layout check` MG uyarısı verir. Geri alınamayan göç nedenini `raise NotImplementedError("...")` ile yazar. Sütun silmek ya da yeniden adlandırmak iki adımdır: önce kod eski ve yeni ile çalışır, sonraki sürümde eski kaldırılır (kesintisiz dağıtım).
 - Veri göçü (satırları dönüştürmek) şema göçünden ayrıdır; büyük tabloda worker işiyle parça parça yapılır.

@@ -431,18 +431,126 @@ def migrate(project: Path, dry: bool) -> list[str]:
         writes[dpath] = new
     if sy_text != base:
         writes[sy_path] = sy_text
+    move, mnotes = migration_move(project, writes)
+    out += mnotes
     if not writes:
-        return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar ya da kaynak satırında karar yok)"]
+        return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar, kaynak satırında karar ya da paket içinde göç yok)"]
     if dry:
         return ["--dry-run: aşağıdakiler yapılacak, hiçbir şey yazılmadı"] + out
-    for path, body in writes.items():   # önce yazılır, en son silinir
-        if body is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(body, encoding="utf-8")
-    for path, body in writes.items():
-        if body is None:
-            path.unlink()
-    return out + ["yazıldı: " + ", ".join(sorted(str(p.relative_to(project)) for p in writes)) + "; sonra nightshift layout check"]
+    apply_writes(writes, move)
+    done = sorted(str(p.relative_to(project)) for p in writes) + [f"{a.relative_to(project).as_posix()} -> {b.relative_to(project).as_posix()}" for a, b in move]
+    return out + ["yazıldı: " + ", ".join(done) + "; sonra nightshift layout check"]
+
+
+def apply_writes(writes: dict, move: list[tuple[Path, Path]]) -> None:
+    """migrate'in yazımları ve göç klasörü taşıması; yarıda kalırsa (herhangi bir hata) yazılanlar eski hâline, klasör
+    yerine döner ve ValueError atılır."""
+    old = {path: path.read_bytes() if path.is_file() else None for path in writes}
+    moved: list[tuple[Path, Path]] = []
+    done: list[Path] = []
+    try:
+        for path, body in writes.items():   # önce yazılır, sonra taşınır, en son silinir
+            if body is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                done.append(path)   # yarıda kesilen yazım da geri alınır
+                path.write_text(body, encoding="utf-8")
+        for src_dir, dst_dir in move:
+            src_dir.rename(dst_dir)
+            moved.append((src_dir, dst_dir))
+        for path, body in writes.items():
+            if body is None:
+                path.unlink()
+                done.append(path)
+    except Exception as exc:
+        for src_dir, dst_dir in reversed(moved):
+            dst_dir.rename(src_dir)
+        left = []
+        for path in done:
+            try:
+                if old[path] is None:
+                    path.unlink(missing_ok=True)
+                elif path.read_bytes() != old[path]:   # açılamayan dosya zaten değişmedi
+                    path.write_bytes(old[path])
+            except OSError:
+                left.append(path.name)
+        raise ValueError(f"taşıma yarıda kaldı ({exc}); " + (f"geri alınamayan: {', '.join(left)}; elle düzelt" if left else
+                         "her şey eski hâline döndü, hiçbir dosya değişmedi")) from None
+    for _, dst_dir in move:   # eski iskeletin boş paket dosyası: göç klasörü paket değildir
+        init = dst_dir / "__init__.py"
+        if init.is_file() and not init.read_text(encoding="utf-8").strip():
+            init.unlink()
+
+
+def migration_move(project: Path, writes: dict) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """layout migrate (4): paket içindeki göç klasörü (infra/<paket>/migrations) src ve tests ile aynı seviyeye
+    (migrations/) taşınır; geçerli alembic.ini (migration_root'un bulduğu, yoksa uygulama klasöründe yeni) yeni yeri
+    gösterir. Yalnız tek göç klasörü varsa ve hedef boşsa taşınır; değilse elle notu döner. ini metni writes'a girer."""
+    if not has_manifest(project):
+        return [], []
+    try:
+        cfg = load(project)
+    except LayoutError:
+        return [], []
+    found = inner_migration_dirs(cfg)
+    if not found:
+        return [], []
+    rel = lambda p: p.relative_to(project.resolve()).as_posix()
+    dst = app_home(cfg) / "migrations"
+    if len(found) > 1:
+        return [], [f"elle: birden çok göç klasörü var ({', '.join(rel(f) for f in found)}); birini {rel(dst)}/ yap, alembic.ini'yi ona göster"]
+    if dst.exists():
+        return [], [f"elle: {rel(dst)} zaten var; {rel(found[0])} içeriğini oraya birleştir"]
+    ini = alembic_ini(cfg) or app_home(cfg) / "alembic.ini"
+    if not ini.is_file():
+        writes[ini] = alembic_ini_text(cfg, ini.parent)
+        return [(found[0], dst)], [f"göçler: {rel(found[0])} -> {rel(dst)}; {rel(ini)} şablondan yazılır"]
+    here = lambda target: "%(here)s" + ("" if target == "." else "/" + target)
+    text = ini.read_text(encoding="utf-8")
+    new = ini_set(text, "script_location", here(os.path.relpath(dst, ini.parent)))
+    if new is None:
+        return [], [f"elle: {rel(ini)} [alembic] bölümü yok; göçleri {rel(dst)}/'a taşı, script_location'ı ona göster"]
+    srcdir = os.path.relpath(cfg.src.resolve().parent, ini.parent.resolve())
+    pre, notes = ini_get(new, "prepend_sys_path"), []
+    if pre is None or pre in ("", ".", srcdir, f"./{srcdir}"):   # yok ya da çalışma klasörüne göre: ini'ye göre yaz
+        new = ini_set(new, "prepend_sys_path", here(srcdir))
+    elif srcdir not in pre:
+        notes.append(f"elle: {rel(ini)} prepend_sys_path ({pre}) kaynak klasörünü ({srcdir}) içermiyor; env.py uygulamayı içe alamazsa ekle")
+    ver = ini_get(new, "version_locations")
+    if ver is not None and ver.replace("%(here)s/", "") == os.path.relpath(found[0] / "versions", ini.parent.resolve()):
+        new = ini_set(new, "version_locations", here(os.path.relpath(dst / "versions", ini.parent)))   # tek eski yol: yeniye
+    elif ver is not None:   # birden çok yol: alembic yanlış yerde arar, sessizce göç görmez
+        notes.append(f"elle: {rel(ini)} version_locations ({ver}) içinde eski yolu {rel(dst)}/versions yap, yoksa alembic göçleri görmez")
+    writes[ini] = new
+    return [(found[0], dst)], [f"göçler: {rel(found[0])} -> {rel(dst)}; {rel(ini)} yeni yeri gösterir"] + notes
+
+
+def _alembic_span(text: str) -> tuple[int, int] | None:
+    """alembic.ini [alembic] bölümünün gövdesi (başlıktan sonra, sonraki bölüme dek)."""
+    head = re.search(r"(?m)^\[alembic\][ \t]*$", text)
+    if head is None:
+        return None
+    nxt = re.search(r"(?m)^\[", text[head.end():])
+    return head.end(), head.end() + (nxt.start() if nxt else len(text) - head.end())
+
+
+def ini_get(text: str, key: str) -> str | None:
+    """[alembic] bölümünde anahtarın değeri; yoksa None."""
+    span = _alembic_span(text)
+    m = re.search(rf"(?m)^{re.escape(key)}[ \t]*=[ \t]*(.*?)[ \t]*$", text[span[0]:span[1]]) if span else None
+    return m.group(1) if m else None
+
+
+def ini_set(text: str | None, key: str, value: str) -> str | None:
+    """alembic.ini [alembic] bölümünde anahtarı yazar (varsa değiştirir, yoksa bölüm başlığının altına ekler); bölüm
+    yoksa None. Öteki bölümlere dokunmaz."""
+    span = _alembic_span(text) if text is not None else None
+    if span is None:
+        return None
+    body, line = text[span[0]:span[1]], f"{key} = {value}"
+    body, n = re.subn(rf"(?m)^{re.escape(key)}[ \t]*=.*$", lambda _: line, body, count=1)
+    if not n:
+        body = "\n" + line + body
+    return text[:span[0]] + body + text[span[1]:]
 
 
 RUNTIME = "arch/runtime.yaml"
@@ -1093,16 +1201,10 @@ def migration_root(cfg: Cfg) -> str | None:
     çalışma zamanı paketinin dışında olabilir: göç tablo sahibi rolle dağıtım adımında koşar, uygulama göçü içe almaz."""
     import configparser
     project, src = cfg.project.resolve(), cfg.src.resolve()
-    d, ini = src, None
-    while True:
-        if (d / "alembic.ini").is_file():
-            ini = d / "alembic.ini"
-            break
-        if d == project or project not in d.parents:
-            break
-        d = d.parent
-    if ini is None:
-        return None
+    ini = alembic_ini(cfg)
+    if ini is None:   # alembic.ini yoksa varsayılan yer: src ve tests ile aynı seviyedeki migrations/
+        home = app_home(cfg)
+        return (home / "migrations").relative_to(project).as_posix() if (home / "migrations" / "versions").is_dir() else None
     parser = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#", ";"))
     try:
         parser.read(ini, encoding="utf-8")
@@ -1119,6 +1221,44 @@ def migration_root(cfg: Cfg) -> str | None:
         return path.relative_to(project).as_posix()
     except ValueError:
         return None
+
+
+def alembic_ini(cfg: Cfg) -> Path | None:
+    """Geçerli alembic.ini: kaynak kökünden proje köküne doğru ilk bulunan (monorepo'da backend/alembic.ini)."""
+    project, d = cfg.project.resolve(), cfg.src.resolve()
+    while True:
+        if (d / "alembic.ini").is_file():
+            return d / "alembic.ini"
+        if d == project or project not in d.parents:
+            return None
+        d = d.parent
+
+
+def app_home(cfg: Cfg) -> Path:
+    """Uygulama klasörü: src ve tests'in durduğu yer (src/app -> proje kökü; backend/src/app -> backend). Göçler ve
+    alembic.ini burada durur."""
+    project = cfg.project.resolve()
+    try:
+        return project / (app_folder(cfg.src.resolve().relative_to(project).as_posix()) or ".")
+    except ValueError:   # kaynak kökü proje dışında
+        return project
+
+
+MIGRATION_INI = STANDARDS / "backend/profiles/sql/alembic.ini"
+
+
+def alembic_ini_text(cfg: Cfg, home: Path) -> str:
+    """Şablon alembic.ini; prepend_sys_path kaynak klasörünü (src/app -> src; app -> uygulama klasörü) ini'ye göre gösterir."""
+    srcdir = os.path.relpath(cfg.src.resolve().parent, home.resolve())
+    return MIGRATION_INI.read_text(encoding="utf-8").replace("%(here)s/src", "%(here)s" + ("" if srcdir == "." else "/" + srcdir))
+
+
+def inner_migration_dirs(cfg: Cfg) -> list[Path]:
+    """Kaynak kökünün içindeki göç klasörleri (eski yer: infra/<paket>/migrations, .py taşıyan). Eşlenmiş (mapped)
+    projede göçün yeri projenin kendi düzenidir: aranmaz."""
+    if cfg.ts or cfg.mapped or str(cfg.manifest.get("profile") or "") != "sql" or not cfg.src.is_dir():   # nosql'de göç yasak yoldur (A4)
+        return []
+    return sorted(d.resolve() for d in cfg.src.glob("infra/*/migrations") if d.is_dir() and any(d.rglob("*.py")))
 
 
 def outside_migrations(cfg: Cfg) -> dict[str, str]:
@@ -1425,12 +1565,12 @@ def client_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
-def engine_warnings(files: dict[str, str]) -> list[Violation]:
+def engine_warnings(files: dict[str, str], any_path: bool = False) -> list[Violation]:
     """DB: infra'da veritabanı motoru hide_parameters=True olmadan kuruluyor. SQLAlchemy hata metnine ve INFO kaydına
     SQL parametrelerini yazar: tekil anahtar çakışması e-posta gibi kişisel veriyi kayda taşır."""
     out: list[Violation] = []
     for rel, text in files.items():
-        if not rel.startswith("infra/") or not rel.endswith(".py"):
+        if not (any_path or rel.startswith("infra/")) or not rel.endswith(".py"):
             continue
         try:
             tree = ast.parse(text)
@@ -1780,6 +1920,12 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         ten, ten_bad = tenancy(cfg.project)
         me, mw = migration_warnings(files, outside_migrations(cfg), ten, deploymap().roles_defined(cfg.project))
         errors += me
+        mw = mw + [("MG", d.relative_to(cfg.project.resolve()).as_posix(), "göçler kaynak paketinin içinde: varsayılan yer src ve "
+                    "tests ile aynı seviyedeki migrations/ klasörüdür (göç uygulamanın parçası değil, dağıtım adımıdır); "
+                    "taşımak için: nightshift layout migrate (uyarı)") for d in inner_migration_dirs(cfg)]
+        mroot = migration_root(cfg)
+        if mroot and (cfg.project / mroot / "env.py").is_file():   # göçün motoru da (DB)
+            mw = mw + engine_warnings({f"{mroot}/env.py": (cfg.project / mroot / "env.py").read_text(encoding="utf-8", errors="replace")}, any_path=True)
         w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
         am = archmap()
         proj = am.Project(cfg, rels)
@@ -2083,7 +2229,6 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 "base.py": "# Tablo tabanı (declarative base) ve ortak sütunlar\n",
                 "models/__init__.py": "",
                 "repos/__init__.py": "",
-                "migrations/__init__.py": "",
             },
             ("infra", "store"): {
                 "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
@@ -2236,8 +2381,9 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             shared = any(r.startswith(d + "/") for r in rest)
             paths += [f"{src}/{d}/**"] if d and not shared else sorted(f"{src}/{r}" for r in inside)
     locks = []
+    ini = (app_home(cfg) / "alembic.ini").is_file()   # göç kökü henüz açılmamış olabilir (init yalnız alembic.ini yazar)
     for name in ("migrations", "alembic"):
-        if any(name in dirs for _, dirs, _ in os.walk(project) if ".git" not in _ and "node_modules" not in _):
+        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in os.walk(project) if ".git" not in _ and "node_modules" not in _):
             paths.append(f"**/{name}/**")
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
@@ -2481,6 +2627,12 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
             rls_test.write_text((STANDARDS / "backend/profiles/sql/test_rls.py").read_text(encoding="utf-8")
                                 .replace("__PKG__", cfg.src.name), encoding="utf-8")
             made.append(rls_test.relative_to(project).as_posix() + " (uygulama rolüyle RLS ön koşulları; adresi ortam kapısı verir)")
+        ini = app_home(cfg) / "alembic.ini"
+        if str(cfg.manifest.get("profile") or "") == "sql" and not ini.exists():   # göçler src ve tests ile aynı seviyede
+            ini.write_text(alembic_ini_text(cfg, ini.parent), encoding="utf-8")
+            here = ini.parent.relative_to(project.resolve()).as_posix()
+            made.append(f"{ini.relative_to(project.resolve()).as_posix()} (göç kökü {'' if here == '.' else here + '/'}migrations/, src ve tests ile aynı seviye; "
+                        "klasörü ilk veri görevi `alembic init migrations` ile açar, bu dosya korunur)")
         made += arch_skeleton(project, cfg)
         for layer, names in cfg.inventory.items():
             for name in names:
@@ -3233,7 +3385,7 @@ def main(argv: list[str], project: Path) -> int:
     ra.add_argument("--env", action="append", default=[], help="bağlantı ortam anahtarı (tekrarlanabilir)")
     ra.add_argument("--decision", help="kaynağı bağlayan kararın kimliği ya da konusu")
     ra.add_argument("--dry-run", action="store_true")
-    mg = sub.add_parser("migrate", help="arch/resources.yaml'ı ve architecture.yaml deploy bloğunu arch/system.yaml'a taşır (metin olduğu gibi)")
+    mg = sub.add_parser("migrate", help="eski düzeni taşır: arch/resources.yaml ve deploy bloğu arch/system.yaml'a, kararlara kimlik, paket içindeki göçler src ile aynı seviyedeki migrations/'a")
     mg.add_argument("--dry-run", action="store_true")
     sy = sub.add_parser("system", help="dış kaynaklar (arch/system.yaml ya da arch/resources.yaml): kaynak → infra paketi → kullananlar → ortam anahtarı → compose; sapmalar. Yazmaz")
     sy.add_argument("--resource", metavar="AD", help="yalnız bu kaynak")

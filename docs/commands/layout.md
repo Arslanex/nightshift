@@ -781,7 +781,7 @@ nightshift layout resource add <ad> --kind <tür> --via <infra paketi> [--via ..
 
 ### nightshift layout migrate
 
-**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ardından `arch/decisions.yaml`'da kimliği olmayan kararlara sırayla kimlik (`id: D-0001`) verir ve kaynak satırındaki eski `decision:` bağını kararın `resources` alanına taşır (bağ tek yön: karar kaynağı sayar); kararı bulamadığı ya da güvenle yazamadığı bağı `elle:` satırıyla söyler; karar kimlikleri yinelenmişse (`DC`) bağ adımını atlar; bağlanan karar açık ya da yerine geçilmişse uyarır. Kimliğin ve bağın varlığı ayrıştırılmış kayıttan okunur (tırnak içindeki `#` ya da `id:` şaşırtmaz); her yazım yeniden okunarak doğrulanır. Yorumlar ve satır düzeni korunur; `decisions.yaml`'ın satır sonları (CRLF) da korunur (`system.yaml` LF yazılır). Bütün adımlar önce bellekte hesaplanır, sonra yazılır: bir adım hata verirse hiçbir dosya değişmez. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml), [kimlik](../arch-files.md#archdecisionsyaml).
+**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ardından `arch/decisions.yaml`'da kimliği olmayan kararlara sırayla kimlik (`id: D-0001`) verir ve kaynak satırındaki eski `decision:` bağını kararın `resources` alanına taşır (bağ tek yön: karar kaynağı sayar); kararı bulamadığı ya da güvenle yazamadığı bağı `elle:` satırıyla söyler; karar kimlikleri yinelenmişse (`DC`) bağ adımını atlar; bağlanan karar açık ya da yerine geçilmişse uyarır. Son olarak paket içindeki göç klasörünü (eski yer) `src` ve `tests` ile aynı seviyedeki `migrations/`'a taşır ve geçerli `alembic.ini`'yi yeni yere gösterir; hedef doluysa ya da birden çok göç klasörü varsa `elle:` der. Bir yazım ya da taşıma yarıda kalırsa her şey eski hâline döner. Ayrıntı [health-and-ops.md](../backend/health-and-ops.md). Kimliğin ve bağın varlığı ayrıştırılmış kayıttan okunur (tırnak içindeki `#` ya da `id:` şaşırtmaz); her yazım yeniden okunarak doğrulanır. Yorumlar ve satır düzeni korunur; `decisions.yaml`'ın satır sonları (CRLF) da korunur (`system.yaml` LF yazılır). Bütün adımlar önce bellekte hesaplanır, sonra yazılır: bir adım hata verirse hiçbir dosya değişmez. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml), [kimlik](../arch-files.md#archdecisionsyaml).
 
 **Kim çalıştırır.** Ana oturum ve insan.
 
@@ -801,7 +801,8 @@ arch/resources.yaml -> arch/system.yaml resources (dosyanın tamamı, yorumları
 arch/decisions.yaml: kimlik: D-0002 kimlik sağlayıcı, D-0003 e-posta
 kaynak bağı karara (resources): mail -> D-0003 e-posta
 elle: sms: kararı (eski sms) kayıtta yok; kaynağı bağlayan karara resources: [sms] yaz, satırdaki decision alanını sil
-yazıldı: arch/decisions.yaml, arch/resources.yaml, arch/system.yaml; sonra nightshift layout check
+göçler: src/app/infra/database/migrations -> migrations; alembic.ini yeni yeri gösterir
+yazıldı: alembic.ini, arch/decisions.yaml, arch/resources.yaml, arch/system.yaml, src/app/infra/database/migrations -> migrations; sonra nightshift layout check
 ```
 
 ### nightshift layout packages
@@ -1199,7 +1200,7 @@ Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te ken
 ```text
 <depo>/
   arch/  .claude/  deploy/  .github/
-  backend/   pyproject.toml  alembic.ini  Dockerfile  src/app/  tests/
+  backend/   pyproject.toml  alembic.ini  Dockerfile  src/app/  tests/  migrations/
   frontend/  package.json  Dockerfile  src/
 ```
 
@@ -1237,7 +1238,6 @@ src/app/infra/database/uow.py
 src/app/infra/database/base.py
 src/app/infra/database/models/__init__.py
 src/app/infra/database/repos/__init__.py
-src/app/infra/database/migrations/__init__.py
 src/app/interface/http/__init__.py
 src/app/interface/http/deps.py
 src/app/interface/http/errors.py
@@ -1252,6 +1252,7 @@ src/app/interface/api/app.py
 src/app/interface/api/deps.py
 src/app/interface/api/routes/__init__.py
 tests/conftest.py (testler kaynak ağacının aynası: tests/<grup>/<katman>/<paket>/)
+alembic.ini (göç kökü migrations/, src ve tests ile aynı seviye; klasörü ilk veri görevi `alembic init migrations` ile açar, bu dosya korunur)
 arch/decisions.yaml
 arch/entries.yaml
 arch/auth.yaml

@@ -92,7 +92,7 @@ Katman içinde ek kurallar vardır:
 | İşlem sınırı | `UnitOfWork` (tek transaction, commit burada) | çoklu belge transaction'ı yok: tekrar anahtarı + `outbox.py` |
 | Kiracı yalıtımı | RLS (Postgres satır güvenliği) + `UnitOfWork` her transaction başında kiracıyı kurar | `tenant.py` taban deposu her sorguya kiracı anahtarını ekler |
 | Kuyruk | `SKIP LOCKED` tablo | iş = belge, `leases.py` ile koşullu güncelleme (kira) |
-| SDK hapsi | `sqlalchemy`, `asyncpg`, `psycopg`, `alembic` yalnız `infra/database` | `pymongo`, `motor`, `beanie` yalnız `infra/store` |
+| SDK hapsi | `sqlalchemy`, `asyncpg`, `psycopg`, `alembic` kaynak kökünde yalnız `infra/database` (göçler dışarıda, `migrations/`) | `pymongo`, `motor`, `beanie` yalnız `infra/store` |
 | Yasak yollar | – | `**/migrations/**`, `**/alembic/**`, `infra/**/models/**` (A4) |
 | Ek içerik kuralı | feature `session.add/execute/commit…` çağırmaz; oturum düzeyi `SET app.…` yok (C1) | – |
 
@@ -177,7 +177,7 @@ src/app/
 ├── core/                      errors.py, actor.py, events.py
 ├── config/                    settings.py
 ├── infra/
-│   ├── database/              engine.py, uow.py, rls.py, base.py, models/, repos/, migrations/
+│   ├── database/              engine.py, uow.py, rls.py, base.py, models/, repos/   (göçler: kökte migrations/)
 │   └── llm/                   client.py
 ├── lib/
 │   ├── refunds/               types.py (+ konu modülleri)       saf kural paketi

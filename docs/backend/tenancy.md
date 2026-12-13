@@ -153,7 +153,7 @@ Kuyruğa giren her iş kiracıyı taşır: iş verisinde `tenant_id`. Worker iş
 
 RLS (row level security, satır düzeyi güvenlik) Postgres'in tabloya bağladığı politikadır: sorgu ne yazarsa yazsın veritabanı politikanın izin vermediği satırları göstermez ya da yazdırmaz. Böylece servis ya da depo bir `where` yazmayı unutsa bile veri sızmaz.
 
-Bir kiracılı tablonun göçü (bu dosya `infra/database/migrations/versions/` altında durur; ayrıntı için [health-and-ops.md](health-and-ops.md)):
+Bir kiracılı tablonun göçü (bu dosya `src` ile aynı seviyedeki `migrations/versions/` altında durur; ayrıntı için [health-and-ops.md](health-and-ops.md)):
 
 ```python
 """orders tablosu ve kiracı politikası"""
@@ -263,10 +263,10 @@ Nerede çağrılır: bütünleşik testte, uygulama rolüyle bağlanan bir bağl
 Göç dosyalarına bakan `nightshift layout check` bir tablo için RLS açıp `FORCE` yazmayı unutmayı uyarır (kod MG, uyarıdır, işi durdurmaz):
 
 ```
-uyarı  [MG] src/app/infra/database/migrations/versions/0001_orders_create.py: 1 tabloda RLS açılıyor, 0 tanesinde FORCE ROW LEVEL SECURITY var: FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
+uyarı  [MG] migrations/versions/0001_orders_create.py: 1 tabloda RLS açılıyor, 0 tanesinde FORCE ROW LEVEL SECURITY var: FORCE olmadan tablo sahibi RLS'yi aşar (uyarı)
 ```
 
-Denetim her `infra/*/migrations/versions/*.py` dosyasında `ENABLE ROW LEVEL SECURITY` ve `FORCE ROW LEVEL SECURITY` ifadelerini sayar (büyük küçük harf fark etmez, dosya metninde geçen her biri) ve ENABLE sayısı FORCE sayısından büyükse uyarır. Yani sayma dosya başınadır: bir dosyada iki tablo için `ENABLE` ve yalnız biri için `FORCE` varsa uyarı çıkar. Aynı dosya `downgrade` yazılmamışsa ikinci bir MG uyarısı verir (bkz. [health-and-ops.md](health-and-ops.md)).
+Denetim her göç sürüm dosyasında (`migrations/versions/*.py`; eski yer `infra/*/migrations/versions/*.py` de) `ENABLE ROW LEVEL SECURITY` ve `FORCE ROW LEVEL SECURITY` ifadelerini sayar (büyük küçük harf fark etmez, dosya metninde geçen her biri) ve ENABLE sayısı FORCE sayısından büyükse uyarır. Yani sayma dosya başınadır: bir dosyada iki tablo için `ENABLE` ve yalnız biri için `FORCE` varsa uyarı çıkar. Aynı dosya `downgrade` yazılmamışsa ikinci bir MG uyarısı verir (bkz. [health-and-ops.md](health-and-ops.md)).
 
 Düzeltme: her `enable row level security` satırının yanına `force row level security` ekleyin (yukarıdaki göç örneği uyarısız geçer).
 

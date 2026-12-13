@@ -70,11 +70,12 @@ infra/database/
 ├── base.py         tablo tabanı (declarative base), ortak sütunlar
 ├── notify.py       (isteğe bağlı) pg-notify: canlı bildirim, worker uyandırma
 ├── models/<ad>.py  tablolar
-├── repos/<ad>.py   depolar (outbox.py dahil)
-└── migrations/     alembic env.py + versions/<sıra>_<feature>_<ne>.py
+└── repos/<ad>.py   depolar (outbox.py dahil)
 ```
 
-Bu paket yalnız şu dosyaları taşır (A4): `__init__.py`, `engine.py`, `uow.py`, `rls.py`, `base.py`, `notify.py`, `models/*.py`, `repos/*.py`, `migrations/*.py`, `migrations/versions/*.py`. `engine.py` ya da `uow.py` yoksa "zorunlu dosya yok" (A4) çıkar. Projenin kökündeki `alembic.ini` bu klasöre işaret eder.
+Göçler paketin dışındadır: `src` ve `tests` ile aynı seviyedeki `migrations/` (alembic `env.py` ve `versions/<sıra>_<feature>_<ne>.py`).
+
+Bu paket yalnız şu dosyaları taşır (A4): `__init__.py`, `engine.py`, `uow.py`, `rls.py`, `base.py`, `notify.py`, `models/*.py`, `repos/*.py`, `migrations/*.py`, `migrations/versions/*.py` (son ikisi eski göç yeri; yeni projede göçler paketin dışındadır, bkz. [health-and-ops.md](health-and-ops.md)). `engine.py` ya da `uow.py` yoksa "zorunlu dosya yok" (A4) çıkar.
 
 ### store (NoSQL profili)
 
@@ -108,7 +109,7 @@ Bu profilde `migrations/`, `alembic/` ve `infra/**/models/` yasaktır (A4).
 | `httpx`, `requests`, `aiohttp`, `openai`, `anthropic`, `stripe`, `sendgrid`, `postmarker`, `resend`, `twilio` | `infra` |
 | `redis` | `infra` (her iki profilde) |
 | `boto3` | `infra` (NoSQL profili) |
-| `sqlalchemy`, `asyncpg`, `psycopg`, `alembic` | yalnız `infra/database` (SQL profili) |
+| `sqlalchemy`, `asyncpg`, `psycopg`, `alembic` | kaynak kökünde yalnız `infra/database` (SQL profili); göç klasörü `migrations/` kaynak kökünün dışındadır |
 | `pymongo`, `motor`, `beanie` | yalnız `infra/store` (NoSQL profili) |
 
 Projeye özgü ek hapis `architecture.yaml` içinde `confine: {paket: [yol, ...]}` ile yazılır. Kaynak: `standards/backend/core.yaml` `confine` ve profil dosyaları.
@@ -218,7 +219,7 @@ Model (`infra/database/models/<ad>.py` ya da `infra/store/collections/<ad>.py`) 
 
 ## Göç (SQL)
 
-- Göçler yalnız `infra/database/migrations/versions/` içindedir; dosya adı `<sıra>_<feature>_<ne>.py` (örneğin `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
+- Göçler `src` ve `tests` ile aynı seviyedeki `migrations/versions/` içindedir ([health-and-ops.md](health-and-ops.md)); dosya adı `<sıra>_<feature>_<ne>.py` (örneğin `0007_orders_add_status.py`). Göç, modeli değiştiren görevin içinde yazılır.
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `architecture.yaml` `owns`). İki feature'ı etkileyen değişiklik iki göçtür.
 - `downgrade` yazılır; yoksa ya da boşsa MG uyarısı çıkar. Geri alınamayan göç nedenini `raise NotImplementedError("...")` ile yazar. RLS açan göçte her tablo için `FORCE ROW LEVEL SECURITY` de bulunmalıdır, yoksa MG uyarısı çıkar.
 - Sütun silmek ya da yeniden adlandırmak iki sürümde yapılır: önce kod eski ve yeni ile çalışır, sonraki sürümde eski kaldırılır.
