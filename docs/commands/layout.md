@@ -1125,10 +1125,9 @@ Eski kimliği başka dosyalarda (ör. `.claude/` altında) kullanan yer varsa he
 - Kaynak `backend/src/app/` altına, testler `backend/tests/` altına açılır.
 - Bağımlılık dosyası notu `backend/pyproject.toml` der; Alembic `backend/alembic.ini`'yi bulur.
 - `arch/`, `.claude/` ve `deploy/` kökte kalır.
-- `deploy-init` uygulama klasörlerini `backend/` ve `frontend/` olarak alır ve `<uygulama>/Dockerfile` ister.
-- `ownership` her klasörü ayrı alan yapar ve uygulama klasöründeki bağımlılık dosyalarını `config` alanına koyar.
+- `deploy-init` ve `ownership` bu yerleşimi tanır (aşağıda, ilgili komutlarda).
 
-Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu ana projeye göre yazılır ve iş worktree'sinde de oradan çözülür.
+Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu frontend projesinin ana checkout'una göre yazılır; iş worktree'sinde tutmazsa oradan çözülür.
 
 ```text
 <depo>/
@@ -1294,7 +1293,7 @@ nightshift layout deploy-init <single|local-prod|staged> [--env <ad> ...] [--edg
                         [--monitoring | --no-monitoring] [--app <klasör> ...] [--dry-run]
 ```
 
-`--app` verilmezse uygulamalar eski bloktan gelir. Eski blok yoksa kökte Dockerfile'ı ya da paket tanımı (`package.json`, `pyproject.toml`, `requirements.txt`) olan klasörler ve kaynak kökünün klasörü (ör. `backend/`) alınır. Henüz Dockerfile'ı olmayan `frontend/` da böylece listeye girer ve iskelet açılır.
+`--app` verilmezse uygulamalar eski bloktan gelir; eski blokta yoksa kökte Dockerfile'ı olan klasörler ve kaynak kökünün klasörü (ör. `backend/`) alınır. Çok uygulamalı depoda (kaynak kökü bir uygulama klasöründe) ilk blok yazılırken paket tanımı (`package.json`, `pyproject.toml`, `requirements.txt`) olan klasörler de alınır: Dockerfile'ı henüz olmayan `frontend/` listeye girer ve iskeleti açılır. Yanlış tahmin `--app` ile düzeltilir.
 
 `--dry-run` yazacağı dosyaları listeler, yazmaz.
 

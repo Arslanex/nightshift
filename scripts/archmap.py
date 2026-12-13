@@ -1086,8 +1086,11 @@ def schema_problems(cfg, flow: dict) -> list[str]:
             out.append(f"dal {name}: test zorunlu")
         if name == "ok" and oc.get("error"):
             out.append("ok dalında error olmaz")
-        if "from" in oc and (oc["from"] != "entry" or not oc.get("error") or oc.get("writes")):   # issue #5
-            out.append(f"dal {name}: from yalnız 'entry' olur (hatayı servis değil girişin bağımlılığı atar, ör. kimlik); error ister, writes almaz")
+        kind = str(spec.get("entry") or "").partition(" ")[0]
+        http = kind.lower() in METHODS or kind in (cfg.core.get("http_borne") or [])
+        if "from" in oc and (oc["from"] != "entry" or not oc.get("error") or oc.get("writes") or not http):   # issue #5
+            out.append(f"dal {name}: from yalnız 'entry' olur ve yalnız HTTP girişli akışta (hatayı servis değil girişin "
+                       "bağımlılığı atar, ör. kimlik); error ister, writes almaz")
         if name != "ok" and not oc.get("error") and not oc.get("returns"):
             out.append(f"dal {name}: error ya da returns zorunlu (sessiz dal aynı yanıtı döner)")
         writes = oc.get("writes") or []
@@ -1222,15 +1225,17 @@ class Project:
         if d["service"] is not None and any("call" in s or "check" in s for s in spec["steps"]):
             rows.append(("sıra", *self.order_status(flow)))
         errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
+        at_entry = entry_errors(spec)
+        served = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error") and oc.get("from") != "entry"]
         known = error_codes(self.idx, flow["feature"])
+        anywhere = set(_code_values(self.idx, flow["feature"], anywhere=True)) if at_entry else set()
         via = d.get("via") or []
-        unknown = [e for e in errors if known is not None and e not in known and e not in via]
+        unknown = [e for e in errors if known is not None and e not in known and e not in via and not (e in at_entry and e in anywhere)]
         if unknown:
             rows.append(("hata kodları", False, f"ErrorCode listesinde yok: {', '.join(unknown)}"))
         if d["service"] is not None:
             undeclared = [c for c in d["codes"] if c not in errors]
-            at_entry = {oc.get("error") for oc in spec["outcomes"].values() if oc.get("from") == "entry"}   # girişin bağımlılığı atar
-            unraised = [e for e in errors if e not in d["codes"] and e not in via and e not in at_entry]   # çağrılan feature'dan geçen dal da atılmıştır
+            unraised = [e for e in served if e not in d["codes"] and e not in via]   # çağrılan feature'dan geçen dal da atılmıştır; from: entry dalını giriş atar
             rows.append(("dallar", not undeclared and not unraised,
                           "her hata dalı kodda" if not undeclared and not unraised else
                           "; ".join(x for x in (f"kodda atılıyor, niyette yok: {', '.join(undeclared)}" if undeclared else "",
@@ -1428,14 +1433,15 @@ class Project:
             return []
         status = self.http_status()
         out = []
-        values: dict[str, dict] = {}
+        values: dict[tuple[str, bool], dict] = {}
         for f in flows:
-            if f["feature"] not in values:
-                values[f["feature"]] = _code_values(self.idx, f["feature"])
             for name, oc in (f["spec"].get("outcomes") or {}).items():
                 if not isinstance(oc, dict) or not oc.get("error"):
                     continue
-                vals = values[f["feature"]]
+                key = (f["feature"], oc.get("from") == "entry")   # girişin kodu başka feature'da olabilir
+                if key not in values:
+                    values[key] = _code_values(self.idx, *key)
+                vals = values[key]
                 if str(oc["error"]) not in vals and str(oc["error"]) not in vals.values():
                     continue  # kod henüz yazılmadı: niyet çelişki değildir; plan 'giriş' adımında STATUS satırını ister
                 code = vals.get(str(oc["error"]), str(oc["error"]))
@@ -2723,10 +2729,18 @@ def _code_entries(mod) -> list[tuple[str, str, str | None]]:
     return out
 
 
-def _code_values(idx: Index, feature: str) -> dict[str, str]:
-    """Hata kodu adı -> değeri (ör. not_found -> download_not_found)."""
+def entry_errors(spec: dict) -> set[str]:
+    """Girişin bağımlılığının attığı dalların hata kodları (from: entry; ör. kimlik doğrulamanın 401/403'ü)."""
+    return {str(oc["error"]) for oc in (spec.get("outcomes") or {}).values()
+            if isinstance(oc, dict) and oc.get("from") == "entry" and oc.get("error")}
+
+
+def _code_values(idx: Index, feature: str, anywhere: bool = False) -> dict[str, str]:
+    """Hata kodu adı -> değeri (ör. not_found -> download_not_found). anywhere: girişin bağımlılığının kodu başka bir
+    feature'ın (ör. identity) errors modülünde olabilir; önce akışın feature'ı ve core, sonra öteki feature'lar."""
     out = {}
-    for path in (f"features/{feature}/errors", "core/errors"):
+    others = sorted(p for p in idx.by_path if re.fullmatch(r"features/[^/]+/errors", p)) if anywhere else []
+    for path in (f"features/{feature}/errors", "core/errors", *others):
         mod = idx.by_path.get(path)
         for name, value, _ in _code_entries(mod) if mod else ():
             out.setdefault(name, value)
@@ -2782,12 +2796,15 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
             for u in [u for u in spec["steps"] if u.get("uses")]:
                 if not present(u["uses"], d["deps"]):
                     need("adım", f"{spec['service']}: '{u.get('do') or u.get('call') or ''}' ({u['uses']}) kodda yok", f["id"])
-            errors = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error")]
-            for e in errors:
-                if e not in d["codes"]:
+            served = [oc.get("error") for oc in spec["outcomes"].values() if oc.get("error") and oc.get("from") != "entry"]
+            for e in served:   # from: entry dalını girişin bağımlılığı atar; çağrılan feature'dan geçen dal da atılmıştır
+                if e not in d["codes"] and e not in (d.get("via") or []):
                     need("dal", f"{spec['service']}: {e} dalı kodda yok", f["id"])
         known = error_codes(p.idx, f["feature"])
+        anywhere = set(_code_values(p.idx, f["feature"], anywhere=True)) if entry_errors(spec) else set()
         for oc in spec["outcomes"].values():
+            if oc.get("from") == "entry" and oc.get("error") in anywhere:
+                continue   # kod kimlik feature'ında ya da core'da
             if oc.get("error") and (known is None or oc["error"] not in known):
                 need("servis", f"features/{f['feature']}/errors.py: {oc['error']} hata kodu yok", f["id"])
         ok, detail = p.entry_status(f)

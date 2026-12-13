@@ -97,19 +97,20 @@ class Backend:
         am = lay.archmap()
         proj = am.Project(cfg, lay.list_files(cfg))
         self.routes: dict[str, dict] = {}
-        values: dict[str, dict[str, str]] = {}
+        values: dict[tuple[str, bool], dict[str, str]] = {}
         for f in proj.flows:
             spec = f["spec"] if isinstance(f["spec"], dict) else {}
             ep = str(spec.get("entry") or "")
             if not ENDPOINT.match(ep):
                 continue
-            if f["feature"] not in values:
-                values[f["feature"]] = am._code_values(proj.idx, f["feature"])
             codes = {}
             for branch, out in (spec.get("outcomes") or {}).items():
                 if isinstance(out, dict) and out.get("error"):
+                    key = (f["feature"], out.get("from") == "entry")   # girişin kodu (from: entry) başka feature'da olabilir
+                    if key not in values:
+                        values[key] = am._code_values(proj.idx, *key)
                     name = str(out["error"])
-                    codes[values[f["feature"]].get(name, name)] = branch
+                    codes[values[key].get(name, name)] = branch
             self.routes[norm_ep(ep)] = {"flow": f["id"], "entry": ep, "codes": codes}
 
 
@@ -122,8 +123,8 @@ class UiProject:
         ref = (cfg.manifest.get("api") or {}).get("backend")
         if ref:
             path = (cfg.project / str(ref)).resolve()
-            main = lay.main_checkout(cfg)   # iş worktree'si <proje>-wt/W-xxxx: göreli yol ana projeye göre yazılmıştır (issue #5)
-            if main is not None and not lay.has_manifest(path) and lay.has_manifest((main / str(ref)).resolve()):
+            main = lay.main_checkout(cfg) if not lay.has_manifest(path) else None   # iş worktree'si <proje>-wt/W-xxxx:
+            if main is not None and lay.has_manifest((main / str(ref)).resolve()):       # göreli yol ana checkout'a göre (issue #5)
                 path = (main / str(ref)).resolve()
             try:
                 self.backend = Backend(lay, path)

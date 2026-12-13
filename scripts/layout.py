@@ -1926,8 +1926,9 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     side = _side_areas(project, {top, troot.split("/")[0]}, q)
-    config = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "tsconfig*.json", ".gitignore", "seed/**"]
-    py, js = ("pyproject.toml", "requirements*.txt", "alembic.ini", "*.lock"), ("package.json", "tsconfig*.json", "*.lock")
+    config = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
+              "tsconfig*.json", ".gitignore", "seed/**"]
+    py, js = ("pyproject.toml", "requirements*.txt", "alembic.ini", "*.lock"), ("package.json", "package-lock.json", "pnpm-lock.yaml", "tsconfig*.json", "*.lock")
     apps = {app_folder(src): js if cfg.ts else py, **{ln.split(":")[0].strip(): js for ln in side if re.match(r"  \S", ln)}}
     for d, names in apps.items():   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
         config += [f"{d}/{x}" for x in names] if d else []
@@ -2749,8 +2750,10 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if monitoring is None:
         monitoring = bool(prev.get("monitoring")) if prev else found_mon
     if apps is None:
-        apps = list(prev.get("apps") or []) or dm.detect_apps(project)
-        root_top = str(read_yaml(path).get("root") or "").strip("./").split("/")[0]
+        root = str(read_yaml(path).get("root") or "")
+        root_top = root.strip("./").split("/")[0]
+        # paket tanımıyla tahmin (Dockerfile'ı henüz olmayan frontend) yalnız çok uygulamalı depoda ve ilk blokta (issue #4)
+        apps = list(prev.get("apps") or []) or dm.detect_apps(project, manifests=not prev and bool(app_folder(root)))
         if not prev.get("apps") and root_top and root_top not in apps and (project / root_top).is_dir() and root_top not in ("src", dm.ROOT):
             apps.append(root_top)
     else:
@@ -2928,7 +2931,7 @@ def main(argv: list[str], project: Path) -> int:
     di.add_argument("--env", action="append", default=[], help="isteğe bağlı ortam (staged: qa)")
     di.add_argument("--edge", action="append", choices=["nginx", "cloudflare", "none"], help="verilmezse eski bloktaki kalır; none: kenar yok")
     di.add_argument("--monitoring", action=argparse.BooleanOptionalAction, default=None, help="verilmezse eski bloktaki kalır")
-    di.add_argument("--app", action="append", help="uygulama klasörü; verilmezse eski bloktan, yoksa kökte Dockerfile'ı ya da paket tanımı (package.json, pyproject.toml, requirements.txt) olan klasörler ve kaynak kökünün klasörü")
+    di.add_argument("--app", action="append", help="uygulama klasörü; verilmezse eski bloktan, yoksa kökte Dockerfile'ı olan klasörler ve kaynak kökünün klasörü (çok uygulamalı depoda paket tanımı olanlar da)")
     di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")

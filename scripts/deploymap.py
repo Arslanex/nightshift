@@ -862,13 +862,14 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
 APP_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")
 
 
-def detect_apps(project: Path) -> list[str]:
-    """Kökteki uygulama klasörleri: Dockerfile'ı (ya da Dockerfile.<x>) ya da paket tanımı (package.json, pyproject.toml,
-    requirements.txt) olanlar; çok uygulamalı depoda henüz Dockerfile'ı olmayan frontend de sayılır (issue #4). Tahmindir; deploy-init gösterir."""
+def detect_apps(project: Path, manifests: bool = False) -> list[str]:
+    """Kökteki uygulama klasörleri: Dockerfile'ı (ya da Dockerfile.<x>) olanlar. manifests: paket tanımı (package.json,
+    pyproject.toml, requirements.txt) olanlar da; yalnız çok uygulamalı depoda ilk bloğu yazarken (issue #4: Dockerfile'ı
+    henüz olmayan frontend). Tahmindir; deploy-init gösterir."""
     return sorted(d.name for d in project.iterdir()
-                  if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules", "docs")
+                  if d.is_dir() and not d.name.startswith(".") and d.name not in (ROOT, "arch", "seed", "node_modules")
                   and ((d / "Dockerfile").is_file() or any(d.glob("Dockerfile.*"))
-                       or any((d / f).is_file() for f in APP_MANIFESTS)))
+                       or (manifests and any((d / f).is_file() for f in APP_MANIFESTS))))
 
 
 # ── Test ve geliştirme servisleri (nightshift layout facts -> arch/runtime.yaml; verify --run ortam notu) ──

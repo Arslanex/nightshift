@@ -140,13 +140,21 @@ class InitOnExistingProject(unittest.TestCase):
             (root / "frontend/package.json").write_text('{"scripts": {"test": "vitest run"}}')
             own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
             hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
-            for f in ("backend/pyproject.toml", "backend/alembic.ini", "frontend/package.json", "pyproject.toml"):
+            for f in ("backend/pyproject.toml", "backend/alembic.ini", "frontend/package.json", "frontend/package-lock.json", "pyproject.toml"):
                 self.assertIn("config", hit(f), f)                          # bağımlılık dosyası kod değil yapılandırma (C3)
             self.assertEqual(hit("frontend/src/App.tsx"), ["frontend"])
-            self.assertEqual(lay.deploymap().detect_apps(root), ["frontend"])   # Dockerfile'sız uygulama da (paket tanımından)
+            self.assertEqual(lay.deploymap().detect_apps(root), [])                       # öneri satırı yalnız Dockerfile'lı klasör
+            self.assertEqual(lay.deploymap().detect_apps(root, manifests=True), ["frontend"])   # ilk blokta paket tanımından
             out = lay.deploy_init(root, "local-prod", [], None, None, None, True)
             self.assertIn("iskelet (yazılacak): frontend/Dockerfile", out)
             self.assertIn("iskelet (yazılacak): backend/Dockerfile", out)    # backend kaynak kökünün klasöründen
+        with tempfile.TemporaryDirectory() as d:                             # tek uygulamalı projede yardımcı klasör uygulama değil
+            root = Path(d)
+            lay.init(root, "backend", "sql", "src/app")
+            (root / "e2e").mkdir()
+            (root / "e2e/package.json").write_text("{}")
+            out = lay.deploy_init(root, "single", [], None, None, None, True)
+            self.assertFalse(any("e2e" in line for line in out), out)
         for given, want in (("backend/src/app", "backend"), ("services/api/src/app", "services/api"),
                             ("./backend/src/app", "backend"), ("src/app", ""), ("./src/app", ""), ("backend/app", "backend")):
             self.assertEqual(lay.app_folder(given), want, given)

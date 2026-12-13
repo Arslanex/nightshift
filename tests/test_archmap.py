@@ -181,6 +181,16 @@ class Contradictions(unittest.TestCase):
         self.assertIn("niyette var, kodda atılmıyor: no_session", row[1])
         p.edit(flow, "gone: {error: no_session, test:", "gone: {error: no_session, from: entry, test:")
         self.assertTrue(p.verify("identity.identity.login")["dallar"][0])
+        plan = [d for _, k, d, _ in lay.archmap().plan(p.project(), "identity.identity.login") if k == "dal"]
+        self.assertEqual(plan, [])                                                     # layout plan da servisten beklemez
+        (p.root / "src/app/features/guard").mkdir()                                    # kod başka feature'da (ör. kimlik)
+        (p.root / "src/app/features/guard/__init__.py").write_text("")
+        (p.root / "src/app/features/guard/errors.py").write_text('class GuardErrorCode:\n    unauthenticated = "unauthenticated"\n')
+        p.edit(flow, "gone: {error: no_session, from: entry,", "gone: {error: unauthenticated, from: entry,")
+        row = p.verify("identity.identity.login")
+        self.assertTrue(row["dallar"][0], row)
+        self.assertNotIn("hata kodları", row)
+        self.assertIn("unauthenticated", {d for r, _, d in lay.check(p.root)[0] if r == "F8"}.__str__())   # HTTP durumu yine istenir
         p.edit(flow, "from: entry,", "from: service,")
         self.assertIn("from yalnız 'entry'", p.verify("identity.identity.login")["şema"][1])
 
