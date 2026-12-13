@@ -740,7 +740,7 @@ Compose servisinin adı kaynağın adı, paketi ya da türüyse, ya da imaj adı
 
 ### nightshift layout migrate
 
-**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml).
+**Ne yapar.** `arch/resources.yaml`'ı ve `architecture.yaml` içindeki `deploy:` bloğunu `arch/system.yaml`'a taşır: kaynak dosyası yorumlarıyla bütün olarak, deploy bloğu üstündeki yorumlarla; eski dosya silinir, blok çıkarılır. Aynı bölüm iki yerde de varsa ya da kaynak dosyası `resources` dışında üst anahtar taşıyorsa hiçbir şey yazmaz. Ardından `arch/decisions.yaml`'da kimliği olmayan kararlara sırayla kimlik (`id: D-0001`) verir ve kaynak satırındaki eski `decision:` bağını kararın `resources` alanına taşır (bağ tek yön: karar kaynağı sayar); kararı bulamadığı ya da güvenle yazamadığı bağı `elle:` satırıyla söyler; karar kimlikleri yinelenmişse (`DC`) bağ adımını atlar; bağlanan karar açık ya da yerine geçilmişse uyarır. Kimliğin ve bağın varlığı ayrıştırılmış kayıttan okunur (tırnak içindeki `#` ya da `id:` şaşırtmaz); her yazım yeniden okunarak doğrulanır. Yorumlar ve satır düzeni korunur; `decisions.yaml`'ın satır sonları (CRLF) da korunur (`system.yaml` LF yazılır). Bütün adımlar önce bellekte hesaplanır, sonra yazılır: bir adım hata verirse hiçbir dosya değişmez. Ayrıntı [arch-files.md](../arch-files.md#archsystemyaml), [kimlik](../arch-files.md#archdecisionsyaml).
 
 **Kim çalıştırır.** Ana oturum ve insan.
 
@@ -750,7 +750,18 @@ Compose servisinin adı kaynağın adı, paketi ya da türüyse, ya da imaj adı
 nightshift layout migrate [--dry-run]
 ```
 
-**Çıkış kodları.** 0 · 2 system.yaml okunamıyor ya da bölüm iki yerde.
+**Çıkış kodları.** 0 · 2 system.yaml ya da decisions.yaml okunamıyor, bölüm iki yerde ya da kayıt güvenle yazılamıyor (hiçbir şey yazılmaz).
+
+**Örnek.**
+
+```text
+$ nightshift layout migrate
+arch/resources.yaml -> arch/system.yaml resources (dosyanın tamamı, yorumlarıyla)
+arch/decisions.yaml: kimlik: D-0002 kimlik sağlayıcı, D-0003 e-posta
+kaynak bağı karara (resources): mail -> D-0003 e-posta
+elle: sms: kararı (eski sms) kayıtta yok; kaynağı bağlayan karara resources: [sms] yaz, satırdaki decision alanını sil
+yazıldı: arch/decisions.yaml, arch/resources.yaml, arch/system.yaml; sonra nightshift layout check
+```
 
 ### nightshift layout packages
 

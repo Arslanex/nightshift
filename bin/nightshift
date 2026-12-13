@@ -69,8 +69,9 @@ def _strip_comment(line: str) -> str:
 
 
 def _split_flow(text: str) -> list[str]:
-    parts, depth, quote, cur, esc = [], 0, "", "", False
+    parts, depth, quote, cur, esc, shut = [], 0, "", "", False, ""
     for ch in text:
+        was, shut = shut, ""
         if quote:
             cur += ch
             if esc:
@@ -78,9 +79,9 @@ def _split_flow(text: str) -> list[str]:
             elif ch == "\\" and quote == '"':
                 esc = True
             elif ch == quote:
-                quote = ""
-        elif ch in "\"'":
-            quote, cur = ch, cur + ch
+                quote, shut = "", ch
+        elif ch in "\"'" and (cur.rstrip()[-1:] in ("", ":", ",", "[", "{") or was == ch):
+            quote, cur = ch, cur + ch   # tırnak yalnız değer başında açılır (Postgres'e değil); '' kaçışı sürer
         elif ch in "[{":
             depth, cur = depth + 1, cur + ch
         elif ch in "]}":
@@ -168,7 +169,7 @@ def _map(ents, i, indent):
         match = _KV.match(ents[i][1])
         if not match:
             raise ValueError(f"YAML satırı anlaşılmadı: {ents[i][1]!r}")
-        key, val = match.group(1).strip("\"'"), (match.group(2) or "").strip()
+        key, val = match.group(1).rstrip().strip("\"'"), (match.group(2) or "").strip()   # "id : x" anahtarı id
         i += 1
         if val[:1] in ("|", ">"):
             lines = []
@@ -1084,7 +1085,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
             problems.append(f"mimari bildirimi okunamadı: {exc}")
         reasons = []
         changed = git(["diff", "--name-only", "--no-renames", rec["base"], "HEAD"], wt)[1].splitlines() if rec.get("base") else []
-        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml"):
+        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml", "arch/system.yaml"):
             if name in changed:
                 reasons.append(f"{name} değişti")
         try:
@@ -1361,9 +1362,16 @@ def read_decisions_file(path: Path) -> tuple[list[dict], str | None]:
 
 
 def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dict]]:
-    """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer ya da flows'u
-    işin akışıdır (feature ya da feature.kavram öneki de olur). Bağı olmayan kararlar ayrıca döner (her işe uyabilir)."""
+    """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer, flows'u işin
+    akışıdır (feature ya da feature.kavram öneki de olur) ya da resources'ındaki kaynağın infra paketine iş dokunur.
+    Bağı olmayan kararlar ayrıca döner (her işe uyabilir)."""
     rows, bad = read_decisions(project)
+    vias: dict[str, list[str]] = {}   # kaynak -> infra paketleri; paketi çıkmayan kaynak bağı kararı genel bırakır
+    if any(d.get("resources") for d in rows):
+        lay = layout_module()
+        res, rbad = lay.read_resources(project.root)
+        vias = {} if rbad else {n: [f"infra/{v}" for v in sorted(lay.resources().via_names(spec))]
+                                for n, spec in (res or {}).items() if isinstance(spec, dict)}
     if bad:
         print(f"  uyarı: arch/decisions.yaml okunamadı ({bad}); kararlar alıntılanmadı", file=sys.stderr)
     files = ["/" + f.strip("/") + "/" for f in rec.get("files") or []]
@@ -1377,6 +1385,7 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
             continue
         pkgs = [str(x).strip("/") for x in as_list(d.get("packages")) if str(x).strip("/")]
         dflows = [str(x) for x in as_list(d.get("flows")) if x]
+        pkgs += [p for n in as_list(d.get("resources")) if n for p in vias.get(str(n), [])]
         if not pkgs and not dflows:
             unlinked.append(d)
             continue

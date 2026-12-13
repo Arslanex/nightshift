@@ -203,12 +203,29 @@ class Discover(unittest.TestCase):
                 self.assertIn(line, text)
         self.assertNotIn('choice: "eski", why: "x"', text)               # kendi önceki satırı yenilendi
         self.assertIn('{subject: "a.py", choice: "yeni"', text)
+        self.assertIn('{subject: "b.py", choice: "order", why: "z", date: "2026-12-12", by: "kullanıcı", source: "discover", id: "D-0002"}', text)
         self.assertLess(text.index('"b.py"'), text.index("version: 1"))   # liste içine eklendi
         rows = dc.decision_rows(root)
         self.assertEqual(len(rows), 8)
         self.assertIn(("İndirici", "superseded"), {(d["subject"], d.get("status")) for d in rows})
         dc.write_decisions(root, dc.load_answers(root), "2026-12-12")     # yalnız eski cevaplar: dosya değişmez
         self.assertEqual(dec.read_text(), text)
+        dec.write_text('decisions:\n  - {subject: "a.py", choice: "eski", source: "discover", status: superseded, id: "D-0001"}\n'
+                       '  - {subject: "b.py", choice: "o", why: "x", source: "discover", id: "D-0002", resources: [mail]}\n')
+        dc.write_decisions(root, {"a.py": {"choice": "yeni", "why": "y"}, "b.py": {"choice": "p", "why": "z"}}, "2026-12-12")
+        text = dec.read_text()                                             # yerine geçen satırın kimliği alınmaz
+        self.assertIn('{subject: "a.py", choice: "yeni", why: "y", date: "2026-12-12", by: "kullanıcı", source: "discover", id: "D-0003"}', text)
+        self.assertIn('choice: "p", why: "z", date: "2026-12-12", by: "kullanıcı", source: "discover", resources: ["mail"], id: "D-0002"}', text)
+        dec.write_text('decisions:\n  - {subject: "m.py", choice: "order", why: "eski", source: "discover"}\n'
+                       '  - subject: blok\n    why: |\n      user id: değil\n')
+        lay = dc._layout()
+        new, _ = lay.decisions().assign_ids(dec.read_text(), lay.NIGHTSHIFT.parse_yaml)   # önce migrate'in kimlik adımı
+        dec.write_text(new)
+        self.assertIn("    id: D-0002\n", new)                               # blok içi metindeki id: alan sayılmaz
+        dc.write_decisions(root, {"m.py": {"choice": "billing", "why": "yeni"}}, "2026-12-12")
+        text = dec.read_text()                                             # migrate'ten sonra da yerinde yenilenir
+        self.assertEqual(text.count('"m.py"'), 1)
+        self.assertIn('choice: "billing", why: "yeni", date: "2026-12-12", by: "kullanıcı", source: "discover", id: "D-0001"}', text)
         flow = "decisions: [{subject: x, choice: y}]\n"                   # tek satırlık dolu liste: dokunmadan reddeder
         dec.write_text(flow)
         with self.assertRaises(dc.DecisionsError):

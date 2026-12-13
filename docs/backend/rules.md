@@ -49,6 +49,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
 | [SY](#sy-kök-mimari) | kök mimari | hata | `arch/system.yaml` okunamıyor ya da bir bilgi iki yerde duruyor |
+| [DC](#dc-karar-kimliği) | karar kaydı | hata / uyarı | karar kimliği bozuk ya da iki kararda (hata); `superseded_by` ya da `resources` bilinmeyen yeri anıyor (uyarı) |
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
@@ -919,6 +920,18 @@ HATA   [SY] arch/resources.yaml: arch/system.yaml varken dış kaynaklar orada d
 ```
 
 ✓ `nightshift layout migrate` eski yerleri taşır.
+
+### DC: karar kimliği
+
+**Ne denetler.** `arch/decisions.yaml`: `id` yazılmışsa biçimi `D-0001` mi, aynı kimlik iki kararda mı (hata); `superseded_by` kayıttaki bir kararın kimliği ya da konusu mu, `resources` alanındaki adlar kaynak kaydında mı (uyarı; kaynak kaydı yoksa ya da okunamıyorsa denetlenmez). Hata taban listesine girmez. Ayrıntı [arch-files.md](../arch-files.md#archdecisionsyaml).
+
+**Neden.** Başvurular kimlikle yapılır; iki kararda aynı kimlik ya da boşa giden bağ, işe hangi kararın alıntılanacağını belirsizleştirir.
+
+```text
+HATA   [DC] arch/decisions.yaml: D-0003 iki kararda: kimlik ve e-posta; birine yeni kimlik ver (sıradaki: D-0008)
+```
+
+✓ Kimliği düzelt (insan onayıyla); eksik kimlikleri `nightshift layout migrate` verir.
 
 ### P0–P11: dağıtım
 

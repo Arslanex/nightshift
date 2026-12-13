@@ -126,12 +126,14 @@ decisions: []
 
 ```yaml
 decisions:
-  - {subject: "backend/app/routers/mixed.py", choice: "order", why: "sipariş ekranının uçları", date: "2026-01-15", by: "kullanıcı", source: "discover"}
+  - {subject: "backend/app/routers/mixed.py", choice: "order", why: "sipariş ekranının uçları", date: "2026-01-15", by: "kullanıcı", source: "discover", id: "D-0001"}
 ```
 
-Bir karar belirli paketleri ya da akışları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]` ve `flows: ["orders.checkout"]` alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar; ana oturum kararı kendi cümlesiyle aktarmaz.
+**Kimlik:** her kararın isteğe bağlı `id: D-0001` alanı vardır (`D-` ve dört rakam, dosyada tek). Keşif yeni satırlara kimlik verir; eski kayıtlara `nightshift layout migrate` sırayla verir. Kimlik bozuk ya da iki kararda ise `nightshift layout check` `DC` hatası verir (taban listesine girmez); `superseded_by` ya da `resources` bilinmeyen bir yeri anıyorsa `DC` uyarısıdır. Bir karara başvuru (`superseded_by`) kimlikle ya da konuyla yazılabilir.
 
-`/nightshift:shape` ile yazılan kayıtlar ayrıca gerekçeyi, reddedilen seçeneği, `reversible: true|false` ve varsayımsa `assumption: true` alanlarını taşır. Kullanıcının henüz cevaplamadığı karar `status: open` ile yazılabilir. Geri dönüşü zor (`reversible: false`) bir karar varsayım ya da açıkken faz planı onaylanmaz (`nightshift plan approve`); kullanıcı onaylayınca `assumption` kaldırılır ya da seçim yazılır. Karar değişince eski satır silinmez: `status: superseded` ve `superseded_by: "<yeni kararın konusu>"` alır, yenisi eklenir. Yerine geçen karar işlere alıntılanmaz; `packages` alanındaki paket kodda duruyorsa `nightshift plan check` temizlik görevi önerir. Standardın "ilk gün karar" istediği konular: tek kiracılı mı çok kiracılı mı (satır `{subject: tenancy, choice: single|multi}`; RLS denetimi bunu okur, [backend/tenancy.md](backend/tenancy.md)), kimlik feature'ının adı, API sürüm kaldırma tarihleri, olay sürümü geçişi, LLM aşım payı.
+**Bağ tek yönlüdür:** karar bağladığı yerleri sayar, bağlanan öğe kararı yazmaz. Bir karar belirli paketleri, akışları ya da dış kaynakları bağlıyorsa satıra isteğe bağlı `packages: ["features/orders"]`, `flows: ["orders.checkout"]` ve `resources: [mail]` (kaynak kaydındaki adlar) alanları yazılır (yine insan onayıyla). `nightshift show <W-xxxx> --for <rol>` bu bağlarla işe dokunan kararları ajana olduğu gibi alıntılar (kaynak bağında: işin dosyası kaynağın infra paketinin yolundaysa); ana oturum kararı kendi cümlesiyle aktarmaz.
+
+`/nightshift:shape` ile yazılan kayıtlar ayrıca gerekçeyi, reddedilen seçeneği, `reversible: true|false` ve varsayımsa `assumption: true` alanlarını taşır. Kullanıcının henüz cevaplamadığı karar `status: open` ile yazılabilir. Geri dönüşü zor (`reversible: false`) bir karar varsayım ya da açıkken faz planı onaylanmaz (`nightshift plan approve`); kullanıcı onaylayınca `assumption` kaldırılır ya da seçim yazılır. Karar değişince eski satır silinmez: `status: superseded` ve `superseded_by: "<yeni kararın kimliği ya da konusu>"` alır, yenisi eklenir. Yerine geçen karar işlere alıntılanmaz; `packages` alanındaki paket kodda duruyorsa `nightshift plan check` temizlik görevi önerir. Standardın "ilk gün karar" istediği konular: tek kiracılı mı çok kiracılı mı (satır `{subject: tenancy, choice: single|multi}`; RLS denetimi bunu okur, [backend/tenancy.md](backend/tenancy.md)), kimlik feature'ının adı, API sürüm kaldırma tarihleri, olay sürümü geçişi, LLM aşım payı.
 
 ---
 
@@ -155,6 +157,7 @@ deploy:
 - `providers` ortam başına sağlayıcıdır, yalnız bu dosyada yazılır; ortamlar dağıtım senaryosunun ortamları olmalı (`deploy.environments`, yazılmamışsa senaryonun varsayılanları; `SY` hatası). `deploy` bölümü yoksa denetlenmez.
 - Eski yerlerden taşımak: `nightshift layout migrate` (`--dry-run` önce gösterir). `arch/resources.yaml` dosyanın tamamıyla (yorumları dahil), deploy bloğu hemen üstündeki yorumlarla taşınır. `resources` dışında üst anahtar taşıyan dosyayı ya da iki yerde de duran bölümü taşımaz, hiçbir şey yazmaz; insan düzeltir.
 - `system.yaml` varken eski yerde deploy bloğu duruyorsa `deploy-init` ikinci blok açmaz, önce `migrate` ister.
+- Kaynak satırı karar taşımaz: kaldırma kararı kaynağı `resources: [<ad>]` alanıyla sayar ([arch/decisions.yaml](#archdecisionsyaml)). Eski `decision:` alanını `migrate` kararın `resources` listesine taşır ve satırdan siler (karar kayıtta yoksa elle yapılacağını söyler); taşınmamış alan `RS` uyarısıdır.
 
 `SY` (hata): dosya okunamıyor, bilinmeyen bölüm ya da yinelenen bölüm var, `system.yaml` varken `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu da duruyor, ya da `providers` bildirilmemiş bir ortamı anıyor. Taban listesine girmez.
 
@@ -177,6 +180,8 @@ resources:
   authsaas: {kind: saas-api, via: authsaas, env: [AUTH_KEY], status: removed, decision: "kimlik sağlayıcı"}
 ```
 
+(`decision` yalnız bu eski dosyada yazılır; `system.yaml`'da bağı karar tutar.)
+
 Her kaynak tek satırlık akış eşlemesidir (`{...}` satır kırılmaz) ya da girintili blok.
 
 | Alan | Anlamı | Denetlenir mi |
@@ -184,7 +189,7 @@ Her kaynak tek satırlık akış eşlemesidir (`{...}` satır kırılmaz) ya da 
 | `via` | Kaynağı kullanan infra paketinin adı | Evet: envanterde olmalı; envanterdeki her infra paketi bir kaynağa bağlı olmalı (`telemetry` süreç kurulumudur, sayılmaz) |
 | `env` | Bağlantı ortam anahtarları | Evet: kod okumalı (Settings alanı ya da doğrudan okuma), örnek ortam dosyasında (`.env.example`) olmalı |
 | `status` | `active` (varsayılan) ya da `removed` | Kaldırılan kaynağın paketi, kodda okunan ya da örnek ortam dosyasında duran anahtarı uyarı verir; etkin bir kaynağın da kullandığı paket ve anahtar sayılmaz (sağlayıcı değişimi) |
-| `decision` | Kaldırma kararının konusu (`arch/decisions.yaml` `subject`) | Evet: `removed` kaynakta olmalı, karar kaydında bulunmalı ve açık ya da yerine geçilmiş olmamalı |
+| `decision` | Kaldırma kararının kimliği ya da konusu (`arch/decisions.yaml`) | Evet: `removed` kaynakta olmalı, karar kaydında bulunmalı ve açık ya da yerine geçilmiş olmamalı. Geçerli bir karar `resources` alanında kaynağı sayıyorsa gerekmez |
 | `kind`, `note` | Tür (compose eşleşmesinde de kullanılır) ve serbest not (kritiklik, ortam farkı, gelen uç) | Hayır; `nightshift layout system` gösterir |
 
 Sapmalar `nightshift layout check`'te `RS` uyarısıdır ([backend/rules.md](backend/rules.md)). `nightshift layout system` kaynak → infra paketi → kullanan paketler → ortam anahtarı → compose servisi zincirini ve sapmaları gösterir; dosya yoksa kaynak olabilecek infra paketlerini ve koddaki ortam anahtarlarını listeler.

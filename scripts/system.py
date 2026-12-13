@@ -112,9 +112,10 @@ def deploy_source(project: Path, parse) -> tuple[Path, object]:
     return (path if path.is_file() else manifest), None
 
 
-def migrate(project: Path, parse, dry: bool, dm) -> list[str]:
-    """resources.yaml'ı (bütün dosya, yorumlarıyla) ve architecture.yaml deploy bloğunu (hemen üstündeki yorumlarla)
-    system.yaml'a taşır. Taşınamayan içerik varsa hiçbir şey yazmaz."""
+def plan(project: Path, parse, dm) -> tuple[list[str], dict[Path, str | None]]:
+    """resources.yaml'ın (bütün dosya, yorumlarıyla) ve architecture.yaml deploy bloğunun (hemen üstündeki yorumlarla)
+    system.yaml'a taşınması: (iletiler, yazılacaklar: yol -> yeni metin, None silinir). Hiçbir şey yazmaz;
+    taşınamayan içerik varsa ValueError."""
     target = project / FILE
     old_res = project / OLD_RESOURCES
     manifest = project / MANIFEST
@@ -125,7 +126,7 @@ def migrate(project: Path, parse, dry: bool, dm) -> list[str]:
         current, have = raw(target), set(data or {})
     else:
         current, have = HEAD, set()
-    moves, out = [], []
+    moves, out, writes = [], [], {}
     res_text = raw(old_res) if old_res.is_file() else None
     if res_text is not None:
         text = re.sub(r"(?m)^---[ \t]*\n", "", res_text)   # belge işareti taşınmaz
@@ -140,6 +141,7 @@ def migrate(project: Path, parse, dry: bool, dm) -> list[str]:
         if text.strip():
             moves.append(text if text.endswith("\n") else text + "\n")
         out.append(f"{OLD_RESOURCES} -> {FILE} resources (dosyanın tamamı, yorumlarıyla)" if keys else f"{OLD_RESOURCES} boş; silinir")
+        writes[old_res] = None
     man_text = raw(manifest) if manifest.is_file() else None
     lines = man_text.splitlines(keepends=True) if man_text is not None else []
     span = dm.block_span(lines, "deploy", lead=True) if lines else None
@@ -147,22 +149,56 @@ def migrate(project: Path, parse, dry: bool, dm) -> list[str]:
         if "deploy" in have:
             raise ValueError(f"deploy iki yerde: {MANIFEST} ve {FILE}; birini elle sil")
         dep = "".join(lines[span[0]:span[1]])
-        dep = dep if dep.endswith("\n") else dep + "\n"
-        moves.append(dep)
+        moves.append(dep if dep.endswith("\n") else dep + "\n")
         out.append(f"{MANIFEST} deploy -> {FILE} deploy (üstündeki yorumlarla)")
+        writes[manifest] = "".join(lines[:span[0]]) + "".join(lines[span[1]:]).lstrip("\n")
     if not out:
-        return [f"taşınacak bir şey yok ({OLD_RESOURCES} ve {MANIFEST} deploy bloğu yok)"]
+        return [], {}
     new = current + ("" if current.endswith("\n") else "\n") + "".join(moves)
     data = parse(body(new))
     if not isinstance(data, dict) or set(data) - set(SECTIONS):
         raise ValueError(f"taşıma sonrası {FILE} okunamadı; elle bak")
-    if dry:
-        return out + ["(yazılmadı: --dry-run)"]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(new, encoding="utf-8")
-    if res_text is not None:
-        old_res.unlink()
-    if span:
-        rest = "".join(lines[:span[0]]) + "".join(lines[span[1]:]).lstrip("\n")
-        manifest.write_text(rest, encoding="utf-8")
-    return out + [f"yazıldı: {FILE}; sonra nightshift layout check"]
+    writes[target] = new
+    return out, writes
+
+
+def drop_decision(text: str, name: str, parse, dm, dc) -> str:
+    """resources bölümünde name kaynağının satırından decision alanını siler (akış eşlemesi ya da girintili blok).
+    Sonuç yeniden okunur: yalnız o alan gitmiş olmalı; değilse ya da satır tanınmazsa ValueError."""
+    before = (parse(body(text)) or {}).get("resources") or {}
+    lines = text.splitlines(keepends=True)
+    span = dm.block_span(lines, "resources")
+    if span is None or not isinstance(before.get(name), dict):
+        raise ValueError(f"{FILE}: {name} kaynağı bulunamadı")
+    child = next((len(ln) - len(ln.lstrip()) for ln in lines[span[0] + 1:span[1]]
+                  if ln.strip() and not ln.lstrip().startswith("#")), None)
+    head = re.compile(rf"^ {{{child}}}[\"']?{re.escape(name)}[\"']?\s*:(.*)$") if child else None
+    new = None
+    for k in range(span[0] + 1, span[1]):
+        m = head.match(lines[k].rstrip("\r\n")) if head else None
+        if not m:
+            continue
+        code, _ = dc.split_comment(m.group(1))
+        if "{" in code:
+            val = r"(\"[^\"]*\"|'[^']*'|[^,}#]+?)"
+            cand = re.sub(rf"(\{{\s*|,\s*)decision\s*:\s*{val}\s*(,\s*|(?=\}}))",
+                          lambda mm: mm.group(1) if mm.group(1).startswith("{") else (", " if mm.group(3) else ""), lines[k], count=1)
+            new = lines[:k] + [cand] + lines[k + 1:]
+        else:
+            for j in range(k + 1, span[1]):
+                ln = lines[j]
+                if ln.strip() and not ln.lstrip().startswith("#") and len(ln) - len(ln.lstrip()) <= child:
+                    break
+                if re.match(r"^\s+decision\s*:", ln):
+                    new = lines[:j] + lines[j + 1:]
+                    break
+        break
+    if new is None:
+        raise ValueError(f"{FILE}: {name} satırında decision alanı tanınmadı; elle sil")
+    out = "".join(new)
+    after = (parse(body(out)) or {}).get("resources") or {}
+    want = {n: ({k: v for k, v in spec.items() if k != "decision"} if n == name else spec) for n, spec in before.items()}
+    if after != want:
+        raise ValueError(f"{FILE}: {name} satırında decision alanı güvenle silinemedi; elle sil")
+    return out
+

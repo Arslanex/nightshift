@@ -131,11 +131,15 @@ JSTR = r'"(?:[^"\\]|\\.)*"'   # JSON dizgesi
 WARNED: set[str] = set()
 
 
-def decision_rows(project: Path) -> list[dict]:
-    """Kalıcı karar satırları, yazım biçiminden bağımsız (nightshift'in okuyucusuyla). Okunamazsa bir kez uyarır, boş döner."""
+def _layout():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import importlib
-    rows, bad = importlib.import_module("layout").NIGHTSHIFT.read_decisions_file(project / DECISIONS)
+    return importlib.import_module("layout")
+
+
+def decision_rows(project: Path) -> list[dict]:
+    """Kalıcı karar satırları, yazım biçiminden bağımsız (nightshift'in okuyucusuyla). Okunamazsa bir kez uyarır, boş döner."""
+    rows, bad = _layout().NIGHTSHIFT.read_decisions_file(project / DECISIONS)
     if bad and bad not in WARNED:
         WARNED.add(bad)
         print(f"discover: uyarı: {DECISIONS} okunamadı ({bad}); önceki kararlar cevap sayılmadı", file=sys.stderr)
@@ -168,12 +172,23 @@ def write_decisions(project: Path, answers: dict, today: str) -> tuple[Path, int
                      f"why: {json.dumps(a['why'], ensure_ascii=False)}, date: \"{today}\", by: \"kullanıcı\", source: \"discover\"}}")
            for subject, a in sorted(answers.items()) if not a.get("kept")}
     count = len(new)
+    lay = _layout()
+    ids = lay.decisions().next_id
+
+    def keep(row: str, line: str) -> str:
+        """Yenilenen satır eski satırın kimliğini ve bağlarını (packages, flows, resources) korur."""
+        old = (lay.NIGHTSHIFT.parse_yaml("decisions:\n" + line.rstrip()) or {}).get("decisions") or [{}]
+        old = old[0] if isinstance(old[0], dict) else {}
+        extra = "".join(f", {k}: {json.dumps(old[k], ensure_ascii=False)}" for k in ("packages", "flows", "resources", "id") if k in old)
+        return row[:-1] + extra + "}"
+
     if not path.exists():
         head = ["# Mimari kararlar: her satır insan onayıyla yazılır (konu, seçim, gerekçe). nightshift discover yeniden koşunca",
                 "# bunları önceki cevap sayar; mimari değişiklik önce burada karar olur, sonra architecture.yaml değişir.",
                 "decisions:" if new else "decisions: []"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(head + [f"  - {row}" for row in new.values()]) + "\n", encoding="utf-8")
+        rows = [row[:-1] + f", id: \"{ids([], i)}\"}}" for i, row in enumerate(new.values())]
+        path.write_text("\n".join(head + [f"  - {row}" for row in rows]) + "\n", encoding="utf-8")
         return path, count, []
     if not new:
         return path, 0, []
@@ -185,7 +200,9 @@ def write_decisions(project: Path, answers: dict, today: str) -> tuple[Path, int
         m = re.match(rf"^(\s*)- \{{subject: ({JSTR}),", line)
         if m and 'source: "discover"' in line and not re.search(r"\bstatus:\s*\"?superseded", line, re.I) \
                 and json.loads(m.group(2)) in new:
-            lines[k] = m.group(1) + "- " + new.pop(json.loads(m.group(2)))
+            lines[k] = m.group(1) + "- " + keep(new.pop(json.loads(m.group(2))), line)
+    rows_now = decision_rows(project)
+    new = {subject: row[:-1] + f", id: \"{ids(rows_now, i)}\"}}" for i, (subject, row) in enumerate(new.items())}
     active = {str(d.get("subject")) for d in decision_rows(project) if str(d.get("status") or "").strip().lower() != "superseded"}
     warnings = [f"aynı konuda başka bir etkin karar var: {s}; eskisini status: superseded yap (açıksa kapat)" for s in new if s in active]
     if new:

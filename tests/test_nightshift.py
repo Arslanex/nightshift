@@ -136,8 +136,11 @@ class OpenTests(Base):
             "decisions:\n"
             '  - {subject: "sıralama", choice: "A, B\'den önce gelir", why: "kullanıcı", packages: ["src"]}\n'
             '  - {subject: "kuyruk", choice: "db", why: "basit", flows: ["orders"]}\n'
-            '  - {subject: "kimlik", choice: "oturum çerezi", why: "x"}\n')
-        self.r.open("src/a.py")
+            '  - {subject: "kimlik", choice: "oturum çerezi", why: "x"}\n'
+            '  - {subject: "posta", choice: "ses", why: "ucuz", resources: [mail]}\n'
+            '  - {subject: "sms", choice: "twilio", why: "y", resources: [sms]}\n')
+        (self.r.root / "arch/system.yaml").write_text("resources:\n  mail: {via: mailer}\n  sms: {via: infra/sms}\n")
+        self.r.open("src/a.py", "src/infra/mailer/client.py")
         out = self.r.nightshift("show", "W-0001", "--for", "writer", cwd=self.r.wt()).stdout
         self.assertIn(f"proje kökü {self.r.root}", out)
         self.assertIn(f"worktree {self.r.wt()}", out)
@@ -145,6 +148,8 @@ class OpenTests(Base):
         self.assertNotIn("kontrol dosyaları", out)
         self.assertIn("- sıralama: A, B'den önce gelir  (neden: kullanıcı)", out)
         self.assertNotIn("kuyruk", out)                                   # başka akışın kararı
+        self.assertIn("- posta: ses", out)                                # kaynağın infra paketine dokunan iş
+        self.assertNotIn("twilio", out)
         self.assertIn("genel kararlar", out)
         self.assertIn("- kimlik: oturum çerezi  (neden: x)", out)
         self.assertIn("kapı test: nightshift gate W-0001 test", out)
@@ -731,6 +736,15 @@ class AreaAndYamlTests(Base):
         res = self.r.nightshift("unowned")
         self.assertEqual(res.returncode, 1)
         self.assertIn("src/b.py", res.stderr)
+
+    def test_flow_quote_opens_only_at_value_start(self):
+        p = load_nightshift().parse_yaml
+        self.assertEqual(p("a: {k: Postgres'e, j: 1}"), {"a": {"k": "Postgres'e", "j": 1}})
+        self.assertEqual(p("a: [a'', b]"), {"a": ["a''", "b"]})
+        self.assertEqual(p("a: {k: it''s, j: 1}"), {"a": {"k": "it''s", "j": 1}})
+        self.assertEqual(p("a: {x: [\"p]q\", \"r\"], y: 1}"), {"a": {"x": ["p]q", "r"], "y": 1}})
+        self.assertEqual(p("a: {k: 'O''Neil, J', j: ['it''s', x]}"), {"a": {"k": "O'Neil, J", "j": ["it's", "x"]}})
+        self.assertEqual(p("a:\n  id : 1\n"), {"a": {"id": 1}})
 
     def test_yaml_reads_legacy_record_and_roundtrips(self):
         nightshift = load_nightshift()

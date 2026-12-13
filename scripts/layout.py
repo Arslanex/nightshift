@@ -300,32 +300,32 @@ def archfacts():
     return _ARCHFACTS
 
 
-_RESOURCES = None
+_MODULES: dict[str, object] = {}
+
+
+def _load(name: str):
+    """scripts/<name>.py bir kez yüklenir."""
+    if name not in _MODULES:
+        loader = importlib.machinery.SourceFileLoader(f"nightshift_{name}", str(PKG / "scripts" / f"{name}.py"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(f"nightshift_{name}", loader))
+        loader.exec_module(mod)
+        _MODULES[name] = mod
+    return _MODULES[name]
 
 
 def resources():
     """Dış kaynak kaydı (arch/resources.yaml, issue #15)."""
-    global _RESOURCES
-    if _RESOURCES is None:
-        loader = importlib.machinery.SourceFileLoader("nightshift_resources", str(PKG / "scripts" / "resources.py"))
-        spec = importlib.util.spec_from_loader("nightshift_resources", loader)
-        _RESOURCES = importlib.util.module_from_spec(spec)
-        loader.exec_module(_RESOURCES)
-    return _RESOURCES
+    return _load("resources")
 
 
-_SYSTEM = None
+def decisions():
+    """Karar kaydı yardımcıları (kimlik, bağlar, metin düzeyinde yazım)."""
+    return _load("decisions")
 
 
 def system():
     """Kök mimari (arch/system.yaml): dış kaynaklar ve dağıtım senaryosunun tek yeri."""
-    global _SYSTEM
-    if _SYSTEM is None:
-        loader = importlib.machinery.SourceFileLoader("nightshift_system", str(PKG / "scripts" / "system.py"))
-        spec = importlib.util.spec_from_loader("nightshift_system", loader)
-        _SYSTEM = importlib.util.module_from_spec(spec)
-        loader.exec_module(_SYSTEM)
-    return _SYSTEM
+    return _load("system")
 
 
 def deploy_source(project: Path) -> tuple[Path, object]:
@@ -376,9 +376,83 @@ def resource_warnings(cfg: Cfg, files: dict[str, str], inputs=None) -> list[Viol
         return [] if file == sy.FILE and sy.read(cfg.project, NIGHTSHIFT.parse_yaml)[1] else [("RS", file, f"{bad} (uyarı)")]
     if rows is None:
         return []
-    decisions, dbad = NIGHTSHIFT.read_decisions_file(cfg.project / "arch/decisions.yaml")
-    live = None if dbad else {str(d.get("subject")) for d in decisions if str(d.get("status") or "").strip().lower() not in ("superseded", "open")}
+    rows_d, dbad = NIGHTSHIFT.read_decisions_file(cfg.project / "arch/decisions.yaml")
+    dc = decisions()
+    live = None if dbad else ({str(d.get(k)) for d in dc.valid(rows_d) for k in ("id", "subject") if d.get(k)},
+                              {n for d in dc.valid(rows_d) for n in dc.as_list(d.get("resources"))},
+                              {n for d in rows_d for n in dc.as_list(d.get("resources"))})
     return rs.warnings(rows, cfg.inventory.get("infra", []), code, example, has_example, live, file)
+
+
+def migrate(project: Path, dry: bool) -> list[str]:
+    """layout migrate: (1) resources.yaml ve deploy bloğu system.yaml'a; (2) kimliği olmayan kararlara kimlik;
+    (3) kaynak satırındaki decision bağı kararın resources alanına (bağ tek yön). Her şey önce bellekte hesaplanır ve
+    doğrulanır, sonra yazılır; bir adım hata verirse hiçbir dosya değişmez."""
+    sy, dc, parse = system(), decisions(), NIGHTSHIFT.parse_yaml
+    out, writes = sy.plan(project, parse, deploymap())
+    dpath, sy_path = project / dc.FILE, project / sy.FILE
+    text = dpath.read_bytes().decode("utf-8-sig") if dpath.is_file() else ""   # CRLF korunur
+    try:
+        rows = dc.rows_of(text, parse)
+    except ValueError as exc:
+        raise ValueError(f"{dc.FILE} okunamadı ({exc}); hiçbir şey yazılmadı: düzelt, sonra yeniden nightshift layout migrate") from None
+    new, assigned = dc.assign_ids(text, parse)
+    rows = dc.rows_of(new, parse) if assigned else rows
+    dicts = [d for d in rows if isinstance(d, dict)]
+    base = writes.get(sy_path) or (sy.raw(sy_path) if sy_path.is_file() else None)
+    sy_text = base
+    res = ((parse(sy.body(sy_text)) or {}).get("resources") if sy_text else None) or {}
+    links = [(n, spec["decision"]) for n, spec in (res.items() if isinstance(res, dict) else ()) if isinstance(spec, dict) and spec.get("decision")]
+    moved, manual = [], [f"{i + 1}. öğe karar eşlemesi değil; elle düzelt" for i, d in enumerate(rows) if not isinstance(d, dict)]
+    if links and dc.problems(dicts, None)[0]:
+        manual.append(f"{', '.join(n for n, _ in links)}: karar kimlikleri bozuk ya da yinelenmiş (DC); önce onları düzelt, sonra yeniden migrate")
+        links = []
+    for name, ref in links:
+        index, why = dc.resolve(rows, ref)
+        if index is None:
+            manual.append(f"{name}: {why}; kaynağı bağlayan karara resources: [{name}] yaz, satırdaki decision alanını sil")
+            continue
+        target = rows[index]
+        try:
+            n2 = dc.add_resource(new, index, name, parse)
+            s2 = sy.drop_decision(sy_text, name, parse, deploymap(), dc)
+        except ValueError as exc:
+            manual.append(str(exc))
+            continue
+        new, sy_text = n2, s2
+        note = "" if dc.status(target) not in ("superseded", "open") else f" (uyarı: {dc.label(target)} açık ya da yerine geçilmiş; geçerli karara bağla)"
+        moved.append(f"{name} -> {dc.label(target)}{note}")
+    if assigned:
+        out.append(f"{dc.FILE}: kimlik: " + ", ".join(assigned))
+    if moved:
+        out.append("kaynak bağı karara (resources): " + "; ".join(moved))
+    out += [f"elle: {m}" for m in manual]
+    if new != text:
+        writes[dpath] = new
+    if sy_text != base:
+        writes[sy_path] = sy_text
+    if not writes:
+        return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar ya da kaynak satırında karar yok)"]
+    if dry:
+        return ["--dry-run: aşağıdakiler yapılacak, hiçbir şey yazılmadı"] + out
+    for path, body in writes.items():   # önce yazılır, en son silinir
+        if body is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+    for path, body in writes.items():
+        if body is None:
+            path.unlink()
+    return out + ["yazıldı: " + ", ".join(sorted(str(p.relative_to(project)) for p in writes)) + "; sonra nightshift layout check"]
+
+
+def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
+    """DC: karar kimliği bozuk ya da iki kararda (hata); superseded_by ya da resources bilinmeyen yere gidiyor (uyarı)."""
+    rows, bad = NIGHTSHIFT.read_decisions_file(project / decisions().FILE)
+    if bad or not rows:
+        return [], []
+    res, rbad = read_resources(project)
+    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res))
+    return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 
 def compose_services(project: Path) -> list[tuple[str, dict]]:
@@ -1606,7 +1680,8 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     d_errors, d_warns = deploymap().check(cfg.project, block, str(cfg.manifest.get("profile") or "") == "sql",
                                           where.relative_to(cfg.project).as_posix())  # taban listesine girmez: blok bir tercihtir
     check.deploy_codes = {r for r, _, _ in d_errors}
-    d_errors = sy + d_errors
+    dc_errors, dc_warns = decision_problems(cfg.project)   # taban listesine girmez
+    d_errors, d_warns = sy + dc_errors + d_errors, dc_warns + d_warns
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -3034,12 +3109,14 @@ def main(argv: list[str], project: Path) -> int:
                 if base and errors and not cfg.ts:
                     known = {r for r, _, _ in archmap().load_baseline(cfg)}
                     dep = getattr(check, "deploy_codes", set())
-                    fresh = sorted({r for r, _, _ in errors} - known - dep)
+                    fresh = sorted({r for r, _, _ in errors} - known - dep - {"SY", "DC"})   # tabana hiç girmeyen kodlar
                     if fresh:   # sürüm yükseltmesi yeni kural getirdiyse kullanıcı ne yapacağını bilsin
                         print(f"not: {', '.join(fresh)} tabanda hiç yok; nightshift sürümü yeni kural getirdiyse bu eski kod demektir. "
                               "Tabana almak insan kararıdır: nightshift layout baseline --accept-growth (ya da önce düzelt)")
                 if any(r == "SY" for r, _, _ in errors):
                     print("not: SY (tek kaynak) tabana girmez. Düzeltmek: nightshift layout migrate ya da kopyalardan birini elle sil (insan onayıyla)")
+                if any(r == "DC" for r, _, _ in errors):
+                    print("not: DC (karar kimliği) tabana girmez. Düzeltmek: arch/decisions.yaml'da kimliği düzelt (insan onayıyla)")
                 if dep := sorted({r for r, _, _ in errors} & getattr(check, "deploy_codes", set())):
                     print(f"not: dağıtım kuralları ({', '.join(dep)}) tabana girmez (deploy bloğu bir tercihtir). Düzeltmek: "
                           "nightshift layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (nightshift:deployer)")
@@ -3189,7 +3266,7 @@ def main(argv: list[str], project: Path) -> int:
             return 0
         if args.cmd == "migrate":
             try:
-                print("\n".join(system().migrate(project, NIGHTSHIFT.parse_yaml, args.dry_run, deploymap())))
+                print("\n".join(migrate(project, args.dry_run)))
             except ValueError as exc:
                 raise LayoutError(str(exc)) from None
             return 0

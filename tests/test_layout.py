@@ -759,6 +759,118 @@ class Resources(unittest.TestCase):
         self.assertFalse([m for _, m in self.rs() if "okunamadı" in m or "bilinmeyen" in m or "eşleme" in m])
 
 
+class DecisionIds(unittest.TestCase):
+    """Karar kimliği (id: D-0001) ve tek yönlü kaynak bağı (kararın resources alanı)."""
+
+    def setUp(self):
+        self.p = Proj(std="backend", profile="sql")
+        self.p.scaffold("infra", "mailer")
+        subprocess.run(["git", "init", "-q"], cwd=self.p.root, check=True)
+
+    def dc(self):
+        errs, warns = self.p.check()[:2]
+        return sorted(e[2] for e in errs if e[0] == "DC"), sorted(w[2] for w in warns if w[0] == "DC")
+
+    def test_bad_and_duplicate_ids_are_errors(self):
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: a, choice: x, id: D-0001}\n"
+                                            "  - {subject: b, choice: y, id: D-0001}\n  - {subject: c, choice: z, id: 7}\n"
+                                            "  - {subject: d, choice: w, superseded_by: D-0099}\n  - {subject: e, id: }\n")
+        errs, warns = self.dc()
+        self.assertTrue(any("D-0001 iki kararda" in e and "D-0002" in e for e in errs), errs)
+        self.assertTrue(any("'7' geçersiz" in e for e in errs), errs)
+        self.assertTrue(any("e: id '' geçersiz" in e for e in errs), errs)   # boş kimlik de hata (migrate ile aynı)
+        self.assertTrue(any("superseded_by D-0099" in w for w in warns), warns)
+        self.assertIn("DC (karar kimliği) tabana girmez", self.p.cli("check").stdout)
+
+    def test_migrate_assigns_ids_and_moves_link(self):
+        self.p.write("arch/decisions.yaml", "# kararlar\ndecisions:\n  - {subject: e-posta, choice: kaldır, id: D-0003}   # not\n"
+                                            "  - subject: kimlik\n    choice: kendi\n")
+        self.p.write("arch/system.yaml", "resources:\n  mail: {kind: email-api, via: mailer, status: removed, decision: e-posta}\n")
+        self.assertTrue(any("kaynak satırı karar taşımaz" in w[2] for w in self.p.check()[1] if w[0] == "RS"))
+        before = (self.p.root / "arch/decisions.yaml").read_text()
+        self.assertEqual(self.p.cli("migrate", "--dry-run").returncode, 0)
+        self.assertEqual((self.p.root / "arch/decisions.yaml").read_text(), before)
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("D-0004 kimlik", out.stdout)
+        dec = (self.p.root / "arch/decisions.yaml").read_text()
+        self.assertIn("{subject: e-posta, choice: kaldır, id: D-0003, resources: [mail]}   # not", dec)
+        self.assertIn("  - subject: kimlik\n    choice: kendi\n    id: D-0004\n", dec)
+        self.assertNotIn("decision", (self.p.root / "arch/system.yaml").read_text())
+        rs = [w[2] for w in self.p.check()[1] if w[0] == "RS"]
+        self.assertFalse(any("kararı bağlı değil" in m or "karar taşımaz" in m for m in rs), rs)
+        self.assertEqual(self.dc(), ([], []))
+        self.assertIn("taşınacak bir şey yok", self.p.cli("migrate").stdout)
+
+    def test_migrate_reads_fields_not_text(self):
+        """Tırnak içindeki #, id: ve yorumdaki } yazımı şaşırtmaz; ikinci koşu bir şey yapmaz."""
+        body = ("decisions:\r\n  - {subject: a, why: \"C# dili\", id: D-0001}\r\n"
+                "  - {subject: b, why: \"user id: taşınır\", superseded_by: D-0001}\r\n"
+                "  - {subject: c, choice: \"#genel\"}  # bkz {x}\r\n"
+                "  - {subject: d, choice: x}\r\n      # girintili not\r\n")
+        (self.p.root / "arch/decisions.yaml").write_bytes(body.encode())
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("D-0002 b, D-0003 c, D-0004 d", out.stdout)
+        dec = (self.p.root / "arch/decisions.yaml").read_bytes().decode()
+        self.assertIn('  - {subject: a, why: "C# dili", id: D-0001}\r\n', dec)
+        self.assertIn('  - {subject: c, choice: "#genel", id: D-0003}  # bkz {x}\r\n', dec)
+        self.assertEqual(dec.count("\r\n"), body.count("\r\n"))
+        self.assertIn("taşınacak bir şey yok", self.p.cli("migrate").stdout)
+        self.assertEqual(self.dc(), ([], []))
+
+    def test_migrate_writes_nothing_when_a_step_fails_and_skips_links_on_duplicate_ids(self):
+        self.p.write("arch/resources.yaml", "resources:\n  mail: {kind: email-api, via: mailer, status: removed, decision: b}\n")
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: a, choice: x,\n     why: y}\n")
+        res = self.p.cli("migrate")
+        self.assertEqual(res.returncode, 2)
+        self.assertTrue((self.p.root / "arch/resources.yaml").exists())   # yarım taşıma yok
+        self.assertFalse((self.p.root / "arch/system.yaml").exists())
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: a, id: D-0001}\n  - {subject: b, id: D-0001}\n")
+        out = self.p.cli("migrate")
+        self.assertIn("elle: mail: karar kimlikleri bozuk", out.stdout)
+        self.assertNotIn("resources", (self.p.root / "arch/decisions.yaml").read_text())
+        self.assertIn("decision: b", (self.p.root / "arch/system.yaml").read_text())
+
+    def test_link_to_superseded_decision_is_flagged(self):
+        self.p.write("arch/system.yaml", "resources:\n  mail:   # eski {ses}\n    kind: email-api\n    via: mailer\n"
+                                          "    status: removed\n    decision: e-posta\n")
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: e-posta, choice: kaldır, status: superseded, id: D-0001}\n")
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("uyarı: D-0001 e-posta açık ya da yerine geçilmiş", out.stdout)
+        self.assertNotIn("decision", (self.p.root / "arch/system.yaml").read_text())
+        rs = [w[2] for w in self.p.check()[1] if w[0] == "RS"]
+        self.assertTrue(any("bağlayan karar geçerli değil" in m for m in rs), rs)
+
+    def test_migrate_round_two_cases(self):
+        """Geçerli karar yeğlenir; kesme işareti tırnak değil; geniş girinti; son alan temiz silinir; boş id reddedilir."""
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: e-posta, status: superseded, id: D-0001}\n"
+                                            "  - {subject: e-posta, choice: kaldır, id: D-0002}\n"
+                                            "  - {subject: db, choice: Postgres'e geçiş}  # not\n"
+                                            "  -   subject: geniş\n      choice: x\n")
+        self.p.write("arch/system.yaml", "resources:\n  mail: {kind: email-api, via: mailer, status: removed, decision: e-posta}   # eski\n")
+        out = self.p.cli("migrate")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("mail -> D-0002 e-posta", out.stdout)
+        dec = (self.p.root / "arch/decisions.yaml").read_text()
+        self.assertIn("{subject: e-posta, choice: kaldır, id: D-0002, resources: [mail]}", dec)
+        self.assertIn("{subject: db, choice: Postgres'e geçiş, id: D-0003}  # not", dec)
+        self.assertIn("  -   subject: geniş\n      choice: x\n      id: D-0004\n", dec)
+        self.assertIn("mail: {kind: email-api, via: mailer, status: removed}   # eski", (self.p.root / "arch/system.yaml").read_text())
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: db, choice: Postgres'e, id: D-0007}\n  - subject: x\n    id : D-0008\n")   # kesme işaretinden sonraki ve "id :" alanı okunur
+        self.assertIn("taşınacak bir şey yok", self.p.cli("migrate").stdout)
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: b, id: , choice: y}\n")
+        res = self.p.cli("migrate")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("id alanı boş (b)", res.stderr + res.stdout)
+
+    def test_unknown_resource_in_decision_warns(self):
+        self.p.write("arch/system.yaml", "resources:\n  mail: {kind: email-api, via: mailer}\n")
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: s, choice: ses, id: D-0001, resources: [mail, sms]}\n")
+        self.assertEqual(self.dc(), ([], ["D-0001 s: resources sms kaynak kaydında yok (uyarı)"]))
+
+
 class SystemYaml(unittest.TestCase):
     """Kök mimari: arch/system.yaml dış kaynakların ve dağıtım senaryosunun tek yeridir; eski yerler taşınır (migrate),
     ikisi birden duruyorsa SY hatası."""
