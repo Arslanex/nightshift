@@ -4,6 +4,8 @@ Her backend projesi (sohbet botu, mesajlaşma, indirici…) aynı iskeleti kulla
 
 ## Üç katman
 
+Backend, frontend ve dağıtım aynı depodaysa kaynak kökü `backend/src/app` olur; yerleşim [layout init](../../docs/commands/layout.md#nightshift-layout-init) bölümünde.
+
 | Katman | Dosya | Kim değiştirir |
 |---|---|---|
 | Evrensel çekirdek | `core.yaml` | Hiçbir proje; yalnız bu paket |

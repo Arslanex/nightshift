@@ -90,4 +90,4 @@ Sunucudaki gerçek `.env`'i sen koyarsın (sunucuda ya da GitHub ortam sırları
 
 ## İlgili
 
-[workflow.md](workflow.md), [../frontend/overview.md](../frontend/overview.md), [backend/health-and-ops.md](../backend/health-and-ops.md), [safety.md](../architecture/safety.md).
+[workflow.md](workflow.md), çok uygulamalı depo yerleşimi ([layout init](../commands/layout.md#nightshift-layout-init)), [../frontend/overview.md](../frontend/overview.md), [backend/health-and-ops.md](../backend/health-and-ops.md), [safety.md](../architecture/safety.md).

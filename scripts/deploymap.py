@@ -860,7 +860,7 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
 
 
 APP_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")
-NOT_APPS = ("docs", "e2e", "scripts", "tools", "tests")   # paket tanımı olsa da uygulama sayılmayan yardımcı klasörler
+NOT_APPS = ("docs", "e2e", "scripts", "tools", "tests", "packages", "libs", "shared")   # paket tanımı olsa da uygulama sayılmayan yardımcı klasörler
 
 
 def detect_apps(project: Path, manifests: bool = False) -> list[str]:
