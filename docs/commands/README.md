@@ -56,6 +56,7 @@ Fazlar ve görevler. Ayrıntı: [plan.md](plan.md).
 |---|---|---|
 | `nightshift plan` | ikisi | Plan tahtası: fazlar, katman başına biten/toplam görev |
 | `nightshift plan tasks` | ikisi | Görevler tek satırda |
+| `nightshift plan trace` | ikisi | Özellik → FR → akış → görev ağacı ve kararlar; `--open` yalnız kalanlar |
 | `nightshift plan show <görev>` | ikisi | Görev kartı |
 | `nightshift plan check P<n>` | ikisi | Hatalar ve onay isteyecek görevler |
 | `nightshift plan approve P<n> --why "..."` | sen (sözünle) | Fazı onayla; gece sormadan yürür |

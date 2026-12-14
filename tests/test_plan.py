@@ -379,6 +379,20 @@ class Plan(unittest.TestCase):
         reqs = r.out("plan", "tasks", "--reqs")
         self.assertIn("FR-0001 P1  user: kitaplığı görür — library.library.browse: P1-F01 todo", reqs)
         self.assertIn("FR-0002 P2  user: indirme ister — akış yok (akışa satisfies yaz)", reqs)
+        r.out("plan", "add", "P1", "--title", "Eski", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "drop", "P1-F02", "--why", "yinelenmiş")
+        trace = r.out("plan", "trace")
+        for want in ("library  0/1 ✓\ndownloads  0/1 ✓", "kararlar (FR'ye bağlı):", "  D-0001 sıra: en yeni önce  0/1 FR ✓",
+                     "özet: FR 0/2 ✓ (P1 0/1 · P2 0/1) · karar 0/2 uygulandı · akışı olmayan FR 1"):
+            self.assertIn(want, trace)                                       # süzgeçsiz: özellik başına tek satır
+        self.assertNotIn("FR-0001 P1", trace)                                   # FR satırı yok
+        self.assertNotIn("ülke", trace)                                      # FR'ye bağlı olmayan karar bu görünümde yok
+        one = r.out("plan", "trace", "--phase", "P1")
+        self.assertIn("FR-0001 P1  user: kitaplığı görür — library.library.browse: P1-F01 todo", one)
+        self.assertNotIn("P1-F02", one)                                       # düşürülen görev akışı "görevli" göstermez
+        self.assertNotIn("downloads", one)
+        self.assertIn("D-0001 sıra: en yeni önce  0/1 FR ✓ (eksik: FR-0001)", one)
+        self.assertIn("faz yok", r.nightshift("plan", "trace", "--phase", "P9", ok=False).stderr)
         r.commit("görev")
         r.out("take", "P1-F01")
         brief = r.out("show", "W-0001", "--for", "writer")
@@ -407,6 +421,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("FR 1/1", r.out("plan"))                               # tahta ve digest aynı ölçüt
         self.assertIn("karar 1/2 uygulandı", r.out("plan"))                  # FR-0001 karşılandı: D-0001 uygulandı
+        self.assertIn("library  1/1 ✓", r.out("plan", "trace"))               # tahtayla aynı ölçüt
+        left = r.out("plan", "trace", "--open")
+        self.assertNotIn("library", left)                                      # yalnız karşılanmayanlar
+        self.assertNotIn("D-0001", left)
+        self.assertIn("downloads  0/1 ✓\n  FR-0002 P2  user: indirme ister — akış yok", left)
+        self.assertIn("D-0002 kuyruk: tek işçi  0/1 FR ✓ (eksik: FR-0002)", left)
         self.assertIn("user: kitaplığı görür ✓ · indirme ister (P2)", r.out("digest"))
         good = (r.root / "arch/requirements.yaml").read_text()
         (r.root / "arch/requirements.yaml").write_text("- bozuk\n")

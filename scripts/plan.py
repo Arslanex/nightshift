@@ -1283,6 +1283,80 @@ class Plan:
             roles.setdefault(str(r.get("actor") or "?"), []).append(f"{r.get('does')} {mark}")
         return [f"{a}: " + " · ".join(roles[a]) for a in sorted(roles, key=lambda a: (a == rq.SYSTEM, a))]
 
+    def flow_tasks(self) -> dict[str, list[tuple[str, str]]]:
+        """Akış -> onu yazan görevler (kimlik, durum), arşivlenmiş fazlar ve şerit dahil, düşürülenler hariç; okunamayan faz atlanır."""
+        out: dict[str, list[tuple[str, str]]] = {}
+        for qid in self.index():
+            try:
+                tasks = self.load(qid)["tasks"]
+            except self.c.Refuse:
+                continue
+            for tid, t in tasks.items():
+                if t.get("status") == "dropped":   # düşürülen görev akışı görevli göstermez
+                    continue
+                for f in t.get("flows") or []:
+                    out.setdefault(flow_id(f), []).append((tid, str(t.get("status"))))
+        return out
+
+    def trace(self, phase: str | None, open_only: bool) -> list[str]:
+        """plan trace: özellik -> FR -> akış -> görev ağacı, ✓ (ölçüt fr_done, tahtayla aynı) ve FR'ye bağlı kararlar.
+        Süzgeçsiz özellik başına tek satır; --phase ya da --open FR ayrıntısını verir (--open yalnız karşılanmayanlar)."""
+        data, sat, bad = self.reqs()
+        lay = self.std()[0]
+        rq, dec = lay.requirements(), lay.decisions()
+        if bad:
+            raise self.c.Refuse(f"{rq.FILE} okunamadı: {bad}")
+        if data is None:
+            return [f"{rq.FILE} yok: gereksinim listesi kapalı"]
+        if phase and phase not in self.index():
+            raise self.c.Refuse(f"faz yok: {phase}")
+        finished = set().union(*(self.phase_done(q) for q in self.index() if q != LANE))   # fr_done ile aynı ölçüt
+        flows = {r["id"]: self.fr_flows(r["id"]) for r in rq.rows(data)}
+        ok = lambda fr: any(f in finished for f in flows.get(fr) or self.fr_flows(fr))
+        rows = sorted((r for r in rq.rows(data) if not phase or r.get("phase") == phase),   # erken faz önce
+                      key=lambda r: phase_no(str(r.get("phase"))) if PHASE.match(str(r.get("phase"))) else 1 << 30)
+        tasks = self.flow_tasks()
+        feats: dict[str, list[dict]] = {}
+        for r in rows:
+            feats.setdefault(str(r.get("feature") or "?"), []).append(r)
+        out = []
+        for f, frs in feats.items():
+            n = sum(map(ok, (r["id"] for r in frs)))
+            if open_only and n == len(frs):
+                continue
+            out.append(f"{f}  {n}/{len(frs)} ✓")
+            for r in frs if phase or open_only else []:
+                if open_only and ok(r["id"]):
+                    continue
+                how = "; ".join(f"{fl}: " + (", ".join(f"{t} {st}" for t, st in tasks.get(fl, [])) or "görev yok")
+                                for fl in flows[r["id"]]) or "akış yok"
+                out.append(f"  {r['id']} {r.get('phase') or '?':3} {r.get('actor') or '?'}: {r.get('does')} — {how}" + (" ✓" if ok(r["id"]) else ""))
+        ids = {r["id"] for r in rows}
+        bound = [d for d in self.decisions() if dec.status(d) != "superseded" and dec.as_list(d.get("requirements"))
+                 and (not phase or {str(x) for x in dec.as_list(d.get("requirements"))} & ids)]
+        lines, applied, opened = [], 0, 0
+        for d in bound:
+            frs = [str(x) for x in dec.as_list(d.get("requirements"))]
+            miss = [x for x in frs if not ok(x)]
+            is_open = dec.status(d) == "open"
+            opened += is_open
+            applied += not miss and not is_open
+            if open_only and not miss and not is_open:
+                continue
+            lines.append(f"  {dec.label(d)}: {d.get('choice')}  {len(frs) - len(miss)}/{len(frs)} FR ✓"
+                         + (" (açık karar)" if is_open else "") + (f" (eksik: {', '.join(miss)})" if miss else ""))
+        if lines:
+            out += ["kararlar (FR'ye bağlı):"] + lines
+        by_phase: dict[str, list[bool]] = {}
+        for r in rows:
+            by_phase.setdefault(str(r.get("phase") or "?"), []).append(ok(r["id"]))
+        split = " · ".join(f"{p} {sum(v)}/{len(v)}" for p, v in by_phase.items()) if len(by_phase) > 1 else ""
+        bare = sum(not flows[r["id"]] for r in rows)
+        out.append(f"özet: FR {sum(map(ok, ids))}/{len(rows)} ✓" + (f" ({split})" if split else "")
+                   + (f" · karar {applied}/{len(bound) - opened} uygulandı" if bound else "") + (f", {opened} açık" if opened else "")
+                   + (f" · akışı olmayan FR {bare}" if bare else ""))
+        return out
+
     def fr_rows(self, phase: str | None) -> list[str]:
         """plan tasks --reqs: FR başına faz, aktör, akış ve akışın görevi (durumuyla); hesaplanır, yazılmaz."""
         data, _, bad = self.reqs()
@@ -1291,15 +1365,7 @@ class Plan:
             raise self.c.Refuse(f"{rq.FILE} okunamadı: {bad}")
         if data is None:
             return [f"{rq.FILE} yok: gereksinim listesi kapalı"]
-        by_flow: dict[str, list[str]] = {}
-        for qid in self.index():
-            try:
-                tasks = self.load(qid)["tasks"]
-            except self.c.Refuse:
-                continue
-            for tid, t in tasks.items():
-                for f in t.get("flows") or []:
-                    by_flow.setdefault(flow_id(f), []).append(f"{tid} {t.get('status')}")
+        by_flow = {f: [f"{tid} {st}" for tid, st in ts] for f, ts in self.flow_tasks().items()}
         out = []
         for r in rq.rows(data):
             if phase and r.get("phase") != phase:
@@ -1606,7 +1672,7 @@ class Plan:
 
 # ── Komut satırı: nightshift plan ... ─────────────────────────────────────────────────────────────
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="nightshift plan", description="fazlar ve görevler; okuma: (boş) | tasks | show | check")
+    p = argparse.ArgumentParser(prog="nightshift plan", description="fazlar ve görevler; okuma: (boş) | tasks | trace | show | check")
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("tasks", help="süzülmüş görev listesi, satır başına bir görev")
     s.add_argument("phase", nargs="?")
@@ -1615,6 +1681,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--status", help="virgüllü: todo,taken,waiting,done ...")
     s.add_argument("--flow")
     s.add_argument("--reqs", action="store_true", help="görev yerine FR listesi: FR başına akış ve akışın görevi (arch/requirements.yaml)")
+    s = sub.add_parser("trace", help="özellik -> FR -> akış -> görev ağacı ve FR'ye bağlı kararlar (hesaplanır)")
+    s.add_argument("--phase")
+    s.add_argument("--open", action="store_true", help="yalnız karşılanmayan FR'ler ve uygulanmayan kararlar")
     s = sub.add_parser("show", help="görev kartı")
     s.add_argument("task")
     s = sub.add_parser("check", help="planı mimariye karşı doğrula")
@@ -1683,6 +1752,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
     pl.require()
     if a.cmd is None:
         print("\n".join(pl.board()))
+        return 0
+    if a.cmd == "trace":
+        print("\n".join(pl.trace(a.phase, a.open)))
         return 0
     if a.cmd == "tasks" and a.reqs:
         print("\n".join(pl.fr_rows(a.phase)))

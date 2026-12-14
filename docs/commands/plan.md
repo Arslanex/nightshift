@@ -62,7 +62,7 @@ M    şerit    Bakım şeridi: 1 açık, 2 bitmiş (M-I03)
 
 ### nightshift plan tasks
 
-**Ne yapar.** Görevleri tek satırda listeler (kimlik, durum, tür, dokunduğu paketler, başlık, bağlı iş ve beklediği görev). Süzgeçsiz çağrılırsa aktif fazı ve bakım şeridinin açık görevlerini listeler. `--reqs` görev yerine FR listesi verir (faz verilirse yalnız o fazın): FR, faz, aktör, cümle ve onu karşılayan her akış için akışın görevi ve durumu; akışı olmayan FR "akış yok" der.
+**Ne yapar.** Görevleri tek satırda listeler (kimlik, durum, tür, dokunduğu paketler, başlık, bağlı iş ve beklediği görev). Süzgeçsiz çağrılırsa aktif fazı ve bakım şeridinin açık görevlerini listeler. `--reqs` görev yerine FR listesi verir (faz verilirse yalnız o fazın): FR, faz, aktör, cümle ve onu karşılayan her akış için akışın görevi ve durumu (düşürülen görev gösterilmez); akışı olmayan FR "akış yok" der.
 
 **Kim çalıştırır.** Herkes (okuma).
 
@@ -82,7 +82,34 @@ P1-F01   dropped  build features/identity          Kimlik akışları [W-0002]
 P1-I01   done     build infra/store                kullanıcı tablosuna son_giris alanı gerekiyor [W-0003]
 ```
 
-**Çıkış kodları.** 0 · 1 faz yok. **İlgili.** [nightshift plan show](#nightshift-plan-show).
+**Çıkış kodları.** 0 · 1 faz yok. **İlgili.** [nightshift plan show](#nightshift-plan-show), [nightshift plan trace](#nightshift-plan-trace).
+
+### nightshift plan trace
+
+**Ne yapar.** Ürünün durum ağacını hesaplar (yazmaz, yeni alan istemez): özellik → FR → akış → görev, FR'ye bağlı kararlar ve faz kırılımlı özet. ✓ tahtadaki `FR x/y` ile aynı ölçüttür: FR'yi `satisfies` eden akış herhangi bir fazın bitmiş görevinde (şerit görevi FR'yi karşılamaz; faz kapısı yalnız o fazı ve öncekileri sayar). Süzgeçsiz özellik başına tek satır verir; `--phase` o fazın FR'lerini, `--open` yalnız karşılanmayan FR'leri ve uygulanmamış (eksik FR'li ya da açık) kararları ayrıntılı verir. `--phase`'de kararlar o fazın FR'lerine bağlı olanlardır (sayısı tahtadakinin alt kümesi). Bağsız kararlar burada yoktur; işlere `show --for` ile gider.
+
+**Kim çalıştırır.** Herkes (okuma). Ana oturum "ne bitti, ne kaldı" sorusunu `--open` ile cevaplar.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan trace [--phase P<n>] [--open]
+```
+
+**Örnek.**
+
+```text
+$ nightshift plan trace --open
+downloads  0/3 ✓
+  FR-0003 P1  user: video indirme ister — downloads.downloads.request: P1-F02 taken
+  FR-0004 P1  user: indirmenin durumunu görür — downloads.downloads.status: P1-F03 todo
+  FR-0005 P2  user: indirmeyi iptal eder — akış yok
+kararlar (FR'ye bağlı):
+  D-0003 kuyruk: tek işçi, sırayla  0/2 FR ✓ (eksik: FR-0003, FR-0004)
+özet: FR 2/5 ✓ (P1 2/4 · P2 0/1) · karar 2/3 uygulandı · akışı olmayan FR 1
+```
+
+**Çıkış kodları.** 0 (`arch/requirements.yaml` yoksa "gereksinim listesi kapalı") · 1 plan yok, faz yok ya da `arch/requirements.yaml` okunamadı. **İlgili.** [nightshift plan tasks](#nightshift-plan-tasks) (`--reqs`: düz FR listesi).
 
 ### nightshift plan show
 

@@ -46,6 +46,8 @@ Onayı yalnız kullanıcı verir: `nightshift approve`, `nightshift reject` ve `
 
 ## Plan varsa (`.claude/plan/index.yaml`)
 
+Kullanıcı durumu sorarsa ("ne bitti, ne kaldı") önce `nightshift plan trace --open`: kalan FR'ler ve kararlar, faz kırılımlı özet. Çıktıyı yapıştırma, düz dille özetle; ayrıntı gerekmedikçe başka komut koşma.
+
 Faz planlama, plan onayı ya da onaylı planı yürütme ("planı yürüt", "bitir", "ben yokken devam et") istenirse önce bu becerinin klasöründeki `plan.md`'yi oku ve ona göre yürüt.
 
 ## nightshift'in kendi engeli
