@@ -1224,12 +1224,25 @@ class Plan:
                 counts[t.get("status", "?")] = counts.get(t.get("status", "?"), 0) + 1
             lines.append("     " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
         bad = self.reqs()[2]
+        applied = "" if bad else self.decisions_applied()   # okunamayan FR dosyasında sayı yanlış güvence olur
+        if lines and applied:
+            lines.append(applied)
         if lines and bad:   # FR satırları ve türeyen çıkış düşer; sessiz kalmasın
             lines.append(f"{self.std()[0].requirements().FILE} okunamadı ({bad}): FR sayıları gösterilmiyor; nightshift plan check")
         drafts = self.drafts()
         if lines and drafts:
             lines.append(f"onaysız taslak: {', '.join(drafts)} commit'lenmemiş (onay commit'lenmiş hâle dayanır: önce commit'le, sonra onayla)")
         return lines or ["faz yok: nightshift plan phase P1 --title \"...\" --activate"]
+
+    def decisions_applied(self) -> str:
+        """Tahta satırı: FR'ye bağlı geçerli kararların kaçının bütün FR'leri karşılandı (ölçüt fr_done). Açık ve yerine
+        geçilmiş karar sayılmaz; FR'ye bağlı karar yoksa boş."""
+        dec = self.std()[0].decisions()
+        bound = [d for d in dec.valid(self.decisions()) if dec.as_list(d.get("requirements"))]
+        if not bound:
+            return ""
+        done = sum(all(self.fr_done(x) for x in dec.as_list(d.get("requirements"))) for d in bound)
+        return f"karar {done}/{len(bound)} uygulandı"
 
     def fr_progress(self, pid: str) -> str:
         """Tahta satırı: fazın karşılanan FR'leri ("FR 3/5"; ölçüt fr_done); FR'siz fazda boş."""

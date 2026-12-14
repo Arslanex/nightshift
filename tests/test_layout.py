@@ -937,6 +937,13 @@ class DecisionIds(unittest.TestCase):
         self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: s, choice: ses, id: D-0001, resources: [mail, sms]}\n")
         self.assertEqual(self.dc(), ([], ["D-0001 s: resources sms kaynak kaydında yok (uyarı)"]))
 
+    def test_decision_bound_to_requirements_is_checked(self):
+        self.p.write("arch/requirements.yaml", "actors: [user]\nrequirements:\n"
+                     "  - {id: FR-0001, feature: library, actor: user, does: \"görür\", reads: [media], phase: P1}\n")
+        self.p.write("arch/decisions.yaml", "decisions:\n  - {subject: a, choice: x, id: D-0001, requirements: [FR-0001, FR-0009]}\n"
+                     "  - {subject: b, choice: y, id: D-0002, requirements: [FR-0001], packages: [features/library]}\n")
+        self.assertEqual(self.dc(), ([], ["D-0001 a: requirements FR-0009 arch/requirements.yaml'da yok (uyarı)"]))
+
 
 class SystemMap(unittest.TestCase):
     """system.yaml apps ve processes, sistem haritası (layout map) ve resource add."""

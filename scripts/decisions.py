@@ -1,6 +1,6 @@
 """Karar kaydı (arch/decisions.yaml) yardımcıları: karar kimliği (id: D-0001) ve kararın bağladığı yerler.
 
-Bağ tek yöndedir: karar `packages`, `flows` ve `resources` alanlarıyla bağladığı yerleri sayar; bağlanan öğe kararı yazmaz,
+Bağ tek yöndedir: karar `requirements` (FR), `packages`, `flows` ve `resources` alanlarıyla bağladığı yerleri sayar; bağlanan öğe kararı yazmaz,
 ters yön hesaplanır. Kimlik isteğe bağlıdır; yazılmışsa biçimi D-<dört rakam> ve dosyada tektir. Bir karara başvuru
 (superseded_by, eski kaynak satırının decision alanı) kimlikle ya da konuyla (subject) yapılabilir. Yalnız stdlib."""
 import re
@@ -58,9 +58,10 @@ def next_id(rows: list[dict], skip: int = 0) -> str:
     return f"D-{n:04d}"
 
 
-def problems(rows: list[dict], resources: set[str] | None) -> tuple[list[str], list[str]]:
+def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None = None) -> tuple[list[str], list[str]]:
     """(hatalar, uyarılar). Hata: kimlik biçimi bozuk ya da aynı kimlik iki kararda (başvurular belirsizleşir).
-    Uyarı: superseded_by bilinmeyen karara gidiyor; resources kayıtta olmayan kaynağı anıyor (resources None: kayıt yok)."""
+    Uyarı: superseded_by bilinmeyen karara gidiyor; resources kayıtta olmayan kaynağı anıyor (resources None: kayıt yok);
+    requirements gereksinim dosyasında olmayan FR'yi anıyor (frs None: dosya yok)."""
     errors, warns = [], []
     seen: dict[str, str] = {}
     for d in rows:
@@ -80,6 +81,9 @@ def problems(rows: list[dict], resources: set[str] | None) -> tuple[list[str], l
         for name in as_list(d.get("resources")):
             if resources is not None and name not in resources:
                 warns.append(f"{label(d)}: resources {name} kaynak kaydında yok")
+        for fr in as_list(d.get("requirements")):
+            if frs is not None and fr not in frs:
+                warns.append(f"{label(d)}: requirements {fr} arch/requirements.yaml'da yok")
     return errors, warns
 
 

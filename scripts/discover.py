@@ -176,10 +176,10 @@ def write_decisions(project: Path, answers: dict, today: str) -> tuple[Path, int
     ids = lay.decisions().next_id
 
     def keep(row: str, line: str) -> str:
-        """Yenilenen satır eski satırın kimliğini ve bağlarını (packages, flows, resources) korur."""
+        """Yenilenen satır eski satırın kimliğini ve bağlarını (requirements, packages, flows, resources) korur."""
         old = (lay.NIGHTSHIFT.parse_yaml("decisions:\n" + line.rstrip()) or {}).get("decisions") or [{}]
         old = old[0] if isinstance(old[0], dict) else {}
-        extra = "".join(f", {k}: {json.dumps(old[k], ensure_ascii=False)}" for k in ("packages", "flows", "resources", "id") if k in old)
+        extra = "".join(f", {k}: {json.dumps(old[k], ensure_ascii=False)}" for k in ("requirements", "packages", "flows", "resources", "id") if k in old)
         return row[:-1] + extra + "}"
 
     if not path.exists():

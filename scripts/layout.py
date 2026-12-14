@@ -1098,12 +1098,14 @@ def resource_add(project: Path, name: str, kind: str, vias: list[str], envs: lis
 
 
 def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
-    """DC: karar kimliği bozuk ya da iki kararda (hata); superseded_by ya da resources bilinmeyen yere gidiyor (uyarı)."""
+    """DC: karar kimliği bozuk ya da iki kararda (hata); superseded_by, resources ya da requirements bilinmeyen yere gidiyor (uyarı)."""
     rows, bad = NIGHTSHIFT.read_decisions_file(project / decisions().FILE)
     if bad or not rows:
         return [], []
     res, rbad = read_resources(project)
-    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res))
+    data, qbad = requirements().read(project, NIGHTSHIFT.parse_yaml)
+    frs = None if qbad or data is None else {str(r.get("id")) for r in requirements().rows(data)}
+    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res), frs)
     return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 

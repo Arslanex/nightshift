@@ -1470,9 +1470,10 @@ def read_decisions_file(path: Path) -> tuple[list[dict], str | None]:
 
 
 def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dict]]:
-    """arch/decisions.yaml'dan işe bağlı kararlar: kararın packages'ı işin bir dosyasının yolunda geçer, flows'u işin
-    akışıdır (feature ya da feature.kavram öneki de olur) ya da resources'ındaki kaynağın infra paketine iş dokunur.
-    Bağı olmayan kararlar ayrıca döner (her işe uyabilir)."""
+    """arch/decisions.yaml'dan işe bağlı kararlar: kararın requirements'ındaki bir FR'yi işin bir akışı karşılar
+    (satisfies), packages'ı işin bir dosyasının yolunda geçer, flows'u işin akışıdır (feature ya da feature.kavram öneki
+    de olur) ya da resources'ındaki kaynağın infra paketine iş dokunur. Bağı olmayan kararlar ayrıca döner (her işe uyabilir);
+    yalnız FR'ye bağlı karar da akışı olmayan işe ve FR'lerinden biri henüz hiçbir akışça karşılanmıyorken genel döner."""
     rows, bad = read_decisions(project)
     vias: dict[str, list[str]] = {}   # kaynak -> infra paketleri; paketi çıkmayan kaynak bağı kararı genel bırakır
     if any(d.get("resources") for d in rows):
@@ -1487,18 +1488,29 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
     def as_list(v) -> list:
         return [v] if isinstance(v, str) else list(v or [])
 
+    mine: set[str] = set()      # işin akışlarının karşıladığı FR'ler
+    covered: set[str] = set()   # herhangi bir akışın karşıladığı FR'ler
+    if any(isinstance(d, dict) and d.get("requirements") for d in rows):
+        wt = Path(rec.get("worktree") or "")   # plan dilimiyle aynı ağaç: işin dalı
+        sat = layout_module().satisfies_map(wt if wt.name and wt.is_dir() else project.root)
+        mine = {x for w in flows for x in sat.get(w, [])}
+        covered = {x for ids in sat.values() for x in ids}
     hits, unlinked = [], []
     for d in rows:
         if not isinstance(d, dict) or str(d.get("status") or "").strip().lower() == "superseded":   # yerine geçen karar uygulanmaz
             continue
         pkgs = [str(x).strip("/") for x in as_list(d.get("packages")) if str(x).strip("/")]
         dflows = [str(x) for x in as_list(d.get("flows")) if x]
+        dreqs = {str(x) for x in as_list(d.get("requirements")) if x}
         pkgs += [p for n in as_list(d.get("resources")) if n for p in vias.get(str(n), [])]
-        if not pkgs and not dflows:
+        if not pkgs and not dflows and not dreqs:
             unlinked.append(d)
             continue
-        if any(f"/{pkg}/" in f for pkg in pkgs for f in files) or any(w == x or w.startswith(x + ".") for x in dflows for w in flows):
+        if (any(f"/{pkg}/" in f for pkg in pkgs for f in files) or any(w == x or w.startswith(x + ".") for x in dflows for w in flows)
+                or dreqs & mine):
             hits.append(d)
+        elif dreqs and not pkgs and not dflows and (not flows or not dreqs <= covered):
+            unlinked.append(d)   # FR yoluyla daraltılamıyor (akışsız iş ya da FR'yi karşılayan akış yok): kaybolmasın
     return hits, unlinked
 
 
@@ -1573,7 +1585,7 @@ def show_for(project: Project, rec: dict, role: str) -> None:
             for d in hits:
                 print(line(d))
         if unlinked:
-            print("  genel kararlar (paket ya da akış bağı yok; işine dokunanı uygula):")
+            print("  genel kararlar (işe bağı yok; işine dokunanı uygula):")
             for d in unlinked:
                 print(line(d))
 

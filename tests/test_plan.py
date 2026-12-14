@@ -360,6 +360,10 @@ class Plan(unittest.TestCase):
         flows = r.root / "arch/flows/library/library.yaml"
         flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
         (r.root / "arch/data.yaml").write_text("entities: {}\n")
+        (r.root / "arch/decisions.yaml").write_text(
+            "decisions:\n  - {subject: sıra, choice: en yeni önce, id: D-0001, requirements: [FR-0001]}\n"
+            "  - {subject: kuyruk, choice: tek işçi, id: D-0002, requirements: [FR-0002]}\n"
+            "  - {subject: ülke, choice: TR, id: D-0003}\n")
         r.out("layout", "migrate")                                           # owns -> arch/data.yaml
         r.out("plan", "init")
         r.commit("plan")
@@ -370,6 +374,7 @@ class Plan(unittest.TestCase):
         self.assertIn("FR 0/1", board)
         self.assertIn("görev yok · FR 0/1", board)                           # görevsiz faz da kapsamını gösterir
         self.assertIn("veri: kod kıyası yok", board)                         # nosql: "veri farkı 0" yanlış güvence olurdu
+        self.assertIn("karar 0/2 uygulandı", board)                          # FR'ye bağlı iki karar; bağsız ülke sayılmaz
         self.assertNotIn("onaysız taslak", board)
         reqs = r.out("plan", "tasks", "--reqs")
         self.assertIn("FR-0001 P1  user: kitaplığı görür — library.library.browse: P1-F01 todo", reqs)
@@ -381,6 +386,10 @@ class Plan(unittest.TestCase):
                      "kural R-0001: en yeni önce", "veri modeli (arch/data.yaml", "media (library): alan planlanmadı"):
             self.assertIn(want, brief)
         self.assertNotIn("FR-0002", brief)                                    # yalnız işin akışını karşılayan FR
+        related = brief.split("genel kararlar")[0]
+        self.assertIn("- sıra: en yeni önce", related)                        # akışı FR-0001'i karşılıyor: ilgili
+        self.assertIn("- kuyruk: tek işçi", brief.split("genel kararlar")[1])  # FR-0002'yi henüz akış karşılamıyor: genel
+        self.assertIn("- ülke: TR", brief.split("genel kararlar")[1])
         self.assertNotIn("gereksinim hatası", brief)
         wflow = r.wt("W-0001") / "arch/flows/library/library.yaml"
         good = wflow.read_text()
@@ -397,6 +406,7 @@ class Plan(unittest.TestCase):
         res = r.finish("W-0001", gates=("test", "flows"))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("FR 1/1", r.out("plan"))                               # tahta ve digest aynı ölçüt
+        self.assertIn("karar 1/2 uygulandı", r.out("plan"))                  # FR-0001 karşılandı: D-0001 uygulandı
         self.assertIn("user: kitaplığı görür ✓ · indirme ister (P2)", r.out("digest"))
         good = (r.root / "arch/requirements.yaml").read_text()
         (r.root / "arch/requirements.yaml").write_text("- bozuk\n")
