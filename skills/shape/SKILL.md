@@ -66,7 +66,7 @@ Aynı işi yapan üç yaşayan ürünün ve konunun yasal standartlarının kayn
 
 1. **Paketler:** özellik → features; dış kaynak → infra; ortak kural → lib adayı; kanal → interface; `system` FR'leri → worker. Bağımlılık sırası döngüsüz.
 2. **Fazlar** ("Faz kuralları"): P0 yürüyen iskelet; P1 ilk kullanılabilir sürüm; sonrakiler durak ve büyüklükle. Her FR'ye `phase` yaz. Büyüklüğün vekili faz başına FR sayısıdır: `nightshift layout reqs` en sonda `fazlar: P1 14 FR · …` satırını verir (elle sayma).
-   - **Faz 0, yürüyen iskelet:** Faz 1 akışının en ince uçtan uca hâli; gerçek giriş, gerçek veri ayrımı, test ve dağıtım hattıyla. Servisi olan projede Faz 0 faz çıkışının ortam kapısını da kurar: `arch/architecture.yaml` `tests.env` (`--kind arch` görevi, servis betiği yazıldıktan sonra). Yatay "önce bütün altyapı" fazı kurma.
+   - **Faz 0, yürüyen iskelet:** Faz 1 akışının en ince uçtan uca hâli; gerçek giriş, gerçek veri ayrımı, test ve dağıtım hattıyla. Servisi olan projede Faz 0 faz çıkışının ortam kapısını da kurar: `arch/architecture.yaml` `tests.env` (`--kind arch` görevi, servis betiği yazıldıktan sonra; sql'de `migrate` adımı `alembic check` ile biter). Yatay "önce bütün altyapı" fazı kurma.
    - **Faz 1, ilk kullanılabilir sürüm:** tek kullanıcı tipinin tek sorununu uçtan uca çözen çekirdek akış ve sonraya bırakılmayan öteki iş. En riskli varsayımı bu faz sınar.
 3. Her fazın amacı kullanıcı cümlesiyle ("bir kullanıcı çalışan sistemde şunu yapabiliyor"); `arch/product.md` `Fazlar` satırına taslak olarak yaz. Kontrol ve yayın durağı sorusu onayda sorulur.
 4. **Kapı:** `nightshift layout check` (RQ faz sırası: ref hedefi önce gelir). Paket ve sistem harita kuralları kurulumdan sonra koşar.

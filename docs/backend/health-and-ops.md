@@ -131,6 +131,12 @@ Göçler (şema değişiklikleri, `alembic`) yalnız SQL profilinde vardır. NoS
 - Bir göç yalnız tek feature'ın tablolarına dokunur (sahiplik `arch/architecture.yaml` `owns` alanındadır). İki feature'ı etkileyen değişiklik iki göçtür. Bu kural bir tariftir: `check` denetlemez, inceleyici arar.
 - Eski yer `infra/database/migrations/` hâlâ okunur, ama `check` MG uyarısı verir ("göçler kaynak paketinin içinde"); `nightshift layout migrate` klasörü `migrations/`'a taşır ve `alembic.ini`'yi yeni yere gösterir. Kaynak kökünün başka yerinde göç dosyası tutulmaz.
 
+### Model ile göçün ayrışması (`alembic check`)
+
+Model değişip göç yazılmadıysa testler geçebilir, yayında şema eksik kalır. Faz kapısı bunu yakalamak için ortam kapısının göç adımını `alembic check` ile bitirir: `tests.env.migrate: "alembic upgrade head && alembic downgrade -1 && alembic upgrade head && alembic check"`. `alembic check` (1.9+) modelleri kapı veritabanıyla (faz kapısında kaldırılan, yayındaki değil) autogenerate üzerinden kıyaslar; fark varsa sıfır dışı çıkar ve faz arşivlenmez. `tests.env.migrate` tanımlı ama `alembic check` koşmuyorsa `nightshift layout check` DM uyarısı verir. nightshift veritabanına kendisi bağlanmaz.
+
+Sınırlar: `env.py`'de `target_metadata` bütün modelleri içe almalıdır (`alembic init` `None` bırakır; yukarıdaki ilk veri görevi tabanı bağlar). Autogenerate enum değer değişikliğini, CHECK kısıtını, `server_default`'u ve RLS politikasını görmez: bunlar göçte elle yazılır ve testle doğrulanır. nosql profilinde göç yoktur; indeks kaydını uygulama açılışta kurar.
+
 ### Geri alma ve MG uyarısı
 
 Her göçün `downgrade` fonksiyonu yazılır. Yoksa ya da gövdesi boşsa (yalnız `pass`, ya da yalnız docstring) `nightshift layout check` MG uyarısı verir (uyarıdır, işi durdurmaz):

@@ -93,6 +93,23 @@ infra/store/
 
 Bu profilde `migrations/`, `alembic/` ve `infra/**/models/` yasaktır (A4).
 
+Belge yazımı (`arch/data.yaml` ile kıyas bu biçimden okunur): koleksiyon başına bir dosya, dosya adı koleksiyon adı; dosyada tek belge sınıfı (dataclass ya da pydantic), gömülü belgeler aynı dosyada; başvuru `Annotated[str, Ref("<koleksiyon>")]`; tekillik `indexes.py` `INDEXES`'te. Ayrıntı ve tip tablosu [../arch-files.md](../arch-files.md#archdatayaml).
+
+```python
+# infra/store/collections/applications.py
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field
+from . import Ref
+
+class Application(BaseModel):
+    id: str = Field(alias="_id")
+    student_id: Annotated[str, Ref("students")]
+    status: Literal["draft", "submitted"] = "draft"
+
+# infra/store/indexes.py
+INDEXES: dict[str, list[dict]] = {"applications": [{"keys": ["tenant_id", "student_id"], "unique": True}]}
+```
+
 ## Adlandırma
 
 - Paket adı dış sistemi söyler: `llm`, `objects`, `mail`, `cache`. `helpers`, `utils`, `manager` gibi torba adlar ve `*_service`, `*_helper` gibi kalıplar yasaktır (A2); `check` klasör adında yalnız yasak klasör listesine bakar, `scaffold` ise bu adlardaki paketi baştan reddeder.

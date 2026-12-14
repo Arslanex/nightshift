@@ -412,7 +412,8 @@ def _reqs_roles(rq, data: dict, reqs: list[dict], phase: str | None) -> list[str
     return out
 
 
-def _reqs_data(rq, dmod, dec, ddata: dict, all_reqs: list[dict], reqs: list[dict], valid: list[dict], phase: str | None) -> list[str]:
+def _reqs_data(rq, dmod, dec, ddata: dict, all_reqs: list[dict], reqs: list[dict], valid: list[dict], phase: str | None,
+               app_rule: bool = False) -> list[str]:
     ents = dmod.entities(ddata)
     hit = lambda r, key: {(m.group(1), m.group(2)) for t in rq.targets(r, key) if (m := rq.TARGET.match(t))}
     touched = None if phase is None else {e for r in reqs for k in ("reads", "writes") for e, _ in hit(r, k)}
@@ -427,7 +428,7 @@ def _reqs_data(rq, dmod, dec, ddata: dict, all_reqs: list[dict], reqs: list[dict
         pii = [f for f, x in fields.items() if isinstance(x, dict) and x.get("pii") is True]
         pii_rows += [(name, f) for f in pii]
         bits = [f"sahibi {spec.get('feature') or '?'}"] + ([] if fields else ["alan planlanmadı"])
-        bits += [f"{f}→{x.get('to')} (silinince: {x.get('on_delete', 'no_action')})" for f, x in typed("ref")]
+        bits += [f"{f}→{x.get('to')} (silinince: {x.get('on_delete', 'no_action')}{'; uygulama kuralı' if app_rule else ''})" for f, x in typed("ref")]
         bits += [f"{f}: {'/'.join(map(str, x.get('values') or []))}" for f, x in typed("enum")]
         if pii:
             r = retention.get(name)
@@ -480,7 +481,11 @@ def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
     elif ddata is None:
         out.append(f"{dmod.FILE} yok")
     else:
-        out += _reqs_data(rq, dmod, dec, ddata, all_reqs, reqs, dec.valid(rows), phase)
+        try:
+            man = read_yaml(project / MANIFEST) if (project / MANIFEST).is_file() else {}   # kurulumdan önce yok
+        except LayoutError:
+            man = {}
+        out += _reqs_data(rq, dmod, dec, ddata, all_reqs, reqs, dec.valid(rows), phase, str(man.get("profile") or "") == "nosql")
     out += [f"{dec.FILE} okunamadı: {cbad}"] if cbad else _reqs_decisions(dec, rows)
     return out
 
@@ -942,14 +947,14 @@ def draft_data(project: Path) -> str:
     """layout draft --data: koddaki SQL modellerinden arch/data.yaml taslağı (yazmaz; datamodel.draft). Planlı alanı olan
     data.yaml varsa reddeder: kıyas layout data-diff'in işidir."""
     cfg = load(project)
-    if cfg.ts or str(cfg.manifest.get("profile") or "") != "sql" or cfg.mapped:
-        raise LayoutError("draft --data yalnız sql profilinde ve standart yerleşimde (koddan tablo okunur)")
+    if cfg.ts or str(cfg.manifest.get("profile") or "") not in ("sql", "nosql") or cfg.mapped:
+        raise LayoutError("draft --data yalnız sql ya da nosql profilinde ve standart yerleşimde (koddan model okunur)")
     dmod = datamodel()
     planned = [n for n, sp in dmod.entities(cfg.data).items() if sp.get("fields")]
     if planned:
         raise LayoutError(f"{dmod.FILE} planlı alan taşıyor ({', '.join(planned[:5])}): taslak yalnız alansız ya da yokken; "
                           "kodla farkı nightshift layout data-diff verir")
-    tables, notes = dmod.code_tables(cfg.src)
+    tables, notes = code_models(cfg)
     manifest_owns = {k: feat for feat, keys in (cfg.manifest.get("owns") or {}).items() for k in keys or []}
     return dmod.draft(tables, notes, cfg.data, manifest_owns)
 
@@ -1078,6 +1083,22 @@ def phase_due(project: Path, pid: str):
     return lambda e, f: first.get(e, n + 1) <= n and (f is None or field_first.get((e, f), first[e]) <= n)
 
 
+def code_models(cfg: Cfg) -> tuple[list[dict], list[str]]:
+    """Koddaki veri modelleri, profilin okuyucusuyla: sql modeller, nosql koleksiyonlar (aynı kayıt biçimi)."""
+    dmod = datamodel()
+    return dmod.code_collections(cfg.src) if str(cfg.manifest.get("profile") or "") == "nosql" else dmod.code_tables(cfg.src)
+
+
+def alembic_check_missing(cfg: Cfg) -> str | None:
+    """sql: ortam kapısı göç adımı alembic check koşmuyorsa model ile göç ayrışması kapıda yakalanmaz (uyarı)."""
+    migrate = str(((cfg.manifest.get("tests") or {}).get("env") or {}).get("migrate") or "")
+    if (str(cfg.manifest.get("profile") or "") != "sql" or not migrate or "alembic check" in migrate
+            or alembic_ini(cfg) is None):
+        return None
+    return ("model değişip göç yazılmadıysa faz kapısı fark etmez: architecture.yaml tests.env.migrate adımının sonuna "
+            "`&& alembic check` ekle")
+
+
 def data_problems(cfg: Cfg, phase: str | None = None) -> tuple[list[Violation], list[Violation]]:
     """DM: arch/data.yaml biçimi, owns'un iki yerde durması ve (sql, standart yerleşim) koddaki tablolarla kıyas.
     Planlı ama kodda olmayan uyarıdır (phase verilirse o faza kadar planlanmış olan hatadır); kodda olup planda olmayan
@@ -1089,13 +1110,16 @@ def data_problems(cfg: Cfg, phase: str | None = None) -> tuple[list[Violation], 
     if cfg.manifest.get("owns"):
         errs.append(f"sahiplik iki yerde: {MANIFEST} owns ve {dmod.FILE}; nightshift layout migrate owns'u data.yaml'a taşır")
     warns: list[str] = []
-    if str(cfg.manifest.get("profile") or "") != "sql" or cfg.mapped:
-        warns.append("kod kıyası yalnız sql profilinde ve standart yerleşimde (nosql ve eşlemeli proje sonraki sürümde)")
+    if str(cfg.manifest.get("profile") or "") not in ("sql", "nosql") or cfg.mapped:
+        warns.append("kod kıyası yalnız sql ya da nosql profilinde ve standart yerleşimde (eşlemeli proje okunmaz)")
     elif not errs:
-        tables, notes = dmod.code_tables(cfg.src)
+        tables, notes = code_models(cfg)
         e2, w2 = dmod.diff(data, tables, phase_due(cfg.project, phase) if phase else None)
         errs += e2
         warns += w2 + [f"okunamadı: {n}" for n in notes]
+    gap = alembic_check_missing(cfg)
+    if gap:
+        warns.append(gap)
     return [("DM", dmod.FILE, m) for m in errs], [("DM", dmod.FILE, m + " (uyarı)") for m in warns]
 
 
@@ -2602,7 +2626,11 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
                 "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
                 "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\"\"\"\n",
-                "collections/__init__.py": "",
+                "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n\n'
+                                            "class Ref:\n    \"\"\"Başvuru işareti (çalışma anında etkisiz): "
+                                            "student_id: Annotated[str, Ref(\"students\")]. Silinince davranışı uygulama kuralıdır.\"\"\"\n\n"
+                                            "    def __init__(self, collection: str) -> None:\n        self.collection = collection\n\n\n"
+                                            "__all__ = [\"Ref\"]\n"),
                 "repos/__init__.py": "",
             },
         }

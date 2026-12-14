@@ -1407,6 +1407,117 @@ class MigrationsBesideSrc(unittest.TestCase):
         self.assertTrue((p.root / "src/app/infra/database/migrations/env.py").exists())
 
 
+
+class NosqlData(unittest.TestCase):
+    """nosql: koleksiyon dosyaları (ad = dosya adı) ve indexes.py INDEXES; sql okuyucusunun kayıt biçimiyle kıyas."""
+
+    APP = ("import enum\nfrom dataclasses import dataclass, field\nfrom typing import Annotated, ClassVar, Literal, Optional\n"
+           "from pydantic import BaseModel, Field\nfrom bson import ObjectId\nfrom . import Ref\n\n"
+           "class Level(enum.Enum):\n    low = 'L'\n    high = 'H'\n\n"
+           "class Address(BaseModel):\n    city: str\n\n"
+           "class Application(BaseModel):\n"
+           "    model_config = {'populate_by_name': True}\n"
+           "    KIND: ClassVar[str] = 'app'\n"
+           "    oid: ObjectId = Field(alias='_id')\n"
+           "    tenant_id: str\n"
+           "    student_id: Annotated[str, Ref('students')]\n"
+           "    period: str\n"
+           "    status: Literal['draft', 'submitted'] = 'draft'\n"
+           "    level: Level\n"
+           "    note: Optional[str] = None\n"
+           "    address: Address\n"
+           "    tags: list[str] = Field(default_factory=list)\n")
+    STUDENT = ("from dataclasses import dataclass\n\n@dataclass\nclass Student:\n    email: str\n    id: str = ''\n")
+    INDEXES = ('INDEXES: dict[str, list[dict]] = {"students": [{"keys": [("tenant_id", 1), ("email", 1)], "unique": True}],\n'
+               '    "applications": [{"keys": ["student_id", "period"], "unique": True}, {"keys": ["created"], "expireAfterSeconds": 60},\n'
+               '                     {"keys": [("tenant_id", 1), ("_id", 1)], "unique": True}]}\n')
+    PLAN = ("entities:\n"
+            "  applications:\n    feature: applications\n    fields:\n"
+            "      student_id: {type: ref, to: students, on_delete: cascade}\n"
+            "      period: {type: text}\n      status: {type: enum, values: [draft, submitted]}\n"
+            "      level: {type: enum, values: [H, L]}\n      note: {type: text, null: true}\n"
+            "      address: {type: json}\n      tags: {type: json}\n"
+            "    unique: [[student_id, period]]\n"
+            "  students:\n    feature: applications\n    fields:\n      email: {type: text, unique: true, pii: true}\n")
+
+    def project(self, plan=None):
+        p = Proj(std="backend", profile="nosql")
+        p.scaffold("features", "applications")
+        p.write("src/app/infra/store/collections/applications.py", self.APP)
+        p.write("src/app/infra/store/collections/students.py", self.STUDENT)
+        p.write("src/app/infra/store/indexes.py", self.INDEXES)
+        if plan is not None:
+            p.write("arch/data.yaml", plan)
+        subprocess.run(["git", "init", "-q"], cwd=p.root, check=True)
+        return p
+
+    def test_collections_are_read_and_compared_like_tables(self):
+        p = self.project(self.PLAN)
+        self.assertIn("class Ref:", (p.root / "src/app/infra/store/collections/__init__.py").read_text())   # iskelet işareti yazar
+        diff = p.cli("data-diff")
+        self.assertEqual(diff.returncode, 0, diff.stdout + diff.stderr)
+        self.assertIn("plan ve kod eşit", diff.stdout)       # _id alias kimlik, ClassVar/model_config atlanır, enum değerle, on_delete kıyaslanmaz,
+        p.write("arch/data.yaml", self.PLAN.replace("[H, L]", "[high, low]").replace("[[student_id, period]]", "[[period]]"))
+        out = p.cli("data-diff").stdout                     # kiracılı unique planda kiracısız, partial yok
+        self.assertIn("applications.level: enum değerleri farklı (planda fazla: high, low; kodda fazla: H, L)", out)
+        self.assertNotIn("SQLAlchemy", out)
+        self.assertIn("applications: unique (period) planda var, kodda yok", out)
+        p.write("arch/data.yaml", self.PLAN.replace("[[student_id, period]]", "[[tenant_id, period], [student_id, period]]"))
+        self.assertIn("applications: unique (period) planda var, kodda yok", p.cli("data-diff").stdout)   # kiracı kırpması yönü korur
+        p.write("arch/requirements.yaml", "actors: [student]\nrequirements:\n  - {id: FR-0001, feature: applications, actor: student, "
+                "scope: own, does: \"başvurur\", writes: [applications], phase: P1}\n")
+        self.assertIn("student_id→students (silinince: cascade; uygulama kuralı)", p.cli("reqs").stdout)
+
+    def test_draft_data_round_trips_and_unreadable_shapes_are_said(self):
+        p = self.project()
+        res = p.cli("draft", "--data")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        for want in ("      student_id: {type: ref, to: students, on_delete: no_action}   # nosql: silinince davranışı uygulama kuralıdır",
+                     "      level: {type: enum, values: [H, L]}", "      address: {type: json}", "      email: {type: text, unique: true}",
+                     "    unique: [[period, student_id]]"):
+            self.assertIn(want, res.stdout)
+        self.assertNotIn("oid", res.stdout)
+        p.write("arch/data.yaml", res.stdout.replace('feature: ""', "feature: applications"))
+        self.assertIn("plan ve kod eşit", p.cli("data-diff").stdout)
+        p.write("src/app/infra/store/collections/events.py",
+                "from beanie import Document, Indexed\n\nclass Event(Document):\n    name: Indexed(str, unique=True)\n")
+        p.write("src/app/infra/store/collections/pair.py", "class A:\n    x: int\n\nclass B:\n    y: int\n")
+        p.write("src/app/infra/store/collections/orders.py",                 # aynı dosyada mixin ve tırnaklı ileri başvuru
+                "from typing import Optional\nfrom pydantic import BaseModel\n\nclass Stamps(BaseModel):\n    created: str\n\n"
+                "class Order(Stamps):\n    addr: Optional[\"Address\"] = None\n\nclass Address(BaseModel):\n    city: str\n")
+        p.write("src/app/infra/store/indexes.py", 'INDEXES = {"students": [{"keys": ["email"], "unique": True, "sparse": True}]}\n')
+        out = p.cli("data-diff").stdout
+        for want in ("collections/events.py: beanie belge sınıfı", "collections/pair.py: birden çok belge sınıfı: A, B",
+                     "students: unique (email) planda var, kodda yok",                 # seyrek indeks tam tekillik değil
+                     "tablo orders (infra/store/collections/orders.py) kodda var"):
+            self.assertIn(want, out)
+        self.assertNotIn("orders.py: birden çok", out)
+        tables, _ = lay.datamodel().code_collections(p.root / "src/app")
+        order = next(t for t in tables if t["table"] == "orders")
+        self.assertEqual({k: v["type"] for k, v in order["fields"].items()}, {"created": "text", "addr": "json"})
+        p.write("src/app/infra/store/indexes.py", "INDEXES = build()\n")
+        out = p.cli("data-diff").stdout
+        self.assertIn("INDEXES literal değil", out)
+        self.assertNotIn("unique (email) planda var", out)                             # okunamayan kayıt: tahmin yok
+
+    def test_sql_tenant_unique_and_alembic_check_warning(self):
+        p = Proj(std="backend", profile="sql")
+        p.scaffold("features", "applications")
+        p.write("src/app/infra/database/models/student.py",
+                "from sqlalchemy import UniqueConstraint\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n\n"
+                "class Student(Base):\n    __tablename__ = 'students'\n    __table_args__ = (UniqueConstraint('tenant_id', 'email'),)\n"
+                "    id: Mapped[int] = mapped_column(primary_key=True)\n    tenant_id: Mapped[int]\n    email: Mapped[str]\n")
+        p.write("arch/data.yaml", "entities:\n  student:\n    feature: applications\n    fields:\n      email: {type: text, unique: true}\n")
+        subprocess.run(["git", "init", "-q"], cwd=p.root, check=True)
+        out = p.cli("data-diff").stdout
+        self.assertIn("plan ve kod eşit", out)              # kiracı kapsamlı unique planda kiracısız yazılır
+        man = p.root / "arch/architecture.yaml"
+        man.write_text(man.read_text().replace("tests:\n", 'tests:\n  env: {up: "true", migrate: "alembic upgrade head"}\n', 1))
+        self.assertTrue(lay.alembic_ini(lay.load(p.root)))                    # iskelet alembic.ini yazar
+        self.assertIn("tests.env.migrate adımının sonuna `&& alembic check` ekle", p.cli("data-diff").stdout)
+        man.write_text(man.read_text().replace('migrate: "alembic upgrade head"', 'migrate: "alembic upgrade head && alembic check"'))
+        self.assertNotIn("alembic check` ekle", p.cli("data-diff").stdout)
+
 class DataModel(unittest.TestCase):
     """arch/data.yaml: planlı veri modeli, sahipliğin tek yeri ve koddaki tablolarla kıyas (DM, layout data-diff)."""
 
@@ -1511,7 +1622,7 @@ class DataModel(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         text = res.stdout
         for want in ("      code: {type: text, unique: true}",                         # tek sütunlu UniqueConstraint
-                     "    unique: [[email, tenant_id]]",                              # kiracı kapsamlı unique
+                     "      email: {type: text, unique: true}",                          # kiracı kapsamlı unique kiracısız
                      'values: ["null", real]',                                        # ayrılmış sözcük tırnaklı
                      "coupon_id: {type: ref, to: coupons, on_delete: no_action, null: true}",
                      "kodda on_delete set_default", "  coupons: {feature: scoring}",   # modellerde olmayan ref hedefi

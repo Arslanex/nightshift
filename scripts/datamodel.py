@@ -2,7 +2,8 @@
 
 data.yaml isteğe bağlıdır. Varsa varlık sahipliğinin (eski architecture.yaml owns) tek yeridir. Kıyaslanan bilgi:
 tablo, alan, kaba tip, null, unique, ref hedefi, on_delete, enum değerleri. Yalnız beyan: feature (O1 ile denetlenir),
-pii. Gerçek şema model sınıflarından AST ile, yalnız standardın tek yazım biçiminden okunur (Mapped + mapped_column);
+pii. Gerçek şema AST ile, yalnız standardın tek yazım biçiminden okunur: sql'de Mapped + mapped_column, nosql'de
+infra/store/collections/<ad>.py belgesi ve indexes.py INDEXES (code_collections; aynı kayıt biçimi, on_delete kodda yok);
 okunamayan yer tahmin edilmez, "okunamadı" diye söylenir. Hiçbir şey dosyaya yazılmaz."""
 from __future__ import annotations
 
@@ -258,8 +259,9 @@ def _classes(src: Path) -> tuple[dict[str, list[tuple[str, ast.ClassDef]]], list
     return index, tables
 
 
-def enum_names(src: Path) -> dict[str, list[str] | None]:
-    """Projedeki Enum sınıfları: ad -> üye adları (SQLAlchemy Enum(PyEnum) bunları saklar); aynı ad iki yerde: None."""
+def _enums(src: Path, by: str) -> dict[str, list[str] | None]:
+    """Projedeki Enum sınıfları: ad -> üye adları (by="name"; SQLAlchemy Enum(PyEnum) adı saklar) ya da metin değerleri
+    (by="value"; Mongo değeri saklar). Aynı ad iki yerde ya da değer metin değil: None."""
     out: dict[str, list[str] | None] = {}
     for path in sorted(src.rglob("*.py")):
         try:
@@ -269,10 +271,31 @@ def enum_names(src: Path) -> dict[str, list[str] | None]:
             continue
         for n in ast.walk(tree) if tree else []:
             if isinstance(n, ast.ClassDef) and any(_name(b).endswith("Enum") for b in n.bases):
-                names = sorted(st.targets[0].id for st in n.body if isinstance(st, ast.Assign)
-                               and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name))
-                out[n.name] = None if n.name in out else names
+                members = [st for st in n.body if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name)]
+                got = [st.targets[0].id if by == "name" else _const(st.value) for st in members]
+                ok = all(isinstance(v, str) for v in got) and (bool(got) or by == "name")   # üyesiz değer listesi okunamadı
+                out[n.name] = None if n.name in out or not ok else sorted(got)
     return out
+
+
+def _base_chain(index: dict, cls: ast.ClassDef, rel: str, notes: list[str], skip, why_more=lambda _b, _d: "") -> tuple[list, bool]:
+    """Taban ve mixin zinciri (önce en uzak): infra içinde tek tanımlı tabanlar; okunamayan taban (bulunamadı, birden çok
+    yerde ya da why_more'un söylediği) not düşer ve kayıt `partial` olur."""
+    chain, todo, seen, partial = [], [_name(b) for b in cls.bases], set(), False
+    while todo:
+        b = todo.pop(0)
+        if b in seen or skip(b):
+            continue
+        seen.add(b)
+        defs = index.get(b, [])
+        why = "infra içinde bulunamadı" if not defs else "birden çok yerde tanımlı" if len(defs) > 1 else why_more(b, defs[0][1])
+        if why:
+            partial = True
+            notes.append(f"{rel}:{cls.lineno}: {cls.name} tabanı {b} {why}: alanları okunmadı")
+            continue
+        chain.insert(0, defs[0])
+        todo += [_name(x) for x in defs[0][1].bases]
+    return chain, partial
 
 
 def code_tables(src: Path) -> tuple[list[dict], list[str]]:
@@ -280,31 +303,180 @@ def code_tables(src: Path) -> tuple[list[dict], list[str]]:
     infra içinde tek tanımlıysa okunur; okunamayan tabanı olan tablo `partial` olur (planlı alanın ya da unique'in
     yokluğu söylenmez)."""
     index, found = _classes(src)
-    enums = enum_names(src)
+    enums = _enums(src, "name")
     tables, notes = [], []
     for rel, cls, tname in found:
         if not tname:
             notes.append(f"{rel}:{cls.lineno}: {cls.name}: __tablename__ metin değil")
             continue
         rec = {"module": Path(rel).stem, "table": tname, "file": rel, "fields": {}, "unique": set(), "partial": False}
-        chain, todo, seen = [], [_name(b) for b in cls.bases], set()
-        while todo:   # tabanlar: önce en uzak, alanları tablonunkinden önce
-            b = todo.pop(0)
-            if b in seen or b in ROOT_BASES or (b == "Base" and b not in index):   # tanımsız Base: henüz iskelet
-                continue
-            seen.add(b)
-            defs = index.get(b, [])
-            why = ("infra içinde bulunamadı" if not defs else "birden çok yerde tanımlı" if len(defs) > 1
-                   else "kendisi tablo (kalıtımlı tablo okunmaz)" if _tablename(defs[0][1]) is not None
-                   else "tablonun kendi adını taşıyor" if b == cls.name else "")
-            if why:
-                rec["partial"] = True
-                notes.append(f"{rel}:{cls.lineno}: {cls.name} tabanı {b} {why}: alanları okunmadı")
-                continue
-            chain.insert(0, defs[0])
-            todo += [_name(x) for x in defs[0][1].bases]
+        chain, rec["partial"] = _base_chain(index, cls, rel, notes,
+                                            lambda b: b in ROOT_BASES or (b == "Base" and b not in index),   # tanımsız Base: henüz iskelet
+                                            lambda b, d: "kendisi tablo (kalıtımlı tablo okunmaz)" if _tablename(d) is not None
+                                            else "tablonun kendi adını taşıyor" if b == cls.name else "")
         for where, c in chain + [(rel, cls)]:
             _read_body(c, where, rec, notes, enums)
+        tables.append(rec)
+    return tables, notes
+
+
+# ── nosql: infra/store/collections/<ad>.py (koleksiyon adı dosya adı), tekillik infra/store/indexes.py INDEXES ──────
+DOC_SKIP = {"ClassVar", "InitVar"}
+DOC_ROOTS = {"BaseModel", "object", "TypedDict", "Generic", "Protocol"}
+
+
+def _ann_names(ann) -> set[str]:
+    """Ek açıklamada geçen adlar; tırnaklı (ileri başvuru) parçalar iç içe de açılır."""
+    out, todo = set(), [ann]
+    while todo:
+        for x in ast.walk(todo.pop()):
+            if isinstance(x, ast.Constant) and isinstance(x.value, str):
+                inner = _expr(x)
+                if inner is not None and inner is not x:
+                    todo.append(inner)
+            elif isinstance(x, (ast.Name, ast.Attribute)):
+                out.add(_name(x))
+    return out
+
+
+def _doc_unwrap(ann) -> tuple[ast.AST | None, bool, str | None]:
+    """Belge alanı ek açıklaması: (tip, null mu, Ref hedefi). Optional/Union[.., None]/| None ve Annotated[X, Ref("c")]."""
+    inner, optional, ref = _expr(ann), False, None
+    for _ in range(4):
+        if inner is None:
+            return None, False, None
+        if isinstance(inner, ast.Subscript) and _name(inner.value) == "Annotated" and isinstance(inner.slice, ast.Tuple):
+            elts = inner.slice.elts
+            mark = next((m for m in elts[1:] if isinstance(m, ast.Call) and _name(m.func) == "Ref"), None)
+            if mark is not None:
+                ref = _const(mark.args[0]) if mark.args else None
+                if not isinstance(ref, str):
+                    return None, False, None
+            inner = _expr(elts[0])
+            continue
+        if isinstance(inner, ast.Subscript) and _name(inner.value) == "Optional":
+            inner, optional = _expr(inner.slice), True
+            continue
+        parts = (list(inner.slice.elts) if isinstance(inner, ast.Subscript) and _name(inner.value) == "Union"
+                 and isinstance(inner.slice, ast.Tuple) else [inner.left, inner.right]
+                 if isinstance(inner, ast.BinOp) and isinstance(inner.op, ast.BitOr) else None)
+        if parts is None:
+            break
+        rest = [x for x in parts if not (isinstance(x, ast.Constant) and x.value is None)]
+        if len(rest) == len(parts) or len(rest) != 1:
+            return None, False, None
+        inner, optional = _expr(rest[0]), True
+    return inner, optional, ref
+
+
+def _doc_field(name: str, s: ast.AnnAssign, embedded: set[str], enums: dict) -> tuple[dict, str | None]:
+    """Tek belge alanı: (alan, okunamama nedeni)."""
+    inner, optional, ref = _doc_unwrap(s.annotation)
+    if inner is None:
+        return {}, "tip okunamadı"
+    call = s.value if isinstance(s.value, ast.Call) else None
+    alias = _const(_kw(call, "alias")) if call is not None and _name(call.func) == "Field" else None
+    t = _name(inner)
+    f: dict = {"null": optional, "unique": False}
+    if ref is not None:
+        f.update(type="ref", to_table=ref, on_delete=None)   # nosql: silinince davranışı uygulamadadır, kıyaslanmaz
+    elif name in ("id", "_id") or alias == "_id":
+        f.update(type="id", pk=True, null=False)
+    elif t == "Literal" and isinstance(inner, ast.Subscript):
+        vals = [_const(x) for x in (inner.slice.elts if isinstance(inner.slice, ast.Tuple) else [inner.slice])]
+        if not all(isinstance(v, str) for v in vals):
+            return f, "Literal değerleri metin değil"
+        f.update(type="enum", values=sorted(vals))
+    elif t in ("list", "List", "dict", "Dict", "set", "Set", "tuple", "Tuple") or t in embedded:
+        f["type"] = "json"   # gömülü belge ve liste (başvuru listesi de: data.yaml'da çoklu başvuru yok)
+    elif t in ("ObjectId", "PydanticObjectId"):
+        f["type"] = "id"
+    elif t in PY_TYPES:
+        f["type"] = PY_TYPES[t]
+    elif t in enums:
+        if enums[t] is None:
+            return f, f"enum {t} değerleri okunamadı (metin değil ya da projede tek tanımlı değil)"
+        f.update(type="enum", values=enums[t])
+    else:
+        return f, f"tip {ast.unparse(inner)} tanınmadı"
+    return f, None
+
+
+def _index_keys(src: Path, notes: list[str]) -> dict[str, set[frozenset]] | None:
+    """indexes.py INDEXES: koleksiyon -> tam unique anahtar grupları (kısmi ve seyrek indeks sayılmaz); literal değilse None."""
+    path = src / "infra" / "store" / "indexes.py"
+    out: dict[str, set[frozenset]] = {}
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError):
+        return out
+    node = next((s.value for s in tree.body if isinstance(s, (ast.Assign, ast.AnnAssign)) and s.value is not None
+                 and any(_name(t) == "INDEXES" for t in (s.targets if isinstance(s, ast.Assign) else [s.target]))), None)
+    rel = path.relative_to(src).as_posix()
+    if node is None:
+        return out
+    try:
+        reg = ast.literal_eval(node)
+    except ValueError:
+        notes.append(f"{rel}:{node.lineno}: INDEXES literal değil: tekillik okunmadı")
+        return None
+    for coll, idxs in (reg.items() if isinstance(reg, dict) else []):
+        for ix in idxs if isinstance(idxs, list) else []:
+            if not isinstance(ix, dict) or ix.get("unique") is not True:
+                continue
+            if ix.get("partialFilterExpression") is not None or ix.get("sparse"):
+                continue   # kısmi ya da seyrek indeks tam tekillik değildir: tekillik sayılmaz
+            keys = [k[0] if isinstance(k, (list, tuple)) and k else k for k in ix.get("keys") or []]
+            if keys and all(isinstance(k, str) for k in keys):
+                out.setdefault(str(coll), set()).add(frozenset(keys))
+            else:
+                notes.append(f"{rel}: {coll}: indeks anahtarları okunamadı")
+    return out
+
+
+def code_collections(src: Path) -> tuple[list[dict], list[str]]:
+    """infra/store/collections/*.py belgeleri sql okuyucusunun kayıt biçiminde (module=table=dosya adı) ve okunamayanlar."""
+    index, _ = _classes(src)
+    enums = _enums(src, "value")
+    notes: list[str] = []
+    uniques = _index_keys(src, notes)
+    tables = []
+    for path in sorted((src / "infra" / "store" / "collections").glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        rel = path.relative_to(src).as_posix()
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError):
+            notes.append(f"{rel}: ayrıştırılamadı")
+            continue
+        classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and not any(_name(b).endswith("Enum") for b in n.bases)]
+        used = {n for c in classes for st in c.body if isinstance(st, ast.AnnAssign) for n in _ann_names(st.annotation)}
+        bases = {_name(b) for c in classes for b in c.bases}   # aynı dosyadaki taban ve mixin belge değildir
+        docs = [c for c in classes if c.name not in used and c.name not in bases]
+        if any(_name(b) == "Document" for c in docs for b in c.bases):
+            notes.append(f"{rel}: beanie belge sınıfı (Document, Settings, Indexed, Link) okunmaz: belgeyi dataclass ya da pydantic BaseModel yaz")
+            continue
+        if len(docs) != 1:
+            notes.append(f"{rel}: {'belge sınıfı yok' if not docs else 'birden çok belge sınıfı: ' + ', '.join(c.name for c in docs)}")
+            continue
+        cls, name = docs[0], path.stem
+        embedded = {c.name for c in classes if c is not cls and c.name not in bases}
+        rec = {"module": name, "table": name, "file": rel, "fields": {}, "unique": set((uniques or {}).get(name, set())), "partial": False,
+               "unique_unread": uniques is None}
+        chain, rec["partial"] = _base_chain(index, cls, rel, notes, lambda b: b in DOC_ROOTS)
+        for where, c in chain + [(rel, cls)]:
+            for s in c.body:
+                if not (isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)):
+                    continue
+                fname = s.target.id
+                if fname.startswith("__") or fname == "model_config" or _name(_expr(s.annotation)) in DOC_SKIP:
+                    continue
+                field, why = _doc_field(fname, s, embedded, enums)
+                if why:
+                    notes.append(f"{where}:{s.lineno}: {fname}: {why}")
+                    field = {"type": None, "pk": False}
+                rec["fields"]["id" if field.get("pk") else fname] = field
         tables.append(rec)
     return tables, notes
 
@@ -476,7 +648,9 @@ def draft(tables: list[dict], notes: list[str], data: dict | None, owner: dict[s
         if t["table"] != name:
             out.append(f"    table: {_word(t['table'])}")
         lines, unread = [], []
-        singles = {next(iter(g)) for g in t["unique"] if len(g) == 1}
+        pks = {n for n, f in t["fields"].items() if f.get("pk")} | {"_id"}
+        uniq = {g - IMPLICIT for g in t["unique"] if g - IMPLICIT and not g - IMPLICIT <= pks}   # kiracı kapsamlı unique kiracısız yazılır (kıyas da öyle)
+        singles = {next(iter(g)) for g in uniq if len(g) == 1}
         for fname, f in t["fields"].items():
             if f.get("pk") or fname in IMPLICIT:
                 continue
@@ -491,6 +665,8 @@ def draft(tables: list[dict], notes: list[str], data: dict | None, owner: dict[s
                     missing.setdefault(to, feat)
                     comments.append("hedef tablo modellerde yok: alansız varlık olarak eklendi")
                 od = f.get("on_delete") or "no_action"
+                if "on_delete" in f and f["on_delete"] is None:
+                    comments.append("nosql: silinince davranışı uygulama kuralıdır, on_delete'i seç")
                 bits += [f"to: {_word(to)}", f"on_delete: {od if od in ON_DELETE else 'no_action'}"]
                 if od not in ON_DELETE:
                     comments.append(f"kodda on_delete {od} desteklenmiyor: kodu {', '.join(ON_DELETE)} değerlerinden birine çevir")
@@ -505,7 +681,7 @@ def draft(tables: list[dict], notes: list[str], data: dict | None, owner: dict[s
             out.append("    fields:")
             out += lines
             out += [f"      # {x}: tipi okunamadı; koda bakıp elle yaz ({{type: …}})" for x in unread]
-        groups = sorted(sorted(g) for g in t["unique"] if len(g) > 1)
+        groups = sorted(sorted(g) for g in uniq if len(g) > 1)
         if groups:
             out.append("    unique: [" + ", ".join("[" + ", ".join(map(_word, g)) + "]" for g in groups) + "]")
         if t.get("partial"):
@@ -600,7 +776,7 @@ def diff(data: dict, tables: list[dict], due=None) -> tuple[list[str], list[str]
                 to_keys = keys_of(to, ents[to]) if isinstance(ents.get(to), dict) else []
                 if tgt != to and not any(x["table"] == c.get("to_table") and x["module"] in to_keys for x in tables):
                     errs.append(f"{where}: ref hedefi planda {f.get('to')}, kodda {tgt}")
-                if f.get("on_delete", "no_action") != c.get("on_delete"):
+                if c.get("on_delete") is not None and f.get("on_delete", "no_action") != c.get("on_delete"):   # nosql: kodda yok
                     errs.append(f"{where}: on_delete planda {f.get('on_delete', 'no_action')}, kodda {c.get('on_delete')}")
             if want == "enum" and "values" in c:
                 plan_v, code_v = set(map(str, f.get("values") or [])), set(c["values"])
@@ -611,8 +787,11 @@ def diff(data: dict, tables: list[dict], due=None) -> tuple[list[str], list[str]
                                 + (" (kodda üye adları kıyaslanır: SQLAlchemy Enum adı saklar)" if c.get("by_name") else ""))
         planned = {frozenset([n]) for n, f in fields.items() if isinstance(f, dict) and f.get("unique")}
         planned |= {frozenset(map(str, g)) for g in (spec.get("unique") or []) if isinstance(g, list)}
-        for g in sorted(planned ^ t["unique"], key=lambda s: sorted(s)):
-            if g in planned and t["partial"]:   # unique okunmayan tabanda olabilir
+        strip = lambda gs: {g - IMPLICIT for g in gs if g - IMPLICIT}   # kiracı kapsamlı unique planda kiracısız yazılır
+        planned = strip(planned)
+        pks = {n for n, c in code.items() if c.get("pk")} | {"_id"}   # Mongo kimliği
+        for g in sorted(planned ^ {g for g in strip(t["unique"]) if not g <= pks}, key=lambda s: sorted(s)):   # kimlik zaten tekil
+            if g in planned and (t["partial"] or t.get("unique_unread")):   # unique okunmayan tabanda ya da kayıtta olabilir
                 continue
             side = "planda var, kodda yok" if g in planned else "kodda var, planda yok"
             errs.append(f"{name}: unique ({', '.join(sorted(g))}) {side}")

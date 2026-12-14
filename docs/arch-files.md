@@ -56,7 +56,7 @@ tests:
   root: tests
   groups: [unit]
   run: "python3 tests/runner.py {ids}"
-  # env: {up: "docker compose -p app-gate -f deploy/docker/compose.yaml up -d --wait db", migrate: "alembic upgrade head && alembic downgrade -1 && alembic upgrade head", run: "DATABASE_URL=postgresql://app_user:app@localhost:55432/app python -m pytest {ids}", down: "docker compose -p app-gate -f deploy/docker/compose.yaml down -v"}
+  # env: {up: "docker compose -p app-gate -f deploy/docker/compose.yaml up -d --wait db", migrate: "alembic upgrade head && alembic downgrade -1 && alembic upgrade head && alembic check", run: "DATABASE_URL=postgresql://app_user:app@localhost:55432/app python -m pytest {ids}", down: "docker compose -p app-gate -f deploy/docker/compose.yaml down -v"}
 exceptions: []
 allow_files: []
 confine: {}
@@ -187,13 +187,28 @@ Durum alanı yoktur: FR'nin karşılanıp karşılanmadığı akışların `sati
 
 **Kim görür.** Writer ve reviewer işin akışlarını karşılayan FR satırlarını ve işin varlıklarının `data.yaml` satırını `nightshift show <iş> --for writer|reviewer` ile alır. Tahta fazın karşılanan FR sayısını (`nightshift plan`), `nightshift plan tasks --reqs` FR başına akışı ve görevi, `nightshift digest` rollere göre listeyi gösterir.
 
+**nosql profilinde.** Koleksiyon `infra/store/collections/<ad>.py` dosyasıdır; koleksiyon (ve varlık) adı dosya adıdır, repo'nun `collection = "<ad>"`'ı ve indeks kaydı aynı adı taşır. Dosyada tek belge sınıfı durur (dataclass ya da pydantic `BaseModel`); aynı dosyada alan tipi olarak kullanılan sınıflar gömülü belgedir. Yalnız ek açıklamalı alanlar okunur; `ClassVar`, `model_config`, varsayılan değer ve `Field(...)` yok sayılır.
+
+| Kod | Plan tipi |
+|---|---|
+| `id`, `_id` ya da `Field(alias="_id")` | `id` (planda yazılmaz) |
+| `Annotated[str, Ref("<koleksiyon>")]` (`ObjectId` de olur; `Ref` `collections/__init__.py`'de) | `ref`; silinince davranışı uygulama kuralıdır: planda `on_delete` yazılır ama kodla kıyaslanmaz, onay ekranında "uygulama kuralı" diye görünür, uygulandığını akışın testi gösterir |
+| `Literal["a", "b"]` ya da projedeki `Enum` sınıfı | `enum`; değerler üye **değerleridir** (Mongo değeri saklar) |
+| `list[...]`, `dict`, gömülü belge sınıfı | `json` (başvuru listesi de: çoklu başvuru planda yazılmaz) |
+| `ObjectId`, `PydanticObjectId` (başvuru değilse) | `id` |
+| öteki Python tipleri | sql tablosundaki gibi |
+
+Tekillik `infra/store/indexes.py` `INDEXES = {"<koleksiyon>": [{"keys": [...], "unique": True}]}` literalinden okunur; anahtar `"email"` ya da pymongo biçimi `("email", 1)`. `partialFilterExpression` ya da `sparse` taşıyan indeks tam tekillik değildir, tekillik sayılmaz (planda `unique` yazma); `INDEXES` literal değilse tekillik okunamaz ve kıyaslanmaz. Beanie belge sınıfı (`Document`, `Settings.name`, `Indexed`, `Link`) okunmaz: beanie istemci olarak kullanılabilir, belge dataclass ya da pydantic modeli olarak yazılır.
+
+**Kiracı.** `tenant_id` tekillik gruplarında iki yanda da yok sayılır: kodda `(tenant_id, email)` olan kiracı kapsamlı tekillik planda `email: {unique: true}` diye yazılır (sql ve nosql; `draft --data` de böyle basar). Kıyas kiracı kapsamlı ile bütün kiracılarda geçerli tekilliği ayırmaz: kiracı kapsamını kiracı kararı ve RLS ya da `TenantRepo` sağlar.
+
 **Var olan projede başlamak.** `nightshift layout draft --data` koddaki modellerden taslak basar (yazmaz); Bağlama adımında kullanıcıya düz dille gösterilir, onaylanınca dosyaya yazılır. Gereksinim dosyası ise yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
 
 ---
 
 ## arch/data.yaml
 
-**Ne:** planlı veri modeli. Her varlık (tablo) için sahip özellik, alanlar ve ilişkiler. Dosya isteğe bağlıdır; **varsa veri sahipliğinin tek yeridir** (`architecture.yaml` `owns` durmaz, O1 sahipliği buradan okur) ve `nightshift layout check` (`DM`) ile `nightshift layout data-diff` planı koddaki model sınıflarıyla kıyaslar.
+**Ne:** planlı veri modeli. Her varlık (tablo) için sahip özellik, alanlar ve ilişkiler. Dosya isteğe bağlıdır; **varsa veri sahipliğinin tek yeridir** (`architecture.yaml` `owns` durmaz, O1 sahipliği buradan okur) ve `nightshift layout check` (`DM`) ile `nightshift layout data-diff` planı koddaki model sınıflarıyla (nosql'de koleksiyon belgeleriyle) kıyaslar.
 **Kim yazar:** ana oturum, bu belgeye göre ve kullanıcının onayıyla; `nightshift layout migrate` eski `owns`'u buraya taşır: her anahtar kendi varlığı olur (`{feature: <ad>}`; repo modülünü modelin varlığına bağlamak istersen sonra onun `modules`'una taşırsın). Bir anahtarın iki sahibi varsa ya da dosyaların yazımı güvenle düzenlenemiyorsa `elle:` der ve hiçbir şey yazmaz.
 **Elle düzenlenir mi:** Yalnız insan onayıyla. Dosyayı değiştiren iş `nightshift close`'da insan onayı ister; alt ajanlar Bash ile yazamaz.
 

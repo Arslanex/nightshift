@@ -266,6 +266,29 @@ Zincir: **FR (ne) → akış (nasıl; `satisfies`) → paket (akışın `uses`'u
 
 Her dilim kendi belgesini birlikte günceller; 4. dilim bütün akışı tek metinde toplar.
 
+## 10. 6. dilim tasarımı: nosql ve kapı veritabanı (2. sürüm, inceleme sonrası)
+
+**Karar 1. Veritabanına bağlanan yeni araç yok.** Plan ↔ kod kıyası statiktir (`data-diff`). Kod ↔ kapı veritabanı (faz kapısında kaldırılan, yayındaki değil) farkını projenin aracı bulur: sql profilinde `alembic check` (1.9+; modelleri `upgrade` edilmiş veritabanıyla autogenerate üzerinden kıyaslar, fark varsa sıfır dışı çıkar). Yapılan:
+- Ortam kapısı örneği `tests.env.migrate` `... && alembic check` ile biter.
+- `layout check` DM uyarısı (hata değil; metinde arama kırılgandır): sql profili, data.yaml ve `alembic.ini` var, `tests.env.migrate` tanımlı ama `alembic check` geçmiyor → "model değişip göç yazılmadıysa faz kapısı fark etmez: migrate adımının sonuna `alembic check` ekle".
+- Belge sınırları yazar: `env.py`'de `target_metadata` bütün modelleri almalı (`alembic init` `None` bırakır); autogenerate enum değer değişikliğini, CHECK kısıtını, `server_default`'u ve RLS politikasını görmez.
+- nosql'de şema göçü yok; indeks kaydını uygulama açılışta kurar. Kapı denetimi yok.
+
+**Karar 2. nosql statik okuma, var olan yazımdan** (`examples/projects/identity`): yeni bildirim yok.
+- **Koleksiyon adı dosya adıdır:** `infra/store/collections/<ad>.py` → `<ad>` (repo'nun `collection = "<ad>"`'ı ve `INDEXES` anahtarı aynı adı taşır). Belge sınıfı modüldeki tek üst düzey sınıftır (Enum ve aynı modülde alan tipi olarak kullanılan gömülü sınıflar hariç); birden çoksa "okunamadı".
+- **Sınıf:** dataclass ya da pydantic `BaseModel` (taban/mixin çözümü sql'deki gibi). Yalnız ek açıklamalı alanlar okunur; `ClassVar`, `model_config`, dunder atamalar, varsayılan değer ve `Field(...)` yok sayılır (yalnız `alias="_id"` okunur).
+- **Kimlik:** `id` ya da `_id` adlı ya da `alias="_id"` taşıyan alan `id` tipidir (`ObjectId`, `PydanticObjectId`, `str`, `UUID`).
+- **Tipler:** `Optional`/`| None` null; `Literal["a", "b"]` ya da proje Enum'u enum, **değerleriyle** (Mongo değeri saklar; sql'deki ad okuması burada yok); `list`, `dict`, gömülü sınıf `json`; başvuru listesi de `json` (data.yaml'da çoklu başvuru yok).
+- **Başvuru:** `Annotated[str, Ref("<koleksiyon>")]` (`ObjectId` de olur). `Ref` `collections/__init__.py`'deki etkisiz işarettir (iskelet yazar). Silinince davranışı kodda yoktur: nosql kıyasında `on_delete` karşılaştırılmaz, onay ekranında "(uygulama kuralı)" diye gösterilir; uygulandığını akışın testi gösterir.
+- **Tekillik:** `indexes.py` `INDEXES = {"<koleksiyon>": [{"keys": [...], "unique": True}]}`; anahtar `"email"` ya da pymongo biçimi `("email", 1)` (ada indirgenir). `partialFilterExpression` ya da `sparse` taşıyan unique sql unique'ine eşit değildir: okunamadı. Literal değilse okunamadı.
+- **Kiracı:** `tenant_id` (IMPLICIT) tekillik gruplarında iki yanda da yok sayılır (sql'de de: kiracı kapsamlı unique planda `email: unique` diye yazılır).
+- **Beanie kapsam dışı:** `Document` tabanlı sınıf (`Settings.name`, `Indexed`, `Link`) "okunamadı: beanie belge sınıfı okunmaz" olur; beanie istemci olarak kullanılabilir, kıyas için belge dataclass/pydantic yazılır.
+- Okuyucu sql okuyucusunun kayıt biçimini üretir (`module, table, file, fields, unique, partial`): `diff`, `draft --data`, `data-diff`, DM ve faz kapısı nosql'de de çalışır.
+
+**Kapsam dışı:** eşlemeli yerleşim, DynamoDB tek tablo tasarımı, beanie belge sınıfı.
+
+**Testler:** identity örneği ile `data-diff`; Enum değer kıyası; `_id` alias'ı; Ref ve on_delete atlanması; tuple ve partial indeks; beanie "okunamadı"; kiracılı unique (sql ve nosql); `alembic check` uyarısı (alembic.ini varken).
+
 ## 3. turdan değişenler
 
 - Kapanış: `phase_complete` görev tabanlı kaldı; data-diff ve FR kapsamı advance/archive içinde, birleştirmeden sonra; düşen kapı fazı `active`'e döndürür, `next` söyler.
