@@ -16,10 +16,10 @@ nightshift'te iş iki aşamadır ve ikisi ayrı komuttur:
 Her soru tek bir karardır ve hep aynı biçimdedir:
 
 - neye karar verildiği, günlük dille tek cümle;
-- iki ile dört seçenek, önerilen başta ve gerekçesiyle;
+- iki ya da üç seçenek, önerilen başta ve gerekçesiyle; sonda "bilmiyorum, sen karar ver";
 - sonradan değiştirmenin bedeli.
 
-"Bilmiyorum, sen karar ver" her zaman geçerlidir: öneri uygulanır ve varsayım olarak kaydedilir; onay anında bütün varsayımları liste hâlinde görürsün. Sana sorulmayanlar: çerçeve, veritabanı, şema, dosya yapısı, süre tahmini. Geri alınması pahalı olanlar (veriyi kim görür, giriş yöntemi, para, silinen verinin akıbeti, yasal yükümlülük) tahmin edilmez, sorulur. Kendi fikrini söylersen nightshift sorgusuz kabul etmez: riskini ve bir alternatifi bir kez söyler, karar senindir.
+"Bilmiyorum, sen karar ver" her zaman geçerlidir: öneri uygulanır ve varsayım olarak kaydedilir; onay anında bütün varsayımları liste hâlinde görürsün. Sana sorulmayanlar: çerçeve, veritabanı, şema, dosya yapısı, süre tahmini. Geri alınması pahalı olanlar (veriyi kim görür, giriş yöntemi, para, silinen verinin akıbeti, yasal yükümlülük) tahmin edilmez, sorulur; giriş yöntemi, platform, hesap yapısı ve gelir öneri olarak sana açıkça onaylatılır. Kendi fikrini söylersen nightshift sorgusuz kabul etmez: riskini ve bir alternatifi bir kez söyler, karar senindir.
 
 ## Soru bütçesi
 

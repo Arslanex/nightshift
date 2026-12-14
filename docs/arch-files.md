@@ -496,7 +496,7 @@ Listeyi yazmadan görmek: `nightshift layout baseline --list` (kural ve pakete g
 **Kim yazar:** ana oturum, kullanıcıyla konuşarak ve onayıyla. Alt ajanlar yazamaz (koruma engeller). Var olan projede bir kez geriye dönük yazılır (koddan çıkan özellik haritası kullanıcıya doğrulatılır).
 **Elle düzenlenir mi:** Evet, insan onayıyla.
 
-Başlıklar sabittir (Türkçe, bir sayfayı geçmez): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına özellik kartı: amaç, kullanan, slug (feature paketinin adı), bağlı olduğu özellik; yetenekler ve fazları `requirements.yaml`'da, veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış servis `system.yaml` `resources`'ta durur, kartta tekrar edilmez) · `Ekranlar` (frontend varsa düz liste, denetlenmez; rol adları `actors`'tan) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
+Başlıklar sabittir (Türkçe, en çok 60 satır; özellik kartı ve temel karar tek satır, gerekçe `decisions.yaml`'da; kartlar sığmıyorsa sınır kartlar kadar uzar, öteki bölümler kısalır): `Ürün` · `Kim için, hangi sorun` · `Başarı ölçüsü` · `İştah` · `Kapsam dışı` · `Özellikler` (özellik başına özellik kartı: amaç, kullanan, slug (feature paketinin adı), bağlı olduğu özellik; yetenekler ve fazları `requirements.yaml`'da, veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış servis `system.yaml` `resources`'ta durur, kartta tekrar edilmez) · `Ekranlar` (frontend varsa düz liste, denetlenmez; rol adları `actors`'tan) · `Temel kararlar` · `En riskli varsayım` · `Neden başarısız olabilir` · `Fazlar` · `Varsayımlar` · `Sözlük`.
 
 ---
 

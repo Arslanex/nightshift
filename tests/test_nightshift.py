@@ -1138,10 +1138,15 @@ class PluginBundle(unittest.TestCase):
         outsider = (root / "agents" / "outsider.md").read_text()
         self.assertIn("tools: Read\n", outsider)                  # yazamaz, komut koşamaz, arayamaz
         self.assertIn("Çözüm önerme", outsider)
+        self.assertIn("Maddesi olmayan başlığı hiç yazma", outsider)
+        self.assertNotIn("bulamadıysan \"önemli bir boşluk görmedim\" yaz", outsider)   # dolguya iten eski cümle
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
         for must in ("nightshift:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
                      "arşivlenmeden", "AskUserQuestion", "özellik kartı", "planned:", "Faz hazırlığı", "nightshift layout reqs", "en çok 5 tur",
-                     "Yeni özellik düşük sayılmaz", "## Bağlama", "nightshift layout ownership --write"):
+                     "Yeni özellik düşük sayılmaz", "## Bağlama", "nightshift layout ownership --write",
+                     "Tur 1 biter bitmez rolleri `arch/requirements.yaml`'a yaz", "en çok 60 satır",       # Aşama 1 simülasyonu bulguları
+                     "`arch/product.md` bu cevaptan sonra yazılır", "başına ya da sonuna talimat",
+                     "`arch/` dışına not yazma", "cevapsız kalırsa `status: open`", "dördü de (giriş yöntemi, platform"):
             self.assertIn(must, shape, must)
         self.assertIn("/nightshift:shape", (root / "skills" / "start" / "SKILL.md").read_text())
         self.assertIn("/nightshift:shape", (root / "README.md").read_text())
