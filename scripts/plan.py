@@ -780,16 +780,17 @@ class Plan:
         return {n: str(a.get("risk") or "sınıfsız") for n, a in areas.items()
                 if isinstance(a, dict) and self.c.requires_for(self.project, a.get("risk")).get("approval")}
 
-    def scope_snapshot(self, commit: str) -> tuple[dict | None, set[str]]:
+    def scope_snapshot(self, commit: str) -> tuple[dict | None, set[str], dict | None]:
         """Onaylanan commit'teki gereksinimler (fazın FR listesi oradan okunur; dosya sonradan değişirse kapsam düşer)
         ve o commit'te mimari bildirimde duran paketler (`inventory` ve `planned:`; klasörü henüz yoksa da onları açan görev
-        yeni paket sayılmaz). Okunamazsa (None, set())."""
+        yeni paket sayılmaz) ve o commit'teki veri modeli. Okunamazsa (None, set(), None)."""
         if commit not in self._scope:
             lay = self.std()[0]
             with tempfile.TemporaryDirectory() as tmp:
                 arch = subprocess.run(["git", "archive", commit, "arch"], cwd=self.project.root, capture_output=True)
                 ok = arch.returncode == 0 and subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, capture_output=True).returncode == 0
                 data, bad = lay.requirements().read(Path(tmp), self.c.parse_yaml) if ok else (None, "okunamadı")
+                dm = lay.datamodel().read(Path(tmp), self.c.parse_yaml)[0] if ok else None
                 planned: set[str] = set()
                 man = Path(tmp) / lay.MANIFEST
                 try:
@@ -800,19 +801,39 @@ class Plan:
                 for block in (pl, inv):
                     if isinstance(block, dict):
                         planned |= {f"{layer}/{n}" for layer, names in block.items() if isinstance(names, list) for n in names}
-                self._scope[commit] = (None, set()) if bad or data is None else (data, planned)
+                self._scope[commit] = (None, set(), None) if bad or data is None else (data, planned, dm)
         return self._scope[commit]
 
-    def scope_drift(self, commit: str) -> bool:
-        """Gereksinim ya da veri modeli dosyası onaylanan commit'ten beri değişti (commit'lenmemiş ve izlenmeyen dahil)."""
-        key = (commit, "drift")
+    def phase_view(self, req: dict | None, dm: dict | None, pid: str) -> str:
+        """Fazın kapsamını belirleyen dilim: FR satırları, andıkları kurallar, okuyup yazdıkları varlıkların ve onların ref hedeflerinin planı
+        (karşılaştırma için sıralı JSON). Başka fazın satırı ya da varlığı değişince bu dilim değişmez."""
+        lay = self.std()[0]
+        R, D = lay.requirements(), lay.datamodel()
+        frs = [r for r in R.rows(req) if r.get("phase") == pid]
+        used = {x for r in frs for x in R.targets(r, "rules")}
+        names = {m.group(1) for r in frs for k in ("reads", "writes") for x in R.targets(r, k) if (m := R.TARGET.match(x))}
+        rules = [x for x in ((req or {}).get("rules") or []) if isinstance(x, dict) and x.get("id") in used]
+        ents = D.entities(dm)
+        names |= {str(f.get("to")) for e in list(names) for f in ((ents.get(e) or {}).get("fields") or {}).values()
+                  if isinstance(f, dict) and f.get("type") == "ref" and f.get("to")}   # bağlandıkları varlıklar da
+        return json.dumps({"frs": frs, "rules": rules, "entities": {e: ents.get(e) for e in sorted(names)}},
+                          sort_keys=True, ensure_ascii=False, default=str)
+
+    def scope_drift(self, commit: str, pid: str) -> bool:
+        """Fazın kapsam dilimi (phase_view) onaylanan commit'ten beri değişti (commit'lenmemiş ve izlenmeyen dahil)."""
+        key = (commit, "drift", pid)
         if key not in self._scope:
             lay = self.std()[0]
-            files = [lay.requirements().FILE, lay.datamodel().FILE]
-            changed = self.c.git(["diff", "--quiet", commit, "--", *files], self.project.root)[0] != 0
-            untracked = self.c.git(["ls-files", "--others", "--exclude-standard", "--", *files], self.project.root)[1]
-            self._scope[key] = changed or bool(untracked)
+            then, _, then_dm = self.scope_snapshot(commit)
+            req = lay.requirements().read(self.project.root, self.c.parse_yaml)[0]
+            dm = lay.datamodel().read(self.project.root, self.c.parse_yaml)[0]
+            self._scope[key] = self.phase_view(then, then_dm, pid) != self.phase_view(req, dm, pid)
         return self._scope[key]
+
+    def scope_dropped(self, pid: str, ph: dict) -> bool:
+        """Kapsam onaylı fazın kapsam dilimi onaydan sonra değişti: kapsam onayı bu fazda artık hiçbir görevi kapsamaz."""
+        sc = approval(ph).get("scope")
+        return isinstance(sc, dict) and bool(sc.get("commit")) and self.scope_drift(str(sc["commit"]), pid)
 
     def out_of_scope(self, pid: str, ph: dict, tid: str) -> str | None:
         """Onaydan sonra eklenen görev kapsam onayıyla kapsanıyor mu; kapsanmıyorsa nedeni, kapsanıyorsa None.
@@ -832,9 +853,10 @@ class Plan:
             return "kapsam onayı yok"
         commit, t = str(sc["commit"]), ph["tasks"][tid]
         lay, cfg, _ = self.std()
-        if self.scope_drift(commit):
-            return f"{lay.requirements().FILE} ya da {lay.datamodel().FILE} kapsam onayından ({commit[:8]}) sonra değişti"
-        data, planned = self.scope_snapshot(commit)
+        if self.scope_drift(commit, pid):
+            return (f"fazın FR satırları ya da kullandığı varlıklar ({lay.requirements().FILE}, {lay.datamodel().FILE}) "
+                    f"kapsam onayından ({commit[:8]}) sonra değişti")
+        data, planned, _ = self.scope_snapshot(commit)
         if data is None:
             return f"onaylı commit {commit[:8]} okunamadı"
         if cfg is None:
@@ -969,17 +991,29 @@ class Plan:
             self.scope_refusal(pid, classes)
         elif not live:
             raise self.c.Refuse(f"{pid} fazında görev yok; önce nightshift plan add (ya da FR'li fazı --scope ile onayla)")
+        elif drafts := self.drafts():   # kullanıcı commit'lenmiş planı onaylar (kapsam onayıyla aynı kural)
+            raise self.c.Refuse(f"{pid} onaylanamaz: {', '.join(drafts)} commit'lenmemiş; önce commit'le, sonra onayla")
         risky = []
-        for tid, t in live.items():
-            reason = self.risky(tid, t)
-            if reason:
-                risky.append(f"{tid}: {reason}")
-            if t.get("status") == "proposed":
-                t["status"] = "todo"
-        ph["approved"] = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project),
-                          "tasks": sorted(live), "risky": [r.split(":")[0] for r in risky]}
-        if scope:
-            ph["approved"]["scope"] = {"commit": self.c.git(["rev-parse", "HEAD"], self.project.root)[1], "classes": sorted(set(classes))}
+        ph["approved"] = rec = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project)}
+        reasons = {tid: self.risky(tid, t) for tid, t in live.items()}
+        if scope:   # kullanıcı görevleri değil FR'leri ve alanları onaylar: var olan görev de kapsam kurallarıyla değerlendirilir
+            rec.update(tasks=[], risky=[], scope={"commit": self.c.git(["rev-parse", "HEAD"], self.project.root)[1],
+                                                  "classes": sorted(set(classes))})
+            self._scope.clear()
+            for tid in live:
+                why_out, reason = self.out_of_scope(pid, ph, tid), reasons[tid]
+                if why_out:
+                    warnings.append(f"{tid} kapsam dışı, onaylanmadı ({why_out}): onay isterse nightshift plan approve {tid} "
+                                    "ya da kapanışta kullanıcıya sorulur")
+                elif reason:
+                    risky.append(f"{tid}: {reason} (kapsam onayı)")
+        else:
+            for tid, t in live.items():
+                if reasons[tid]:
+                    risky.append(f"{tid}: {reasons[tid]}")
+                if t.get("status") == "proposed":
+                    t["status"] = "todo"
+            rec.update(tasks=sorted(live), risky=[r.split(":")[0] for r in risky])
         self.save(pid, ph)
         return ph, risky, warnings
 
@@ -1127,7 +1161,8 @@ class Plan:
                              + (f" ({', '.join(open_[:6])}{', …' if len(open_) > 6 else ''})" if open_ else ""))
                 continue
             lines.append(f"{pid:4} {ph.get('status', 'planned'):8} {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else "")
-                         + (" (kapsam onaylı)" if approval(ph).get("scope") else ""))
+                         + ((" (kapsam düştü: yeniden onay)" if self.scope_dropped(pid, ph) else " (kapsam onaylı)")
+                            if approval(ph).get("scope") else ""))
             frs = self.fr_progress(pid)
             if not tasks:
                 lines.append("     görev yok" + (f" · {frs}" if frs else ""))
@@ -1160,7 +1195,7 @@ class Plan:
             lines.append(f"{self.std()[0].requirements().FILE} okunamadı ({bad}): FR sayıları gösterilmiyor; nightshift plan check")
         drafts = self.drafts()
         if lines and drafts:
-            lines.append(f"onaysız taslak: {', '.join(drafts)} commit'lenmemiş (plan onayı commit'i anar; onaylanınca commit'le)")
+            lines.append(f"onaysız taslak: {', '.join(drafts)} commit'lenmemiş (onay commit'lenmiş hâle dayanır: önce commit'le, sonra onayla)")
         return lines or ["faz yok: nightshift plan phase P1 --title \"...\" --activate"]
 
     def fr_progress(self, pid: str) -> str:
@@ -1626,9 +1661,15 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                     else:
                         print(f"onay   {tid}: {reason} — onay bekliyor: nightshift plan approve {tid if pid == LANE else pid} (onaysız kapanışta kullanıcıya sorulur)")
             ap = approval(ph)
+            dropped = pl.scope_dropped(pid, ph)
+            if dropped:
+                print(f"onay   {pid}: kapsam onayı düştü: fazın FR satırları ya da kullandığı varlıklar onaydan sonra değişti; "
+                      f"kullanıcı yeniden onaylar: {pl.reapprove_hint(pid, ap.get('scope'))}")
             gaps = pl.approval_gaps(pid, ph) if ap else []
             if gaps:
-                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} ({pl.reapprove_hint(pid, ap.get('scope'))} ile yeniden onaylat)")
+                hint = (f"{pl.reapprove_hint(pid, ap.get('scope'))} ile yeniden onaylat" if dropped or not ap.get("scope")
+                        else "nightshift plan approve <görev> ile tek tek onaylat ya da aşağıdaki nedeni düzelt")
+                print(f"onay   {pid}: onaydan sonra eklenen görevler onaysız: {', '.join(gaps)} ({hint})")
                 if ap.get("scope"):
                     for tid in gaps:   # out_of_scope önbellekli: approval_gaps'in hesabı yeniden kullanılır
                         print(f"       {tid}: kapsam dışı: {pl.out_of_scope(pid, ph, tid)}")
@@ -1712,7 +1753,10 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                           data={"kind": "plan_approved", "tasks": ph["approved"]["tasks"], **({"scope": sc} if sc else {})})
             if sc:
                 frs = pl.fr_cover(a.task)[0]
-                print(f"{a.task} kapsamı onaylandı: {len(frs)} FR ({', '.join(frs)}), commit {sc['commit'][:8]}, {len(ph['approved']['tasks'])} görev")
+                live = [tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED]
+                inside = sum(pl.in_scope(a.task, ph, tid) for tid in live)
+                print(f"{a.task} kapsamı onaylandı: {len(frs)} FR ({', '.join(frs)}), commit {sc['commit'][:8]}, "
+                      f"{len(live)} açık görev ({inside} kapsam içi, {len(live) - inside} kapsam dışı)")
                 for name, risk in pl.approval_areas().items():   # her onay isteyen alan ayrı satır: kullanıcı neyi onayladığını görsün
                     print(f"  alan {name} ({risk}): " + ("onaylandı, hazırlıkta eklenen görev sormadan kapanır" if name in sc["classes"]
                                                         else "onaylanmadı, bu alana dokunan eklenen görev yeniden onay ister"))
@@ -1932,7 +1976,7 @@ def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
 
 
 GATE_FIX = ("düzelt: satırda çare varsa uygula, düzeltme görevi ekle (nightshift plan add {pid} --kind fix …) ya da planı değiştir "
-            "(FR'nin phase'i, data.yaml kararla); değişiklikten sonra kapı yeniden koşar (nightshift plan advance; elle yürütülen "
+            "(FR'nin phase'i, data.yaml kararla; FR'nin taşındığı kapsam onaylı faz yeniden kapsam onayı ister); değişiklikten sonra kapı yeniden koşar (nightshift plan advance; elle yürütülen "
             "fazda nightshift archive). Değişiklik olmadan aynı farkı bulur: dur, kullanıcıya sor")
 
 

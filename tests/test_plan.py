@@ -930,7 +930,7 @@ class AutonomousPlan(unittest.TestCase):
             self.assertIn(want, preview)
         self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())
         out = r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, kapsamı ve depo alanını onaylıyorum")
-        for want in ("P1 kapsamı onaylandı: 1 FR (FR-0001)", "0 görev", "alan store (C3): onaylandı"):
+        for want in ("P1 kapsamı onaylandı: 1 FR (FR-0001)", "0 açık görev", "alan store (C3): onaylandı"):
             self.assertIn(want, out)
         self.assertIn("P1   active   Kütüphane (kapsam onaylı)", r.out("plan"))
         self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))
@@ -953,7 +953,7 @@ class AutonomousPlan(unittest.TestCase):
         check = r.nightshift("plan", "check", "P1", ok=False).stdout                    # features/yyy ayrıca plan hatası
         self.assertIn(f04, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1))   # onaydan sonra yazılan akış, onaylı FR
         self.assertIn(f"{f02}: kapsam dışı: akışı fazın onaylı FR'lerinden birini karşılamıyor (satisfies): downloads.downloads.request", check)
-        self.assertIn("nightshift plan approve P1 --scope --class store ile yeniden onaylat", check)   # ipucu kapsamı korur
+        self.assertIn("nightshift plan approve <görev> ile tek tek onaylat", check)   # kapsam onayı yenilemek bu görevleri onaylamaz
         self.assertIn(f"{f03}: kapsam dışı: onaylı commit'in mimari bildiriminde olmayan yeni paket açıyor: features/yyy", check)
         self.assertIn(f"{a01}: kapsam dışı: akışı yok", check)                            # bağlanmamış mimari görev
         r.out("plan", "edit", f04, "--after", a01)                                         # akış görevi planlı paketi bekler
@@ -976,6 +976,9 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("akış commit'lenmemiş: arch/flows/library/library.yaml", r.out("next"))   # next de söyler, take'e kalmaz
         r.commit("görevler")
         self.assertNotIn(f"{a01}", re.search(r"(?s)onay bekleyen öneri:.*|$", r.out("next")).group(0))   # kapsam içi mimari görev öneri değil
+        again = r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, yine")   # ipucundaki yeniden onay
+        self.assertIn(f"uyarı {f02} kapsam dışı, onaylanmadı", again)                    # var olan kapsam dışı görevi süpürmez
+        self.assertIn(f"onaylı riskli görev {i01}: risk C3 (store) (kapsam onayı)", again)
         self.assertIn(f"kapsam dışı: akışı fazın onaylı", r.nightshift("take", f02, ok=False).stderr)
         r.out("take", i01)                                                              # kapsam içi: başlar
         change(r, "W-0001", "src/app/infra/store/client.py")
@@ -984,7 +987,31 @@ class AutonomousPlan(unittest.TestCase):
         r.out("take", a01)                                                              # gece eklenen mimari görev de başlar (proposed doğsa da)
         (r.root / "arch/requirements.yaml").write_text((r.root / "arch/requirements.yaml").read_text().replace("kitaplığı görür", "kitaplığı süzer"))
         r.commit("gereksinim değişti")
-        self.assertIn(f"{f01}: kapsam dışı: arch/requirements.yaml ya da arch/data.yaml kapsam onayından", r.out("plan", "check", "P1"))
+        self.assertIn(f"{f01}: kapsam dışı: fazın FR satırları ya da kullandığı varlıklar", r.out("plan", "check", "P1"))
+        self.assertIn("P1: kapsam onayı düştü", r.out("plan", "check", "P1"))       # görevi olmasa da söylenir
+        self.assertIn("nightshift plan approve P1 --scope --class store ile yeniden onaylat", r.out("plan", "check", "P1"))
+        self.assertIn("(kapsam düştü: yeniden onay)", r.out("plan"))
+
+    def test_dropped_scope_is_said_before_preparing_the_phase(self):
+        r = self.scoped_repo()
+        r.commit("plan")
+        r.out("plan", "approve", "P1", "--scope", "--why", "evet")
+        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))
+        req = r.root / "arch/requirements.yaml"
+        req.write_text(req.read_text().replace("kitaplığı görür", "kitaplığı süzer"))   # görevsiz fazda da düşer
+        out = r.out("next")
+        self.assertIn("P1 kapsam onayı düştü", out)
+        self.assertNotIn("kapsam onaylı ama görevi yok", out)                         # gece hazırlığa girmez
+        self.assertIn("P1: kapsam onayı düştü", r.out("plan", "check", "P1"))
+
+    def test_phase_approval_needs_committed_requirements(self):
+        r = self.scoped_repo()                                                          # requirements/data commit'lenmemiş
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        self.assertIn("önce commit'le, sonra onayla", r.out("plan"))
+        self.assertIn("commit'lenmemiş; önce commit'le, sonra onayla",
+                      r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False).stderr)   # görev onayı da kapsam onayı gibi
+        r.commit("plan")
+        r.out("plan", "approve", "P1", "--why", "evet")
 
     def test_scope_exemption_needs_every_touched_approval_area_and_a_clean_plan(self):
         two = RISKY.replace("risk:\n  C0:", "  plans:\n    paths: [\"src/app/lib/media_plan/**\"]\n    rules: .claude/rules/backend.md\n"
@@ -1010,7 +1037,10 @@ class AutonomousPlan(unittest.TestCase):
         check = r.nightshift("plan", "check", "P1", ok=False).stdout
         self.assertNotIn(f"{flowed}: kapsam dışı", check)                               # yalnız store onayı yeter (--class arch gerekmez)
         self.assertIn(f"{both}: kapsam dışı: onay isteyen alan plans", check)
-        r.git("rm", "-q", "--cached", "arch/data.yaml")                                  # izlenmeyen dosya da kapsamı düşürür
+        req = r.root / "arch/requirements.yaml"                                        # başka fazın FR'si değişince P1 kapsamı kalır
+        req.write_text(req.read_text().replace("indirme ister", "indirmeyi sıraya koyar"))
+        self.assertNotIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library, fields: {title: {type: text}}}\n")   # fazın okuduğu varlık (commit'siz de) düşürür
         self.assertIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
 
     def test_widening_an_approved_risky_task_needs_the_human_again(self):
