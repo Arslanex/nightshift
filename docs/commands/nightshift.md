@@ -1620,7 +1620,7 @@ Arşivlenmiş işi `nightshift show` arşiv satırından gösterir (`(arşivde)`
 
 ## Başka belgede anlatılanlar
 
-Bu beş komut `nightshift` içinden çağrılır ama kendi betiği ve belgesi vardır. Hepsi `--who` bayrağını alt komuttan sonra kabul eder (`nightshift plan --who x show P1`; `nightshift --who x plan` hata verir); argümanlar betiğe aynen geçer.
+Bu altı komut `nightshift` içinden çağrılır ama kendi betiği ve belgesi vardır. Hepsi `--who` bayrağını alt komuttan sonra kabul eder (`nightshift plan --who x show P1`; `nightshift --who x plan` hata verir); argümanlar betiğe aynen geçer.
 
 ### nightshift layout
 
@@ -1637,6 +1637,10 @@ Kodu olan ama `arch/` klasörü olmayan projeyi nightshift'e bağlayan keşif: `
 ### nightshift issue
 
 nightshift'in kendi eksiğini, çelişkisini ya da hatasını nightshift deposuna taşıyan taslak, gösterim ve gönderim akışı: `draft`, `show`, `send`, `list`, `drop`. Göndermek her zaman kullanıcı onayıyla. [issue.md](issue.md).
+
+### nightshift shape
+
+Şekillendirmenin aracı: `verify-sources` (sektör karşılaştırmasının kaynaklarını bağlantıyı açıp alıntıyı arayarak doğrular). [shape.md](shape.md).
 
 ### nightshift env
 

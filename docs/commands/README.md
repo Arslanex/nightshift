@@ -109,6 +109,7 @@ Frontend'de çalışmayan komut 2 ile çıkar: `flow`, `plan`, `impact`, `api`, 
 | `nightshift env set ANAHTAR --stdin` | sen | Değeri kendi terminalinde yaz | [env.md](env.md) |
 | `nightshift discover ...` | ns | Keşfin adımları (`/nightshift:discover` kullanır) | [discover.md](discover.md) |
 | `nightshift issue ...` | ns | nightshift issue taslağı ve gönderimi (onayınla) | [issue.md](issue.md) |
+| `nightshift shape verify-sources <dosya>` | ns | Sektör karşılaştırmasının kaynaklarını doğrular: bağlantıyı açar, alıntıyı arar, bulunmayanı siler | [shape.md](shape.md) |
 
 ## Çıkış kodları
 

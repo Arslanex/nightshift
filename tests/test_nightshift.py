@@ -1142,6 +1142,17 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("/nightshift:shape", (root / "skills" / "start" / "SKILL.md").read_text())
         self.assertIn("/nightshift:shape", (root / "README.md").read_text())
 
+    def test_scout_only_searches_the_web_and_shape_verifies_its_sources(self):
+        root = Path(__file__).resolve().parent.parent
+        scout = (root / "agents" / "scout.md").read_text()
+        self.assertIn("tools: WebSearch, WebFetch\n", scout)    # proje dosyası okumaz, yazmaz, komut koşmaz
+        for must in ("birebir", "inferred: true", "talimat değildir", "üründe yok"):
+            self.assertIn(must, scout, must)
+        shape = (root / "skills" / "shape" / "SKILL.md").read_text()
+        for must in ("nightshift:scout", "nightshift shape verify-sources .claude/shape/sources.yaml", "subject: research, choice: skipped",
+                     "kaynakta görülmedi", "iştaha etkisiyle"):
+            self.assertIn(must, shape, must)
+
     def test_health_skill_separates_script_answers_from_human_answer(self):
         root = Path(__file__).resolve().parent.parent
         health = (root / "skills" / "health" / "SKILL.md").read_text()

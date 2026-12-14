@@ -32,7 +32,7 @@ Ana ilke: **önemli kurallar yalnız metne emanet edilmez.** Beceri ve ajan metn
 | Beceri | Kim başlatır | Ne yapar | Çağırdığı ajanlar |
 |---|---|---|---|
 | `start` | yalnız sen | Bir işi açar, yazdırır, test ettirir, inceletir, kapatır; onaylı planı döngüyle yürütür | writer, deployer, tester, reviewer |
-| `shape` | yalnız sen | Kod yazmadan ürünü ya da özelliği tasarlar, fazlara böler | outsider |
+| `shape` | yalnız sen | Kod yazmadan ürünü ya da özelliği tasarlar, fazlara böler | outsider, scout |
 | `discover` | yalnız sen | Var olan projeyi okur, sorar, `arch/` haritasını yazar | — |
 | `work` | yalnız sen | Açık işleri, engelleri, bekleyen onayları özetler | — |
 | `health` | yalnız sen | Özelliklerin akışlarını ve testlerini seninle gözden geçirir | — |
@@ -61,6 +61,7 @@ Ana ilke: **önemli kurallar yalnız metne emanet edilmez.** Beceri ve ajan metn
 | `tester` | Haiku | Okuma, Bash | Kapıları birer kez koşar, rapor yazar | Dosya değiştirmek, kapı dışı komut |
 | `reviewer` | Opus ya da Sonnet (aşağıda) | Okuma, Bash | Değişikliği kural ve kontrol dosyalarına göre inceler, hüküm verir | Dosya değiştirmek |
 | `outsider` | Sonnet | Yalnız okuma | Kendisine verilen belgeleri (en çok üç) okur, boşlukları listeler | Kodu ve konuşmayı görmek |
+| `scout` | Sonnet | Web arama ve sayfa okuma | Üç benzer ürünü ve yasal kaynakları bağlantı ve alıntıyla listeler | Proje dosyalarını ve konuşmayı görmek |
 
 Her ajan ayrı bir bağlamda başlar ve yalnız görev mesajında yazılanı bilir. Bu yüzden ana oturum her çağrıda iş kimliğini, isteği ve bulguları mesaja yazar; ajan geri kalan bağlamı `nightshift show W-xxxx --for <rol>` ile iş kaydından alır (kararlar kayıttan olduğu gibi alıntılanır, aktarılmaz). Ajanlar birbirinin bağlamını görmez; böylece kimse kendi işini onaylayamaz.
 

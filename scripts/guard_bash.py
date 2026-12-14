@@ -25,7 +25,7 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
             "merge-base", "shortlog", "name-rev", "rev-list", "for-each-ref", "branch", "worktree"}
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 NIGHTSHIFT_READ = {"report", "beat", "block", "status", "show", "scope", "area", "next", "gate"}
-NIGHTSHIFT_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope"}
+NIGHTSHIFT_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope", "shape"}
 PLAN_READ = {"", "tasks", "show", "check", "backlog"}   # nightshift plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "flow-diff", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages", "system", "map"}   # tester/reviewer: yalnız okuyan alt komutlar
 ISSUE_AGENT = {"draft", "list"}   # alt ajan nightshift'in kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)

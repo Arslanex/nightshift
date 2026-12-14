@@ -10,7 +10,7 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 | `scripts/` | Motorlar ve korumalar. `layout.py` (mimari denetimi), `archmap.py` (proje haritası ve akış doğrulaması), `archfacts.py` (koddan türetilen dosyalar), `archaudit.py` (harita denetimi), `libmap.py` (lib katmanı), `uimap.py` (frontend sözleşmesi), `deploymap.py` (dağıtım standardı), `plan.py` (fazlar ve görevler), `discover.py` (var olan projeyi okuma), `issue.py` (nightshift issue), `envfile.py` (`nightshift env`), `guard_bash.py`, `guard_scope.py`, `guard_read.py` (koruma hook'ları), `session_context.py` (SessionStart) |
 | `hooks/` | `hooks.json`: hook tanımları ([safety.md](safety.md)) |
 | `skills/` | `/nightshift:` becerileri: `discover`, `shape`, `start`, `work`, `health`, `describe`, `issue` (her biri `SKILL.md`) |
-| `agents/` | Rol dosyaları: `writer`, `tester`, `reviewer`, `deployer`, `outsider` ([agents.md](agents.md)) |
+| `agents/` | Rol dosyaları: `writer`, `tester`, `reviewer`, `deployer`, `outsider`, `scout` ([agents.md](agents.md)) |
 | `standards/` | Standartlar: `backend/` (`core.yaml`, `profiles/`, `surfaces/`, `template/`, `README.md`), `frontend/` (`core.yaml`, `template/`, `README.md`), `deploy/README.md` |
 | `schemas/` | JSON şemaları: `work-item`, `event`, `ownership` |
 | `tests/` | Birim testleri ve örnek veri (`tests/fixtures/`) |

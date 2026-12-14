@@ -1819,6 +1819,15 @@ def cmd_issue(project: Project, a) -> int:
     return mod.main(a.rest, project.root)
 
 
+def cmd_shape(project: Project, a) -> int:
+    """Şekillendirmenin araçları (scripts/shape.py): verify-sources."""
+    loader = importlib.machinery.SourceFileLoader("nightshift_shape", str(Path(__file__).resolve().parent.parent / "scripts" / "shape.py"))
+    spec = importlib.util.spec_from_loader("nightshift_shape", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod.main(a.rest, project.root)
+
+
 # ── Plan: fazlar, görevler, dağıtım (scripts/plan.py) ────────────────────────────────────────
 def plan_module():
     loader = importlib.machinery.SourceFileLoader("nightshift_plan", str(Path(__file__).resolve().parent.parent / "scripts" / "plan.py"))
@@ -2501,6 +2510,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("env", cmd_env, ident=False, help=".env değer görmeden: keys | check | set | unset (değer hiçbir çıktıya girmez)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("issue", cmd_issue, ident=False, help="nightshift'in kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
+    s.add_argument("rest", nargs=argparse.REMAINDER)
+    s = add("shape", cmd_shape, ident=False, help="şekillendirme araçları: verify-sources <dosya> (sektör karşılaştırmasının kaynaklarını doğrula)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | backlog | init | phase | add | edit | approve | triage | drop | advance")
     s.add_argument("rest", nargs=argparse.REMAINDER)

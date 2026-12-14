@@ -62,11 +62,11 @@ class Docs(unittest.TestCase):
         return sorted(n for n in names if not re.search(rf"{prefix} {re.escape(n)}{END}", text))
 
     def test_every_nightshift_subcommand_has_a_heading(self):
-        names = choices() - {"layout", "plan", "discover", "issue", "env"}
+        names = choices() - {"layout", "plan", "discover", "issue", "env", "shape"}
         self.assertEqual(self.missing(names, "nightshift", "nightshift.md"), [], "docs/commands/nightshift.md başlıklarında yok")
 
     def test_every_nested_subcommand_has_a_heading(self):
-        for sub in ("layout", "plan", "discover", "issue", "env"):
+        for sub in ("layout", "plan", "discover", "issue", "env", "shape"):
             self.assertEqual(self.missing(choices(sub), f"nightshift {sub}", f"{sub}.md"), [], f"docs/commands/{sub}.md başlıklarında yok")
 
     def test_every_rule_code_is_documented(self):

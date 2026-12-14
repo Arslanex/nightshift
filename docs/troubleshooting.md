@@ -195,6 +195,7 @@ Cevapladıktan sonra `nightshift claim W-0001` işi geri alır; tur sayacı sıf
 | "Envanterde yok" hatası | Paketi `nightshift layout scaffold` ile aç; elle klasör açma |
 | Eski kod ihlal veriyor | Taban listesi yokken `nightshift layout baseline` bugünkü ihlalleri dondurur; liste varken yeni ihlali `--accept-growth` olmadan reddeder (önce düzelt; büyütmek insan kararıdır ve kapanışta onay ister) |
 | Harita güncel değil | `nightshift layout facts` türetilen dosyaları yeniden üretir |
+| `verify-sources` resmî sitede `CERTIFICATE_VERIFY_FAILED` diyor | Python'un sertifika deposu o sitenin ara sertifikasını tanımıyor (tarayıcı ve curl açabilir). Satır `doğrulanamadı` kalır, sayılmaz; aynı metnin başka resmî adresini (mevzuat sitesi) kullan. macOS'ta python.org kurulumunda `Install Certificates.command` depoyu günceller |
 | nightshift'in kendi kuralı engelliyor | `/nightshift:issue`: ajan taslak yazar, sen onaylarsan gönderilir |
 
 ## İlgili

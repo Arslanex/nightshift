@@ -6,7 +6,7 @@ Genel bilgiler:
 
 - Bu komutları sen yazarsın; Claude kendiliğinden çağırmaz (`/nightshift:issue` hariç, o kendi koşulunda öneri yapabilir ama yine de sana sorar).
 - Her komut kendi becerisini (`skills/<ad>/SKILL.md`) yükler ve orada yazan adımları izler.
-- Alt ajanları (writer, tester, reviewer, deployer, outsider) yalnız `/nightshift:start` ve `/nightshift:shape` çağırır. Diğer komutlar ana oturumda çalışır.
+- Alt ajanları (writer, tester, reviewer, deployer, outsider, scout) yalnız `/nightshift:start` ve `/nightshift:shape` çağırır. Diğer komutlar ana oturumda çalışır.
 - `/nightshift:issue` dışındaki her beceri sonunda "nightshift'in kendi engeli" bölümü taşır: nightshift'in kuralı işi yapmaya izin vermezse `/nightshift:issue` akışına yönlendirir.
 
 ## /nightshift:start

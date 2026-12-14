@@ -44,6 +44,10 @@ Boş klasörde (`git init` yapılmış):
 5. **Sistem haritası.** Öğrenilenden sistem düz dille gösterilir: uygulamalar, çalışan süreçler (API, arka plan işçisi), dış kaynaklar (veritabanı, e-posta, ödeme) ve hangi sürecin hangisini kullandığı. Bu bir tahmindir; yalnız geri alınmaz olanı sorulur.
 6. **Ara durak.** "Şimdiye kadar anladığım" tek paragraf. Onay değil, düzeltme fırsatı.
 
+**Sektör karşılaştırması (Tur 4, isteğe bağlı)**
+
+nightshift "aynı işi yapan üç ürünü ve yasal standartları kaynağıyla tarayayım mı?" diye sorar; ağ gerekir, **sen seçersin**. Evet dersen bir ajan (`scout`, yalnız ürün özetini görür) kaynakları birebir alıntılarla listeler, `nightshift shape verify-sources` alıntıları sayfada arar ve bulunmayanı siler. Üç üründe de olan özellik ya da resmî yasal yükümlülük kartına önerilir; yalnız bazılarında olanlardan en çok üçü sana iştaha etkisiyle sorulur. Kaynak kartta ve kararda bağlantısıyla durur. Ayrıntı: [../commands/shape.md](../commands/shape.md).
+
 **Ayrıntılandırma (soru yok)**
 
 7. **Gereksinimler ve veri modeli.** nightshift her yeteneği bir gereksinim satırına (`arch/requirements.yaml`: kim, ne yapar, hangi veriyi okur ve yazar, hangi fazda) ve veriyi planlı modele (`arch/data.yaml`: kayıtlar, alanlar, ilişkiler, silinince ne olur, kişisel veri) çevirir. Ortak iş kuralları tek yerde durur. `nightshift layout check` ikisinin tutarlılığını denetler: hiçbir yeteneğin yaratmadığı veri, saklama kararı olmayan kişisel veri, hesabı açılmayan rol, sırası ters ilişki. Hata kalmayana kadar düzeltilir.

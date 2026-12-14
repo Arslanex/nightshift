@@ -1,6 +1,6 @@
 # Roller
 
-Bu belge nightshift'in rollerini anlatır: writer, tester, reviewer, deployer, outsider ve ana oturum. Her rol için aracı, modeli, yaptığı ve yapamadığı belirtilir; sonda guard'lara dayalı bir izin tablosu vardır. Neden bu kadar katı olduğunu merak eden, rol dosyalarını değiştirecek ya da bir ret mesajı alan herkes için.
+Bu belge nightshift'in rollerini anlatır: writer, tester, reviewer, deployer, outsider, scout ve ana oturum. Her rol için aracı, modeli, yaptığı ve yapamadığı belirtilir; sonda guard'lara dayalı bir izin tablosu vardır. Neden bu kadar katı olduğunu merak eden, rol dosyalarını değiştirecek ya da bir ret mesajı alan herkes için.
 
 ## Temel fikir
 
@@ -13,6 +13,7 @@ Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola 
 | tester | haiku | Read, Grep, Glob, Bash | Kapıları koşar, rapor yazar; dosya değiştirmez |
 | reviewer | opus | Read, Grep, Glob, Bash | Diff'i inceler, hüküm verir; dosya değiştirmez |
 | outsider | sonnet | Read | Verilen belgeleri (en çok üç) bağlamsız okur, boşlukları listeler |
+| scout | sonnet | WebSearch, WebFetch | Şekillendirmede üç benzer ürünü ve yasal kaynakları bağlantı ve alıntıyla listeler |
 | ana oturum | (senin oturumun) | hepsi | Akışı yürütür, sana sorar |
 
 ## writer
@@ -47,6 +48,12 @@ Dış kütüphane API'sini yazmadan önce sürümü paket kartından, imzayı ku
 
 **Yapamadıkları.** Tek aracı `Read`'dir: komut koşamaz, dosya yazamaz, başka dosya açmaması istenir. Bağlamı bilen göz belgede yazmayanı kafasından tamamlar; bilmeyen göz tamamlayamaz ve boşluğu gösterir. Değeri budur.
 
+## scout
+
+**Ne yapar.** Sektör karşılaştırmasında (`/nightshift:shape` aşama 2) yalnız ürün özetini, rolleri, özellik adlarını ve ülkeyi bilir; üç benzer ürünü ve resmî yasal kaynakları bağlantı ve birebir alıntıyla tek bir YAML bloğunda döner. Ana oturum bunu `nightshift shape verify-sources` ile doğrulatır.
+
+**Yapamadıkları.** Araçları yalnız `WebSearch` ve `WebFetch`'tir: proje dosyası okuyamaz, yazamaz, komut koşamaz. Kişi, şirket ve proje adı ona verilmez; bu teknik bir kilit değil, becerinin kuralıdır.
+
 ## Ana oturum
 
 Akışı ana oturum yürütür; senin adına çalışır. Bash ve okuma guard'ları ana oturuma karışmaz; tek Bash istisnası nightshift deposuna elle issue açmaktır ([safety.md](safety.md#issue-temizleyicisi)). `guard_scope` ise ana oturumu da bir iş worktree'sinin (`-wt/W-xxxx`) içine yazarken iş kaydına ve yerleşim kurallarına bağlar. Ana oturumun sınırı guard'la değil, oturum başında eklentinin verdiği izin tablosuyla çizilir ([safety.md](safety.md#ana-oturumun-izin-tablosu)). `nightshift approve`, `reject`, `plan approve` ve `cancel` yalnız senin sözünle çalışır; `/nightshift:describe`, `discover`, `health`, `shape`, `start` ve `work` becerilerini yalnız sen başlatırsın; `/nightshift:issue`'yu model de çağırabilir, ama gönderim `nightshift issue send` ve senin onayınla olur.
@@ -55,7 +62,7 @@ Akışı ana oturum yürütür; senin adına çalışır. Bash ve okuma guard'la
 
 ✓ izinli, ✗ kapalı. Kaynaklar: `scripts/guard_bash.py` (Bash), `scripts/guard_scope.py` (Edit, Write, NotebookEdit), `scripts/guard_read.py` (Read, Grep, Glob).
 
-| İşlem | writer | tester | reviewer | deployer | outsider |
+| İşlem | writer | tester | reviewer | deployer | outsider, scout |
 |---|---|---|---|---|---|
 | Edit/Write: iş worktree'sinde, iş kaydındaki dosya | ✓ | ✗ | ✗ | ✓ yalnız dağıtım dosyası | araç yok |
 | Edit/Write: worktree dışı, kayıt dışı dosya | ✗ | ✗ | ✗ | ✗ | araç yok |

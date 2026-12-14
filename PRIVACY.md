@@ -11,6 +11,7 @@ Bütün durum projenin kendi klasöründe, düz dosyalarda durur:
 | `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar |
 | `.claude/work/`, `.claude/plan/` | İş kayıtları, olaylar, kilitler, plan |
 | `.claude/discover/` | Keşif sırasında geçici dosyalar (bitince silinir) |
+| `.claude/shape/` | Sektör karşılaştırmasının kaynak listesi (kullanılınca silinir) |
 | `.claude/nightshift/issues/` | nightshift'in kendi engeli için issue taslakları (temizlenmiş metin; gönderilip gönderilmediği) |
 
 Bu dosyaları depoya ekleyip eklememek senin kararındır.
@@ -26,6 +27,12 @@ Eklenti, kütüphane dokümanı sorgulamak için Context7 MCP sunucusunu (`https
 
 #### Kapatmak
 Proje ya da kullanıcı ayarlarında sunucuyu devre dışı bırak (`claude` içinde `/mcp`), ya da eklentinin `.mcp.json` dosyasındaki `context7` girdisini sil. Kapalıyken writer ve deployer kurulu paketin kendisinden doğrulamaya devam eder.
+
+### Sektör karşılaştırması (yalnız sen istersen)
+`/nightshift:shape` yeni üründe "aynı işi yapan üç ürünü ve yasal standartları kaynağıyla tarayayım mı?" diye sorar; hayır dersen hiçbir şey gitmez.
+
+- **scout ajanı** Claude Code'un web arama ve sayfa okuma araçlarını kullanır. Ona yalnız ürünün tek paragraflık özeti, roller, özellik adları ve ülke verilir; kişi, şirket ve proje adı, kod ve dosya yolu verilmemesi becerinin kuralıdır ama bunu engelleyen teknik bir kilit yoktur. Arama metnini ajan yazar.
+- **`nightshift shape verify-sources`** kaynak listesindeki her `http(s)` bağlantısını senin makinenden açar ve alıntıyı sayfada arar. Kimlik bilgisi ve çerez gönderilmez; tanıtıcı `User-Agent: nightshift-verify-sources`'tur. Yerel ve özel ağ adresleri (localhost, 10.x, 192.168.x, bulut üst veri adresi) ve oraya yönlendirmeler reddedilir (adres istekten hemen önce denetlenir; o arada ad başka adrese çözülürse bu denetim atlanabilir). Proje verisi göndermez; bağlantıları scout bulur, listeyi görebilirsin (`.claude/shape/sources.yaml`).
 
 ### nightshift issue (yalnız senin onayınla)
 nightshift'in kendi kuralı, yapısı ya da aracı bir işi yapmaya izin vermediğinde ya da yanlış davrandığında ajan bir taslak yazar ve sana "bunu nightshift deposunda issue olarak açayım mı?" diye sorar (`/nightshift:issue`).
