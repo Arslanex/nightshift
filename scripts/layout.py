@@ -2787,7 +2787,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     run = NIGHTSHIFT.app_test_command(cfg.project)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
-    side = _side_areas(project, {top, troot.split("/")[0]}, q)
+    side = _side_areas(project, {top, troot.split("/")[0]}, q, declared_apps(project))
     deps = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
             "tsconfig*.json"]
     config = deps + [".gitignore", "seed/**"]
@@ -2830,25 +2830,43 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     return "\n".join(out), [f"{k}: {v}" for k, v in why.items()], rules
 
 
-def _side_areas(project: Path, taken: set[str], q) -> list[str]:
-    """Haritanın dışındaki kök klasörler (ör. aynı depodaki frontend/): kendi package.json'u olan her klasör bir alan olur.
-    Alansız dosyanın işi kapısız açılır; burada test ve lint komutu package.json betiklerinden okunur."""
+def declared_apps(project: Path) -> list[str]:
+    """arch/system.yaml apps'teki bu depodaki uygulama klasörleri (repo'lu satır hariç); klasör henüz olmayabilir
+    (kodu ilk göreviyle gelecek frontend). Dosya yoksa ya da okunamazsa boş: hatasını nightshift layout check söyler."""
+    sy, ok = system(), deploymap().app_dir_ok
+    data, _ = sy.read(project, NIGHTSHIFT.parse_yaml)
     out: list[str] = []
-    for d in sorted(p for p in project.iterdir() if p.is_dir() and not p.name.startswith(".")):
-        pkg = d / "package.json"
-        if d.name in taken or d.name in {"deploy", "docs", "arch", "seed", "node_modules"} or not pkg.is_file():
+    for spec in sy.section(data or {}, "apps").values():
+        # boş ya da "." dir kök uygulamadır: ayrı alan ve Dockerfile klasörü olmaz
+        d = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) and not spec.get("repo") else ""
+        if d and ok(d) and d not in out:
+            out.append(d)
+    return out
+
+
+def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[str]:
+    """Haritanın dışındaki uygulama klasörleri (ör. aynı depodaki frontend/): kökte kendi package.json'u olan her klasör ve
+    arch/system.yaml apps'te bildirilen her klasör (henüz yoksa da) bir alan olur. Alansız dosyanın işi kapısız açılır;
+    test ve lint komutu package.json betiklerinden okunur."""
+    found = {p.name for p in project.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "package.json").is_file()}
+    out: list[str] = []
+    for name in sorted(found | set(declared)):
+        if name.split("/")[0] in taken or name in {"deploy", "docs", "arch", "seed", "node_modules"}:
             continue
+        pkg = project / name / "package.json"
         try:
-            scripts = (json.loads(pkg.read_text(encoding="utf-8")) or {}).get("scripts") or {}
+            scripts = (json.loads(pkg.read_text(encoding="utf-8")) or {}).get("scripts") or {} if pkg.is_file() else {}
         except (OSError, ValueError):
             scripts = {}
-        out += [f"  {d.name}:" + " " * max(1, 21 - len(d.name)) + "# haritanın dışında (nightshift layout check bakmaz); komutlar package.json betiklerinden",
-                f'    paths: ["{d.name}/**"]',
+        why = ("komutlar package.json betiklerinden" if pkg.is_file()
+               else "arch/system.yaml'da bildirildi, package.json henüz yok: gelince lint ve test satırlarını nightshift layout ownership taslağından al")
+        out += [f"  {name}:" + " " * max(1, 21 - len(name)) + f"# haritanın dışında (nightshift layout check bakmaz); {why}",
+                f'    paths: ["{name}/**"]',
                 "    risk: C2", f"    rules: {RULES_FILE}"]
         if scripts.get("lint"):
-            out.append(f"    lint: {q([f'cd {d.name} && npm run lint'])}")
+            out.append(f"    lint: {q([f'cd {name} && npm run lint'])}")
         if scripts.get("test"):
-            out.append(f"    test: {q([f'cd {d.name} && npm test'])}")
+            out.append(f"    test: {q([f'cd {name} && npm test'])}")
     return out
 
 
@@ -3629,6 +3647,7 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
         edge = list(prev.get("edge") or []) if prev else found_edge
     if monitoring is None:
         monitoring = bool(prev.get("monitoring")) if prev else found_mon
+    declared = declared_apps(project)
     if apps is None:
         root = str(read_yaml(manifest).get("root") or "")
         root_top = root.strip("./").split("/")[0]
@@ -3636,10 +3655,14 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
         apps = list(prev.get("apps") or []) or dm.detect_apps(project, manifests=not prev and bool(app_folder(root)))
         if not prev.get("apps") and root_top and root_top not in apps and (project / root_top).is_dir() and root_top not in ("src", dm.ROOT):
             apps.append(root_top)
+        if not prev.get("apps"):   # system.yaml'da bildirilen, kodu henüz gelmemiş uygulama da (ör. frontend)
+            apps += [d for d in declared if d not in apps]
     else:
-        absent = [a for a in apps if not (project / a).is_dir()]
-        if absent:
-            raise LayoutError(f"uygulama klasörü yok: {', '.join(absent)} (--app var olan bir klasör olmalı; verilen liste eskisinin yerini alır)")
+        absent = [a for a in apps if not (project / a).is_dir() and a not in declared]
+        if absent:   # bildirilmemiş ve olmayan klasör yazım hatasıdır
+            raise LayoutError(f"uygulama klasörü yok: {', '.join(absent)} (--app var olan ya da {system().FILE} apps'te bildirilen "
+                              "bir klasör olmalı; verilen liste eskisinin yerini alır)")
+    new = sorted(a for a in apps if a in declared and not (project / a).is_dir())   # iskelet yazılmadan önce
     try:
         spec = dm.parse_spec({"scenario": scenario, "environments": list(dm.SCENARIOS[scenario]) + envs,
                               "edge": edge, "monitoring": monitoring, "apps": sorted(apps)})
@@ -3688,6 +3711,12 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if old and old != dm.block_text(spec):
         out.append("eski blok:\n" + "".join("  " + ln for ln in old.splitlines(keepends=True)).rstrip("\n"))
     out.append(f"uygulamalar (Dockerfile zorunlu): {', '.join(spec.apps) or 'yok'}; yanlışsa --app ile ver (liste eskisinin yerini alır)")
+    if new:
+        out.append(f"klasörü henüz olmayan (arch/system.yaml'da bildirilen): {', '.join(new)}; Dockerfile iskeleti klasörü açar, "
+                   "kodu o uygulamanın ilk görevi yazar")
+    unlisted = [a for a in declared if a not in spec.apps]
+    if unlisted:
+        out.append(f"arch/system.yaml'da bildirilip listede olmayan: {', '.join(unlisted)} (dağıtılıyorsa --app ile ekle)")
     left = [a for a in dm.detect_apps(project) if a not in spec.apps]
     if left:
         out.append(f"Dockerfile'ı olup listede olmayan: {', '.join(left)} (dağıtılıyorsa --app ile ekle)")

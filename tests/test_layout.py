@@ -187,6 +187,38 @@ class InitOnExistingProject(unittest.TestCase):
                             ("./backend/src/app", "backend"), ("src/app", ""), ("./src/app", ""), ("backend/app", "backend")):
             self.assertEqual(lay.app_folder(given), want, given)
 
+    def test_declared_frontend_without_folder_gets_area_and_deploy_skeleton(self):
+        # uçtan uca deneme: yeni projede frontend system.yaml'da bildirilir, klasörü ilk görevle gelir
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "backend").mkdir()
+            lay.init(root, "backend", "sql", "backend/src/app")
+            (root / "arch/system.yaml").write_text("apps:\n  backend: {standard: backend, dir: backend}\n"
+                                                   "  web: {standard: frontend, dir: frontend/}\n"
+                                                   "  ext: {standard: frontend, dir: mobile, repo: x/mobile}\n")
+            own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(root)[0])
+            hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
+            self.assertEqual(hit("frontend/src/App.tsx"), ["frontend"])
+            self.assertEqual(own["areas"]["frontend"]["risk"], "C2")
+            self.assertNotIn("test", own["areas"]["frontend"])               # package.json yokken komut uydurulmaz
+            self.assertIn("config", hit("frontend/package.json"))
+            self.assertNotIn("mobile", own["areas"])                         # başka depodaki uygulama alan olmaz
+            self.assertNotIn("backend", own["areas"])                        # haritalı uygulama code alanında
+            with self.assertRaises(lay.LayoutError) as ctx:                  # bildirilmemiş, olmayan klasör hâlâ reddedilir
+                lay.deploy_init(root, "single", [], None, None, ["backend", "admin"], True)
+            self.assertIn("admin", str(ctx.exception))
+            out = lay.deploy_init(root, "single", [], None, None, ["backend", "frontend"], True)
+            self.assertIn("iskelet (yazılacak): frontend/Dockerfile", out)
+            self.assertTrue(any("klasörü henüz olmayan" in ln and "frontend" in ln for ln in out), out)
+            self.assertFalse((root / "frontend").exists())                   # dry-run yazmaz
+            out = lay.deploy_init(root, "single", [], None, None, None, False)   # --app verilmeden de bildirimden
+            self.assertIn("iskelet: frontend/Dockerfile", out)
+            self.assertTrue(any("klasörü henüz olmayan" in ln for ln in out), out)
+            self.assertTrue((root / "frontend/Dockerfile").is_file())
+            self.assertNotIn("mobile", (root / "arch/system.yaml").read_text().split("deploy:")[-1])
+            out = lay.deploy_init(root, "single", [], None, None, ["backend"], True)   # bildirilen ama listeden çıkarılan söylenir
+            self.assertTrue(any("bildirilip listede olmayan: frontend" in ln for ln in out), out)
+
     def test_fresh_init_passes_its_own_check_for_each_profile(self):
         for prof in ("sql", "nosql"):
             with tempfile.TemporaryDirectory() as d:

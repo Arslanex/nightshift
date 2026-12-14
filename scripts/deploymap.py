@@ -321,7 +321,7 @@ def parse_spec(block) -> Spec:
     if not isinstance(monitoring, bool):
         raise ValueError("monitoring true ya da false olmalı")
     apps = block.get("apps") or []
-    if not isinstance(apps, list) or any(not isinstance(a, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*", a) or {".", ".."} & set(a.split("/")) or a.split("/")[0] in (ROOT, "arch", "seed") for a in apps):
+    if not isinstance(apps, list) or any(not isinstance(a, str) or not app_dir_ok(a) or a.split("/")[0] in (ROOT, "arch", "seed") for a in apps):
         raise ValueError("apps proje köküne göre klasör adları listesi olmalı (ör. [backend, frontend])")
     order = [e for e in KNOWN_ENVS if e in envs]
     return Spec(scenario, tuple(order), tuple(e for e in EDGES if e in edge), monitoring, tuple(apps))
@@ -875,6 +875,11 @@ def set_block(text: str, spec: Spec) -> tuple[str, str | None]:
     start, end = span
     old = "".join(lines[start:end])
     return "".join(lines[:start]) + new + "".join(lines[end:]), old
+
+
+def app_dir_ok(a: str) -> bool:
+    """Proje köküne göre göreli, kök dışına çıkmayan klasör adı (ör. frontend, apps/web)."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*", a)) and not {".", ".."} & set(a.split("/"))
 
 
 APP_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt")

@@ -1261,7 +1261,7 @@ Eski kimliği başka dosyalarda (ör. `.claude/` altında) kullanan yer varsa he
 - `deploy-init` `backend/` ve `frontend/`'i uygulama alır (bkz. deploy-init).
 - `ownership` taslağı her uygulama klasörünün bağımlılık ve kilit dosyalarını (`backend/pyproject.toml`, `frontend/package.json` …) ayrıca `config` alanına koyar.
 
-Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu frontend projesinin ana checkout'una göre yazılır; iş worktree'sinde tutmazsa oradan çözülür.
+Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Kodu henüz olmayan frontend `arch/system.yaml` `apps`'e yazılır (`web: {standard: frontend, dir: frontend}`): `ownership` taslağı klasör yokken de ona alan açar (lint ve test komutu `package.json` gelince eklenir), `deploy-init` onu uygulama alır ve `Dockerfile` iskeleti klasörü açar. Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu frontend projesinin ana checkout'una göre yazılır; iş worktree'sinde tutmazsa oradan çözülür.
 
 ```text
 <depo>/
@@ -1427,7 +1427,7 @@ nightshift layout deploy-init <single|local-prod|staged> [--env <ad> ...] [--edg
                         [--monitoring | --no-monitoring] [--app <klasör> ...] [--dry-run]
 ```
 
-`--app` verilmezse uygulamalar eski bloktan gelir; eski blokta yoksa kökte Dockerfile'ı olan klasörler ve kaynak kökünün klasörü (ör. `backend/`) alınır. Çok uygulamalı depoda (kaynak kökü bir uygulama klasöründe) ilk blok yazılırken paket tanımı (`package.json`, `pyproject.toml`, `requirements.txt`) olan klasörler de alınır (`docs`, `e2e`, `scripts`, `tools`, `tests`, `packages`, `libs`, `shared` hariç): Dockerfile'ı henüz olmayan `frontend/` listeye girer ve iskeleti açılır. Yanlış tahmin `--app` ile düzeltilir.
+`--app` verilmezse uygulamalar eski bloktan gelir; eski blokta yoksa kökte Dockerfile'ı olan klasörler ve kaynak kökünün klasörü (ör. `backend/`) alınır. Çok uygulamalı depoda (kaynak kökü bir uygulama klasöründe) ilk blok yazılırken paket tanımı (`package.json`, `pyproject.toml`, `requirements.txt`) olan klasörler de alınır (`docs`, `e2e`, `scripts`, `tools`, `tests`, `packages`, `libs`, `shared` hariç): Dockerfile'ı henüz olmayan `frontend/` listeye girer ve iskeleti açılır. `arch/system.yaml` `apps`'te bildirilen klasörler (başka depodaki `repo`'lu satır hariç) de alınır, klasör henüz yoksa da; `--app` da var olan ya da bildirilen klasörü kabul eder. Yanlış tahmin `--app` ile düzeltilir.
 
 `--dry-run` yazacağı dosyaları listeler, yazmaz.
 
