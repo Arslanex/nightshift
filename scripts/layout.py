@@ -3714,6 +3714,9 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if new:
         out.append(f"klasörü henüz olmayan (arch/system.yaml'da bildirilen): {', '.join(new)}; Dockerfile iskeleti klasörü açar, "
                    "kodu o uygulamanın ilk görevi yazar")
+    sy = system()
+    sy_data, _ = sy.read(project, NIGHTSHIFT.parse_yaml)
+    out += [f"uyarı: {sy.rooted_warning(n)}" for n in sy.rooted(sy.section(sy_data or {}, "apps"))]
     unlisted = [a for a in declared if a not in spec.apps]
     if unlisted:
         out.append(f"arch/system.yaml'da bildirilip listede olmayan: {', '.join(unlisted)} (dağıtılıyorsa --app ile ekle)")

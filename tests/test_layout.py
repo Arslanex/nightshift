@@ -216,6 +216,10 @@ class InitOnExistingProject(unittest.TestCase):
             self.assertTrue(any("klasörü henüz olmayan" in ln for ln in out), out)
             self.assertTrue((root / "frontend/Dockerfile").is_file())
             self.assertNotIn("mobile", (root / "arch/system.yaml").read_text().split("deploy:")[-1])
+            (root / "arch/system.yaml").write_text("apps:\n  backend: {standard: backend, dir: .}\n  web: {standard: frontend, dir: frontend}\n")
+            self.assertTrue(any(ln.startswith("uyarı: apps.backend: kökteki uygulama") for ln in
+                                lay.deploy_init(root, "single", [], None, None, None, True)))   # dağıtım kurulurken söylenir
+            (root / "arch/system.yaml").write_text("apps:\n  backend: {standard: backend, dir: backend}\n  web: {standard: frontend, dir: frontend/}\n")
             out = lay.deploy_init(root, "single", [], None, None, ["backend"], True)   # bildirilen ama listeden çıkarılan söylenir
             self.assertTrue(any("bildirilip listede olmayan: frontend" in ln for ln in out), out)
 
@@ -954,6 +958,9 @@ class SystemMap(unittest.TestCase):
         self.assertTrue(any("processes.w: app ghost apps'te yok" in e for e in errs), errs)
         self.assertTrue(any("resources.db: kind mongodb veritabanı profiliyle (sql) uyuşmuyor" in e for e in errs), errs)
         self.assertTrue(any("apps.web: klasör yok: web" in w for w in warns), warns)
+        self.assertTrue(any("apps.backend: kökteki uygulama aynı depodaki başka uygulamayla dağıtılamaz" in w for w in warns), warns)
+        self.p.write("arch/system.yaml", "apps:\n  backend: {standard: backend, dir: .}\n  m: {standard: frontend, dir: m, repo: x/m}\n")
+        self.assertFalse(any("kökteki uygulama" in w for w in self.sy()[1]))   # başka depodaki uygulama sayılmaz
 
     def test_processes_against_runtime_evidence(self):
         self.p.write("arch/system.yaml", "processes:\n  api: {runs: [infra/mailer]}\n  worker: {runs: [worker/nope]}\n")

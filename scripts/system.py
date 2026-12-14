@@ -236,7 +236,22 @@ def _apps(project: Path, apps, errors: list, warns: list) -> dict:
         d = str(spec.get("dir") or ".")
         if not spec.get("repo") and not (project / d).is_dir():
             warns.append(f"apps.{name}: klasör yok: {d}")
+    warns += [rooted_warning(n) for n in rooted(good)]
     return good
+
+
+def rooted(apps: dict) -> list[str]:
+    """Aynı depoda başka uygulama varken kökte (dir ".") duran uygulamalar: dağıtım her uygulamaya bir klasör ister
+    (deploy apps), kökteki uygulama listeye giremez."""
+    local = {n: str(s.get("dir") or ".").strip("/") or "." for n, s in apps.items() if isinstance(s, dict) and not s.get("repo")}
+    return [n for n, d in local.items() if d == "."] if len(local) > 1 else []
+
+
+def rooted_warning(name: str) -> str:
+    return (f"apps.{name}: kökteki uygulama aynı depodaki başka uygulamayla dağıtılamaz (dağıtım her uygulamaya bir klasör "
+            "ister). Kod yazılmadıysa iskeleti silip kendi klasörüne yeniden kur (backend: nightshift layout init backend --root "
+            "backend/src/app); "
+            "kod varsa uygulamayı kendi klasörüne taşı ve architecture.yaml root'unu güncelle")
 
 
 def runs_known(src: Path, run: str, packages: set[str]) -> bool:
