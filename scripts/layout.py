@@ -3233,6 +3233,30 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = 
     return out
 
 
+DEFER_ENV = "NIGHTSHIFT_DEFER"
+
+
+def gate_defer() -> dict[str, str]:
+    """nightshift gate'in kapı komutuna verdiği ertelemeler: görevin eksiği -> onu teslim edecek görev (close aynısını uygular)."""
+    try:
+        got = json.loads(os.environ.get(DEFER_ENV) or "{}")
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def defer_owner(ident: str, label: str, defer: dict[str, str]) -> str | None:
+    """Akış satırının (verify etiketi: giriş, dal <ad>) eksiğini teslim edecek görev."""
+    key = f"giriş:{ident}" if label == "giriş" else f"dal:{ident}#{label[4:]}" if label.startswith("dal ") else None
+    return defer.get(key) if key else None
+
+
+def deferred_flow(path: str, defer: dict[str, str]) -> str | None:
+    """F8 ihlali (arch/flows/<feature>/<kavram>.yaml#<ad>) girişi ertelenmiş bir akışa aitse girişi yazacak görev."""
+    file, _, name = path.rpartition("#")
+    return defer_owner(".".join([*file.removeprefix(f"{FLOWS_DIR}/").removesuffix(".yaml").split("/"), name]), "giriş", defer)
+
+
 def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None,
              strict: bool = False) -> tuple[list[str], list[str]]:
     """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
@@ -3255,8 +3279,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
             problems.append(f"akış yok: {ident} (arch/flows/<feature>/<kavram>.yaml)")
             continue
         for label, ok, detail in proj.evaluate(f):
-            if ok is False and defer and (label == "giriş" and f"giriş:{ident}" in defer
-                                          or label.startswith("dal ") and f"dal:{ident}#{label[4:]}" in defer):
+            if ok is False and defer and defer_owner(ident, label, defer):
                 continue
             if ok is False and ident not in flows and label.startswith("dal ") and detail == "testi yazılmamış":
                 continue  # başkasının akışında beyan edilmiş test borcu: bu iş kırmadı (test silmek contract_changes'te onay ister)
@@ -3417,6 +3440,14 @@ def code_command(project: Path, args) -> int:
                 say("not: tests.run ana dizindeki güncel hâliyle koşuluyor (iş dalındaki kopya eski)")
             check_test_command(cfg, run)
         evaluated = [(f, proj.evaluate(f, run)) for f in flows]
+        defer = gate_defer()   # nightshift gate: bu görevin eksiğini başka açık görev teslim eder (close da saymaz)
+
+        def held(ident: str, row: tuple) -> tuple:
+            label, ok, detail = row
+            owner = defer_owner(ident, label, defer) if ok is False else None
+            return (label, None, f"ertelendi → {owner}: {detail}") if owner else row
+
+        evaluated = [(f, [held(f["id"], row) for row in rows]) for f, rows in evaluated]
         # --base'in eklediği (istenmemiş) akışta base'de de aynı biçimde olan eksik bu değişikliğin değil: kapıyı kırmaz,
         # "önceden" diye ayrı gösterilir. İstenen akışlar her zaman tam olmalı. Karşılaştırma base'in ayrık worktree'sinde
         # (run varsa yalnız eksiği olan akışların testleri orada da koşulur).
@@ -3433,13 +3464,13 @@ def code_command(project: Path, args) -> int:
                 rows = [(a, None if b == "önceden" else b, f"önceden de böyleydi ({args.base[:10]}): {c}" if b == "önceden" else c)
                         for a, b, c in marked]
             bad = any(r[1] is False for r in rows)
-            stuck = run is not None and any(r[1] is None and r[0].startswith("dal ") and not r[2].startswith("önceden de böyleydi")
+            stuck = run is not None and any(r[1] is None and r[0].startswith("dal ") and not r[2].startswith(("önceden de böyleydi", "ertelendi"))
                                             for r in rows)
             failed += bad
             blocked += stuck and not bad
             ok = None if stuck and not bad else not bad
-            if ok and any(r[2].startswith("önceden de böyleydi") for r in rows):
-                ok = None   # tam değil ama bu değişiklik kırmadı
+            if ok and any(r[2].startswith(("önceden de böyleydi", "ertelendi")) for r in rows):
+                ok = None   # tam değil ama bu değişiklik kırmadı ya da eksiği başka görev teslim eder
             report.append({"flow": f["id"], "ok": ok, "rows": [{"check": a, "ok": b, "detail": c} for a, b, c in rows]})
         if args.json:
             say(json.dumps(report, ensure_ascii=False, indent=2))
@@ -3873,6 +3904,12 @@ def main(argv: list[str], project: Path) -> int:
             bare = not manifest_path(project).exists() and (project / requirements().FILE).is_file()
             errors, warns = requirement_problems(project) if bare else check(project)
             cfg = None if bare else load(project)
+            defer = gate_defer()   # nightshift gate: girişi üst görevde yazılacak akışın HTTP durumu (F8) bu işin hatası değil
+            held = [(e, o) for e in errors if e[0] == "F8" and (o := deferred_flow(e[1], defer))]
+            errors = [e for e in errors if not any(e is h for h, _ in held)]
+            if not args.json:
+                for (r, path, msg), o in held:
+                    print(f"ertelendi [{r}] {path} → {o}: {msg}")
             if bare and not args.json:
                 for kind, rows in (("HATA  ", errors), ("uyarı ", warns)):
                     for r, path, msg in rows:

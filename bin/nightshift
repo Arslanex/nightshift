@@ -1161,7 +1161,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
     if lay.has_manifest(wt):
         try:
             errors, _ = lay.check(wt)
-            errors = [e for e in errors if not (e[0] == "F8" and deferred_flow(e[1], defer))]
+            errors = [e for e in errors if not (e[0] == "F8" and lay.deferred_flow(e[1], defer))]
             problems += [f"mimari [{r}] {path}: {msg}" for r, path, msg in errors[:10]]
             if len(errors) > 10:
                 problems.append(f"mimari: {len(errors) - 10} ihlal daha")
@@ -1642,10 +1642,10 @@ def cmd_status(project: Project, a) -> int:
     return 0
 
 
-def run_limited(line: str, cwd: Path, seconds: float, capture: bool = False) -> tuple[int | None, str]:
+def run_limited(line: str, cwd: Path, seconds: float, capture: bool = False, env: dict | None = None) -> tuple[int | None, str]:
     """Kabuk komutunu süre sınırıyla koşar (kapı ve faz çıkış testleri). Süre dolunca bütün süreç grubu durdurulur
     (uv run pytest gibi zincirlerin alt süreçleri dahil); çıkış kodu yerine None döner. capture yoksa çıktı akar."""
-    proc = subprocess.Popen(line, shell=True, cwd=str(cwd), start_new_session=True, text=True,
+    proc = subprocess.Popen(line, shell=True, cwd=str(cwd), start_new_session=True, text=True, env=env,
                             **({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT} if capture else {}))
     try:
         out, _ = proc.communicate(timeout=seconds)
@@ -1673,6 +1673,11 @@ def cmd_gate(project: Project, a) -> int:
     """İş kaydındaki kapı komutunu worktree'de süre sınırıyla koşar (tester bununla koşar). Asılı ya da sonsuz bekleyen
     komut süre dolunca bütün süreç grubuyla öldürülür; kapı "süre aşıldı" ile düşer (çıkış 124). Çıktı olduğu gibi akar."""
     rec = project.record(a.id)
+    defer = plan_deferred(project, rec)   # close'un saymadığı eksikleri kapı da saymaz (girişi ya da dalı başka açık görev yazar)
+    key = layout_module().DEFER_ENV   # erteleme yalnız plandan gelir: çağıranın ortamındaki değer atılır
+    env = {k: v for k, v in os.environ.items() if k != key} | ({key: json.dumps(defer, ensure_ascii=False)} if defer else {})
+    if defer:
+        print(f"nightshift gate: ertelenen: " + ", ".join(f"{k} → {o}" for k, o in sorted(defer.items())), flush=True)
     if a.gate == "flows":   # akış kapısı: verify her dalı kendi süre sınırıyla koşar, kapı sınırı uygulanmaz
         if a.args:
             raise Refuse("flows kapısı ek argüman almaz: tek dalı görmek için nightshift layout flow <kimlik> --part outcomes", 2)
@@ -1684,7 +1689,7 @@ def cmd_gate(project: Project, a) -> int:
             raise Refuse(f"çalışma klasörü yok: {wt}")
         cmd = [sys.executable, str(Path(__file__).resolve()), "layout", "verify", *flows, "--base", rec["base"], "--run"]
         print(f"nightshift gate flows: nightshift layout verify {' '.join(flows)} --base {rec['base']} --run", flush=True)
-        rc = subprocess.run(cmd, cwd=str(wt)).returncode
+        rc = subprocess.run(cmd, cwd=str(wt), env=env).returncode
         print(f"nightshift gate flows: çıkış {rc}", flush=True)
         return rc
     cmds = (rec.get("gate_commands") or {}).get(a.gate)
@@ -1698,7 +1703,7 @@ def cmd_gate(project: Project, a) -> int:
     limit = int(limit) if limit == int(limit) else limit
     print(f"nightshift gate {a.gate}: {line}  (süre sınırı {limit} dk)", flush=True)
     started = time.monotonic()
-    rc, _ = run_limited(line, wt, limit * 60)
+    rc, _ = run_limited(line, wt, limit * 60, env=env)
     if rc is None:
         print(f"nightshift gate: {a.gate} süre sınırını aştı ({limit} dk; komut ve alt süreçleri durduruldu). "
               f"Rapor: --gate {a.gate}=fail:süre aşıldı ({limit} dk). Sınır .claude/ownership.yaml gate_timeout_minutes", flush=True)
@@ -1886,13 +1891,6 @@ def plan_deferred(project: Project, rec: dict) -> dict[str, str]:
     return plan_task(project, rec, lambda pl, tid: pl.deferred(tid), {})
 
 
-def deferred_flow(path: str, defer: dict[str, str]) -> bool:
-    """F8 ihlali (arch/flows/<feature>/<kavram>.yaml#<ad>) girişi ertelenmiş bir akışa mı ait?"""
-    file, _, name = path.rpartition("#")
-    ident = ".".join([*file.removeprefix("arch/flows/").removesuffix(".yaml").split("/"), name])
-    return any(k.startswith("giriş:") and k[6:] == ident for k in defer)
-
-
 def wt_of(project: Project, rec: dict) -> Path:
     return project.worktree_of(rec)
 
@@ -2017,8 +2015,12 @@ def cmd_take(project: Project, a) -> int:
         pid, ph, t = pl.find(a.task)
         if ph.get("status") not in ("active", "lane"):
             raise Refuse(f"{pid} aktif değil (durum {ph.get('status')}): nightshift plan phase {pid} --activate")
-        if t.get("status") not in ("todo", "failed"):
+        if not pl.startable(pid, ph, a.task, t):
             raise Refuse(f"{a.task} alınamaz, durum: {t.get('status')}")
+        dirty = uncommitted(project, sorted({f.split("#")[0] for f in t.get("flows") or []}))
+        if dirty:   # worktree son commit'ten açılır: commit'lenmemiş akış işte görünmez, writer ve kapı onu bulamaz
+            raise Refuse(f"{a.task}: akış dosyası commit'lenmemiş: {', '.join(dirty)} (iş son commit'ten açılır). Faz hazırlığını "
+                         f"commit'le: git add arch/flows/ && git commit -m \"plan({pid}): faz hazırlığı\"", 2)
         busy = pl.busy(pl.live())
         reasons = pl.blockers(ph, a.task, t, busy)
         if reasons:
@@ -2054,6 +2056,16 @@ def cmd_take(project: Project, a) -> int:
         plan_sync(project)
     print(f"  kart: nightshift plan show {a.task}")
     return 0
+
+
+def uncommitted(project: Project, flows: list[str]) -> list[str]:
+    """Akış kimliklerinin dosyalarından son commit'ten farklı ya da izlenmeyen olanlar."""
+    lay = layout_module()
+    files = sorted({lay.archmap().flow_file_of(f) for f in flows})
+    if not files:
+        return []
+    out = git(["status", "--porcelain", "--", *files], project.root)[1]
+    return [ln.split(None, 1)[-1] for ln in out.splitlines() if ln.strip()]
 
 
 def cmd_flag(project: Project, a) -> int:

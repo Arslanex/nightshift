@@ -481,6 +481,21 @@ class Plan(unittest.TestCase):
         svc_wt.write_text((DOWNLOADER / "src/app/features/downloads/service.py").read_text())
         (r.wt("W-0001") / "tests/unit/features/downloads/test_service.py").write_text(
             original_tests.replace(original_tests[original_tests.index("def test_run_skips_cancelled"):original_tests.index("def test_run_marks_failed")], ""))
+        gate = r.nightshift("gate", "W-0001", "flows", ok=False)                     # tester'ın kapısı close'la aynı ertelemeyi tanır
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("ertelendi → P1-E01", gate.stdout)
+        self.assertIn("ertelendi → P1-F02", gate.stdout)
+        errs = r.wt("W-0001") / "src/app/interface/http/errors.py"                    # lint kapısındaki layout check de (F8: HTTP durumu)
+        kept = errs.read_text()
+        errs.write_text(kept.replace('    "already_finished": 409,\n', ""))
+        bare = r.nightshift("layout", "check", cwd=r.wt("W-0001"), ok=False).stdout
+        self.assertIn("HATA   [F8]", bare)
+        r.env = {**r.env, "NIGHTSHIFT_DEFER": '{"giriş:downloads.downloads.cancel": "P1-E01"}'}
+        held = r.nightshift("layout", "check", cwd=r.wt("W-0001"), ok=False).stdout
+        r.env = {k: v for k, v in r.env.items() if k != "NIGHTSHIFT_DEFER"}
+        self.assertNotIn("HATA   [F8] arch/flows/downloads/downloads.yaml#cancel", held)
+        self.assertIn("ertelendi [F8] arch/flows/downloads/downloads.yaml#cancel → P1-E01", held)
+        errs.write_text(kept)
         res = r.finish("W-0001", gates=("test", "flows"))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("ertelendi: giriş:downloads.downloads.cancel → P1-E01", res.stdout)
@@ -944,13 +959,29 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "edit", f04, "--after", a01)                                         # akış görevi planlı paketi bekler
         check = r.nightshift("plan", "check", "P1", ok=False).stdout
         self.assertIn(a01, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1))   # planlı paketi açan mimari görev kapsam içi
+        (r.root / "web").mkdir()
+        (r.root / "web/a.ts").write_text("x\n")
+        own = r.root / ".claude/ownership.yaml"
+        own.write_text(own.read_text().replace("risk:\n  C0:", '  web:\n    paths: ["web/**"]\n    risk: C0\nrisk:\n  C0:', 1))
+        u01 = add("--title", "Ekran", "--touch", "side/web", "--after", f01)              # aynı depodaki ön yüz: paket değil, alan
+        u02 = add("--title", "Bağsız ekran", "--touch", "side/web")
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertIn(u01, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1), check)   # kapsam içi API görevinden sonra
+        self.assertNotIn("yeni paket açıyor: side/web", check)
+        self.assertIn(f"{u02}: kapsam dışı: akışı yok ve kapsam içi akışlı bir görevden sonra gelmiyor", check)
+        r.out("plan", "drop", u02, "--why", "deneme")
         r.out("plan", "drop", f03, "--why", "deneme")
+        self.assertIn("akış dosyası commit'lenmemiş: arch/flows/library/library.yaml",   # iş son commit'ten açılır
+                      r.nightshift("take", f04, ok=False).stderr)
+        self.assertIn("akış commit'lenmemiş: arch/flows/library/library.yaml", r.out("next"))   # next de söyler, take'e kalmaz
         r.commit("görevler")
+        self.assertNotIn(f"{a01}", re.search(r"(?s)onay bekleyen öneri:.*|$", r.out("next")).group(0))   # kapsam içi mimari görev öneri değil
         self.assertIn(f"kapsam dışı: akışı fazın onaylı", r.nightshift("take", f02, ok=False).stderr)
         r.out("take", i01)                                                              # kapsam içi: başlar
         change(r, "W-0001", "src/app/infra/store/client.py")
         r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
         self.assertIn("(onay: plan P1)", r.out("close", "W-0001"))                        # kapanışta da kapsam onayı
+        r.out("take", a01)                                                              # gece eklenen mimari görev de başlar (proposed doğsa da)
         (r.root / "arch/requirements.yaml").write_text((r.root / "arch/requirements.yaml").read_text().replace("kitaplığı görür", "kitaplığı süzer"))
         r.commit("gereksinim değişti")
         self.assertIn(f"{f01}: kapsam dışı: arch/requirements.yaml ya da arch/data.yaml kapsam onayından", r.out("plan", "check", "P1"))

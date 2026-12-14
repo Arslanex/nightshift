@@ -758,6 +758,22 @@ class Plan:
         """Onaydan sonra eklenen görev kapsam onayıyla kapsanıyor (take, close ve plan check aynı yanıtı alır)."""
         return bool(approval(ph).get("scope")) and self.late(ph, tid) and self.out_of_scope(pid, ph, tid) is None
 
+    def startable(self, pid: str, ph: dict, tid: str, t: dict) -> bool:
+        """Görev alınabilir durumda: todo ya da failed; ya da kapsam onaylı fazın hazırlığında eklenen, kapsam içi mimari görev
+        (öneri doğar ama kapsam onayı onu kapsar; bayraktan gelen öneri yine tek tek onay ister)."""
+        st = t.get("status")
+        return st in ("todo", "failed") or (st == "proposed" and t.get("kind") == "arch" and not t.get("from")
+                                            and self.in_scope(pid, ph, tid))
+
+    def side(self, t: dict) -> bool:
+        return bool(t.get("touches")) and all(self.layer_of(p) == SIDE for p in t["touches"])
+
+    def side_follows_scope(self, pid: str, ph: dict, t: dict) -> bool:
+        """Akışsız side görevi (aynı depodaki ön yüz ekranı, dağıtım) kapsam içi akışlı görevden sonra geliyorsa kapsam içidir:
+        onaylı FR'ye o görevin akışıyla bağlanır."""
+        return self.side(t) and any(a in ph["tasks"] and ph["tasks"][a].get("flows") and self.out_of_scope(pid, ph, a) is None
+                                    for a in t.get("after") or [])
+
     def approval_areas(self) -> dict[str, str]:
         """Onay isteyen alanlar (sahiplik tablosu): alan -> sınıf. Kapsam onayında kullanıcı bunları tek tek onaylar."""
         areas = self.project.ownership().get("areas") or {}
@@ -824,8 +840,8 @@ class Plan:
         if cfg is None:
             return "mimari bildirimi yok: yeni paket denetlenemez"
         src = cfg.src.relative_to(cfg.project).as_posix()
-        opened = [p.strip("/") for p in t.get("touches") or []
-                  if self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
+        opened = [p.strip("/") for p in t.get("touches") or [] if self.layer_of(p) != SIDE   # side/<alan> paket değil sahiplik alanıdır
+                  and self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
         new = [p for p in opened if p not in planned]
         if new:
             return f"onaylı commit'in mimari bildiriminde olmayan yeni paket açıyor: {', '.join(new)}"
@@ -839,8 +855,10 @@ class Plan:
             if off:
                 return f"akışı fazın onaylı FR'lerinden birini karşılamıyor (satisfies): {', '.join(off)}"
         elif not any(tid in (u.get("after") or []) and u.get("flows") and u.get("status") not in FINISHED
-                     and self.out_of_scope(pid, ph, uid) is None for uid, u in ph["tasks"].items() if uid != tid):
-            return "akışı yok ve kapsam içi açık bir görev onu beklemiyor"
+                     and self.out_of_scope(pid, ph, uid) is None for uid, u in ph["tasks"].items() if uid != tid) \
+                and not self.side_follows_scope(pid, ph, t):
+            return ("akışı yok ve kapsam içi açık bir görev onu beklemiyor" if not self.side(t) else
+                    "akışı yok ve kapsam içi akışlı bir görevden sonra gelmiyor (ekran görevini API görevine --after ile bağla)")
         if self.risky(tid, t):
             try:
                 files, shared = self.task_files(t, tid)
@@ -1063,15 +1081,17 @@ class Plan:
                     out["resume"].append((tid, t, [f"{t['on']} düşürüldü: nightshift claim {t['work']} (bağ kalkar; gereken dosya için nightshift rescope), sonra writer"]))
                 elif st in HELD:
                     out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
-                elif st == "proposed":
+                elif st == "proposed" and not self.startable(pid, ph, tid, t):
                     out["proposed"].append((tid, t, [f"onay bekliyor (from {t['from']})" if t.get("from") else "onay bekliyor"]))
             if ph.get("status") not in ("active", "lane"):
                 continue
-            todo = sorted(((tid, t) for tid, t in ph["tasks"].items() if t.get("status") in ("todo", "failed")),
+            todo = sorted(((tid, t) for tid, t in ph["tasks"].items() if self.startable(pid, ph, tid, t)),
                           key=lambda x: (self.tiers(x[1])[0], x[0]))
             for tid, t in todo:
                 reasons = self.blockers(ph, tid, t, busy)
                 reasons += [f"aynı turda {claimed[p]} ile aynı paket: {p}" for p in t.get("touches") or [] if p in claimed]
+                dirty = self.c.uncommitted(self.project, sorted({f.split("#")[0] for f in t.get("flows") or []}))
+                reasons += [f"akış commit'lenmemiş: {', '.join(dirty)} (faz hazırlığını commit'le; iş son commit'ten açılır)"] if dirty else []
                 files, shared = self.task_files(t, tid)
                 for other, ofiles, oshared in held:
                     hit = next((f"{a} ↔ {b}" for a in files for b in ofiles

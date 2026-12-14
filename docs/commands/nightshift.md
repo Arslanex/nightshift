@@ -1037,7 +1037,7 @@ nightshift: geçersiz iş kimliği: abc
 
 ### nightshift gate
 
-**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `nightshift gate W-xxxx flows` işin akışlarıyla `nightshift layout verify <akışlar> --base <base> --run` koşar; kapı süre sınırı uygulanmaz, her dalın kendi sınırı vardır; ek argüman almaz (çıkış 2).
+**Ne yapar.** İş kaydındaki kapı komutunu (`lint`, `test`) işin worktree'sinde süre sınırıyla koşar. Komut `gate_timeout_minutes` (varsayılan 20 dk) içinde bitmezse süreç grubuyla öldürülür ve kapı `süre aşıldı` ile düşer. Çıktı olduğu gibi akar. Sonuç kaydedilmez; kaydı tester `nightshift report --gate` ile yazar. `nightshift gate W-xxxx flows` işin akışlarıyla `nightshift layout verify <akışlar> --base <base> --run` koşar; kapı süre sınırı uygulanmaz, her dalın kendi sınırı vardır; ek argüman almaz (çıkış 2). Görevin eksiğini plandaki başka açık görev teslim ediyorsa (akış girişi üst katmandaki uç görevinde, dal testi o dalı taşıyan görevde) kapı onu `close` gibi saymaz: komuta `NIGHTSHIFT_DEFER` ortam değişkeniyle geçer, `layout verify` satırı "ertelendi → <görev>", `layout check` F8'i "ertelendi [F8] … → <görev>" diye basar.
 
 **Kim çalıştırır.** Tester (kapıları böyle koşar), writer ve reviewer (bir testi doğrulamak için), ana oturum. Yorumlayıcıyı ya da `pytest`'i doğrudan çağırmak yerine bunu kullan: iş kaydındaki ortamla koşar.
 
