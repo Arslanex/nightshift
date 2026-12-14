@@ -11,7 +11,6 @@ Bütün durum projenin kendi klasöründe, düz dosyalarda durur:
 | `.claude/ownership.yaml`, `.claude/rules/` | Risk alanları ve kurallar |
 | `.claude/work/`, `.claude/plan/` | İş kayıtları, olaylar, kilitler, plan |
 | `.claude/discover/` | Keşif sırasında geçici dosyalar (bitince silinir) |
-| `.claude/shape/` | Sektör karşılaştırmasının kaynak listesi (kullanılınca silinir) |
 | `.claude/nightshift/issues/` | nightshift'in kendi engeli için issue taslakları (temizlenmiş metin; gönderilip gönderilmediği) |
 
 Bu dosyaları depoya ekleyip eklememek senin kararındır.

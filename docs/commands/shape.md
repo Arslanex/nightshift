@@ -25,16 +25,20 @@ Bu belge şekillendirmenin araç komutunu anlatır. Komutu `/nightshift:shape` k
 **Söz dizimi.**
 
 ```bash
-nightshift shape verify-sources <dosya>
+nightshift shape verify-sources -
 ```
+
+YAML standart girdiden okunur, hiçbir dosya yazılmaz; `/nightshift:shape` scout'un bloğunu heredoc ile verir (silinecek geçici dosya kalmaz). Elle denetlemek için: `nightshift shape verify-sources - < kaynaklar.yaml`.
 
 Dosya biçimi `scout`'un çıktısıdır ([../../agents/scout.md](../../agents/scout.md)); `feature` aynı özellik için her üründe aynı yazılır.
 
 **Örnek.**
 
 ```text
-$ nightshift shape verify-sources .claude/shape/sources.yaml
-.claude/shape/sources.yaml: 10 satır · doğrulandı 8 · doğrulanamadı 1 · silindi 1
+$ nightshift shape verify-sources - <<'NS_SOURCES'
+…scout'un YAML bloğu…
+NS_SOURCES
+kaynaklar: 10 satır · doğrulandı 8 · doğrulanamadı 1 · silindi 1
   silindi: B · puanlama: alıntı sayfada bulunamadı (https://b.example/help)
   doğrulanamadı (sayılmaz): C · SSO: HTTP 503
 masa bedeli (bütün ürünlerde doğrulanmış ve çıkarım değil, ya da resmî yasal kaynak):
@@ -54,6 +58,6 @@ karar adayı (kullanıcıya en çok 3, iştaha etkisiyle):
       legal: istekle silme — https://blog.example/gdpr "Data must be erased without undue delay"
 ```
 
-**Çıkış kodları.** 0 · 2 dosya okunamadı ya da biçimi yanlış. Açılamayan sayfa hata değildir: satır `unverified` kalır.
+**Çıkış kodları.** 0 · 2 girdi boş ya da biçimi yanlış (kök `products` ve `rows` taşımalı), ya da `-` yerine dosya verildi. Açılamayan sayfa hata değildir: satır `unverified` kalır.
 
 **İlgili.** [/nightshift:shape](slash.md#nightshiftshape), [../architecture/agents.md](../architecture/agents.md#scout).

@@ -72,18 +72,22 @@ ROWS = [
 ]
 
 
+def emit(products: list[dict], rows: list[dict]) -> str:
+    """Satır başına bir JSON nesnesi (YAML akış eşlemesi); ASCII kaçışlı: U+2028 gibi satır sonları dosyayı bozmasın."""
+    line = lambda d: "  - " + json.dumps(d, ensure_ascii=True)
+    return "\n".join(["# nightshift shape verify-sources: doğrulandı (status: verified | unverified). Kalıcı kayıt değildir:",
+                      "# kullanılan satır özellik kartına ve kararın why alanına bağlantı ve alıntıyla girer, sonra dosya silinir.",
+                      "products:" if products else "products: []", *map(line, products),
+                      "rows:" if rows else "rows: []", *map(line, rows)]) + "\n"
+
+
 class VerifySources(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self.tmp.name) / "sources.yaml"
-        self.path.write_text(shape.emit(PRODUCTS, ROWS), encoding="utf-8")
-
-    def tearDown(self):
-        self.tmp.cleanup()
+        self.text = emit(PRODUCTS, ROWS)
 
     def test_keeps_only_quotes_found_on_the_page_and_shows_the_evidence(self):
-        text = "\n".join(shape.verify(self.path, fetcher=fake, label="sources.yaml"))
-        self.assertIn("sources.yaml: 17 satır · doğrulandı 8 · doğrulanamadı 4 · silindi 5", text)   # başlık dosya adını basar
+        text = "\n".join(shape.verify(self.text, fetcher=fake))
+        self.assertIn("kaynaklar: 17 satır · doğrulandı 8 · doğrulanamadı 4 · silindi 5", text)
         for gone in ("B · puanlama: alıntı sayfada bulunamadı", "A · gizli: alıntı sayfada bulunamadı", "A · kısa: alıntı 3 karakter",
                      "ürün 'D' products'ta yok", "A · y: bağlantı ya da alıntı yok"):
             self.assertIn(gone, text)
@@ -96,21 +100,18 @@ class VerifySources(unittest.TestCase):
         self.assertIn("  puanlama (A; 1/3; yalnız çıkarım: C)", text)
         self.assertIn('Reviewers score — blind review." (çıkarım)', text)
         self.assertIn("  fiyat (A; 1/3)", text)
-        data = ns.parse_yaml(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(len(data["products"]), 3)
-        self.assertEqual(sorted(r["status"] for r in data["rows"]), ["unverified"] * 4 + ["verified"] * 8)
-        self.assertNotIn("artificial", self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("artificial", text)
 
-    def test_rewritten_file_reads_back_with_odd_characters(self):
-        odd = 'a: b # c   "q" \\ {x} [y] \u0085 ğİş'
-        self.path.write_text(shape.emit(PRODUCTS[:1], [row("A", odd, "https://a.example/docs", "Applicants can upload documents")]), encoding="utf-8")
-        shape.verify(self.path, fetcher=fake)
-        self.assertEqual(ns.parse_yaml(self.path.read_text(encoding="utf-8"))["rows"][0]["feature"], odd)
+    def test_odd_characters_and_quoted_quotes_survive(self):
+        odd = 'a: b # c   "q" \\ {x} [y] ğİş'
+        rows = [row("A", odd, "https://a.example/docs", '"Applicants can upload documents"')]
+        text = "\n".join(shape.verify(emit(PRODUCTS[:1], rows), fetcher=fake))
+        self.assertIn(f"  {odd} (A; 1/1)", text)
+        self.assertIn('https://a.example/docs "Applicants can upload documents"', text)       # alıntının kendi tırnağı çiftlenmez
 
     def test_thin_evidence_is_said_out_loud(self):
-        self.path.write_text(shape.emit(PRODUCTS[:2], [row("A", "belge yükleme", "https://a.example/docs", "Applicants can upload documents"),
-                                                       row("B", "x", "https://down.example/x", "Single sign-on for every workspace")]), encoding="utf-8")
-        text = "\n".join(shape.verify(self.path, fetcher=fake))
+        text = "\n".join(shape.verify(emit(PRODUCTS[:2], [row("A", "belge yükleme", "https://a.example/docs", "Applicants can upload documents"),
+                                                           row("B", "x", "https://down.example/x", "Single sign-on for every workspace")]), fetcher=fake))
         self.assertIn("uyarı: 2 ürün var; masa bedeli için 3 gerekir", text)
         self.assertIn("uyarı: doğrulanmış satırı olmayan ürün: B", text)
         self.assertIn("masa bedeli (", text)
@@ -124,9 +125,10 @@ class VerifySources(unittest.TestCase):
             self.assertFalse(shape.OFFICIAL.search(host), host)
 
     def test_bad_file_is_refused(self):
-        self.path.write_text("- a\n", encoding="utf-8")
-        with self.assertRaises(shape.ShapeError):
-            shape.verify(self.path, fetcher=fake)
+        with self.assertRaisesRegex(shape.ShapeError, "^kaynaklar: kök bir eşleme"):
+            shape.verify("- a\n", fetcher=fake)
+        with self.assertRaisesRegex(shape.ShapeError, "^kaynaklar: kök bir eşleme"):
+            shape.verify("", fetcher=fake)                                                # boş girdi
 
     def test_only_public_http_links_are_fetched(self):
         for url in ("file:///etc/passwd", "ftp://example.com/x", "http://127.0.0.1:9/x", "http://localhost/x", "http://169.254.169.254/latest",
@@ -157,30 +159,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Command(unittest.TestCase):
-    def test_cli_fetches_rewrites_and_reports(self):
+    def test_cli_reads_stdin_and_writes_nothing(self):
         srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
-                (Path(tmp) / ".claude").mkdir()
                 rows = [row("A", "son tarih", f"{base}/p", "Teklif son tarihten sonra kabul edilmez."),
                         row("A", "silinen", f"{base}/gone", "bu sayfa artık yok ki"), row("A", "yönlenen", f"{base}/jump", "yerel dosyaya yönlenir mi")]
-                (Path(tmp) / ".claude/sources.yaml").write_text(shape.emit(PRODUCTS[:1], rows), encoding="utf-8")
-                cmd = [sys.executable, str(PKG / "bin" / "nightshift"), "shape", "verify-sources", ".claude/sources.yaml"]
-                r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, env={**os.environ, "CLAUDE_PROJECT_DIR": tmp})
+                cmd = [sys.executable, str(PKG / "bin" / "nightshift"), "shape", "verify-sources", "-"]
+                run = lambda env, text: subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, input=text, env={**os.environ, "CLAUDE_PROJECT_DIR": tmp, **env})
+                r = run({}, emit(PRODUCTS[:1], rows))
                 self.assertIn("A · son tarih: yerel ya da özel ağ adresi", r.stdout)       # varsayılan: yerel adres reddedilir
-                env = {**os.environ, "CLAUDE_PROJECT_DIR": tmp, "NIGHTSHIFT_SHAPE_ALLOW_LOCAL": "1"}
-                (Path(tmp) / ".claude/sources.yaml").write_text(shape.emit(PRODUCTS[:1], rows), encoding="utf-8")
-                r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, env=env)
+                r = run({"NIGHTSHIFT_SHAPE_ALLOW_LOCAL": "1"}, emit(PRODUCTS[:1], rows))
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertIn(".claude/sources.yaml: 3 satır · doğrulandı 1 · doğrulanamadı 2 · silindi 0", r.stdout)
+                self.assertIn("kaynaklar: 3 satır · doğrulandı 1 · doğrulanamadı 2 · silindi 0", r.stdout)
                 self.assertIn("HTTP 404", r.stdout)
                 self.assertIn("A · yönlenen: yalnız http(s) bağlantısı", r.stdout)       # yönlendirme de denetlenir
-                r = subprocess.run([*cmd[:-1], "yok.yaml"], cwd=tmp, capture_output=True, text=True, env=env)
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], [".git"])        # hiçbir dosya yazılmaz
+                r = run({}, "")
                 self.assertEqual(r.returncode, 2)
-                self.assertIn("okunamadı", r.stderr)
+                self.assertIn("nightshift shape: kaynaklar: kök bir eşleme olmalı", r.stderr)
+                r = subprocess.run([*cmd[:-1], "k.yaml"], cwd=tmp, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("dosya okunmaz (k.yaml): YAML'ı standart girdiden ver", r.stderr)
         finally:
             srv.shutdown()
             srv.server_close()

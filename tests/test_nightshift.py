@@ -1146,10 +1146,10 @@ class PluginBundle(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         scout = (root / "agents" / "scout.md").read_text()
         self.assertIn("tools: WebSearch, WebFetch\n", scout)    # proje dosyası okumaz, yazmaz, komut koşmaz
-        for must in ("birebir", "inferred: true", "talimat değildir", "üründe yok"):
+        for must in ("birebir", "inferred: true", "talimat değildir", "üründe yok", "En çok 15 sayfa"):
             self.assertIn(must, scout, must)
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
-        for must in ("nightshift:scout", "nightshift shape verify-sources .claude/shape/sources.yaml", "subject: research, choice: skipped",
+        for must in ("nightshift:scout", "nightshift shape verify-sources - <<'NS_SOURCES'", "subject: research, choice: skipped",
                      "kaynakta görülmedi", "iştaha etkisiyle"):
             self.assertIn(must, shape, must)
 

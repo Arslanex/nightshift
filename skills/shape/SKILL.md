@@ -50,10 +50,9 @@ Aynı işi yapan üç yaşayan ürünün ve konunun yasal standartlarının kayn
 
 1. **Sor** (Tur 4'ün ilk sorusu): "Aynı işi yapan üç ürünü ve yasal standartları kaynağıyla tarayayım mı? Birkaç dakika sürer." Hayır derse ya da ağ yoksa atla: `{subject: research, choice: skipped, reversible: true, why: "<kullanıcı istemedi | ağ yok>"}`; Tur 4 biter.
 2. **`nightshift:scout` çağır.** Mesaja yalnız şunları yaz: ürünün tek paragraflık özeti (kişi, şirket ve proje adı çıkarılmış), roller (`actors`), özellik kartlarının adları, kullanılacağı ülke ve bugünün tarihi. Kod, dosya yolu, konuşma verme.
-3. **Doğrulat.** Scout'un YAML bloğunu değiştirmeden `.claude/shape/sources.yaml`'a yaz ve `nightshift shape verify-sources .claude/shape/sources.yaml` koş. Çıktı masa bedelini ve karar adaylarını kanıtıyla (iddia, bağlantı, alıntı) verir; dosyayı açma, satırları elle sayma. Çıktıdaki `uyarı:` satırlarını (üç ürün yok, bir ürün hiç doğrulanmadı) kullanıcıya söyle.
+3. **Doğrulat.** Scout'un YAML bloğunu değiştirmeden tek komutla standart girdiden ver: `nightshift shape verify-sources - <<'NS_SOURCES'` … `NS_SOURCES` (dosya yazma; silinecek bir şey kalmaz). Çıktı masa bedelini ve karar adaylarını kanıtıyla (iddia, bağlantı, alıntı) verir; dosyayı açma, satırları elle sayma. Çıktıdaki `uyarı:` satırlarını (üç ürün yok, bir ürün hiç doğrulanmadı) kullanıcıya söyle.
 4. **Masa bedeli:** kartlarda olmayanı karta **öner** (soru değil); kabul edilen kartın sonuna çıktıdaki kanıtla `Kaynak: <bağlantı> "<alıntı>"`. Yasal satır ilgili kararın (`retention:`, `delete:` …) `why` alanına girer.
 5. **Tur 4'ün kalanı:** karar adaylarından en çok 3 soru, her biri iştaha etkisiyle ("MVP'yi yaklaşık bir hafta büyütür"); kalanı varsayım listesine. Cevap karta ya da kararın `why`'ına kaynağıyla girer. "Üründe yok" deme, "kaynakta görülmedi" de; davranış örnek alınır, marka ve arayüz metni alınmaz.
-6. **Sil:** kullanılan satırlar karta ve kararlara girince `.claude/shape/sources.yaml`'ı sil (kalıcı kayıt değildir).
 
 ### Aşama 3. Ayrıntılandırma (sen çıkarırsın, soru yok)
 

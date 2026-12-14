@@ -2511,7 +2511,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("issue", cmd_issue, ident=False, help="nightshift'in kendi engeli için issue: draft | show | send | list | drop (göndermek kullanıcı onayıyla)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
-    s = add("shape", cmd_shape, ident=False, help="şekillendirme araçları: verify-sources <dosya> (sektör karşılaştırmasının kaynaklarını doğrula)")
+    s = add("shape", cmd_shape, ident=False, help="şekillendirme araçları: verify-sources - (sektör karşılaştırmasının kaynaklarını doğrula)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("plan", cmd_plan, ident=False, help="fazlar ve görevler: (boş) | tasks | show | check | backlog | init | phase | add | edit | approve | triage | drop | advance")
     s.add_argument("rest", nargs=argparse.REMAINDER)

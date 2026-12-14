@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """nightshift shape: şekillendirmenin araçları. Şimdilik tek alt komut:
 
-verify-sources <dosya>: sektör karşılaştırmasının (scout) kaynak satırlarını doğrular. Her satırın bağlantısı çekilir ve
+verify-sources -: sektör karşılaştırmasının (scout) kaynak satırlarını doğrular. Her satırın bağlantısı çekilir ve
 birebir kısa alıntı sayfanın görünen metninde aranır: bulunan satır `status: verified`, sayfası açılmayan ya da metni
 okunamayan (PDF, betikle yüklenen sayfa) `status: unverified` olur; okunan sayfada alıntısı bulunmayan, bağlantısı ya da
-alıntısı olmayan, alıntısı çok kısa ya da uzun satır silinir. Dosya yerinde yeniden yazılır; çıktı masa bedelini, karar
+alıntısı olmayan, alıntısı çok kısa ya da uzun satır silinir. YAML standart girdiden okunur, dosya yazılmaz; çıktı masa bedelini, karar
 adaylarını ve her birinin kanıtını (iddia, bağlantı, alıntı) verir. Ağ yalnız satırlardaki herkese açık http(s)
 adreslerine gider (yerel ve özel ağ adresi reddedilir); proje verisi gönderilmez. Yalnız stdlib.
 
-Dosya biçimi: agents/scout.md'deki YAML bloğu (products, rows).
+Girdi biçimi: agents/scout.md'deki YAML bloğu (products, rows).
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ import http.client
 import importlib.machinery
 import importlib.util
 import ipaddress
-import json
 import os
 import re
 import socket
@@ -104,28 +103,19 @@ def fetch(url: str) -> str:
     return body.decode(charset, errors="replace")
 
 
-def emit(products: list[dict], rows: list[dict]) -> str:
-    """Satır başına bir JSON nesnesi (YAML akış eşlemesi); ASCII kaçışlı: U+2028 gibi satır sonları dosyayı bozmasın."""
-    line = lambda d: "  - " + json.dumps(d, ensure_ascii=True)
-    return "\n".join(["# nightshift shape verify-sources: doğrulandı (status: verified | unverified). Kalıcı kayıt değildir:",
-                      "# kullanılan satır özellik kartına ve kararın why alanına bağlantı ve alıntıyla girer, sonra dosya silinir.",
-                      "products:" if products else "products: []", *map(line, products),
-                      "rows:" if rows else "rows: []", *map(line, rows)]) + "\n"
-
-
 def _evidence(r: dict) -> str:
     return f"      {r.get('product')}: {r.get('claim', '')} — {r.get('url')} \"{r.get('quote')}\"" + (" (çıkarım)" if r["_inf"] else "")
 
 
-def verify(path: Path, fetcher=fetch, label: str | None = None) -> list[str]:
-    """Satırları doğrular, dosyayı yeniden yazar; rapor satırları."""
+def verify(text: str, fetcher=fetch, label: str = "kaynaklar") -> list[str]:
+    """scout'un YAML bloğundaki satırları doğrular; rapor satırları. Dosya okumaz, yazmaz."""
     ns, dec = _load("nightshift_lib", "bin/nightshift"), _load("nightshift_decisions", "scripts/decisions.py")
     try:
-        data = ns.parse_yaml(path.read_text(encoding="utf-8")) or {}
+        data = ns.parse_yaml(text) or {}
     except (OSError, ValueError) as exc:
-        raise ShapeError(f"{path} okunamadı: {exc}")
+        raise ShapeError(f"{label}: YAML okunamadı: {exc}")
     if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
-        raise ShapeError(f"{path}: kök bir eşleme olmalı ve rows listesi taşımalı (products, rows)")
+        raise ShapeError(f"{label}: kök bir eşleme olmalı ve rows listesi taşımalı (products, rows)")
     products = [p for p in data.get("products") or [] if isinstance(p, dict) and p.get("id")]
     ids = [str(p["id"]) for p in products]
     pages: dict[str, str | ShapeError] = {}
@@ -135,7 +125,8 @@ def verify(path: Path, fetcher=fetch, label: str | None = None) -> list[str]:
             dropped.append(f"satır {i}: eşleme değil")
             continue
         where = f"{r.get('product', '?')} · {r.get('feature', '?')}"
-        url, quote = str(r.get("url") or "").strip(), str(r.get("quote") or "").strip()
+        url, quote = str(r.get("url") or "").strip(), str(r.get("quote") or "").strip().strip('"“”').strip()   # sarmalayan tırnak alıntı değil
+        r = {**r, "quote": quote}
         prod = str(r.get("product") or "")
         why = ("bağlantı ya da alıntı yok" if not url or not quote
                else f"alıntı {len(quote)} karakter (kısa ve birebir olmalı: {MIN_QUOTE}–{MAX_QUOTE})" if not MIN_QUOTE <= len(quote) <= MAX_QUOTE
@@ -160,10 +151,9 @@ def verify(path: Path, fetcher=fetch, label: str | None = None) -> list[str]:
         else:
             note = str(page) if isinstance(page, ShapeError) else "sayfanın görünen metni çok kısa (betikle yükleniyor olabilir)"
             kept.append({**row, "status": "unverified", "note": note})
-    path.write_text(emit(products, kept), encoding="utf-8")
 
     ok = [r for r in kept if r["status"] == "verified"]
-    out = [f"{label or path}: {len(data['rows'])} satır · doğrulandı {len(ok)} · doğrulanamadı {len(kept) - len(ok)} · silindi {len(dropped)}"]
+    out = [f"{label}: {len(data['rows'])} satır · doğrulandı {len(ok)} · doğrulanamadı {len(kept) - len(ok)} · silindi {len(dropped)}"]
     out += [f"  silindi: {d}" for d in dropped]
     out += [f"  doğrulanamadı (sayılmaz): {r.get('product')} · {r.get('feature')}: {r.get('note')}" for r in kept if r["status"] != "verified"]
     if len(ids) < MIN_PRODUCTS:
@@ -202,16 +192,17 @@ def verify(path: Path, fetcher=fetch, label: str | None = None) -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="nightshift shape", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    v = sub.add_parser("verify-sources", help="scout kaynaklarını doğrula: bağlantıyı çek, alıntıyı ara; bulunmayanı sil, dosyayı yeniden yaz")
-    v.add_argument("file")
+    v = sub.add_parser("verify-sources", help="scout kaynaklarını doğrula: bağlantıyı çek, alıntıyı ara; bulunmayanı sil (standart girdiden; dosya yazmaz)")
+    v.add_argument("source", help="- : scout'un YAML bloğu standart girdiden (dosya yazılmaz; elle denetim: - < dosya)")
     return p
 
 
 def main(argv: list[str], project: Path) -> int:
     a = build_parser().parse_args(argv)
     try:
-        path = Path(a.file)
-        lines = verify(path if path.is_absolute() else project / path, label=a.file)
+        if a.source != "-":
+            raise ShapeError(f"dosya okunmaz ({a.source}): YAML'ı standart girdiden ver: nightshift shape verify-sources - < {a.source}")
+        lines = verify(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
     except (ShapeError, OSError) as exc:
         print(f"nightshift shape: {exc}", file=sys.stderr)
         return 2
