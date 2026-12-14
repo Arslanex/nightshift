@@ -343,6 +343,12 @@ def satisfies_map(project: Path) -> dict[str, list[str]]:
             if isinstance(f["spec"], dict) and isinstance(f["spec"].get("satisfies"), list)}
 
 
+def fr_errors(project: Path, cfg: "Cfg | None" = None) -> list[tuple[set[str], str]]:
+    """Gereksinim hataları, andıkları FR kimlikleriyle ((kimlikler, mesaj); FR anmayanın kimliği boş)."""
+    rq = requirements()
+    return [(set(rq.fr_ids(m)), m) for _, _, m in requirement_problems(project, cfg)[0]]
+
+
 def requirement_problems(project: Path, cfg: "Cfg | None" = None) -> tuple[list[Violation], list[Violation]]:
     """RQ: arch/requirements.yaml biçimi ve başvuruları (varlık, alan, enum değeri, aktör, kural, kaynak, akış).
     Manifest yokken de koşar (şekillendirme kurulumdan önce): o zaman özellik adı denetlenmez."""
@@ -925,7 +931,13 @@ def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<
             k = am.dep_key("/".join(parts[parts.index("infra"):]).removesuffix(".py")) if "infra" in parts else None
             if k and ":" in k:
                 keys.add(k.split(":", 1)[1])
-    if mine:
+    if mine:   # işin FR'sindeki hata (ör. olmayan alan): writer satırı plan sanmasın
+        ids = {r["id"] for r in mine}
+        try:
+            bad_rq = [m for fr, m in fr_errors(project) if ids & fr]
+        except LayoutError as exc:   # show --for çökmez
+            bad_rq = [f"denetlenemedi ({exc})"]
+        out += [f"  uyarı: gereksinim hatası: {m}; bu satırı plan sayma, nightshift block {work} karar-celiskisi \"<soru>\"" for m in bad_rq]
         raw = reqs.get("rules")
         rules = {str(x.get("id")): x.get("does") for x in (raw if isinstance(raw, list) else []) if isinstance(x, dict)}
         out.append(f"  gereksinimler ({rq.FILE}; işin akışlarını karşılayanlar, olduğu gibi):")
@@ -1655,6 +1667,17 @@ def alembic_ini(cfg: Cfg) -> Path | None:
         if d == project or project not in d.parents:
             return None
         d = d.parent
+
+
+SKIP_DIRS = {"node_modules", "__pycache__", "site-packages", "venv", "dist", "build"}
+
+
+def walk_own(project: Path):
+    """os.walk, projenin kendi klasörleriyle: gizli klasörler (.git, .venv), bağımlılık ve üretim klasörleri budanır
+    (sanal ortamdaki alembic paketi sahte göç alanı açmasın)."""
+    for here, dirs, files in os.walk(project):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS]
+        yield here, dirs, files
 
 
 def app_home(cfg: Cfg) -> Path:
@@ -2830,7 +2853,7 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     locks = []
     ini = (app_home(cfg) / "alembic.ini").is_file()   # göç kökü henüz açılmamış olabilir (init yalnız alembic.ini yazar)
     for name in ("migrations", "alembic"):
-        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in os.walk(project) if ".git" not in _ and "node_modules" not in _):
+        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in walk_own(project)):
             paths.append(f"**/{name}/**")
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
@@ -3795,6 +3818,8 @@ def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] |
     if old and old != dm.block_text(spec):
         out.append("eski blok:\n" + "".join("  " + ln for ln in old.splitlines(keepends=True)).rstrip("\n"))
     out.append(f"uygulamalar (Dockerfile zorunlu): {', '.join(spec.apps) or 'yok'}; yanlışsa --app ile ver (liste eskisinin yerini alır)")
+    if not spec.apps and (project / "Dockerfile").is_file():   # kökteki tek uygulama alt klasör değildir: apps boş kalır
+        out.append("  kökteki tek uygulama: Dockerfile proje kökünde; apps alt klasör listesidir, boş kalması doğru")
     if new:
         out.append(f"klasörü henüz olmayan (arch/system.yaml'da bildirilen): {', '.join(new)}; Dockerfile iskeleti klasörü açar, "
                    "kodu o uygulamanın ilk görevi yazar")

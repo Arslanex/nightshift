@@ -8,7 +8,8 @@ inventory:
   lib: []
   features: []          # soldaki feature yalnız sağındakileri import edebilir
   interface: [http, api]  # http = taşıma çekirdeği; yüzeyler: api, admin, webhooks, realtime, mcp, events, cli
-# Veri sahipliği: her koleksiyon/tablo tek feature'ındır; başkası yalnız o feature'ın yüzeyinden ulaşır. shared: herkesin.
+# Veri sahipliği arch/data.yaml'dadır (varlık başına owner); buradaki owns yalnız eski projelerden kalır, boş bırak
+# (dolu owns + data.yaml = DM hatası; nightshift layout migrate taşır).
 owns: {}
 # Testler kaynak ağacının aynasıdır: tests/<grup>/<katman>/<paket>/. run: tek tek test kimliklerini koşan komut.
 tests:

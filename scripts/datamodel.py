@@ -240,10 +240,11 @@ def _tablename(cls: ast.ClassDef):
     return None
 
 
-def _classes(src: Path) -> tuple[dict[str, list[tuple[str, ast.ClassDef]]], list[tuple[str, ast.ClassDef, str]]]:
-    """infra altındaki sınıflar (ad -> [(dosya, sınıf)]; taban ve mixin çözümü) ve models/ içindeki tablo sınıfları."""
+def _classes(src: Path) -> tuple[dict, list[tuple[str, ast.ClassDef, str]], list[tuple[str, int, str]]]:
+    """infra altındaki sınıflar (ad -> [(dosya, sınıf)]; taban ve mixin çözümü), models/ içindeki tablo sınıfları ve
+    models/ içinde modül düzeyi X = Table("ad", ...) tabloları ((dosya, satır, ad); okunmaz, söylenir)."""
     index: dict[str, list] = {}
-    tables = []
+    tables, loose = [], []
     for path in sorted(src.glob("infra/*/**/*.py")):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
@@ -256,7 +257,11 @@ def _classes(src: Path) -> tuple[dict[str, list[tuple[str, ast.ClassDef]]], list
                 tname = _tablename(n) if path.parent.name == "models" else None
                 if tname is not None:
                     tables.append((rel, n, tname))
-    return index, tables
+            call = n.value if isinstance(n, (ast.Assign, ast.AnnAssign)) and path.parent.name == "models" else None
+            if isinstance(call, ast.Call) and _name(call.func).split(".")[-1] == "Table":
+                arg = call.args[0] if call.args else None
+                loose.append((rel, n.lineno, arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else "?"))
+    return index, tables, loose
 
 
 def _enums(src: Path, by: str) -> dict[str, list[str] | None]:
@@ -302,9 +307,10 @@ def code_tables(src: Path) -> tuple[list[dict], list[str]]:
     """infra/*/models/*.py tabloları ve okunamayan yerler (dosya:satır: neden). Taban ve mixin sınıflarının alanları
     infra içinde tek tanımlıysa okunur; okunamayan tabanı olan tablo `partial` olur (planlı alanın ya da unique'in
     yokluğu söylenmez)."""
-    index, found = _classes(src)
+    index, found, loose = _classes(src)
     enums = _enums(src, "name")
-    tables, notes = [], []
+    tables, notes = [], [f"{rel}:{line}: {name}: Table() ile tanımlı tablo okunmadı (ara tablo: data.yaml'a elle yaz ya da "
+                         "Mapped sınıfı olarak tanımla)" for rel, line, name in loose]
     for rel, cls, tname in found:
         if not tname:
             notes.append(f"{rel}:{cls.lineno}: {cls.name}: __tablename__ metin değil")
@@ -436,7 +442,7 @@ def _index_keys(src: Path, notes: list[str]) -> dict[str, set[frozenset]] | None
 
 def code_collections(src: Path) -> tuple[list[dict], list[str]]:
     """infra/store/collections/*.py belgeleri sql okuyucusunun kayıt biçiminde (module=table=dosya adı) ve okunamayanlar."""
-    index, _ = _classes(src)
+    index = _classes(src)[0]
     enums = _enums(src, "value")
     notes: list[str] = []
     uniques = _index_keys(src, notes)

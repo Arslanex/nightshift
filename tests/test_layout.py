@@ -203,6 +203,9 @@ class InitOnExistingProject(unittest.TestCase):
             self.assertNotIn("test", own["areas"]["frontend"])               # package.json yokken komut uydurulmaz
             self.assertIn("config", hit("frontend/package.json"))
             self.assertNotIn("mobile", own["areas"])                         # başka depodaki uygulama alan olmaz
+            (root / "backend/.venv/lib/site-packages/alembic").mkdir(parents=True)   # sanal ortamdaki paket göç alanı değildir
+            text = lay.ownership_draft(root)[0]
+            self.assertNotIn("alembic/**", text)
             self.assertNotIn("backend", own["areas"])                        # haritalı uygulama code alanında
             with self.assertRaises(lay.LayoutError) as ctx:                  # bildirilmemiş, olmayan klasör hâlâ reddedilir
                 lay.deploy_init(root, "single", [], None, None, ["backend", "admin"], True)
@@ -1637,6 +1640,16 @@ class DataModel(unittest.TestCase):
         self.assertFalse(any(ln.startswith("    application ") for ln in one))
         self.assertEqual(lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1"), [])
 
+    def test_plan_brief_flags_a_wrong_field_in_the_works_requirement(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml", "actors: [student]\nrequirements:\n"
+                "  - {id: FR-0001, feature: applications, actor: student, scope: own, does: \"başvurur\", "
+                "writes: [application, application.grade], phase: P1}\n")
+        p.write("arch/flows/applications/applications.yaml", "submit:\n  entry: POST /v1/applications\n  service: ApplicationService.submit\n"
+                "  satisfies: [FR-0001]\n  steps: []\n  outcomes:\n    ok: {returns: ApplicationOut, test: test_submit}\n")
+        brief = lay.plan_brief(p.root, [], ["applications.applications.submit"], "W-1")
+        self.assertTrue(any("uyarı: gereksinim hatası: FR-0001" in ln and "application.grade" in ln for ln in brief), brief)
+
     def test_close_warns_when_a_model_changes_without_a_migration(self):
         from types import SimpleNamespace
         loader = importlib.machinery.SourceFileLoader("ns_core", str(PKG / "bin" / "nightshift"))
@@ -1686,6 +1699,9 @@ class DataModel(unittest.TestCase):
         self.assertIn("plan ve kod eşit", diff.stdout)                            # taslak kodla birebir
         self.assertIn("draft: feature adı ya da --data", p.cli("draft").stderr)
         self.assertIn("feature ve --sync almaz", p.cli("draft", "--data", "applications").stderr)
+        p.write("src/app/infra/database/models/link.py", "from sqlalchemy import Column, ForeignKey, Table\nfrom .base import Base\n\n"
+                "student_period = Table(\"student_period\", Base.metadata, Column(\"student_id\", ForeignKey(\"students.id\")))\n")
+        self.assertIn("models/link.py:4: student_period: Table() ile tanımlı tablo okunmadı", p.cli("data-diff").stdout)   # sessizce yok olmaz
 
     def test_draft_data_handles_hard_cases_and_keeps_existing_ownership(self):
         p = self.project()

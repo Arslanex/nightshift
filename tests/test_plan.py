@@ -381,6 +381,7 @@ class Plan(unittest.TestCase):
                      "kural R-0001: en yeni önce", "veri modeli (arch/data.yaml", "media (library): alan planlanmadı"):
             self.assertIn(want, brief)
         self.assertNotIn("FR-0002", brief)                                    # yalnız işin akışını karşılayan FR
+        self.assertNotIn("gereksinim hatası", brief)
         wflow = r.wt("W-0001") / "arch/flows/library/library.yaml"
         good = wflow.read_text()
         wflow.write_text(good.replace("browse:\n", "browse: [1, 2]\nold_browse:\n", 1))   # bozuk akış: dilim çökmez
@@ -1020,8 +1021,12 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("plan")
         self.assertIn("P1 kapsamı onaylandı", r.out("plan", "approve", "P1", "--scope", "--why", "evet"))   # başka fazın hatası tutmaz
         res = r.nightshift("plan", "approve", "P2", "--scope", "--why", "evet", ok=False)
-        self.assertIn("P2 kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası", res.stderr)
+        self.assertIn("P2 onaylanamaz", res.stderr)
         self.assertIn("FR-0002: aktör 'ghost' actors'ta yok", res.stderr)
+        preview = r.nightshift("plan", "approve", "P2", "--scope", "--preview", ok=False)
+        self.assertIn("P2 kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası", preview.stderr)   # önizleme de söyler
+        self.assertIn("FR-0002: aktör 'ghost'", r.nightshift("plan", "check", "P2", ok=False).stdout)   # iş kapanırken değil, burada
+        self.assertNotIn("ghost", r.nightshift("plan", "check", "P1", ok=False).stdout)
 
     def test_stop_phase_is_not_approved_in_advance(self):
         r = self.scoped_repo()
@@ -1046,6 +1051,8 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("P1 kapsam onayı düştü", out)
         self.assertNotIn("kapsam onaylı ama görevi yok", out)                         # gece hazırlığa girmez
         self.assertIn("P1: kapsam onayı düştü", r.out("plan", "check", "P1"))
+        self.assertIn("P1 kapsam onayı düştü (fazın FR satırları ya da kullandığı varlıklar değişti): nightshift plan approve P1 --scope",
+                      r.out("digest"))                                                 # sabah raporu kullanıcıdan ister
 
     def test_phase_approval_needs_committed_requirements(self):
         r = self.scoped_repo()                                                          # requirements/data commit'lenmemiş
@@ -1433,6 +1440,15 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(res.returncode, 3)
         self.assertIn("nightshift plan advance", res.stderr)
         self.assertIn("P1   done", r.out("plan"))
+        req = r.root / "arch/requirements.yaml"                                # faz bittikten sonra akışsız FR eklendi
+        req.write_text("actors: [user]\nrequirements:\n"
+                       "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n")
+        r.commit("FR")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("akış: akışı olmayan FR: FR-0001", res.stderr)           # kapı geçirip arşivlemez
+        req.unlink()
+        r.commit("FR geri")
         self.assertIn("faz çıkış testleri geçti", r.out("plan", "advance"))   # advance birleştirir ve testleri koşar
 
     def test_manual_archive_without_merge_says_so_in_the_summary(self):
@@ -1446,6 +1462,10 @@ class AutonomousPlan(unittest.TestCase):
         r.out("take", "P1-F01")
         change(r, "W-0001", "src/app/features/library/__init__.py")
         r.out("close", "W-0001")                                               # dal birleşmeden
+        nxt = r.out("next")
+        self.assertIn("elle yürütülen faz bitti, dalları ana dala girmedi: P1: P1-F01 W-0001", nxt)   # döngü kendiliğinden birleştirmez
+        self.assertIn("Birleştirmek kullanıcının kararı", r.out("digest"))
+        self.assertNotIn("faz geçişi", nxt)
         self.assertIn("faz kapısı atlandı", r.nightshift("archive").stderr)
         summary = (r.root / ".claude/plan/archive/P1.summary.md").read_text()
         self.assertIn("Faz kapısı atlandı", summary)                          # sonraki fazın hazırlığı bunu okur
@@ -1489,20 +1509,32 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("değişiklik var", r.out("next"))                      # commit'lenmemiş düzeltme de değişiklik
         lib.write_text(lib.read_text().replace("\n# düzeltme\n", ""))
         self.assertNotIn("faz geçişi", r.out("next"))
-        self.assertEqual(r.nightshift("archive", ok=False).returncode, 3)    # elle yolda da sessiz geçmez
+        held = r.nightshift("archive", ok=False)
+        self.assertEqual(held.returncode, 3)                                 # elle yolda da sessiz geçmez
+        self.assertIn("arşivlenen faz: yok (kapıda açık fark var, çıkış 3)", held.stdout)
         self.assertIn("1. P1: faz kapısında açık fark", r.out("digest"))
         fix = r.out("plan", "add", "P1", "--kind", "fix", "--title", "Sahiplik", "--touch", "features/library").split()[0]
         self.assertIn("düzeltme görevleri sürüyor", r.out("next"))
+        busy = r.nightshift("archive")                                         # düzeltme sürerken çıkış 3 değil, "-"
+        self.assertIn("arşivlenen faz: -", busy.stdout)
+        flows = r.root / "arch/flows/library/library.yaml"                    # görevler bitti, FR akışsız kaldı
+        good = flows.read_text()
+        flows.write_text(good.replace("  satisfies: [FR-0001]\n", "", 1))
         r.out("plan", "drop", fix, "--why", "migrate yeter")
+        self.assertIn("görevler bitti ama faz kapanmıyor: akışı olmayan FR: FR-0001", r.out("next"))   # "sürüyor" demez
+        self.assertIn("görevler bitti ama faz kapanmıyor", r.out("digest"))     # kullanıcının işi
+        flows.write_text(good)
         self.assertIn("değişiklik var: kapıyı yeniden koş", r.out("next"))     # fazın kaydı değişti: kapı yeniden koşar
         r.out("layout", "migrate")                                           # plan değişikliği: owns data.yaml'a taşınır
         req = r.root / "arch/requirements.yaml"                              # sonraki fazın FR'sindeki hata bu fazın kapısını tutmaz
         req.write_text(req.read_text() + "  - {id: FR-0002, feature: library, actor: ghost, does: \"siler\", writes: [media], phase: P2}\n")
         r.commit("owns taşındı")
+        (r.root / "notes.txt").write_text("commit'lenmemiş\n")              # kirli ana dal
         out = r.out("plan", "advance")
         self.assertIn("arşivlenen faz: P1", out)
         summary = (r.root / ".claude/plan/archive/P1.summary.md").read_text()
         for want in ("## Kapanış", "faz çıkış testleri geçti", "faz kapısında açık fark: veri: sahiplik iki yerde", "**user olarak gir:**",
+                     "ana dal kirliydi: 1 commit'lenmemiş dosya", f"{fix} düşürüldü: migrate yeter",
                      "  1. kitaplığı görür — FR-0001; akış: library.library.browse (GET /v1/library)"):
             self.assertIn(want, summary)
 

@@ -1823,13 +1823,21 @@ def cmd_area(project: Project, a) -> int:
     return 0
 
 
-def layout_module():
-    loader = importlib.machinery.SourceFileLoader("nightshift_layout", str(Path(__file__).resolve().parent.parent / "scripts" / "layout.py"))
-    spec = importlib.util.spec_from_loader("nightshift_layout", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+_MODULES: dict = {}
 
+
+def script_module(name: str):
+    """scripts/<name>.py, süreç başına bir kez yüklenir (her çağrıda yeniden exec edilmez)."""
+    if name not in _MODULES:
+        loader = importlib.machinery.SourceFileLoader(f"nightshift_{name}", str(Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(f"nightshift_{name}", loader))
+        loader.exec_module(mod)
+        _MODULES[name] = mod
+    return _MODULES[name]
+
+
+def layout_module():
+    return script_module("layout")
 
 def cmd_layout(project: Project, a) -> int:
     """Kapalı yerleşim denetçisi (scripts/layout.py): check, scaffold, init."""
@@ -1841,47 +1849,31 @@ def cmd_layout(project: Project, a) -> int:
 
 def cmd_discover(project: Project, a) -> int:
     """Var olan projenin mimarisini script'le keşfeder (scripts/discover.py). Notlar geçici: .claude/discover/."""
-    loader = importlib.machinery.SourceFileLoader("nightshift_discover", str(Path(__file__).resolve().parent.parent / "scripts" / "discover.py"))
-    spec = importlib.util.spec_from_loader("nightshift_discover", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    mod = script_module("discover")
     return mod.main(["--project", str(project.root), *a.rest])
 
 
 def cmd_env(project: Project, a) -> int:
     """.env ile değer görmeden çalışma (scripts/envfile.py): anahtarlar, eksik/fazla denetimi, tek anahtar yazma."""
-    loader = importlib.machinery.SourceFileLoader("nightshift_envfile", str(Path(__file__).resolve().parent.parent / "scripts" / "envfile.py"))
-    spec = importlib.util.spec_from_loader("nightshift_envfile", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    mod = script_module("envfile")
     return mod.main(a.rest, project.root)
 
 
 def cmd_issue(project: Project, a) -> int:
     """nightshift'in kendisinden kaynaklanan engeli nightshift deposuna taşır (scripts/issue.py); göndermek kullanıcı onayıyla."""
-    loader = importlib.machinery.SourceFileLoader("nightshift_issue", str(Path(__file__).resolve().parent.parent / "scripts" / "issue.py"))
-    spec = importlib.util.spec_from_loader("nightshift_issue", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    mod = script_module("issue")
     return mod.main(a.rest, project.root)
 
 
 def cmd_shape(project: Project, a) -> int:
     """Şekillendirmenin araçları (scripts/shape.py): verify-sources."""
-    loader = importlib.machinery.SourceFileLoader("nightshift_shape", str(Path(__file__).resolve().parent.parent / "scripts" / "shape.py"))
-    spec = importlib.util.spec_from_loader("nightshift_shape", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    mod = script_module("shape")
     return mod.main(a.rest, project.root)
 
 
 # ── Plan: fazlar, görevler, dağıtım (scripts/plan.py) ────────────────────────────────────────
 def plan_module():
-    loader = importlib.machinery.SourceFileLoader("nightshift_plan", str(Path(__file__).resolve().parent.parent / "scripts" / "plan.py"))
-    spec = importlib.util.spec_from_loader("nightshift_plan", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+    return script_module("plan")
 
 
 def arch_root(project: Project) -> Path:
@@ -2025,9 +2017,10 @@ def cmd_next(project: Project, a) -> int:
         index = pl.index()
         for line in pl.gate_lines():   # kapıdan dönen faz: döngü açıklamasız durmaz
             print(line)
-        for pid, ph in pl.live().items():   # görevleri bitmiş ama kapanmayan faz: neden
+        gated = pl.gates()
+        for pid, ph in pl.live().items():   # görevleri bitmiş ama kapanmayan faz: neden (kapıdan dönen faz yukarıda)
             tasks = [t for t in ph["tasks"].values() if t.get("status") != "dropped"]
-            if ph.get("status") == "active" and tasks and all(t.get("status") in plan_module().FINISHED for t in tasks):
+            if ph.get("status") == "active" and pid not in gated and tasks and all(t.get("status") in plan_module().FINISHED for t in tasks):
                 for why in pl.unclosed(pid, ph):
                     print(f"{pid} kapanmıyor: {why}")
         closing = pl.closing()
@@ -2036,7 +2029,10 @@ def cmd_next(project: Project, a) -> int:
         nxt = pl.next_planned()
         nph = pl.load(nxt) if nxt else None   # advance'in istediği gibi: onaylı ve onaysız görevi yok
         ready_next = bool(nph) and bool(plan_module().approval(nph)) and not pl.approval_gaps(nxt, nph)
-        if not active and (ended or ready_next):
+        manual = manual_merges(project, pl)
+        if manual and not active:   # döngü onaysız fazın dallarını kendiliğinden birleştirmez
+            print(manual + "; dur, nightshift digest ile rapor ver")
+        elif not active and (ended or ready_next):
             state = ((" onaylı, kapsamı düştü: geçişten sonra dur, kullanıcı yeniden onaylar" if pl.scope_dropped(nxt, nph) else " onaylı")
                      if ready_next else None)
             print(f"faz geçişi: nightshift plan advance (biten: {', '.join(ended) or 'yok'}; sıradaki: {nxt + state if state else 'yok ya da onaysız, geçişten sonra dur'})")
@@ -2200,6 +2196,12 @@ def cmd_digest(project: Project, a) -> int:
         print(f"birikim (karar bekleyen {len(due)}; hepsi: nightshift plan backlog):")
         print("\n".join("  " + pm.backlog_line(it) for it in due[:5]))
     asks += [" ".join(ln.split()) for ln in (pl.gate_lines(asks=True) if pl.ready() else [])]   # faz kapısından dönen faz: kullanıcının kararı
+    if pl.ready() and (merge := manual_merges(project, pl)):
+        asks.append(merge)
+    if pl.ready():   # kapsamı düşen faz: gece hazırlanmaz, yeniden onay kullanıcının
+        asks += [f"{pid} kapsam onayı düştü (fazın FR satırları ya da kullandığı varlıklar değişti): "
+                 f"{pl.reapprove_hint(pid, plan_module().approval(ph).get('scope'))}"
+                 for pid, ph in pl.live().items() if ph.get("status") != "done" and pl.scope_dropped(pid, ph)]   # biten faz onay istemez
     for it in pm.backlog_due(sys.modules[__name__], pl, pm.current_phases(pl)):   # sıradaki faz kapanışını tutacaklar
         if it.get("severity") in pm.GATED:
             asks.append(f"birikim {it['id']} ({it['severity']}): {it.get('title')} — plana al, ertele ya da bırak "
@@ -2350,7 +2352,9 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
         return ["", "## Kapanış", "", f"Faz kapısı atlandı ({closing.get('at') or '?'}): {one(closing['skipped'])}. Faz çıkış testleri, "
                 "veri kıyası ve FR akışları sınanmadı; sonraki fazın hazırlığı bunları doğrulanmış saymaz "
                 "(nightshift layout data-diff, nightshift layout verify --run)."]
-    out = ["", "## Kapanış", "", f"Faz kapısı geçti: {closing.get('at') or '?'} · testler: {one(closing.get('tests'))}", ""]
+    out = ["", "## Kapanış", "", f"Faz kapısı geçti: {closing.get('at') or '?'} · testler: {one(closing.get('tests'))}"
+           + (f" · ana dal kirliydi: {closing['dirty']} commit'lenmemiş dosya (kapı o hâli sınadı; commit'lenen kod farklı olabilir)"
+              if closing.get("dirty") else ""), ""]
     out += ["### Veri modeli", ""] + [f"- {one(x)}" for x in closing.get("data") or []]
     lay = pl.std()[0]
     rq = lay.requirements()
@@ -2370,8 +2374,10 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
             label = "system (kendiliğinden: tetikleyiciyi oluştur, sonucu gör)" if actor == rq.SYSTEM else f"{actor} olarak gir"
             out.append(f"- **{label}:**")
             out += [f"  {i}. {x}" for i, x in enumerate(steps, 1)]
-    changes = [e for e in events if e.get("event") == "plan" and e.get("item") == pid and not str(e.get("why", "")).startswith("faz active")]
-    out += ["", "### Plan değişiklikleri", ""] + ([f"- {e.get('t') or '?'}: {one(e.get('why'))}" for e in changes] or ["- yok"])
+    mine = lambda item: item == pid or str(item).startswith(pid + "-")   # fazın ve görevlerinin (eklendi, düşürüldü) olayları
+    changes = [e for e in events if e.get("event") == "plan" and mine(e.get("item")) and not str(e.get("why", "")).startswith("faz active")]
+    out += ["", "### Plan değişiklikleri", ""] + ([f"- {e.get('t') or '?'}: " + (f"{e['item']} " if e.get("item") != pid else "")
+                                                   + one(e.get("why")) for e in changes] or ["- yok"])
     moved = [f"- {fid}: {one(frs.get(fid, {}).get('does'))} ({frs.get(fid, {}).get('phase') or 'plandan çıktı'})" for fid in closing.get("moved") or []]
     moved += [f"- {it.get('id')}: {one(it.get('title') or it.get('topic'))} (ertelendi: {one(it.get('why'))})"
               for it in pm.backlog_items(sys.modules[__name__], pl) if it.get("status") == "deferred" and it.get("deferred") == pid]
@@ -2399,6 +2405,32 @@ def archive_phases(project: Project, pl) -> list[str]:
     return moved
 
 
+def manual_merges(project: Project, pl) -> str:
+    """Biten onaysız (elle yürütülen) fazın birleşmemiş dalları: birleştirme kullanıcının kararı (next ve digest söyler)."""
+    loose = {p: b for p in pl.closing() if not plan_module().approval(pl.load(p)) for b in [loose_branches(project, pl, p)] if b}
+    if not loose:
+        return ""
+    return (f"elle yürütülen faz bitti, dalları ana dala girmedi: {'; '.join(f'{p}: ' + ', '.join(b) for p, b in loose.items())}. "
+            "Birleştirmek kullanıcının kararı: nightshift plan advance birleştirir ve faz kapısını koşar; birleştirmeden "
+            "nightshift archive kapıyı atlar")
+
+
+def loose_branches(project: Project, pl, pid: str) -> list[str]:
+    """Fazın biten işlerinden dalı ana dala girmemiş olanlar ("<görev> <iş> (<dal>)")."""
+    out = []
+    for tid, t in pl.load(pid)["tasks"].items():
+        if t.get("status") != "done" or not t.get("work"):
+            continue
+        try:
+            rec = project.record(t["work"])
+        except Refuse:
+            continue   # iş kaydı arşivde: dalı daha önce birleşti ya da silindi
+        rc, tip = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{rec.get('branch')}"], project.root)
+        if rc == 0 and tip.strip() and git(["merge-base", "--is-ancestor", tip.strip(), "HEAD"], project.root)[0] != 0:
+            out.append(f"{tid} {t['work']} ({rec.get('branch')})")
+    return out
+
+
 def cmd_archive(project: Project, a) -> int:
     """Biten fazları ve kapanmış iş kayıtlarını arşive taşır; hiçbir şey silinmez (tam geçmiş git'te)."""
     limit = timedelta(days=a.days)
@@ -2412,17 +2444,9 @@ def cmd_archive(project: Project, a) -> int:
             if done_phases:   # faz çıkışı: advance ile aynı kapı; testler fazın kodu ana dala girmişken koşar
                 loose, gated = [], False   # gated: dalı birleşmemiş fazlardan biri onaylı
                 for pid in done_phases:
-                    for tid, t in pl.load(pid)["tasks"].items():
-                        if t.get("status") != "done" or not t.get("work"):
-                            continue
-                        try:
-                            rec = project.record(t["work"])
-                        except Refuse:
-                            continue   # iş kaydı arşivde: dalı daha önce birleşti ya da silindi
-                        rc, tip = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{rec.get('branch')}"], project.root)
-                        if rc == 0 and tip.strip() and git(["merge-base", "--is-ancestor", tip.strip(), "HEAD"], project.root)[0] != 0:
-                            loose.append(f"{tid} {t['work']} ({rec.get('branch')})")
-                            gated = gated or bool(plan_module().approval(pl.load(pid)))
+                    mine = loose_branches(project, pl, pid)
+                    loose += mine
+                    gated = gated or bool(mine and plan_module().approval(pl.load(pid)))
                 if gated:   # onaylı planda dalları advance birleştirir ve testleri koşar; archive kapıyı atlatmaz
                     raise Refuse(f"onaylı fazın dalları ana dala girmedi ({', '.join(loose)}); faz arşivlenmedi: "
                                  "nightshift plan advance birleştirir ve faz çıkış testlerini koşar", EXIT_LIMIT)
@@ -2438,7 +2462,7 @@ def cmd_archive(project: Project, a) -> int:
                             pl.save(pid, ph)
                 else:   # advance ile aynı kapı: testler, veri kıyası, FR akışları; düşen faz active'e döner
                     me = sys.modules[__name__]
-                    plan_module().close_gate(me, pl, project, done_phases, plan_module().exit_tests(me, pl, project, done_phases), who_default())
+                    plan_module().close_gate(me, pl, project, done_phases, who_default())
             moved_phases = archive_phases(project, pl)
             live_tasks = {tid for pid, ph in pl.live().items() for tid, t in ph["tasks"].items()
                           if pid != plan_module().LANE or t.get("status") not in plan_module().FINISHED}   # şeridin biten işleri arşive gider
@@ -2481,7 +2505,9 @@ def cmd_archive(project: Project, a) -> int:
             for pid in sorted(summarize):
                 if (index.get(pid) or {}).get("archive"):
                     phase_summary(project, pl, pid)
-    print(f"arşivlenen faz: {', '.join(moved_phases) or '-'}; arşivlenen iş: {len(moved_work)}" + (f" ({moved_work[0]} … {moved_work[-1]})" if moved_work else ""))
+    stale = pl.gate_lines(asks=True) if pl.ready() else []   # kapıdan dönmüş, kullanıcı kararı bekleyen: çıkış 3
+    held = "yok (kapıda açık fark var, çıkış 3)" if stale and not moved_phases else "-"
+    print(f"arşivlenen faz: {', '.join(moved_phases) or held}; arşivlenen iş: {len(moved_work)}" + (f" ({moved_work[0]} … {moved_work[-1]})" if moved_work else ""))
     # arşivlenen işin dalı: ana dala girmişse silinir (git branch -d yalnız birleşmişi siler); girmemişse durur, söylenir
     deleted, kept = [], []
     for branch, wt in branches:
@@ -2495,7 +2521,6 @@ def cmd_archive(project: Project, a) -> int:
         print(f"silinen dal (ana dala birleşmiş): {len(deleted)}")
     if kept:
         print("duran dal (birleşmemiş ya da worktree'si kirli; elle bak): " + ", ".join(kept))
-    stale = pl.gate_lines(asks=True) if pl.ready() else []
     if stale:   # kapıdan dönmüş, değişiklik yok: elle yürütmede de sessiz geçmez
         print("\n".join(stale), file=sys.stderr)
         return EXIT_LIMIT
