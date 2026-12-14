@@ -139,6 +139,9 @@ def problems(data: dict, *, entities: dict | None, features: list[str] | None, r
         shaped = all(isinstance(r.get(k, []), list) for k in ("reads", "writes", "uses"))
         if shaped and not (targets(r, "reads") or targets(r, "writes") or targets(r, "uses")):
             errs.append(f"{where}: reads, writes ve uses üçü de boş (FR bir veriye ya da dış kaynağa dokunmalı)")
+    used = {rid for r in reqs if isinstance(r, dict) for rid in targets(r, "rules")}
+    for rid in sorted(rule_ids - used):   # hiçbir FR anmıyorsa hiçbir göreve ulaşmaz: uygulanmaz
+        warns.append(f"kural {rid} hiçbir FR'nin rules'ında yok (göreve ulaşmaz; kullanan FR'ye ekle ya da sil)")
     for flow, ids in satisfies.items():
         for x in ids:
             if x not in seen:

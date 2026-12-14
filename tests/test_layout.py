@@ -1958,6 +1958,13 @@ class Requirements(unittest.TestCase):
             self.assertIn(want, text)
         self.assertTrue(any("scoring özelliği application'i yazıyor ama sahibi applications" in w for w in warns), warns)
 
+    def test_rule_no_requirement_uses_is_a_warning(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml", self.REQS.replace("rules:\n", "rules:\n  - {id: R-0002, does: \"hiçbir FR anmıyor\"}\n"))
+        errors, warns = self.rq(p)
+        self.assertIn("kural R-0002 hiçbir FR'nin rules'ında yok (göreve ulaşmaz; kullanan FR'ye ekle ya da sil) (uyarı)", warns)
+        self.assertFalse(any("R-0001 hiçbir" in w for w in warns), warns)   # FR-0003 anıyor
+
     def test_gradual_adoption_is_not_red(self):
         p = self.project(self.PLAN + "  score: {feature: scoring}\n"
                          "  user:\n    feature: applications\n    fields:\n      role: {type: enum, values: [student, admin]}\n"
