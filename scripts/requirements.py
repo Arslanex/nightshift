@@ -202,7 +202,7 @@ def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[
                 if value is not None:
                     vals = [str(v) for v in (spec or {}).get("values") or []] if isinstance(spec, dict) else []
                     if not (isinstance(spec, dict) and spec.get("type") == "enum"):
-                        errs.append(f"{where}: {key} '{t}': {ent}.{field} enum değil (=değer yalnız durum geçişinde)")
+                        errs.append(f"{where}: {key} '{t}': {ent}.{field} enum değil (=değer yalnız enum alanda: writes'ta durum geçişi, reads'te o durumdaki kayıtlar)")
                     elif value not in vals:
                         errs.append(f"{where}: {key} '{t}': '{value}' {ent}.{field} değerlerinde yok ({', '.join(vals)})")
                     elif key == "writes":
@@ -219,6 +219,24 @@ def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[
                 if touches_pii and "scope" not in r:
                     errs.append(f"{where}: kişisel veri ({ent}{'.' + field if field else ''}) okuyan ya da yazan FR'de scope "
                                 f"({', '.join(SCOPES)}) yok")
+    # reads: [varlık.alan=değer] okuyan FR'nin fazında ya da önce doğmuş olmalı (varlık düzeyi denetlenmez: kayıt kodda zaten olabilir)
+    for r in reqs:
+        ph = r.get("phase")
+        if not (isinstance(ph, str) and PHASE.match(ph)):
+            continue
+        for t in targets(r, "reads"):
+            m = TARGET.match(t)
+            if not (m and m.group(3)):
+                continue
+            ent, field, value = m.groups()
+            if (ent, field) == ("user", "role") and value == r.get("actor"):
+                continue   # aktörün kendi rolü: "rolü açan önce gelmeli" söyler
+            born = value_first.get((ent, field, value))
+            vals = (fields.get(ent, {}).get(field) or {}).get("values") if isinstance(fields.get(ent, {}).get(field), dict) else None
+            if isinstance(vals, list) and vals and str(vals[0]) == value and ent in first:   # varsayılan değer kayıtla doğar
+                born = min(born if born is not None else first[ent], first[ent])
+            if born is not None and born > int(ph[1:]):
+                errs.append(f"{r['id']}: reads '{t}' P{born}'de doğuyor, FR {ph} fazında: yaratan FR önce gelmeli ya da bu FR ertelenmeli")
     for ent, fs in fields.items():
         if ent in written:
             continue

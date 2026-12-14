@@ -174,7 +174,7 @@ decisions:
 | `actor` | `actors`'tan bir rol; `system` zamanlanmış ya da olayla tetiklenen iştir (`trigger: event:<olay>` ya da `schedule:<zaman>`); `data.yaml`'da `user.role` enum'u varsa her rolü bir FR açar (`writes: [user.role=<rol>]`; ilk değer `user`'ı yazan kayıt FR'siyle açılır, tohumlanan ilk yönetici `system` FR'sidir) |
 | `scope` | `own`, `assigned`, `all`: kimin verisine dokunur; kişisel veri (`pii`) okuyan ya da yazan FR'de zorunlu |
 | `does` | Kullanıcıya gösterilen düz cümle |
-| `writes`, `reads` | Varlık, `varlık.alan` ya da durum geçişi `varlık.alan=değer` (`arch/data.yaml`'dan); üçünden (`reads`, `writes`, `uses`) biri dolu olmalı |
+| `writes`, `reads` | Varlık, `varlık.alan` ya da `varlık.alan=değer` (`arch/data.yaml`'dan; `writes`'ta durum geçişi, `reads`'te o durumdaki kayıtlar); üçünden (`reads`, `writes`, `uses`) biri dolu olmalı. Okunan durum (`varlık.alan=değer`), o değeri ilk yazan FR'nin fazından önce okunamaz (`RQ` hatası) |
 | `uses` | Kaynak kaydındaki adlar (e-posta, dosya deposu, ödeme) |
 | `rules` | Kullandığı ortak kurallar |
 | `phase` | `P<n>`; fazın kapsamı budur ("MVP", "v1" faz başlığında yaşar) |

@@ -1997,6 +1997,27 @@ class Requirements(unittest.TestCase):
         p.write("arch/requirements.yaml", reqs.replace("user.role=admin], phase: P2}", "user.role=admin], phase: P1}"))
         self.assertEqual(self.rq(p)[0], [])                                   # aynı fazda açılır: geçer
 
+    def test_read_before_its_record_is_born_is_an_error(self):
+        p = self.project(self.PLAN + "  user:\n    feature: applications\n    fields:\n      role: {type: enum, values: [student, admin]}\n")
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: \"retention:student\", choice: \"1 yıl\"}\n")
+        reqs = (self.REQS.replace("writes: [student], phase: P1}", "writes: [student, user], phase: P1}")
+                + "  - {id: FR-0004, feature: applications, actor: student, scope: own, does: \"yöneticinin listesini görür\", "
+                  "reads: [user.role=admin], phase: P1}\n"
+                  "  - {id: FR-0005, feature: applications, actor: system, does: \"yöneticiyi tohumlar\", writes: [user.role=admin], phase: P2}\n"
+                  "  - {id: FR-0006, feature: applications, actor: student, scope: own, does: \"başvurusunu görür\", reads: [application], phase: P1}\n"
+                  "  - {id: FR-0007, feature: applications, actor: admin, scope: all, does: \"başvuruyu düzeltir\", writes: [application], phase: P2}\n")
+        # FR-0006: varlığı yazmak güncelleme de olabilir (kodda var olan kayıt): varlık düzeyi denetlenmez
+        p.write("arch/requirements.yaml", reqs)
+        errs = self.rq(p)[0]
+        self.assertIn("FR-0004: reads 'user.role=admin' P2'de doğuyor, FR P1 fazında: yaratan FR önce gelmeli ya da bu FR ertelenmeli", errs)
+        self.assertFalse([e for e in errs if e.startswith("FR-0006")])
+        p.write("arch/requirements.yaml", reqs.replace("phase: P2}", "phase: P1}"))
+        self.assertFalse([e for e in self.rq(p)[0] if "doğuyor" in e])        # aynı fazda doğar: geçer
+        p.write("arch/requirements.yaml", reqs.replace("user.role=admin], phase: P1}", "user.role=student], phase: P1}")
+                .replace("actor: student, scope: own, does: \"yöneticinin", "actor: system, scope: own, does: \"yöneticinin")
+                + "  - {id: FR-0008, feature: applications, actor: system, does: \"rolü düşürür\", writes: [user.role=student], phase: P2}\n")
+        self.assertFalse([e for e in self.rq(p)[0] if "doğuyor" in e])        # varsayılan değer kayıtla (P1) doğar
+
     def test_flow_satisfies_must_name_a_requirement(self):
         p = self.project(self.PLAN)
         p.write("arch/requirements.yaml", self.REQS)
