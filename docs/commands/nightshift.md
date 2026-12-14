@@ -1360,7 +1360,18 @@ dağıtılacak görev yok
 sıradaki faz P1 onaylı değil: dur, nightshift digest ile rapor ver
 ```
 
-(Üçüncü çıktı, ilk fazı henüz onaylanmamış bir planda alınmıştır.) Plan yoksa:
+(Üçüncü çıktı, ilk fazı henüz onaylanmamış bir planda alınmıştır.) Görevleri bitmiş ama kapanmayan etkin faz için neden yazılır (döngü açıklamasız durmaz); kapsam onaylı görevsiz faz için hazırlık ya da düşen kapsam söylenir (bekleyen öneri ya da şerit görevi bunları gizlemez):
+
+```text
+$ nightshift next
+dağıtılacak görev yok
+P1 kapanmıyor: akışı olmayan FR: FR-0003 (akışı yaz, satisfies ile bağla ve onu taşıyan görev ekle; nightshift plan tasks P1 --reqs)
+
+$ nightshift next
+P2 kapsam onayı düştü (fazın FR satırları ya da kullandığı varlıklar değişti): hazırlıktan önce kullanıcı yeniden onaylar (nightshift plan approve P2 --scope)
+```
+
+Faz kapısı gereksinim hatalarından yalnız bu fazın ya da önceki fazların FR'lerini ananları sayar; yalnız sonraki fazların FR'lerini anan hata o fazın hazırlığında düzelir. Plan yoksa:
 
 ```text
 $ nightshift next

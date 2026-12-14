@@ -250,6 +250,12 @@ class Plan:
             self._reqs = (data, lay.satisfies_map(self.arch_root) if data is not None else {}, bad)
         return self._reqs
 
+    def later_only(self, message: str, pid: str) -> bool:
+        """Gereksinim hatası yalnız sonraki fazların FR'lerini anıyor: bu fazın kapısını tutmaz (o fazın hazırlığında düzelir)."""
+        ids = re.findall(r"FR-\d{4}", message)
+        phase = {r["id"]: str(r.get("phase") or "") for r in self.std()[0].requirements().rows(self.reqs()[0])}
+        return bool(ids) and all(phase_no(phase.get(i, "")) > phase_no(pid) for i in ids)
+
     def fr_cover(self, pid: str) -> tuple[list[str], list[str], list[str]]:
         """(fazın FR'leri, onları satisfies eden akışlar = çıkış, hiçbir akışın karşılamadığı FR'ler)."""
         data, sat, _ = self.reqs()
@@ -689,12 +695,24 @@ class Plan:
         return out
 
     def closable(self, ph: dict, pid: str) -> bool:
-        if not all(t.get("status") in FINISHED for t in ph["tasks"].values()) or self.orphaned(ph):
-            return False
-        if self.reqs()[2] or self.fr_cover(pid)[2]:   # gereksinimler okunamıyor ya da FR'si akışsız: kapanmaz
-            return False
+        return all(t.get("status") in FINISHED for t in ph["tasks"].values()) and not self.unclosed(pid, ph)
+
+    def unclosed(self, pid: str, ph: dict) -> list[str]:
+        """Görevleri bitmiş fazı kapanıştan alıkoyan nedenler (closable bunlara bakar; nightshift next onları yazar,
+        döngü açıklamasız durmaz)."""
+        out = [f"ertelenen eksiğin sahibi düşürüldü: {x} (nightshift plan check {pid})" for x in self.orphaned(ph)]
+        bad = self.reqs()[2]
+        if bad:
+            return out + [f"{self.std()[0].requirements().FILE} okunamıyor ({bad})"]
+        bare = self.fr_cover(pid)[2]
+        if bare:
+            out.append(f"akışı olmayan FR: {', '.join(bare)} (akışı yaz, satisfies ile bağla ve onu taşıyan görev ekle; "
+                       f"nightshift plan tasks {pid} --reqs)")
         done = self.verified(pid, ph)
-        return all(flow_id(f) in done for f in self.exits(pid, ph))
+        missing = [f for f in self.exits(pid, ph) if flow_id(f) not in done]
+        if missing:
+            out.append(f"çıkış akışı bitmiş bir görevde doğrulanmadı: {', '.join(missing)} (onu taşıyan görev ekle)")
+        return out
 
     def orphaned(self, ph: dict) -> list[str]:
         """Kapanışta ertelenen eksiklerden teslim edecek görevi düşürülmüş olanlar: faz bunlarla bitmiş sayılmaz.
@@ -987,6 +1005,12 @@ class Plan:
         if ph.get("status") == "done":
             raise self.c.Refuse(f"{pid} zaten bitti")
         live = {tid: t for tid, t in ph["tasks"].items() if t.get("status") != "dropped"}
+        stop = re.search(r"\(durak:[^)]*\)", str(ph.get("goal") or ""))
+        before = [q for q, r in self.index().items() if q != LANE and phase_no(q) < phase_no(pid) and not r.get("archive")]
+        if stop and before:   # durak: kullanıcı sırası gelince bakar; adıyla önceden onayladıysa etiket silinir
+            raise self.c.Refuse(f"{pid} durak fazı {stop.group(0)}: önceden onaylanmaz ({', '.join(sorted(before, key=phase_no))} "
+                                f"bitip arşivlenince kullanıcı onaylar). Kullanıcı bu fazı adıyla önceden onayladıysa etiketi sil: "
+                                f"nightshift plan phase {pid} --goal \"<durak notu olmadan amaç>\"")
         if scope:
             self.scope_refusal(pid, classes)
         elif not live:
@@ -2012,7 +2036,8 @@ def close_gate(c, pl: Plan, project, exiting: list[str], tests: str | None, who:
         else:   # ana dalda (advance iş worktree'sinden çağrılsa da)
             data = [ln.strip() for ln in lay.data_diff(project.root, pid)[0]]
         gaps = [f"veri: {ln.removeprefix('hata: ')}" for ln in data if ln.startswith("hata:")]
-        gaps += [f"gereksinim: {m}" for _, _, m in lay.requirement_problems(project.root, cfg)[0]] if cfg is not None and not cfg.ts else []
+        gaps += [f"gereksinim: {m}" for _, _, m in lay.requirement_problems(project.root, cfg)[0]
+                 if not pl.later_only(m, pid)] if cfg is not None and not cfg.ts else []
         flows = pl.exits(pid, ph)   # FR'li fazda FR'leri karşılayan akışlar, FR'sizde elle yazılan çıkış
         gaps += [f"akış: {g}" for g in flow_gaps(c, project, flows)] if flows else []
         frs = pl.fr_cover(pid)[0]

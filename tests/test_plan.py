@@ -992,6 +992,35 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("nightshift plan approve P1 --scope --class store ile yeniden onaylat", r.out("plan", "check", "P1"))
         self.assertIn("(kapsam düştü: yeniden onay)", r.out("plan"))
 
+    def test_next_says_why_a_finished_phase_does_not_close(self):
+        r = self.scoped_repo()
+        stub_tests(r)
+        req = r.root / "arch/requirements.yaml"
+        req.write_text(req.read_text() + "  - {id: FR-0003, feature: library, actor: user, does: \"kitaplığı süzer\", reads: [media], phase: P1}\n")
+        r.commit("plan")
+        r.out("plan", "approve", "P1", "--scope", "--why", "evet")
+        r.out("plan", "add", "M", "--kind", "fix", "--title", "Kayıt düzeltmesi", "--touch", "features/downloads")   # bekleyen öneri
+        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))           # şerit önerisi hazırlık ipucunu gizlemez
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.commit("görev")
+        r.out("take", "P1-F01")
+        path = r.wt("W-0001") / "src/app/features/library/__init__.py"
+        path.write_text(path.read_text() + "\n# W-0001\n")
+        r.finish("W-0001", gates=("test", "flows"))
+        self.assertIn("P1 kapanmıyor: akışı olmayan FR: FR-0003", r.out("next"))  # döngü açıklamasız durmaz
+
+    def test_stop_phase_is_not_approved_in_advance(self):
+        r = self.scoped_repo()
+        r.out("plan", "phase", "P2", "--goal", "indirme açılır (durak: kontrol — gerçek dosya)")
+        r.commit("plan")
+        res = r.nightshift("plan", "approve", "P2", "--scope", "--why", "bütün planı onaylıyorum", ok=False)
+        self.assertIn("P2 durak fazı (durak: kontrol — gerçek dosya): önceden onaylanmaz (P1 bitip arşivlenince", res.stderr)
+        self.assertIn("nightshift plan phase P2 --goal", res.stderr)
+        self.assertNotIn("approved:", (r.root / ".claude/plan/P2.yaml").read_text())
+        r.out("plan", "phase", "P2", "--goal", "indirme açılır")                    # kullanıcı adıyla önceden onayladı: etiket silinir
+        r.commit("durak kalktı")
+        self.assertIn("P2 kapsamı onaylandı", r.out("plan", "approve", "P2", "--scope", "--why", "P2'yi de onaylıyorum"))
+
     def test_dropped_scope_is_said_before_preparing_the_phase(self):
         r = self.scoped_repo()
         r.commit("plan")
@@ -1437,6 +1466,8 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "drop", fix, "--why", "migrate yeter")
         self.assertIn("değişiklik var: kapıyı yeniden koş", r.out("next"))     # fazın kaydı değişti: kapı yeniden koşar
         r.out("layout", "migrate")                                           # plan değişikliği: owns data.yaml'a taşınır
+        req = r.root / "arch/requirements.yaml"                              # sonraki fazın FR'sindeki hata bu fazın kapısını tutmaz
+        req.write_text(req.read_text() + "  - {id: FR-0002, feature: library, actor: ghost, does: \"siler\", writes: [media], phase: P2}\n")
         r.commit("owns taşındı")
         out = r.out("plan", "advance")
         self.assertIn("arşivlenen faz: P1", out)

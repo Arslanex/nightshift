@@ -274,6 +274,8 @@ nightshift: görev kendini bekleyemez
 
 Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan bu söz gelmeden onaylamaz.
 
+İki biçim de durak fazını (amacının sonunda `(durak: <tür> — <neden>)` olan faz) önceki fazlar arşivlenmeden reddeder: durak, kullanıcının sırası gelince bakacağı yerdir. Kullanıcı o fazı adıyla önceden onayladıysa etiket `nightshift plan phase P<n> --goal` ile silinir, sonra onaylanır.
+
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
@@ -296,7 +298,7 @@ P1-I01 todo
   not: mimari görev (akış/paket/karar yazar); bu onay görevi başlatır, kapanışta ayrıca insan onayı ister (nightshift approve <W-xxxx>)
 ```
 
-**Çıkış kodları.** 0 · 1 plan hataları, görev yok, faz bitti · 3 geri dönüşü zor karar onay bekliyor. **İlgili.** [nightshift close](nightshift.md#nightshift-close) (plan onayının yerine geçtiği durumlar).
+**Çıkış kodları.** 0 · 1 plan hataları, görev yok, faz bitti, önceden onaylanan durak fazı · 3 geri dönüşü zor karar onay bekliyor. **İlgili.** [nightshift close](nightshift.md#nightshift-close) (plan onayının yerine geçtiği durumlar).
 
 ### nightshift plan advance
 
