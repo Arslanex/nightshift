@@ -790,7 +790,7 @@ arch/data.yaml: 3 varlık (2 alanlı, kıyasa giren) · 1 hata · 1 uyarı
 
 ### nightshift layout reqs
 
-**Ne yapar.** Şekillendirmenin onay ekranı ve faz hazırlığı için ham bilgiyi `arch/requirements.yaml`, `arch/data.yaml` ve `arch/decisions.yaml`'dan derler (bölümler örnekte); ajan bunu kullanıcıya düz dille anlatır, dosyaları elle okuyup saymaz. `--phase P<n>` rolleri, kuralları ve veriyi o faza süzer; faz sayıları, kişisel veri görünürlüğü ve kararlar bütün plandandır. Karar alanları `plan approve` ile aynı okunur (`reversible: "no"` da geri alınmaz). Okunamayan FR satırını sayıyla uyarır. Yazmaz; manifest istemez (kurulumdan önce koşar), git deposu ister.
+**Ne yapar.** Şekillendirmenin onay ekranı ve faz hazırlığı için ham bilgiyi `arch/requirements.yaml`, `arch/data.yaml` ve `arch/decisions.yaml`'dan derler (bölümler örnekte); ajan bunu kullanıcıya düz dille anlatır, dosyaları elle okuyup saymaz. `--phase P<n>` rolleri, kuralları ve veriyi o faza süzer; faz sayıları, kişisel veri görünürlüğü ve kararlar bütün plandandır. Karar alanları `plan approve` ile aynı okunur (`reversible: "no"` da geri alınmaz). `--phase` yokken sonda taslak harita gelir (FR'lerden türer, elle yazılmaz): özellikler envanter sırasıyla (soldaki sağdakine dayanabilir; başka özelliğin varlığını okuyan ya da yazan ona dayanır, sahip `arch/data.yaml`'dan), döngüler kuran FR'leriyle, geç faza dayanan erken faz, dış kaynaklar (`uses`), arka plan işleri (`system` FR'leri) ve birden çok özelliğin andığı kural (lib adayı); her biri en erken fazıyla. Kurulum paketleri buradan yazar. Okunamayan FR satırını sayıyla uyarır. Yazmaz; manifest istemez (kurulumdan önce koşar), git deposu ister.
 
 **Kim çalıştırır.** Ana oturum.
 
@@ -826,6 +826,10 @@ açık kararlar (onaydan önce kullanıcıya sorulur):
   D-0003 login = e-posta
 varsayımlar (onayda listelenir):
   D-0002 tenancy = single
+taslak harita (FR'lerden; envanter sırası: soldaki sağdakine dayanabilir):
+  özellikler: applications P1
+  dış kaynaklar: mail P1 (kullanan: applications)
+  arka plan işleri: FR-0003 applications P1 (event:application.status=submitted)
 ```
 
 **Çıkış kodları.** 0 · 2 `requirements.yaml` okunamadı ya da `--phase` biçimi yanlış (`data.yaml` ya da `decisions.yaml` okunamazsa çıktıda satır olarak söylenir, çıkış 0). **İlgili.** [arch-files.md](../arch-files.md#archrequirementsyaml), [/nightshift:shape](slash.md#nightshiftshape).

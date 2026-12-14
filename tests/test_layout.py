@@ -2031,6 +2031,34 @@ class Requirements(unittest.TestCase):
         self.assertIn("student yazar own (FR-0001, P1)", one)                     # görünürlük bütün plandan
         self.assertIn("P9: FR yok", p.cli("reqs", "--phase", "P9").stdout)
 
+    def test_reqs_summary_derives_the_draft_map(self):
+        p = self.project(self.PLAN)
+        p.write("arch/data.yaml", "entities:\n  student: {feature: accounts}\n  application: {feature: applications}\n")
+        reqs = ("actors: [student, system]\nrules:\n  - {id: R-0001, does: \"dönem kapalı\"}\nrequirements:\n"
+                "  - {id: FR-0001, feature: accounts, actor: student, does: \"kayıt\", writes: [student], rules: [R-0001], phase: P1}\n"
+                "  - {id: FR-0002, feature: applications, actor: student, does: \"başvurur\", reads: [student], writes: [application], "
+                "rules: [R-0001], phase: P2}\n"
+                "  - {id: FR-0003, feature: applications, actor: system, trigger: \"schedule:daily\", does: \"hatırlatır\", "
+                "reads: [application], uses: [mail], phase: P2}\n")
+        p.write("arch/requirements.yaml", reqs)
+        out = p.cli("reqs").stdout
+        for want in ("taslak harita (FR'lerden", "özellikler: applications P2 (dayanır: accounts) · accounts P1",   # envanter: bağımlı solda
+                     "dış kaynaklar: mail P2 (kullanan: applications)", "arka plan işleri: FR-0003 applications P2 (schedule:daily)",
+                     "lib adayı (birden çok özelliğin kuralı): R-0001 (accounts, applications)"):
+            self.assertIn(want, out)
+        self.assertNotIn("döngü", out)
+        self.assertNotIn("erken faz", out)
+        self.assertNotIn("taslak harita", p.cli("reqs", "--phase", "P2").stdout)   # harita bütün plandan
+        p.write("arch/requirements.yaml", reqs.replace("writes: [student], rules", "reads: [application], writes: [student], rules")
+                + "  - {id: FR-0004, feature: reports, actor: student, does: \"rapor\", reads: [application], phase: P2}\n")
+        out = p.cli("reqs").stdout
+        self.assertIn("döngü: accounts, applications — accounts→applications (FR-0001) · applications→accounts (FR-0002)", out)
+        self.assertNotIn("döngü: accounts, applications, reports", out)            # döngüye dayanan döngüde değil
+        self.assertIn("erken faz geç faza dayanıyor (sahibin fazını öne al ya da FR'yi ertele): accounts→applications P2 (FR-0001)", out)
+        p.write("arch/requirements.yaml", reqs + "  - {id: FR-0005, feature: accounts, actor: student, does: \"görür\", "
+                "reads: [application], phase: P2}\n")
+        self.assertNotIn("erken faz", p.cli("reqs").stdout)                         # kenarı kuran FR de P2: faz sırası doğru
+
     def test_check_runs_without_manifest(self):
         p = Proj(std="backend", profile="sql")
         (p.root / lay.MANIFEST).unlink()

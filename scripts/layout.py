@@ -466,11 +466,97 @@ def _reqs_decisions(dec, rows: list[dict]) -> list[str]:
     return out
 
 
+def _reqs_map(rq, dmod, ddata: dict | None, reqs: list[dict]) -> list[str]:
+    """Taslak harita, FR'lerden: özellikler envanter sırasıyla (soldaki sağdakine dayanabilir), döngüler kuran FR'leriyle,
+    dış kaynak, arka plan işi ve lib adayı; her biri en erken fazıyla."""
+    owner = {e: s.get("feature") for e, s in dmod.entities(ddata).items() if isinstance(s.get("feature"), str)}
+    ph = lambda r: _phase_key(r.get("phase"))
+    pname = lambda n: f"P{n}" if n < 1 << 30 else "?"
+    reqs = [r for r in reqs if isinstance(r.get("feature"), str) and r["feature"]]
+    first: dict[str, int] = {}
+    deps: dict[str, dict[str, list[str]]] = {}   # özellik -> dayandığı özellik -> kenarı kuran FR'ler
+    for r in reqs:
+        f = r["feature"]
+        first[f] = min(first.get(f, 1 << 30), ph(r))
+        deps.setdefault(f, {})
+        for t in rq.targets(r, "reads") + rq.targets(r, "writes"):
+            o = owner.get(re.split(r"[.=]", t)[0])
+            if o and o not in (f, "shared"):
+                deps[f].setdefault(o, []).append(r["id"])
+    if not first:
+        return []
+    feats = sorted(first, key=lambda f: (first[f], f))
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    comps: list[list[str]] = []
+
+    def visit(v: str) -> None:   # Tarjan: güçlü bağlı bileşenler; yalnız gerçek döngüdekiler aynı bileşende
+        index[v] = low[v] = len(index)
+        stack.append(v)
+        for w in deps[v]:
+            if w not in first:
+                continue
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in stack:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                comp.append(w)
+                if w == v:
+                    break
+            comps.append(sorted(comp))
+
+    for f in feats:
+        if f not in index:
+            visit(f)
+    order = [f for c in reversed(comps) for f in c]   # Tarjan bileşenleri bağımlılık önce verir; envanter tersini ister
+    show = lambda f: f"{f} {pname(first[f])}" + (f" (dayanır: {', '.join(sorted(d for d in deps[f] if d in first))})"
+                                                 if any(d in first for d in deps[f]) else "")
+    out = ["taslak harita (FR'lerden; envanter sırası: soldaki sağdakine dayanabilir):",
+           "  özellikler: " + " · ".join(map(show, order))]
+    if ddata is None:
+        out.append(f"  bağımlılık hesaplanamadı: {dmod.FILE} yok ya da okunamadı (varlık sahibi bilinmiyor)")
+    for comp in (c for c in comps if len(c) > 1):
+        edges = [f"{a}→{b} ({', '.join(sorted(set(deps[a][b])))})" for a in comp for b in sorted(deps[a]) if b in comp]
+        out.append(f"  döngü: {', '.join(comp)} — {' · '.join(edges)}; bir kenarı kır (yazan FR'yi verinin sahibine taşı, "
+                   f"okumayı olayla ya da ortak kısımla ayır); davranış değişirse onayda sor")
+    phase_of = {r["id"]: ph(r) for r in reqs}
+    late = [f"{f}→{d} {pname(first[d])} ({', '.join(early)})" for f in order for d in sorted(deps[f]) if d in first
+            for early in [sorted({x for x in deps[f][d] if phase_of[x] < first[d]})] if early]
+    if late:
+        out.append("  erken faz geç faza dayanıyor (sahibin fazını öne al ya da FR'yi ertele): " + " · ".join(late))
+    used: dict[str, tuple[int, set[str]]] = {}
+    for r in reqs:
+        for u in rq.targets(r, "uses"):
+            n, fs = used.get(u, (1 << 30, set()))
+            used[u] = (min(n, ph(r)), fs | {r["feature"]})
+    if used:
+        out.append("  dış kaynaklar: " + " · ".join(f"{u} {pname(n)} (kullanan: {', '.join(sorted(fs))})"
+                                                    for u, (n, fs) in sorted(used.items())))
+    jobs = [f"{r['id']} {r['feature']} {pname(ph(r))} ({r['trigger']})" for r in reqs
+            if r.get("actor") == rq.SYSTEM and isinstance(r.get("trigger"), str)]
+    if jobs:
+        out.append("  arka plan işleri: " + " · ".join(jobs))
+    by_rule: dict[str, set[str]] = {}
+    for r in reqs:
+        for rid in rq.targets(r, "rules"):
+            by_rule.setdefault(rid, set()).add(r["feature"])
+    libs = [f"{rid} ({', '.join(sorted(fs))})" for rid, fs in sorted(by_rule.items()) if len(fs) > 1]
+    if libs:
+        out.append("  lib adayı (birden çok özelliğin kuralı): " + " · ".join(libs))
+    return out
+
+
 def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
     """layout reqs: onay ekranının ve faz hazırlığının ham bilgisi (yazmaz; manifest istemez, git deposu ister). Rol başına
     yetenekler fazıyla (kapsam, tetikleyici, kaynak, kural), iş kuralları, faz başına FR sayısı, veri özeti (sahip, ref ve
     silinince ne olur, enum, kişisel alan, saklama ve silme kararı), kişisel veriyi kimin okuyup yazdığı, geri alınmaz ve
-    açık kararlar, varsayımlar. --phase rolleri, kuralları ve veriyi o faza süzer; görünürlük ve kararlar bütün plandandır.
+    açık kararlar, varsayımlar; --phase yokken taslak harita (_reqs_map). --phase rolleri, kuralları ve veriyi o faza süzer; görünürlük ve kararlar bütün plandandır.
     Ajan bunu düz dile çevirir; YAML'ı elle okumaz."""
     rq, dmod, dec = requirements(), datamodel(), decisions()
     data, bad = rq.read(project, NIGHTSHIFT.parse_yaml)
@@ -493,6 +579,8 @@ def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
             man = {}
         out += _reqs_data(rq, dmod, dec, ddata, all_reqs, reqs, dec.valid(rows), phase, str(man.get("profile") or "") == "nosql")
     out += [f"{dec.FILE} okunamadı: {cbad}"] if cbad else _reqs_decisions(dec, rows)
+    if phase is None and data is not None:
+        out += _reqs_map(rq, dmod, None if dbad else ddata, all_reqs)
     return out
 
 
