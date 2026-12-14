@@ -11,6 +11,11 @@ from pathlib import Path
 
 FILE = "arch/requirements.yaml"
 FR_ID = re.compile(r"^FR-\d{4}$")
+
+
+def fr_ids(text: str) -> list[str]:
+    """Metinde (ör. denetim mesajında) anılan FR kimlikleri."""
+    return re.findall(FR_ID.pattern.strip("^$"), text)
 RULE_ID = re.compile(r"^R-\d{4}$")
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 PHASE = re.compile(r"^P\d+$")

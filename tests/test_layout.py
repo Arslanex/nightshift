@@ -1653,6 +1653,7 @@ class DataModel(unittest.TestCase):
         rec = {"base": base, "branch": "work"}
         note = core.migration_note(SimpleNamespace(root=p.root), rec)
         self.assertIn("model değişti (src/app/infra/database/models/payment.py) ama göç dosyası yok", note or "")
+        self.assertNotIn("düzeltme görevi", note)                                # plan görevine bağlı değil: ipucu yok
         p.write("migrations/versions/0002_payment.py", "x = 1\n")
         git("add", "-A"); git("commit", "-qm", "göç")
         self.assertIsNone(core.migration_note(SimpleNamespace(root=p.root), rec))

@@ -252,7 +252,7 @@ class Plan:
 
     def later_only(self, message: str, pid: str) -> bool:
         """Gereksinim hatası yalnız sonraki fazların FR'lerini anıyor: bu fazın kapısını tutmaz (o fazın hazırlığında düzelir)."""
-        ids = re.findall(r"FR-\d{4}", message)
+        ids = self.std()[0].requirements().fr_ids(message)
         phase = {r["id"]: str(r.get("phase") or "") for r in self.std()[0].requirements().rows(self.reqs()[0])}
         return bool(ids) and all(phase_no(phase.get(i, "")) > phase_no(pid) for i in ids)
 
@@ -1053,6 +1053,13 @@ class Plan:
         drafts = self.drafts()
         if drafts:
             raise self.c.Refuse(f"{pid} kapsamı onaylanamaz: {', '.join(drafts)} commit'lenmemiş; kapsam kaydı commit'i anar, önce commit'le")
+        lay, cfg, _ = self.std()
+        mine = set(self.fr_cover(pid)[0])
+        own = [m for _, _, m in (lay.requirement_problems(self.project.root, cfg)[0] if cfg is not None and not cfg.ts else [])
+               if mine & set(lay.requirements().fr_ids(m))]
+        if own:   # kullanıcı hatalı FR'yi onaylamasın: hata yoksa faz kapısında yakalanırdı
+            raise self.c.Refuse(f"{pid} kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası:\n  " + "\n  ".join(own)
+                                + "\n(nightshift layout check; düzeltip commit'le, sonra onayla)")
         known = self.approval_areas()
         wrong = [x for x in classes if x not in known]
         if wrong:

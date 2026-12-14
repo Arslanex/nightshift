@@ -1283,7 +1283,16 @@ def migration_note(project: Project, rec: dict) -> str | None:
     except lay.LayoutError:
         return None
     rc, out = git(["diff", "--name-only", f"{rec['base']}...{rec['branch']}"], project.root)
-    return lay.migration_gap(cfg, out.split()) if rc == 0 else None
+    note = lay.migration_gap(cfg, out.split()) if rc == 0 else None
+    m = plan_module().TASK.match(str(rec.get("task") or ""))
+    if note and m:   # iş kapandı: göç ayrı düzeltme görevidir (aynı fazda, aynı paket)
+        try:
+            touches = the_plan(project).find(rec["task"])[2].get("touches") or []
+        except (Refuse, OSError, ValueError):
+            touches = []
+        touch = next((t for t in touches if str(t).startswith("infra/")), "infra/<veri paketi>")
+        note += f"; düzeltme görevi: nightshift plan add {m.group(1)} --kind fix --touch {touch} --title \"göç: {rec.get('title') or rec['id']}\""
+    return note
 
 
 DERIVED = ["arch/entries.yaml", "arch/auth.yaml", "arch/tests.yaml", "arch/runtime.yaml", "arch/packages"]

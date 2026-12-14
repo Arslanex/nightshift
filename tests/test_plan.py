@@ -1012,6 +1012,17 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("FR-0003 P2'ye")
         self.assertIn("faz geçişi: nightshift plan advance (biten: P1", r.out("next"))   # FR taşınınca faz biter, takılmaz
 
+    def test_scope_approval_refuses_errors_in_its_own_requirements(self):
+        r = self.scoped_repo()
+        req = r.root / "arch/requirements.yaml"
+        good = req.read_text()
+        req.write_text(good.replace('actor: user, does: "indirme ister"', 'actor: ghost, does: "indirme ister"'))   # P2'nin FR'si
+        r.commit("plan")
+        self.assertIn("P1 kapsamı onaylandı", r.out("plan", "approve", "P1", "--scope", "--why", "evet"))   # başka fazın hatası tutmaz
+        res = r.nightshift("plan", "approve", "P2", "--scope", "--why", "evet", ok=False)
+        self.assertIn("P2 kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası", res.stderr)
+        self.assertIn("FR-0002: aktör 'ghost' actors'ta yok", res.stderr)
+
     def test_stop_phase_is_not_approved_in_advance(self):
         r = self.scoped_repo()
         r.out("plan", "phase", "P2", "--goal", "indirme açılır (durak: kontrol — gerçek dosya)")
