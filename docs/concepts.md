@@ -54,7 +54,7 @@ Kapıları tester koşar: `nightshift gate W-0001 test`. Komut süre sınırıyl
 
 ## Risk sınıfı
 
-Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sınıfına bağlıdır. İşin sınıfı dosyalarından çıkar ve en sıkı olan geçerlidir. `--risk` yalnız yükseltir, düşüremez. Sınıf adları projeye aittir; `nightshift layout ownership` taslağı üç sınıf yazar:
+Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sınıfına bağlıdır. İşin sınıfı dosyalarından çıkar ve en sıkı olan geçerlidir (kodu yazan işte akış dosyası sınıfa girmez; akış niyeti değişirse kapanış ayrıca onay ister). `--risk` yalnız yükseltir, düşüremez. Sınıf adları projeye aittir; `nightshift layout ownership` taslağı üç sınıf yazar:
 
 | Sınıf | İnceleme | Onay | Taslakta ne |
 |---|---|---|---|

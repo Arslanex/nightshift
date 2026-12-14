@@ -138,7 +138,7 @@ Sınıflar projenin `.claude/ownership.yaml` dosyasında `risk:` altında tanım
 | `C2` | evet | hayır | uygulama kodu |
 | `C3` | evet | evet | veri modeli, kimlik, yetki, para, mimari |
 
-İşin sınıfı **dosyalarından** hesaplanır: her dosyanın düştüğü alanların en sıkısı. `--area` ve `--risk` sınıfı ancak yükseltir; düşürmek `... sınıfından düşük: sınıf düşürülemez` ile 2 döner. Hiçbir alana girmeyen dosya varsa sınıf `?` kalır ve nightshift onu en sıkı sayar (inceleme ve onay ister). Aynı dosya `unowned:` listesindeyse iş hiç açılmaz.
+İşin sınıfı **dosyalarından** hesaplanır: her dosyanın düştüğü alanların en sıkısı. Kodu yazan işte akış dosyası (`arch/flows/...`) sınıfa girmez: özellik görevi kodunun alanının sınıfını alır; akışın niyeti değişirse kapanış sınıftan bağımsız onay ister (aşağıda). Yalnız akış dosyası taşıyan işin sınıfı akışın alanından gelir. `--area` ve `--risk` sınıfı ancak yükseltir; düşürmek `... sınıfından düşük: sınıf düşürülemez` ile 2 döner. Hiçbir alana girmeyen dosya varsa sınıf `?` kalır ve nightshift onu en sıkı sayar (inceleme ve onay ister). Aynı dosya `unowned:` listesindeyse iş hiç açılmaz.
 
 Ayarlar `.claude/ownership.yaml` kökünde:
 
@@ -1231,7 +1231,7 @@ $ nightshift area docs/notes.md src/app/features/identity/service.py
 }
 ```
 
-`split: true` birden çok alana düşüldüğünü söyler: yollar ayrık alt işlere bölünür, her alt iş tek alanın dosyalarını alır. Akış dosyası (`arch/flows/...`) bölme sayılmaz, onu teslim eden kodla aynı işte kalır; birden çok alan varken `split: false` ise çıktıdaki `area` en sıkı alandır ve `nightshift open --area`'ya verilir (sınıf ve onay bütün alanlardan gelir). Sahipsiz bir dosyada `risk` `null` olur:
+`split: true` birden çok alana düşüldüğünü söyler: yollar ayrık alt işlere bölünür, her alt iş tek alanın dosyalarını alır. Akış dosyası (`arch/flows/...`) bölme sayılmaz, onu teslim eden kodla aynı işte kalır; birden çok alan varken `split: false` ise çıktıdaki `area` kodun alanlarının en sıkısıdır ve `nightshift open --area`'ya verilir (sınıf ve onay kodun alanlarından gelir; akış niyeti değişirse kapanış ayrıca onay ister). Sahipsiz bir dosyada `risk` `null` olur:
 
 ```text
 $ nightshift area Makefile

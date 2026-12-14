@@ -29,7 +29,7 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 
 ## Roller
 
-Roller ve izinleri: [agents.md](agents.md). Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. İşin sınıfı dosyalarından çıkar (en sıkı olan); `--area` ve `--risk` ancak yükseltir, düşüremez. Alansız dosya sınıfsızdır (inceleme + onay); `unowned` listesindeki dosyada iş açılmaz. Reviewer bulguları must fix / should fix / nice to have diye gruplar (en fazla 10, dışarıda kalanın sayısı yazılır).
+Roller ve izinleri: [agents.md](agents.md). Ekip bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola göre alanı, kural dosyasını, kontrol dosyasını ve risk sınıfını verir. İşin sınıfı dosyalarından çıkar (en sıkı olan; kodu yazan işte `arch/flows/` sınıfa girmez, niyet değişikliği kapanışta onay ister); `--area` ve `--risk` ancak yükseltir, düşüremez. Alansız dosya sınıfsızdır (inceleme + onay); `unowned` listesindeki dosyada iş açılmaz. Reviewer bulguları must fix / should fix / nice to have diye gruplar (en fazla 10, dışarıda kalanın sayısı yazılır).
 
 ## Akış
 

@@ -847,7 +847,7 @@ class Plan:
             except self.c.Refuse as exc:
                 return f"alan hesaplanamadı: {exc}"
             areas, need = self.project.ownership().get("areas") or {}, self.approval_areas()
-            for f in dict.fromkeys(files + shared):
+            for f in dict.fromkeys(self.c.class_paths(files + shared)):   # sınıfla aynı: kod işinde akış yolu alan onayı istemez
                 hits = self.c.path_areas(areas, f)
                 if not hits:
                     return f"alansız yol {f}: onay isteyen alan belirlenemedi"

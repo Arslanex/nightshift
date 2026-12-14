@@ -723,21 +723,25 @@ class AreaAndYamlTests(Base):
 
     def test_flow_contract_stays_with_code_job(self):
         """R2 kilidi: akış dosyası ayrı arch alanındayken area "böl" diyordu; akış işi kod işinin testleri olmadan
-        flows kapısını geçemiyor, kod işi akış dosyasına dokunamıyordu. Akış dosyası kod işinde kalır, onay ona biner."""
+        flows kapısını geçemiyor, kod işi akış dosyasına dokunamıyordu. Akış dosyası kod işinde kalır. Sınıfı kod verir
+        (uçtan uca deneme: her özellik görevi akış klasörü yüzünden C3 sayılıyordu); niyet değişikliği kapanışta onay ister."""
         own = self.r.root / ".claude" / "ownership.yaml"
         own.write_text(OWNERSHIP.replace("risk:\n  C0", "  arch:\n    paths: [\"arch/**\"]\n    rules: .claude/rules/backend.md\n    risk: C3\nrisk:\n  C0"))
         out = json.loads(self.r.nightshift("area", "src/a.py", "arch/flows/support/support.yaml").stdout)
         self.assertEqual(sorted(out["areas"]), ["arch", "backend"])
         self.assertFalse(out["split"])
-        self.assertEqual(out["area"], "arch")   # en sıkı alan, plan kipindeki gibi
-        self.assertEqual(out["risk"], "C3")
-        self.assertTrue(out["requires"]["approval"])
+        self.assertEqual(out["area"], "backend")   # kural ve kapılar kodun alanından
+        self.assertEqual(out["risk"], "C2")
+        self.assertFalse(out["requires"]["approval"])
+        flow_only = json.loads(self.r.nightshift("area", "arch/flows/support/support.yaml").stdout)
+        self.assertEqual((flow_only["risk"], flow_only["requires"]["approval"]), ("C3", True))   # yalnız akış: arch sınıfı
         res = self.r.open("src/a.py", "arch/flows/support/support.yaml", area=out["area"], extra=("--flow", "support.support.close"))
         self.assertEqual(res.returncode, 0, res.stderr)
         rec = load_nightshift().parse_yaml(next((self.r.root / ".claude/work").glob("W-0001-*.yaml")).read_text())
         self.assertEqual(rec["files"], ["src/a.py", "arch/flows/support/support.yaml"])
         self.assertEqual(rec["gates"], ["lint", "test", "flows"])   # kodun kapıları ve akış kapısı aynı işte
-        self.assertTrue(rec["requires"]["approval"])
+        self.assertEqual(rec["risk"], "C2")
+        self.assertFalse(rec["requires"]["approval"])
         # korumalar gevşemez: akış dışı mimari dosya ya da başka gerçek alan yine böler
         self.assertTrue(json.loads(self.r.nightshift("area", "src/a.py", "arch/architecture.yaml").stdout)["split"])
         out = json.loads(self.r.nightshift("area", "src/a.py", "arch/flows/support/support.yaml", "migrations/0001.py").stdout)

@@ -839,6 +839,22 @@ class AutonomousPlan(unittest.TestCase):
     """Onaylı plan sormadan yürür: plan onayı riskli işi kapatır (inceleme yine şart), iş yerelde birleşir,
     faz bitince sıradaki onaylı faz etkinleşir, takılan iş sabah raporunda soru olur."""
 
+    def test_feature_task_takes_its_code_class_not_the_flow_folder(self):
+        """Uçtan uca deneme: akış klasörü C3 arch alanındaydı, her özellik görevi riskli sayılıp onay ekranını uzatıyordu."""
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(OWNERSHIP.replace('"tests/**", "arch/**"]', '"tests/**"]').replace(
+            "risk:\n  C0", '  arch:\n    paths: ["arch/**"]\n    rules: .claude/rules/backend.md\n    risk: C3\nrisk:\n  C0')
+            + "  C3: {review: true, approval: true}\n")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "K", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--kind", "arch", "--title", "Karar", "--touch", "features/library")
+        out = r.out("plan", "approve", "P1", "--why", "evet")
+        self.assertNotIn("P1-F01", out)                                     # kod alanı C0: riskli değil
+        self.assertIn("onaylı riskli görev P1-F02: mimari görev", out)      # mimari görev yine gösterilir
+        self.assertIn("risk: C0", r.out("take", "P1-F01"))
+
     def test_plan_approval_covers_listed_risky_tasks_but_not_later_ones(self):
         r = Repo()
         (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
@@ -950,6 +966,15 @@ class AutonomousPlan(unittest.TestCase):
         both = re.search(r"P1-\w+", out).group(0)
         check = r.nightshift("plan", "check", "P1", ok=False).stdout
         self.assertIn(f"{both}: kapsam dışı: onay isteyen alan plans kapsam onayında onaylanmadı", check)   # store onaylı, plans değil
+        own = r.root / ".claude" / "ownership.yaml"                                      # akış klasörü C3 arch alanında olsa da
+        own.write_text(own.read_text().replace("risk:\n  C0:", "  arch:\n    paths: [\"arch/flows/**\"]\n    rules: .claude/rules/backend.md\n"
+                                               "    risk: C3\nrisk:\n  C0:", 1))
+        out = r.out("plan", "add", "P1", "--title", "Depo ve akış", "--touch", "features/library", "--touch", "infra/store",
+                    "--flow", "library.library.browse")
+        flowed = re.search(r"P1-\w+", out).group(0)
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertNotIn(f"{flowed}: kapsam dışı", check)                               # yalnız store onayı yeter (--class arch gerekmez)
+        self.assertIn(f"{both}: kapsam dışı: onay isteyen alan plans", check)
         r.git("rm", "-q", "--cached", "arch/data.yaml")                                  # izlenmeyen dosya da kapsamı düşürür
         self.assertIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
 

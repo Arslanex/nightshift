@@ -592,8 +592,21 @@ def strictest(project: Project, risks: list) -> str | None:
     return max(risks, key=rank) if risks else None
 
 
+def is_flow_contract(f: str) -> bool:
+    """Akış sözleşmesi dosyası mı (layout FLOWS_DIR altı)."""
+    return f.startswith("arch/flows/")
+
+
+def class_paths(files: list[str]) -> list[str]:
+    """Sınıfı belirleyen yollar: kodu yazan işte akış sözleşmesi (arch/flows/) sınıfa girmez; niyet değişikliği kapanışta
+    sınıftan bağımsız onay ister (contract_changes). Yalnız akış dosyası taşıyan işte sınıf onlardan gelir."""
+    code = [f for f in files if not is_flow_contract(f)]
+    return code or files
+
+
 def file_risk(project: Project, files: list[str], area: str | None, asked: str | None) -> str | None:
-    """İşin sınıfı dosyalarından: alan ve --risk ancak yükseltir. unowned dosya işe girmez; alansız dosya sınıfsızdır."""
+    """İşin sınıfı dosyalarından: alan ve --risk ancak yükseltir. unowned dosya işe girmez; alansız dosya sınıfsızdır.
+    Kodu yazan işte akış sözleşmesi sınıfa girmez (class_paths)."""
     own = project.ownership()
     areas = own.get("areas") or {}
     declared = own.get("unowned") or []
@@ -601,10 +614,13 @@ def file_risk(project: Project, files: list[str], area: str | None, asked: str |
     if not areas:
         return asked or named
     found, unknown = [], False
+    scored = set(class_paths(files))
     for f in files:
         probe = f.split("*")[0].rstrip("/") if "*" in f else f.rstrip("/")
         if any(glob_match(d, probe) or glob_match(d, f) for d in declared):
             raise Refuse(f"{f} unowned listesinde: nightshift bu dosyada iş açmaz (elle yönetilir)", 2)
+        if f not in scored:
+            continue
         hits = path_areas(areas, f)   # klasör içindekilerin hepsini kapsar: içindeki dar (daha sıkı) alan da sayılır
         unknown = unknown or not hits or any(not areas[n].get("risk") for n in hits)
         found += [areas[n].get("risk") for n in hits]
@@ -628,7 +644,7 @@ def path_areas(areas: dict, f: str) -> list[str]:
 def task_area(project: Project, paths: list[str]) -> str | None:
     """Plan görevinin alanı: eşleşen alanlardan en sıkı sınıflısı (kuralı ve kapıları ondan gelir); sahipsiz yol varsa yok."""
     areas = project.ownership().get("areas") or {}
-    hits = [path_areas(areas, f) for f in paths]
+    hits = [path_areas(areas, f) for f in class_paths(paths)]
     if not hits or any(not h for h in hits):
         return None
     matched = list(dict.fromkeys(n for h in hits for n in h))
@@ -1757,14 +1773,16 @@ def cmd_area(project: Project, a) -> int:
             matched.setdefault(name, []).append(path)
         if not hit:
             unowned.append(path)
-    risks = [areas[n].get("risk") for n in matched if areas[n].get("risk")]
+    scored = set(class_paths([p for ps in matched.values() for p in ps] + unowned))   # open ile aynı: kod işinde akış sınıfa girmez
+    graded = [n for n, ps in matched.items() if any(p in scored for p in ps)]   # sınıf için süzülmüş alanlar; areas çıktısı tam kalır
+    risks = [areas[n].get("risk") for n in graded if areas[n].get("risk")]
     risk = strictest(project, risks)
-    if unowned or (risks and len(risks) < len(matched)):
+    if unowned or (risks and len(risks) < len(graded)):
         risk = None  # sahipsiz ya da sınıfsız yol varsa etki hesaplanamaz
     # akış sözleşmesi (arch/flows/) kodu yazan işte kalır, bölme sayılmaz: ayrı akış işinin flows kapısı kod işinin
-    # testleri olmadan geçemez, kod işi de akış dosyasına dokunamaz, iki iş birbirini bekler. Sınıf ve onay yine
-    # bütün alanlardan (en sıkı) gelir; plan kipi de akış klasörünü özellik görevinin dosyalarına koyar.
-    own_split = [n for n, ps in matched.items() if not all(p.startswith("arch/flows/") for p in ps)]
+    # testleri olmadan geçemez, kod işi de akış dosyasına dokunamaz, iki iş birbirini bekler. Sınıfı kod alanları verir;
+    # akış niyeti değişirse kapanış sınıftan bağımsız onay ister. Plan kipi akış klasörünü özellik görevinin dosyalarına koyar.
+    own_split = [n for n, ps in matched.items() if not all(is_flow_contract(p) for p in ps)]
     split = len(own_split if own_split else matched) > 1
     result = {
         "areas": {n: {"paths": ps, "rules": areas[n].get("rules"), "checks": areas[n].get("checks") or [], "risk": areas[n].get("risk")} for n, ps in matched.items()},
