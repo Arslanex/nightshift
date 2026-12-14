@@ -972,6 +972,10 @@ class AutonomousPlan(unittest.TestCase):
         out = r.out("plan", "add", "P1", "--title", "Depo ve akış", "--touch", "features/library", "--touch", "infra/store",
                     "--flow", "library.library.browse")
         flowed = re.search(r"P1-\w+", out).group(0)
+        lines = r.out("plan", "approve", "P1", "--scope", "--preview").splitlines()
+        noted = [ln for ln in lines if "özellik görevinin akış dosyası bunu istemez" in ln]
+        self.assertEqual(len(noted), 1, lines)                                          # yalnız akış klasörünü kapsayan alan
+        self.assertIn("alan arch (C3; arch/flows/**)", noted[0])
         check = r.nightshift("plan", "check", "P1", ok=False).stdout
         self.assertNotIn(f"{flowed}: kapsam dışı", check)                               # yalnız store onayı yeter (--class arch gerekmez)
         self.assertIn(f"{both}: kapsam dışı: onay isteyen alan plans", check)

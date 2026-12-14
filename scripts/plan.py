@@ -868,7 +868,11 @@ class Plan:
         def where(n: str) -> str:   # alanın kapsadığı yollar: ajan ownership.yaml'ı okumadan kullanıcıya anlatır
             paths = [str(x) for x in (own.get(n) or {}).get("paths") or []]
             return ", ".join(paths[:3]) + (f" (+{len(paths) - 3})" if len(paths) > 3 else "") if paths else "yol yok"
-        out += [f"  alan {n} ({risk}; {where(n)}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır"
+        # özellik görevinin akış klasörü sınıfa girmez (class_paths): akış klasörünü kapsayan, kod yolu taşımayan alan için not
+        flow_areas = {n for n in self.c.path_areas(own, "arch/flows/")
+                      if all(str(x).startswith(("arch/", ".claude/")) for x in (own.get(n) or {}).get("paths") or [])}
+        note = " (özellik görevinin akış dosyası bunu istemez; mimari görev ya da başka arch/ dosyası içindir)"
+        out += [f"  alan {n} ({risk}; {where(n)}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır{note if n in flow_areas else ''}"
                 for n, risk in areas.items()]
         out.append("  takas: gece hazırlanan görevlerde davranış ayrıntısını ajan varsayar; sabah değiştirirsen ilgili akışlar yeniden yazılır")
         out.append("  sormadan kapanır: fazın FR'lerini karşılayan akış görevleri ve bildirimdeki (inventory, planned) paketi açan "
