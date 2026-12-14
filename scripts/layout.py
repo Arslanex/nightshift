@@ -2921,7 +2921,7 @@ DATA_PKGS = {"store", "database", "db", "storage"}
 
 def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     """Haritadan risk alanları taslağı: (ownership.yaml metni, hassas paketler ve nedenleri, kural dosyası metni).
-    Tahmindir: hassas sayılan paketler ad ve katmandan çıkar; insan gözden geçirir."""
+    Tahmin: ad, katman ve arch/data.yaml'da pii taşıyan varlığın sahibi özellik; insan gözden geçirir."""
     cfg = load(project)
     files = list_files(cfg)
     src = cfg.src.relative_to(project).as_posix()
@@ -2932,9 +2932,14 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
                 why[f"{layer}/{pkg}"] = "veri modeli"
             elif SENSITIVE.search(pkg):
                 why[f"{layer}/{pkg}"] = "kimlik, yetki ya da para"
+    feats = cfg.inventory.get("features", []) + cfg.planned.get("features", [])
+    for spec in datamodel().entities(cfg.data).values():   # kişisel veri taşıyan varlığın sahibi özellik (planlı dahil)
+        fields = spec.get("fields") if isinstance(spec.get("fields"), dict) else {}
+        if spec.get("feature") in feats and any(isinstance(x, dict) and x.get("pii") is True for x in fields.values()):
+            why.setdefault(f"features/{spec['feature']}", "kişisel veri")
     paths: list[str] = []
     for key in why:
-        if not cfg.mapped:
+        if not cfg.mapped:   # eşlenmiş projede yol gerçek dosyalardan gelir; kodu olmayan paket yazılmaz
             paths.append(f"{src}/{key}/**")
             continue
         mine = {cfg.real(r) for r in files if r.startswith(key + "/") or strip_ext(r) == key}

@@ -100,7 +100,7 @@ Onaylananın kaydından `assumption` alanını kaldır, onaylanmayan geri alınm
 3. Init bağımlılık dosyası ya da `.gitignore` yok derse araç zincirini kur: onaylanan yığınla `pyproject.toml` (test aracı dahil) ve `.gitignore` yaz, kurulumu (ör. `uv sync`) kullanıcının onayıyla yap, `arch/architecture.yaml` `tests.run`'ı o araçla düzelt; test komutu koşmuyorsa tester hiçbir kapıyı geçemez.
 4. `nightshift layout ownership --write` (alanlar, kural dosyası, lint ve test kapıları; çıktıyı kullanıcıya göster). Dağıtım senaryosu onaylandıysa `nightshift layout deploy-init` burada ("Dağıtım senaryosu": önce `--dry-run`, onayla yaz). `nightshift layout check` hatasız (RQ, DM, yerleşim, SY). Taze kurulumda uyarılar beklenir: kodu henüz olmayan süreç, kaynak ve planlı varlık (kod yazıldıkça kalkar).
 5. `nightshift plan init`; bütün fazları `nightshift plan phase P<n> --title … --goal "<product.md'deki taslak amaç>"` ile aç (P0 `--activate`) ve product.md `Fazlar` satırlarında yalnız kimlik ve başlığı bırak. FR'si olan fazda `--exit` yazılmaz (reddedilir): çıkış FR'lerini karşılayan akışlardan türer. FR'si olmayan faz (ör. yalnız iskelet olan P0) çıkış akışını `--exit <akış kimliği>` ile alır; çıkışsız faz görevleri bitince sınanmadan kapanır.
-6. P0'ın hazırlığı ("Faz hazırlığı"); kullanıcıya görev başına tek satır, düz dille ("Sunarken düz konuş").
+6. P0'ın hazırlığı ("Faz hazırlığı"; giriş, yetki ya da şema içeren P0 yüksek risklidir: 6. adım atlanmaz); kullanıcıya görev başına tek satır, düz dille ("Sunarken düz konuş").
 7. Commit (şekillendirme dosyaları, manifest, harita, plan); kapsam onayı bu commit'i anar.
 8. Plan onayı ("Faz kuralları" → "Plan onayı"): P0 görevleriyle, sonraki fazlar kapsamıyla.
 

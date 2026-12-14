@@ -477,6 +477,18 @@ class Contradictions(unittest.TestCase):
         with self.assertRaises(lay.LayoutError):                                        # var olanın üstüne yazmaz
             lay.write_ownership(p.root)
 
+    def test_ownership_draft_marks_owner_of_personal_data_sensitive(self):
+        p = Identity()
+        p.write("arch/architecture.yaml", (p.root / "arch/architecture.yaml").read_text() + "planned:\n  features: [journal, labels]\n")
+        p.write("arch/data.yaml", "entities:\n  note: {feature: journal, fields: {body: {type: text, pii: true}}}\n"
+                "  tag: {feature: labels, fields: {name: {type: text}}}\n"
+                "  log: {feature: shared, fields: {ip: {type: text, pii: true}}}\n")
+        own = lay.NIGHTSHIFT.parse_yaml(lay.ownership_draft(p.root)[0])
+        hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
+        self.assertEqual(hit("src/app/features/journal/service.py"), ["sensitive"])    # kodu yokken de: veri data.yaml'da pii
+        self.assertEqual(hit("src/app/features/labels/service.py"), ["code"])
+        self.assertNotIn("features/shared", lay.ownership_draft(p.root)[0])            # haritada olmayan özellik yol üretmez
+
     def test_ownership_draft_gives_side_folder_its_own_gated_area(self):
         p = Identity()
         (p.root / "web").mkdir()
