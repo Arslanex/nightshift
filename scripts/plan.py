@@ -38,11 +38,10 @@ UNKNOWN_TIER = 9
 
 
 # ── Yazım: görev başına tek satır ────────────────────────────────────────────────────────────
-YES, NO = {"true", "yes"}, {"false", "no"}
 
 
 def word(v) -> str:
-    """YAML değeri küçük harfli düz söz: True/"True"/yes -> "true"/"yes"; karşılaştırma YES/NO kümeleriyle."""
+    """YAML değeri küçük harfli düz söz: True/"True"/yes -> "true"/"yes" (karar evet/hayır okuması: decisions.yes/no)."""
     return str(v).strip().lower() if v is not None else ""
 
 
@@ -765,16 +764,27 @@ class Plan:
         return {n: str(a.get("risk") or "sınıfsız") for n, a in areas.items()
                 if isinstance(a, dict) and self.c.requires_for(self.project, a.get("risk")).get("approval")}
 
-    def scope_snapshot(self, commit: str) -> tuple[dict | None, dict[str, list[str]]]:
-        """Onaylanan commit'teki gereksinimler ve akışların satisfies'ı: kapsam oradan okunur (sonradan akışa eklenen
-        satisfies kapsamı genişletmez). Okunamazsa (None, {})."""
+    def scope_snapshot(self, commit: str) -> tuple[dict | None, set[str]]:
+        """Onaylanan commit'teki gereksinimler (fazın FR listesi oradan okunur; dosya sonradan değişirse kapsam düşer)
+        ve o commit'te mimari bildirimde duran paketler (`inventory` ve `planned:`; klasörü henüz yoksa da onları açan görev
+        yeni paket sayılmaz). Okunamazsa (None, set())."""
         if commit not in self._scope:
             lay = self.std()[0]
             with tempfile.TemporaryDirectory() as tmp:
                 arch = subprocess.run(["git", "archive", commit, "arch"], cwd=self.project.root, capture_output=True)
                 ok = arch.returncode == 0 and subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, capture_output=True).returncode == 0
                 data, bad = lay.requirements().read(Path(tmp), self.c.parse_yaml) if ok else (None, "okunamadı")
-                self._scope[commit] = (None, {}) if bad or data is None else (data, lay.satisfies_map(Path(tmp)))
+                planned: set[str] = set()
+                man = Path(tmp) / lay.MANIFEST
+                try:
+                    pl = (self.c.parse_yaml(man.read_text(encoding="utf-8")) or {}).get("planned") if ok and man.is_file() else None
+                    inv = (self.c.parse_yaml(man.read_text(encoding="utf-8")) or {}).get("inventory") if ok and man.is_file() else None
+                except Exception:   # bozuk bildirim: hiçbir paket onaylı sayılmaz (plan check çökmez)
+                    pl = inv = None
+                for block in (pl, inv):
+                    if isinstance(block, dict):
+                        planned |= {f"{layer}/{n}" for layer, names in block.items() if isinstance(names, list) for n in names}
+                self._scope[commit] = (None, set()) if bad or data is None else (data, planned)
         return self._scope[commit]
 
     def scope_drift(self, commit: str) -> bool:
@@ -790,9 +800,10 @@ class Plan:
 
     def out_of_scope(self, pid: str, ph: dict, tid: str) -> str | None:
         """Onaydan sonra eklenen görev kapsam onayıyla kapsanıyor mu; kapsanmıyorsa nedeni, kapsanıyorsa None.
-        Koşullar (hepsi): gereksinim ve veri modeli onaylı commit'ten beri değişmedi; görevin akışları, onaylı commit'te
-        fazın FR'lerini karşılıyordu (akışsız görevi kapsam içi açık bir görev bekliyor); yeni paket açmıyor; mimari görev
-        değil; onay isteyen her alanı (dokunduğu her yolun) kapsam onayında ayrıca onaylandı."""
+        Koşullar (hepsi): gereksinim ve veri modeli onaylı commit'ten beri değişmedi; görevin akışları fazın onaylı
+        FR'lerinden birini karşılıyor (akışlar hazırlıkta yazılır; FR listesi onaylı commit'ten); akışsız görevi kapsam içi
+        açık bir görev bekliyor; açtığı paket onaylı commit'te ya var ya bildirimde (`inventory`, `planned:`); mimari görev
+        yalnız bildirimdeki paketi açar; onay isteyen her alanı (dokunduğu her yolun) kapsam onayında ayrıca onaylandı."""
         key = (pid, tid)
         if key not in self._scope:
             self._scope[key] = "after zincirinde döngü"   # hesap sürerken kendine dönen zincir kapsam dışıdır
@@ -807,26 +818,29 @@ class Plan:
         lay, cfg, _ = self.std()
         if self.scope_drift(commit):
             return f"{lay.requirements().FILE} ya da {lay.datamodel().FILE} kapsam onayından ({commit[:8]}) sonra değişti"
-        if t.get("kind") == "arch":
-            return "mimari görev"
-        data, sat = self.scope_snapshot(commit)
+        data, planned = self.scope_snapshot(commit)
         if data is None:
             return f"onaylı commit {commit[:8]} okunamadı"
-        frs = set(lay.requirements().of_phase(data, pid))
-        flows = [flow_id(f) for f in t.get("flows") or []]
-        if flows:
-            off = [f for f in flows if not frs & set(sat.get(f, []))]
-            if off:
-                return f"akışı onaylı commit'te fazın FR'lerini karşılamıyor: {', '.join(off)}"
-        elif not any(tid in (u.get("after") or []) and u.get("flows") and u.get("status") not in FINISHED
-                     and self.out_of_scope(pid, ph, uid) is None for uid, u in ph["tasks"].items() if uid != tid):
-            return "akışı yok ve kapsam içi açık bir görev onu beklemiyor"
         if cfg is None:
             return "mimari bildirimi yok: yeni paket denetlenemez"
         src = cfg.src.relative_to(cfg.project).as_posix()
-        new = [p for p in t.get("touches") or [] if self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
+        opened = [p.strip("/") for p in t.get("touches") or []
+                  if self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
+        new = [p for p in opened if p not in planned]
         if new:
-            return f"yeni paket açıyor: {', '.join(new)}"
+            return f"onaylı commit'in mimari bildiriminde olmayan yeni paket açıyor: {', '.join(new)}"
+        if t.get("kind") == "arch" and (not opened or len(opened) != len(t.get("touches") or [])):
+            return "mimari görev (yalnız onaylı commit'in bildirimindeki paketi açan mimari görev kapsam içidir)"
+        frs = set(lay.requirements().of_phase(data, pid))
+        flows = [flow_id(f) for f in t.get("flows") or []]
+        if flows:
+            sat = lay.satisfies_map(self.arch_root)
+            off = [f for f in flows if not frs & set(sat.get(f, []))]
+            if off:
+                return f"akışı fazın onaylı FR'lerinden birini karşılamıyor (satisfies): {', '.join(off)}"
+        elif not any(tid in (u.get("after") or []) and u.get("flows") and u.get("status") not in FINISHED
+                     and self.out_of_scope(pid, ph, uid) is None for uid, u in ph["tasks"].items() if uid != tid):
+            return "akışı yok ve kapsam içi açık bir görev onu beklemiyor"
         if self.risky(tid, t):
             try:
                 files, shared = self.task_files(t, tid)
@@ -849,10 +863,17 @@ class Plan:
         rows = {r["id"]: r for r in rq.rows(data)} if data is not None else {}
         out = [f"{pid} kapsamı (onaylanırsa bu FR'lerin hazırlığında eklenen görev yeniden onay istemez):"]
         out += [f"  {fr} ({rows[fr].get('actor')}): {rows[fr].get('does')}" for fr in self.fr_cover(pid)[0] if fr in rows]
-        areas = self.approval_areas()
-        out += [f"  alan {n} ({risk}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır" for n, risk in areas.items()]
+        areas, own = self.approval_areas(), self.project.ownership().get("areas") or {}
+
+        def where(n: str) -> str:   # alanın kapsadığı yollar: ajan ownership.yaml'ı okumadan kullanıcıya anlatır
+            paths = [str(x) for x in (own.get(n) or {}).get("paths") or []]
+            return ", ".join(paths[:3]) + (f" (+{len(paths) - 3})" if len(paths) > 3 else "") if paths else "yol yok"
+        out += [f"  alan {n} ({risk}; {where(n)}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır"
+                for n, risk in areas.items()]
         out.append("  takas: gece hazırlanan görevlerde davranış ayrıntısını ajan varsayar; sabah değiştirirsen ilgili akışlar yeniden yazılır")
-        out.append("  her zaman durur: kapsam dışı görev, yeni paket, mimari görev, onaylanmamış alan, geri dönüşü zor soru; "
+        out.append("  sormadan kapanır: fazın FR'lerini karşılayan akış görevleri ve bildirimdeki (inventory, planned) paketi açan "
+                   "mimari görev (iskelet ve architecture.yaml değişikliği; onay isteyen alanı --class ile onaylandıysa)")
+        out.append("  her zaman durur: kapsam dışı görev, bildirimde olmayan yeni paket, onaylanmamış alan, geri dönüşü zor soru; "
                    "requirements.yaml ya da data.yaml değişirse kapsam düşer")
         return out
 
@@ -861,8 +882,9 @@ class Plan:
 
     def unsettled(self) -> list[dict]:
         """Geri dönüşü zor ama kullanıcının onaylamadığı kararlar: varsayım ya da açık soru (issue #10)."""
-        return [d for d in self.decisions() if word(d.get("reversible")) in NO and word(d.get("status")) != "superseded"
-                and (word(d.get("assumption")) in YES or word(d.get("status")) == "open")]
+        dec = self.std()[0].decisions()
+        return [d for d in self.decisions() if dec.no(d.get("reversible")) and word(d.get("status")) != "superseded"
+                and (dec.yes(d.get("assumption")) or word(d.get("status")) == "open")]
 
     def unsettled_refusal(self, what: str) -> None:
         bad = self.c.read_decisions(self.project)[1]
@@ -873,7 +895,7 @@ class Plan:
             raise self.c.Refuse(f"{what}: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml). "
                                 "Kullanıcıya sor; onaylarsa kaydın assumption alanını kaldır ya da status: open yerine seçimi yaz\n  "
                                 + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
-                                              + (" (varsayım)" if word(d.get("assumption")) in YES else " (açık)") for d in open_), self.c.EXIT_LIMIT)
+                                              + (" (varsayım)" if self.std()[0].decisions().yes(d.get("assumption")) else " (açık)") for d in open_), self.c.EXIT_LIMIT)
 
     def superseded_leftovers(self) -> list[str]:
         """Yerine geçen kararın bağlı paketi kaynakta duruyor ve ona dokunan açık görev yok: temizlik önerisi."""

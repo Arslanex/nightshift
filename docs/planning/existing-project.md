@@ -72,8 +72,9 @@ Dosyaları gözden geçirip commit'lemek **senin** işindir.
 2. **Özellik haritası.** Her özelliğin özellik kartı koddan doldurulur; sana yalnız amaç satırları toplu gösterilir.
 3. **Ürün belgesi.** Koddan çıkmayanlar tek turda sorulur: kim için, başarı ölçüsü, bilerek yapılmayanlar, sıradaki yön.
 4. **Dağıtım.** `nightshift layout check` P0 uyarısı veriyorsa dağıtım senaryosu konuşulur.
-5. **Eski kararlar.** Koddan görünen geri alınmaz kararlar tek tek sorulur: "Kod şunu yapıyor; bu bilinçli bir karar mı?" Yalnız onayladığın gerekçesiyle `arch/decisions.yaml`'a yazılır.
-6. **Onay.** Belgeyi ve risk alanlarını sen onaylarsın.
+5. **Veri modeli** (SQL projede). `nightshift layout draft --data` koddaki tablolardan planlı veri modeli taslağı çıkarır; sana düz dille gösterilir ("kodda şu kayıtlar var …") ve kişisel veri olan alanlar sorulur. Onaylanınca `arch/data.yaml`'a yazılır; o andan sonra kodla plan arasındaki fark `nightshift layout data-diff` ile görünür. Gereksinim listesi (`arch/requirements.yaml`) burada yazılmaz; ilk yeni özellikle başlar.
+6. **Eski kararlar.** Koddan görünen geri alınmaz kararlar tek tek sorulur: "Kod şunu yapıyor; bu bilinçli bir karar mı?" Yalnız onayladığın gerekçesiyle `arch/decisions.yaml`'a yazılır.
+7. **Onay.** Belgeyi, risk alanlarını ve veri modelini sen onaylarsın.
 
 Sonra isteğin normal şekillendirme akışından geçer: [../execution/feature-implementation.md](../execution/feature-implementation.md).
 

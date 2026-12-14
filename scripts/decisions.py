@@ -9,6 +9,20 @@ FILE = "arch/decisions.yaml"
 ID = re.compile(r"D-\d{4}")
 
 
+def word(v) -> str:
+    """YAML değeri küçük harfli düz söz: True/"True"/yes -> "true"/"yes"."""
+    return str(v).strip().lower() if v is not None else ""
+
+
+def yes(v) -> bool:
+    """Karar alanında evet (true/yes); plan onayı ve layout reqs aynı okur."""
+    return word(v) in ("true", "yes")
+
+
+def no(v) -> bool:
+    return word(v) in ("false", "no")
+
+
 def status(d: dict) -> str:
     return str(d.get("status") or "").strip().lower()
 

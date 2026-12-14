@@ -21,6 +21,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
@@ -372,6 +373,116 @@ def requirement_problems(project: Path, cfg: "Cfg | None" = None) -> tuple[list[
     errs, warns = rq.problems(data, entities=None if ddata is None else dmod.entities(ddata), features=feats,
                               resources=None if rbad or res is None else set(res), retention=retention, satisfies=sat)
     return out + [("RQ", rq.FILE, m) for m in errs], [("RQ", rq.FILE, m + " (uyarı)") for m in warns]
+
+
+def _phase_key(ph) -> int:
+    m = re.fullmatch(r"P(\d+)", str(ph or ""))
+    return int(m.group(1)) if m else 1 << 30
+
+
+def _reqs_roles(rq, data: dict, reqs: list[dict], phase: str | None) -> list[str]:
+    out = [f"roller ({rq.FILE}" + (f", {phase}" if phase else "") + "):"]
+    roles: dict[str, list[str]] = {}
+    for r in sorted(reqs, key=lambda r: (_phase_key(r.get("phase")), r["id"])):
+        bits = [str(b) for b in (r.get("scope"), r.get("trigger")) if b]
+        bits += [f"{k}: {', '.join(rq.targets(r, k))}" for k in ("uses", "rules") if rq.targets(r, k)]
+        roles.setdefault(str(r.get("actor") or "?"), []).append(
+            f"    {r.get('phase') or 'fazsız'}: {r['id']} {r.get('does')}" + (f" [{'; '.join(bits)}]" if bits else ""))
+    for actor in sorted(roles, key=lambda a: (a == rq.SYSTEM, a)):
+        out += [f"  {actor}:"] + roles[actor]
+    actors = [str(a) for a in data.get("actors") or []] if isinstance(data.get("actors"), list) else []
+    idle = [a for a in actors if a not in roles]
+    if idle and phase is None:
+        out.append(f"  yeteneği olmayan rol: {', '.join(idle)}")
+    if phase is not None and not reqs:
+        out.append(f"  {phase}: FR yok")
+    rules = [x for x in data.get("rules") or [] if isinstance(x, dict) and x.get("id")] if isinstance(data.get("rules"), list) else []
+    lines = []
+    for x in rules:
+        users = [r["id"] for r in reqs if str(x["id"]) in rq.targets(r, "rules")]
+        if phase is None or users:
+            lines.append(f"  {x['id']} {x.get('does')}" + (f" ({', '.join(users)})" if users else " (kullanan FR yok)"))
+    out += ["iş kuralları:"] + lines if lines else []
+    count = Counter(str(r.get("phase") or "fazsız") for r in rq.rows(data))
+    out.append("fazlar (bütün plan): " + " · ".join(f"{k} {v} FR" for k, v in sorted(count.items(), key=lambda kv: _phase_key(kv[0]))))
+    raw = data.get("requirements")
+    skipped = len(raw) - len(rq.rows(data)) if isinstance(raw, list) else (0 if raw is None else 1)
+    if skipped:
+        out.append(f"uyarı: {skipped} FR satırı okunamadı (kimlik ya da biçim; nightshift layout check RQ söyler)")
+    return out
+
+
+def _reqs_data(rq, dmod, dec, ddata: dict, all_reqs: list[dict], reqs: list[dict], valid: list[dict], phase: str | None) -> list[str]:
+    ents = dmod.entities(ddata)
+    hit = lambda r, key: {(m.group(1), m.group(2)) for t in rq.targets(r, key) if (m := rq.TARGET.match(t))}
+    touched = None if phase is None else {e for r in reqs for k in ("reads", "writes") for e, _ in hit(r, k)}
+    by_subject = lambda prefix: {str(d.get("subject"))[len(prefix):]: d for d in valid if str(d.get("subject") or "").startswith(prefix)}
+    retention, deletes = by_subject("retention:"), by_subject("delete:")
+    out, pii_rows = [f"veri ({dmod.FILE}):"], []
+    for name, spec in ents.items():
+        if touched is not None and name not in touched:
+            continue
+        fields = spec.get("fields") if isinstance(spec.get("fields"), dict) else {}
+        typed = lambda t: [(f, x) for f, x in fields.items() if isinstance(x, dict) and x.get("type") == t]
+        pii = [f for f, x in fields.items() if isinstance(x, dict) and x.get("pii") is True]
+        pii_rows += [(name, f) for f in pii]
+        bits = [f"sahibi {spec.get('feature') or '?'}"] + ([] if fields else ["alan planlanmadı"])
+        bits += [f"{f}→{x.get('to')} (silinince: {x.get('on_delete', 'no_action')})" for f, x in typed("ref")]
+        bits += [f"{f}: {'/'.join(map(str, x.get('values') or []))}" for f, x in typed("enum")]
+        if pii:
+            r = retention.get(name)
+            bits += ["kişisel: " + ", ".join(pii), f"saklama: {dec.label(r)} = {r.get('choice')}" if r else "saklama kararı yok"]
+        if name in deletes:
+            bits.append(f"silme: {dec.label(deletes[name])} = {deletes[name].get('choice')}")
+        out.append(f"  {name}: " + " · ".join(bits))
+    if pii_rows:   # görünürlük bütün plandan (faz süzgeci yok): kişisel veriyi kim görür bütün ürünün gerçeğidir
+        out.append("kişisel veriyi kim görür (bütün FR'ler; okur/yazar ve kapsam):")
+        for ent, f in pii_rows:
+            who = [f"{r.get('actor')} {verb} {r.get('scope') or 'kapsamsız'} ({r['id']}, {r.get('phase') or 'fazsız'})"
+                   for r in all_reqs for key, verb in (("reads", "okur"), ("writes", "yazar"))
+                   if any(e == ent and fld in (None, f) for e, fld in hit(r, key))]
+            out.append(f"  {ent}.{f}: " + (", ".join(who) if who else "hiçbir FR okumuyor ya da yazmıyor"))
+    return out
+
+
+def _reqs_decisions(dec, rows: list[dict]) -> list[str]:
+    live = [d for d in rows if dec.status(d) != "superseded"]
+    show = lambda d: f"  {dec.label(d)} = {d.get('choice') if d.get('choice') not in (None, '') else '(seçilmedi)'}"
+    groups = (("geri alınmaz kararlar", [d for d in live if dec.no(d.get("reversible")) and dec.status(d) != "open"]),
+              ("açık kararlar (onaydan önce kullanıcıya sorulur)", [d for d in live if dec.status(d) == "open"]),
+              ("varsayımlar (onayda listelenir)", [d for d in live if dec.yes(d.get("assumption")) and dec.status(d) != "open"]))
+    out = []
+    for title, group in groups:
+        if group:
+            out.append(f"{title}:")
+            out += [show(d) + (" (varsayım)" if title.startswith("geri") and dec.yes(d.get("assumption")) else "") for d in group]
+    return out
+
+
+def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
+    """layout reqs: onay ekranının ve faz hazırlığının ham bilgisi (yazmaz; manifest istemez, git deposu ister). Rol başına
+    yetenekler fazıyla (kapsam, tetikleyici, kaynak, kural), iş kuralları, faz başına FR sayısı, veri özeti (sahip, ref ve
+    silinince ne olur, enum, kişisel alan, saklama ve silme kararı), kişisel veriyi kimin okuyup yazdığı, geri alınmaz ve
+    açık kararlar, varsayımlar. --phase rolleri, kuralları ve veriyi o faza süzer; görünürlük ve kararlar bütün plandandır.
+    Ajan bunu düz dile çevirir; YAML'ı elle okumaz."""
+    rq, dmod, dec = requirements(), datamodel(), decisions()
+    data, bad = rq.read(project, NIGHTSHIFT.parse_yaml)
+    if bad:
+        raise LayoutError(f"{rq.FILE} {bad}")
+    ddata, dbad = dmod.read(project, NIGHTSHIFT.parse_yaml)
+    rows, cbad = NIGHTSHIFT.read_decisions_file(project / dec.FILE)
+    rows = [] if cbad else [d for d in rows if isinstance(d, dict)]
+    all_reqs = rq.rows(data)
+    reqs = [r for r in all_reqs if phase is None or r.get("phase") == phase]
+    out = [f"{rq.FILE} yok"] if data is None else _reqs_roles(rq, data, reqs, phase)
+    if dbad:
+        out.append(f"{dmod.FILE} {dbad}")
+    elif ddata is None:
+        out.append(f"{dmod.FILE} yok")
+    else:
+        out += _reqs_data(rq, dmod, dec, ddata, all_reqs, reqs, dec.valid(rows), phase)
+    out += [f"{dec.FILE} okunamadı: {cbad}"] if cbad else _reqs_decisions(dec, rows)
+    return out
 
 
 def system():
@@ -3636,6 +3747,9 @@ def main(argv: list[str], project: Path) -> int:
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
     b.add_argument("--details", action="store_true", help="--list ile: her kaydı tek tek bas")
     sub.add_parser("map", help="sistem haritası (Mermaid): uygulamalar, süreçler, kaynaklar ve aralarındaki bağlar. Yazmaz")
+    rq = sub.add_parser("reqs", help="onay ekranının ham bilgisi: rol başına yetenekler (fazıyla), faz başına FR sayısı, veri özeti, "
+                        "kişisel veriyi kim görür, geri alınmaz ve açık kararlar, varsayımlar. Yazmaz")
+    rq.add_argument("--phase", help="yalnız bu fazın FR'leri ve dokundukları varlıklar")
     dd = sub.add_parser("data-diff", help="planlı veri modeli (arch/data.yaml) ile koddaki tablolar: kodda olmayan, planda olmayan, farklı (tip, null, unique, ref, on_delete, enum). Yazmaz")
     dd.add_argument("--phase", help="faz kapısı: fazı bu faz ya da öncesi olan (requirements.yaml'dan) varlığın kodda olmaması da hata")
     ra = sub.add_parser("resource", help="kaynak kaydı: resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]")
@@ -3896,6 +4010,11 @@ def main(argv: list[str], project: Path) -> int:
             raise LayoutError(f"{args.cmd} frontend için yok; sistem haritası ve kaynak kaydı backend projesinde tutulur")
         if args.cmd == "map":
             print("\n".join(system_map(load(project))))
+            return 0
+        if args.cmd == "reqs":
+            if args.phase and not re.fullmatch(r"P\d+", args.phase):
+                raise LayoutError(f"--phase P<n> olmalı: {args.phase}")
+            print("\n".join(reqs_summary(project, args.phase)))
             return 0
         if args.cmd == "data-diff":
             if args.phase and not re.fullmatch(r"P\d+", args.phase):

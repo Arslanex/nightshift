@@ -1962,8 +1962,8 @@ def cmd_next(project: Project, a) -> int:
         for pid, ph in pl.live().items():   # kapsam onaylı, görevsiz etkin faz: sıradaki iş hazırlıktır
             if ph.get("status") == "active" and plan_module().approval(ph).get("scope") and not any(
                     t.get("status") != "dropped" for t in ph["tasks"].values()):
-                print(f"{pid} kapsam onaylı ama görevi yok: fazın hazırlığı (görevleri yaz: nightshift plan add {pid} ...; "
-                      f"kapsam içi görev yeniden onay istemez, nightshift plan check {pid})")
+                print(f"{pid} kapsam onaylı ama görevi yok: fazın hazırlığı (/nightshift:shape faz hazırlığı; görevleri "
+                      f"nightshift plan add {pid} ... ile yaz; kapsam içi görev yeniden onay istemez, nightshift plan check {pid})")
     lane = plan_module().LANE + "-"   # şerit görevi faz geçişini tutmaz
     if not any(not tid.startswith(lane) for key in ("ready", "running", "resume") for tid, _, _ in res[key]):
         index = pl.index()

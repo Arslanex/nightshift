@@ -1768,6 +1768,32 @@ class Requirements(unittest.TestCase):
                 "  steps: []\n  outcomes:\n    ok: {returns: ApplicationOut, test: test_submit}\n")
         self.assertIn("akış applications.applications.submit: satisfies FR-0099 requirements'ta yok", self.rq(p)[0])
 
+    def test_reqs_summary_gives_the_approval_screen_facts(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml", self.REQS + "  - {id: FR-0004, feature: applications, actor: admin, scope: all, "
+                "does: \"başvuruları listeler\", reads: [application, student], phase: P2}\n")
+        p.write("arch/decisions.yaml", "decisions:\n  - {id: D-0001, subject: \"retention:student\", choice: \"mezuniyetten 1 yıl sonra\"}\n"
+                "  - {id: D-0002, subject: tenancy, choice: single, reversible: false, assumption: true}\n"
+                "  - {id: D-0003, subject: login, choice: e-posta, reversible: false, status: open}\n"
+                "  - {id: D-0004, subject: \"retention:x\", status: open}\n"
+                "  - {id: D-0005, subject: pay, choice: stripe, reversible: \"no\", assumption: \"yes\"}\n")
+        res = p.cli("reqs")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        out = res.stdout
+        for want in ("  student:\n    P1: FR-0001 kayıt olur [own]", "  admin:\n    P2: FR-0004 başvuruları listeler [all]",
+                     "fazlar (bütün plan): P1 3 FR · P2 1 FR", "saklama: D-0001 retention:student = mezuniyetten 1 yıl sonra",
+                     "student_id→student (silinince: restrict)", "admin okur all (FR-0004, P2)", "student yazar own (FR-0001, P1)",
+                     "R-0001 dönem kapalıysa gönderilmez (FR-0003)", "gönderir [own; rules: R-0001]",
+                     "D-0004 retention:x = (seçilmedi)", "D-0005 pay = stripe",
+                     "geri alınmaz kararlar:\n  D-0002 tenancy = single (varsayım)", "açık kararlar", "D-0003 login = e-posta",
+                     "varsayımlar (onayda listelenir):\n  D-0002"):
+            self.assertIn(want, out)
+        one = p.cli("reqs", "--phase", "P2").stdout
+        self.assertNotIn("FR-0001 kayıt olur", one)
+        self.assertIn("P2: FR-0004", one)
+        self.assertIn("student yazar own (FR-0001, P1)", one)                     # görünürlük bütün plandan
+        self.assertIn("P9: FR yok", p.cli("reqs", "--phase", "P9").stdout)
+
     def test_check_runs_without_manifest(self):
         p = Proj(std="backend", profile="sql")
         (p.root / lay.MANIFEST).unlink()

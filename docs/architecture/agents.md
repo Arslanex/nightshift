@@ -12,7 +12,7 @@ Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola 
 | deployer | sonnet | Read, Grep, Glob, Bash, Edit, Write, Context7 | Yalnız dağıtım dosyalarını yazar ve statik doğrular |
 | tester | haiku | Read, Grep, Glob, Bash | Kapıları koşar, rapor yazar; dosya değiştirmez |
 | reviewer | opus | Read, Grep, Glob, Bash | Diff'i inceler, hüküm verir; dosya değiştirmez |
-| outsider | sonnet | Read | Tek belgeyi bağlamsız okur, boşlukları listeler |
+| outsider | sonnet | Read | Verilen belgeleri (en çok üç) bağlamsız okur, boşlukları listeler |
 | ana oturum | (senin oturumun) | hepsi | Akışı yürütür, sana sorar |
 
 ## writer
@@ -43,7 +43,7 @@ Dış kütüphane API'sini yazmadan önce sürümü paket kartından, imzayı ku
 
 ## outsider
 
-**Ne yapar.** Yalnız kendisine verilen tek belgeyi okur; kodu, konuşmayı ve geçmişi bilmez. "Bu belgeyi ilk kez gören biri bununla ürünü kurabilir mi, nerede takılır?" sorusunu cevaplar ve dört başlıkta en çok 12 madde yazar: varsaymak zorunda kaldıkları, belirsiz olanlar, çelişkili olanlar, fazla olanlar. Her maddeye `[geri alınmaz]` ya da `[geri alınır]` etiketi koyar. Çözüm önermez, mimari kurmaz, teknoloji seçmez. Yalnız `/nightshift:shape` çağırır.
+**Ne yapar.** Yalnız kendisine verilen belgeleri okur (tek belge ya da yeni üründe ürün belgesi, gereksinimler ve veri modeli üçlüsü; üçünde aralarındaki boşluğa da bakar); kodu, konuşmayı ve geçmişi bilmez. "Bu belgeyi ilk kez gören biri bununla ürünü kurabilir mi, nerede takılır?" sorusunu cevaplar ve dört başlıkta en çok 12 madde yazar: varsaymak zorunda kaldıkları, belirsiz olanlar, çelişkili olanlar, fazla olanlar. Her maddeye `[geri alınmaz]` ya da `[geri alınır]` etiketi koyar. Çözüm önermez, mimari kurmaz, teknoloji seçmez. Yalnız `/nightshift:shape` çağırır.
 
 **Yapamadıkları.** Tek aracı `Read`'dir: komut koşamaz, dosya yazamaz, başka dosya açmaması istenir. Bağlamı bilen göz belgede yazmayanı kafasından tamamlar; bilmeyen göz tamamlayamaz ve boşluğu gösterir. Değeri budur.
 

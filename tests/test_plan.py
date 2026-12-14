@@ -889,11 +889,13 @@ class AutonomousPlan(unittest.TestCase):
     def test_scope_approval_covers_tasks_added_inside_the_approved_scope(self):
         r = self.scoped_repo()
         self.assertIn("commit'lenmemiş", r.nightshift("plan", "approve", "P1", "--scope", "--why", "evet", ok=False).stderr)
+        man = r.root / "arch/architecture.yaml"
+        man.write_text(man.read_text() + "planned:\n  features: [zzz]\n")                   # şekillendirmede planlı paket
         r.commit("plan")
         self.assertIn("bilinmeyen alan: auth", r.nightshift("plan", "approve", "P1", "--scope", "--class", "auth", "--why", "evet", ok=False).stderr)
         self.assertIn("yalnız --scope ile", r.nightshift("plan", "approve", "P1", "--class", "store", "--why", "evet", ok=False).stderr)
         preview = r.out("plan", "approve", "P1", "--scope", "--preview")              # onaydan önce: kullanıcı neyi onaylıyor
-        for want in ("FR-0001 (user): kitaplığı görür", "alan store (C3): bu alana dokunan görev ancak --class store", "takas: gece hazırlanan"):
+        for want in ("FR-0001 (user): kitaplığı görür", "alan store (C3; src/app/infra/store/**): bu alana dokunan görev ancak --class store", "takas: gece hazırlanan", "sormadan kapanır: fazın FR'lerini karşılayan"):
             self.assertIn(want, preview)
         self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())
         out = r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, kapsamı ve depo alanını onaylıyorum")
@@ -911,17 +913,24 @@ class AutonomousPlan(unittest.TestCase):
         check = r.out("plan", "check", "P1")
         self.assertIn(f"onay   {i01}: risk C3 (store) — kapsam onayı: sormadan kapanır", check)
         self.assertNotIn("onaysız", check)
+        lib = r.root / "arch/flows/library/library.yaml"                             # hazırlık: akış onaydan sonra yazılır
+        lib.write_text(lib.read_text().replace("link:\n", "link:\n  satisfies: [FR-0001]\n", 1))
+        f04 = add("--title", "Bağlantı", "--touch", "features/library", "--flow", "library.library.link")
         f02 = add("--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request")
-        req = r.root / "arch/flows/downloads/downloads.yaml"                         # onaydan sonra satisfies eklemek kapsamı genişletmez
-        req.write_text(req.read_text().replace("satisfies: [FR-0002]", "satisfies: [FR-0002, FR-0001]", 1))
-        f03 = add("--title", "Yeni", "--touch", "features/zzz", "--flow", "library.library.browse")
-        check = r.nightshift("plan", "check", "P1", ok=False).stdout                    # features/zzz ayrıca plan hatası
-        self.assertIn(f"{f02}: kapsam dışı: akışı onaylı commit'te fazın FR'lerini karşılamıyor: downloads.downloads.request", check)
+        f03 = add("--title", "Yeni", "--touch", "features/yyy", "--flow", "library.library.browse")
+        a01 = re.search(r"P1-\w+", r.out("plan", "add", "P1", "--kind", "arch", "--title", "Planlı paket", "--touch", "features/zzz")).group(0)
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout                    # features/yyy ayrıca plan hatası
+        self.assertIn(f04, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1))   # onaydan sonra yazılan akış, onaylı FR
+        self.assertIn(f"{f02}: kapsam dışı: akışı fazın onaylı FR'lerinden birini karşılamıyor (satisfies): downloads.downloads.request", check)
         self.assertIn("nightshift plan approve P1 --scope --class store ile yeniden onaylat", check)   # ipucu kapsamı korur
-        self.assertIn(f"{f03}: kapsam dışı: yeni paket açıyor: features/zzz", check)
+        self.assertIn(f"{f03}: kapsam dışı: onaylı commit'in mimari bildiriminde olmayan yeni paket açıyor: features/yyy", check)
+        self.assertIn(f"{a01}: kapsam dışı: akışı yok", check)                            # bağlanmamış mimari görev
+        r.out("plan", "edit", f04, "--after", a01)                                         # akış görevi planlı paketi bekler
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertIn(a01, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1))   # planlı paketi açan mimari görev kapsam içi
         r.out("plan", "drop", f03, "--why", "deneme")
         r.commit("görevler")
-        self.assertIn(f"kapsam dışı: akışı onaylı commit'te", r.nightshift("take", f02, ok=False).stderr)
+        self.assertIn(f"kapsam dışı: akışı fazın onaylı", r.nightshift("take", f02, ok=False).stderr)
         r.out("take", i01)                                                              # kapsam içi: başlar
         change(r, "W-0001", "src/app/infra/store/client.py")
         r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))

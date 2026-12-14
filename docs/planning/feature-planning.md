@@ -62,6 +62,8 @@ Onaydan sonra liste bir akış dosyasına yazılır: `arch/flows/<özellik>/<kav
 
 Akışın niyetini sonradan değiştirmek (dal eklemek, hata kodunu değiştirmek, girişi değiştirmek) senin onayını ister. Yalnız açıklamayı ya da adımları koda eşitlemek onay istemez.
 
+Projede gereksinim listesi (`arch/requirements.yaml`) varsa özelliğin yetenekleri önce oraya satır olarak, yeni verisi `arch/data.yaml`'a yazılır (`nightshift layout check` tutarlılığı denetler); akış hangi gereksinimi karşıladığını `satisfies` ile söyler.
+
 Akış dosyasının biçimi: [../arch-files.md](../arch-files.md).
 
 ## 5. Yüksek riskte ek adımlar
@@ -80,6 +82,7 @@ Onaydan sonra iş ya tek bir iş olarak `/nightshift:start` ile yürütülür ya
 - Sıra alttan üste: önce altyapı ve kütüphane, sonra özellik, sonra API ya da ekran.
 - Yeni bir paket açılacaksa onu açan görev önce gelir ve `arch` türündedir (mimariyi değiştirdiği için onay ister).
 - Kaynak kökü dışındaki işler (frontend, dağıtım) `side/<alan>` görevleridir ve sırası `--after` ile verilir.
+- Planlı veri modeli varsa önce veri görevi gelir: eksikleri `nightshift layout data-diff --phase P<n>` verir. Gereksinim listesi varsa `nightshift plan check` fazın her gereksiniminin bir görevde karşılandığını denetler.
 
 Planı görmek için `nightshift plan tasks`, bir görevin kartı için `nightshift plan show P1-F01`.
 

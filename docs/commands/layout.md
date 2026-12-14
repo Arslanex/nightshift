@@ -788,6 +788,48 @@ arch/data.yaml: 3 varlık (2 alanlı, kıyasa giren) · 1 hata · 1 uyarı
 
 **Çıkış kodları.** 0 fark yok ya da yalnız uyarı · 1 hata var. **İlgili.** [DM](../backend/rules.md#dm-planlı-veri-modeli), [arch-files.md](../arch-files.md#archdatayaml).
 
+### nightshift layout reqs
+
+**Ne yapar.** Şekillendirmenin onay ekranı ve faz hazırlığı için ham bilgiyi `arch/requirements.yaml`, `arch/data.yaml` ve `arch/decisions.yaml`'dan derler (bölümler örnekte); ajan bunu kullanıcıya düz dille anlatır, dosyaları elle okuyup saymaz. `--phase P<n>` rolleri, kuralları ve veriyi o faza süzer; faz sayıları, kişisel veri görünürlüğü ve kararlar bütün plandandır. Karar alanları `plan approve` ile aynı okunur (`reversible: "no"` da geri alınmaz). Okunamayan FR satırını sayıyla uyarır. Yazmaz; manifest istemez (kurulumdan önce koşar), git deposu ister.
+
+**Kim çalıştırır.** Ana oturum.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout reqs [--phase P<n>]
+```
+
+**Örnek.**
+
+```text
+$ nightshift layout reqs
+roller (arch/requirements.yaml):
+  admin:
+    P2: FR-0004 başvuruları listeler [all]
+  student:
+    P1: FR-0001 kayıt olur [own]
+    P1: FR-0002 başvuruyu gönderir [own; rules: R-0001]
+  system:
+    P1: FR-0003 alındı e-postası gönderir [event:application.status=submitted; uses: mail]
+iş kuralları:
+  R-0001 dönem kapalıysa gönderilmez (FR-0002)
+fazlar (bütün plan): P1 3 FR · P2 1 FR
+veri (arch/data.yaml):
+  application: sahibi applications · student_id→student (silinince: restrict) · status: draft/submitted
+  student: sahibi applications · kişisel: email · saklama: D-0001 retention:student = mezuniyetten 1 yıl sonra
+kişisel veriyi kim görür (bütün FR'ler; okur/yazar ve kapsam):
+  student.email: student yazar own (FR-0001, P1), admin okur all (FR-0004, P2)
+geri alınmaz kararlar:
+  D-0002 tenancy = single (varsayım)
+açık kararlar (onaydan önce kullanıcıya sorulur):
+  D-0003 login = e-posta
+varsayımlar (onayda listelenir):
+  D-0002 tenancy = single
+```
+
+**Çıkış kodları.** 0 · 2 `requirements.yaml` okunamadı ya da `--phase` biçimi yanlış (`data.yaml` ya da `decisions.yaml` okunamazsa çıktıda satır olarak söylenir, çıkış 0). **İlgili.** [arch-files.md](../arch-files.md#archrequirementsyaml), [/nightshift:shape](slash.md#nightshiftshape).
+
 ### nightshift layout resource add
 
 **Ne yapar.** Bir dış kaynağı kaydeder: `arch/system.yaml` `resources` bölümüne satırı yazar (dosya yoksa açar), `--via` paketi envanterde ya da `planned`'da değilse `architecture.yaml` `planned.infra`'ya ekler, `--decision` verilmişse o kararın `resources` alanına kaynağı ekler (karar geçerli değilse uyarır). Hepsi önce hesaplanır ve yeniden okunarak doğrulanır; biri olmazsa hiçbir şey yazılmaz. `--kind` tek sözcük (harf, rakam, `. _ -`), `--env` büyük harf ortam anahtarı olmalı. `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu duruyorsa önce `migrate` ister; aynı adda kaynak varsa reddeder. Yalnız backend.

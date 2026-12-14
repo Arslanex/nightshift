@@ -1136,7 +1136,7 @@ class PluginBundle(unittest.TestCase):
         self.assertIn("Çözüm önerme", outsider)
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
         for must in ("nightshift:outsider", "arch/product.md", "bilmiyorum, sen karar ver", "Geri alınmaz", "yürüyen iskelet",
-                     "arşivlenmeden", "AskUserQuestion", "özellik kartı", "planned:", "Özellik tasarımı",
+                     "arşivlenmeden", "AskUserQuestion", "özellik kartı", "planned:", "Faz hazırlığı", "nightshift layout reqs", "en çok 5 tur",
                      "Yeni özellik düşük sayılmaz", "## Bağlama", "nightshift layout ownership --write"):
             self.assertIn(must, shape, must)
         self.assertIn("/nightshift:shape", (root / "skills" / "start" / "SKILL.md").read_text())
