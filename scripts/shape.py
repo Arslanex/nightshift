@@ -93,18 +93,42 @@ def fetch(url: str) -> str:
     try:
         with urllib.request.build_opener(_Redirect).open(req, timeout=TIMEOUT) as resp:
             body = resp.read(MAX_BYTES)
-            charset = resp.headers.get_content_charset() or "utf-8"
+            charset = resp.headers.get_content_charset()
     except urllib.error.HTTPError as exc:
         raise ShapeError(f"HTTP {exc.code}")
     except ShapeError:
         raise
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
         raise ShapeError(f"açılamadı: {getattr(exc, 'reason', exc)}")
-    return body.decode(charset, errors="replace")
+    return decode(body, charset)
+
+
+def decode(body: bytes, charset: str | None) -> str:
+    """Başlıkta kodlama yoksa sayfanın meta etiketine bakar (eski resmî sayfalar: windows-1254 yalnız sayfada yazar)."""
+    meta = re.search(rb"""(?i)<meta[^>]+charset\s*=\s*["']?([\w-]+)""", body[:4096])
+    try:
+        return body.decode(charset or (meta.group(1).decode("ascii") if meta else "utf-8"), errors="replace")
+    except LookupError:   # bilinmeyen kodlama adı
+        return body.decode("utf-8", errors="replace")
 
 
 def _evidence(r: dict) -> str:
     return f"      {r.get('product')}: {r.get('claim', '')} — {r.get('url')} \"{r.get('quote')}\"" + (" (çıkarım)" if r["_inf"] else "")
+
+
+def _frames(raw: str, url: str, fetcher) -> str:
+    """Aynı alan adındaki iç çerçevelerin (iframe) ham metni, en çok 3: resmî mevzuat sayfaları metni çerçevede taşır."""
+    host, out, seen = urllib.parse.urlsplit(url).hostname, [], []
+    for src in re.findall(r"""(?i)<iframe\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>]+)""", raw):
+        u = urllib.parse.urljoin(url, html.unescape(src))
+        if urllib.parse.urlsplit(u).scheme in ("http", "https") and urllib.parse.urlsplit(u).hostname == host and u not in seen:
+            seen.append(u)   # önce süz, sonra say: başta duran reklam ya da video çerçevesi asıl metni dışarıda bırakmasın
+    for u in seen[:3]:
+        try:
+            out.append(fetcher(u))
+        except ShapeError:
+            pass
+    return " ".join(out)
 
 
 def verify(text: str, fetcher=fetch, label: str = "kaynaklar") -> list[str]:
@@ -119,6 +143,7 @@ def verify(text: str, fetcher=fetch, label: str = "kaynaklar") -> list[str]:
     products = [p for p in data.get("products") or [] if isinstance(p, dict) and p.get("id")]
     ids = [str(p["id"]) for p in products]
     pages: dict[str, str | ShapeError] = {}
+    unread: set[str] = set()
     kept, dropped = [], []
     for i, r in enumerate(data["rows"], 1):
         if not isinstance(r, dict):
@@ -137,15 +162,18 @@ def verify(text: str, fetcher=fetch, label: str = "kaynaklar") -> list[str]:
         if url not in pages:
             try:
                 raw = fetcher(url)
-                pages[url] = (ShapeError("PDF: metni okunamadı") if raw.lstrip().startswith("%PDF")
-                              else ShapeError("metin iç çerçevede (iframe) ya da betikle yükleniyor olabilir") if re.search(r"(?i)<iframe\b", raw)
-                              and not norm(quote) in norm(raw) else norm(raw))
+                frames = _frames(raw, url, fetcher)
+                if re.search(r"(?i)<iframe\b", raw) and (len(norm(frames)) < MIN_PAGE or re.search(r"(?i)<iframe\b", frames)):
+                    unread.add(url)   # çerçeve okunamadı, boş ya da içinde yine çerçeve var: alıntı orada olabilir
+                pages[url] = ShapeError("PDF: metni okunamadı") if raw.lstrip().startswith("%PDF") else norm(raw + " " + frames)
             except ShapeError as exc:
                 pages[url] = exc
         page = pages[url]
         row = {k: v for k, v in r.items() if k not in ("status", "note")}
         if isinstance(page, str) and norm(quote) in page:
             kept.append({**row, "status": "verified"})
+        elif url in unread:
+            kept.append({**row, "status": "unverified", "note": "metin okunamayan bir iç çerçevede (iframe) ya da betikle yükleniyor olabilir"})
         elif isinstance(page, str) and len(page) >= MIN_PAGE:
             dropped.append(f"{where}: alıntı sayfada bulunamadı ({url})")
         else:

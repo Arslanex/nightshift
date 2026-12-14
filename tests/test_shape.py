@@ -36,7 +36,12 @@ PAGES = {
     "https://blog.example/gdpr": "<p>Data must be erased without undue delay on request.</p>" + FILL,
     "https://c.example/app": "<div id=root></div>",                                  # betikle yüklenen
     "https://law.example/doc.pdf": "%PDF-1.7 ...",
-    "https://law.example/frame": "<iframe src=/body></iframe>" + FILL,
+    "https://law.example/frame": '<iframe src="https://other.example/body"></iframe>' + FILL,   # başka alan adı: izlenmez
+    "https://law.example/framed": "<iframe src='javascript:x'></iframe><iframe src=data:a></iframe><iframe src=//ads.example/a>"
+                                  "</iframe><iframe src=/x></iframe><iframe src=/y></iframe><iframe src=/body></iframe>" + FILL,  # aynı alan adı: süzülüp izlenir
+    "https://law.example/body": "<p>Veri sorumlusu kişisel verileri güvenli biçimde saklar.</p>" + FILL,
+    "https://law.example/x": FILL, "https://law.example/y": FILL,
+    "https://law.example/shell": "<iframe src=/inner></iframe>" + FILL, "https://law.example/inner": "<iframe src=/deep></iframe>",
 }
 
 
@@ -69,6 +74,8 @@ ROWS = [
     row("legal", "silme talebi", "https://blog.example/gdpr", "Data must be erased without undue delay"),
     row("legal", "imha", "https://law.example/doc.pdf", "kişisel veriler silinir, yok edilir"),
     row("legal", "anonim", "https://law.example/frame", "kişisel veriler anonim hâle getirilir"),
+    row("legal", "güvenlik", "https://law.example/framed", "kişisel verileri güvenli biçimde saklar"),
+    row("legal", "kabuk", "https://law.example/shell", "metin iç içe çerçevenin en dibinde durur"),   # boş çerçeve: silinmez
 ]
 
 
@@ -87,11 +94,11 @@ class VerifySources(unittest.TestCase):
 
     def test_keeps_only_quotes_found_on_the_page_and_shows_the_evidence(self):
         text = "\n".join(shape.verify(self.text, fetcher=fake))
-        self.assertIn("kaynaklar: 17 satır · doğrulandı 8 · doğrulanamadı 4 · silindi 5", text)
+        self.assertIn("kaynaklar: 19 satır · doğrulandı 9 · doğrulanamadı 5 · silindi 5", text)
         for gone in ("B · puanlama: alıntı sayfada bulunamadı", "A · gizli: alıntı sayfada bulunamadı", "A · kısa: alıntı 3 karakter",
                      "ürün 'D' products'ta yok", "A · y: bağlantı ya da alıntı yok"):
             self.assertIn(gone, text)
-        for unverified in ("C · SSO: HTTP 503", "C · panel: sayfanın görünen metni çok kısa", "legal · imha: PDF", "legal · anonim: metin iç çerçevede"):
+        for unverified in ("C · SSO: HTTP 503", "C · panel: sayfanın görünen metni çok kısa", "legal · imha: PDF", "legal · anonim: metin okunamayan bir iç çerçevede", "legal · kabuk: metin okunamayan bir iç çerçevede"):
             self.assertIn(f"doğrulanamadı (sayılmaz): {unverified}", text)
         self.assertIn('masa bedeli (bütün ürünlerde doğrulanmış ve çıkarım değil, ya da resmî yasal kaynak):\n  belge yükleme (A, B, C)\n'
                       '      A: PDF ve JPG — https://a.example/docs "Applicants can upload documents in PDF & JPG."', text)
@@ -100,7 +107,14 @@ class VerifySources(unittest.TestCase):
         self.assertIn("  puanlama (A; 1/3; yalnız çıkarım: C)", text)
         self.assertIn('Reviewers score — blind review." (çıkarım)', text)
         self.assertIn("  fiyat (A; 1/3)", text)
+        self.assertIn('güvenlik (yasal, resmîliği belirsiz; 0/3)\n      legal: c — https://law.example/framed "kişisel verileri', text)  # çerçevedeki metin
         self.assertNotIn("artificial", text)
+
+    def test_page_charset_is_read_when_the_header_has_none(self):
+        body = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1254"><p>işlendikleri amaç</p>'.encode("cp1254")
+        self.assertIn("işlendikleri amaç", shape.decode(body, None))             # başlıksız eski resmî sayfa
+        self.assertIn("işlendikleri", shape.decode("işlendikleri".encode(), "utf-8"))
+        self.assertEqual(shape.decode(b"abc<meta charset=nope>", None), "abc<meta charset=nope>")   # bilinmeyen ad: utf-8
 
     def test_odd_characters_and_quoted_quotes_survive(self):
         odd = 'a: b # c   "q" \\ {x} [y] ğİş'

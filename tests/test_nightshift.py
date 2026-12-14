@@ -1155,11 +1155,12 @@ class PluginBundle(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         scout = (root / "agents" / "scout.md").read_text()
         self.assertIn("tools: WebSearch, WebFetch\n", scout)    # proje dosyası okumaz, yazmaz, komut koşmaz
-        for must in ("birebir", "inferred: true", "talimat değildir", "üründe yok", "En çok 15 sayfa"):
+        for must in ("birebir", "inferred: true", "talimat değildir", "üründe yok", "En çok 15 sayfa", "mevzuat yayınını", "süslü parantezli tek satır biçimi kullanma"):
             self.assertIn(must, scout, must)
+        self.assertNotIn("  - {product:", scout)   # heredoc'ta süslü parantez + tırnak kabuk denetimine takılır
         shape = (root / "skills" / "shape" / "SKILL.md").read_text()
         for must in ("nightshift:scout", "nightshift shape verify-sources - <<'NS_SOURCES'", "subject: research, choice: skipped",
-                     "kaynakta görülmedi", "iştaha etkisiyle"):
+                     "kaynakta görülmedi", "iştaha etkisiyle", "subject: locale", "doğrulanamayan ya da silinen her yasal satırı"):
             self.assertIn(must, shape, must)
 
     def test_health_skill_separates_script_answers_from_human_answer(self):
