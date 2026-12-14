@@ -935,7 +935,17 @@ def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<
             out.append(f"    {r['id']} ({who}): {r.get('does')}" + (f"  [{'; '.join(bits)}]" if bits else ""))
             for rid in rq.targets(r, "rules"):
                 out.append(f"      kural {rid}: {rules.get(rid, '?')}")
+    gaps: list[str] = []
+    data_job = any(f"/{d}/" in f"/{rel}" or (project / rel / d).is_dir() for rel in files for d in am.DATA_DIRS)
+    if not ids and data_job and data is not None and not dbad:   # veri görevi: kodda henüz olmayan tablo dosyadan çıkmaz
+        gaps, names, warn = data_gaps(project, data)
+        out += warn
+        for n in names:
+            keys |= set(dmod.keys_of(n, dmod.entities(data)[n]))
     ents = {n: sp for n, sp in dmod.entities(data).items() if keys & set(dmod.keys_of(n, sp))}
+    if gaps:
+        out.append("  planla kodun farkı (nightshift layout data-diff; veri görevi bunları kapatır, işine düşeni yaz):")
+        out += [f"    {m}" for m in gaps]
     if ents:
         out.append(f"  veri modeli ({dmod.FILE}; planda olmayan alan, tablo ya da kural gerekiyorsa: nightshift block {work} yetki-yok, "
                    "notta 'mimari öneri: …'):")
@@ -943,8 +953,21 @@ def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<
     return out
 
 
+def data_gaps(project: Path, data: dict) -> tuple[list[str], list[str], list[str]]:
+    """Planla kodun farkı (data_problems satırları), farkın andığı varlıklar (mesaj '<varlık>:' ya da '<varlık>.<alan>:' ile
+    başlar) ve okuma uyarısı."""
+    try:
+        cfg = load(project)
+        errs, warns = data_problems(cfg) if not cfg.ts else ([], [])
+    except Exception as exc:   # show --for çökmez: rol eksik bağlamı bilir
+        return [], [], [f"  uyarı: veri kıyası okunamadı ({exc}); veri görevinin varlıkları eksik: tahmin etme"]
+    gaps = [m.removesuffix(" (uyarı)") for _, _, m in errs + warns]
+    names = [n for n in datamodel().entities(data) if any(m.startswith((f"{n}:", f"{n}.")) for m in gaps)]
+    return gaps, names, []
+
+
 def draft_data(project: Path) -> str:
-    """layout draft --data: koddaki SQL modellerinden arch/data.yaml taslağı (yazmaz; datamodel.draft). Planlı alanı olan
+    """layout draft --data: koddaki SQL modellerinden ya da nosql koleksiyonlarından arch/data.yaml taslağı (yazmaz; datamodel.draft). Planlı alanı olan
     data.yaml varsa reddeder: kıyas layout data-diff'in işidir."""
     cfg = load(project)
     if cfg.ts or str(cfg.manifest.get("profile") or "") not in ("sql", "nosql") or cfg.mapped:
@@ -2421,6 +2444,12 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     check.sy_source = bool(sy)
     sm_errors, sm_warns = system_map_violations(cfg) if not sy else ([], [])
     d_errors, d_warns = sy + sm_errors + dc_errors + rq_errors + dm_errors + d_errors, sm_warns + dc_warns + rq_warns + dm_warns + d_warns
+    for layer, names in cfg.planned.items():   # tek satır {…} biçimi: scaffold gece durur, kurulumda söylenir
+        try:
+            if names:
+                unplanned_text(cfg, layer, names[0])
+        except LayoutError as exc:
+            d_warns.append(("M", MANIFEST, f"{exc}".replace("; hiçbir şey yazılmadı", "; scaffold bu paketi açamaz")))
     if cfg.ts:
         return errors + d_errors, warns + d_warns
     warns += test_tree_warnings(cfg)
@@ -2683,14 +2712,25 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
     return kinds[kind]
 
 
-def unplan(cfg: Cfg, layer: str, name: str) -> bool:
-    """Kodu açılan paketi planned bloğundan çıkarır."""
+def unplanned_text(cfg: Cfg, layer: str, name: str) -> str | None:
+    """Paket planned'dan çıkınca bildirimin yeni metni; planlı değilse None. Düzenlenemiyorsa (tek satır {...} biçimi)
+    LayoutError: scaffold bunu bir şey yazmadan önce sorar, bildirim yarım kalmaz."""
     if name not in cfg.planned.get(layer, []):
-        return False
+        return None
     path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
     text = edit_list(path.read_text(encoding="utf-8"), "planned", layer, lambda items: [i for i in items if i != name])
     if text is None:
-        raise LayoutError(f"{MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı; {name} adını elle çıkar")
+        raise LayoutError(f"{MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı (planned blok biçiminde olmalı: "
+                          f"'planned:' altında '  {layer}: [{name}]'; tek satır {{...}} biçimi düzenlenemez); hiçbir şey yazılmadı")
+    return text
+
+
+def unplan(cfg: Cfg, layer: str, name: str) -> bool:
+    """Kodu açılan paketi planned bloğundan çıkarır."""
+    text = unplanned_text(cfg, layer, name)
+    if text is None:
+        return False
+    path = getattr(cfg, "manifest_file", None) or manifest_path(cfg.project)
     path.write_text(text, encoding="utf-8")
     cfg.planned[layer].remove(name)
     return True
@@ -2898,6 +2938,7 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str, pur
     bad = name_violations(cfg, f"{layer}/{name}{cfg.exts[0]}") + name_violations(cfg, f"{layer}/{name}/__init__{cfg.exts[0]}")
     if bad:
         raise LayoutError(f"'{name}' yasak ad: {bad[0][2]}")
+    unplanned_text(cfg, layer, name)   # bildirim düzenlenemiyorsa hiçbir şey yazılmadan dur
     if cfg.mapped:  # dosyalar projenin kendi düzeninde açılır; burada yalnız envantere yazılır
         if traits:
             raise LayoutError("eşlemeli yerleşimde --traits yok: rol dosyalarını projenin düzeninde aç (docs/backend/infra.md \"İstemci şekli\")")
@@ -3894,7 +3935,7 @@ def main(argv: list[str], project: Path) -> int:
     di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
     d.add_argument("feature", nargs="?", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")
-    d.add_argument("--data", action="store_true", help="koddaki SQL modellerinden arch/data.yaml taslağı (yazmaz; keşifle gelen projede)")
+    d.add_argument("--data", action="store_true", help="koddaki SQL modellerinden ya da nosql koleksiyonlarından arch/data.yaml taslağı (yazmaz; keşifle gelen projede)")
     d.add_argument("--sync", action="store_true",
                    help="tek akışın adımlarını koddan yeniden yazar (do/note/writes korunur; giriş, dallar, testler değişmez)")
     args = p.parse_args(argv)

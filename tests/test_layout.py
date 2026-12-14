@@ -1326,6 +1326,21 @@ class Scaffold(unittest.TestCase):
         p.scaffold("features", "admin", "flat")
         self.assertEqual(lay.load(p.root).inventory["features"][0], "admin")
 
+    def test_scaffold_refuses_inline_planned_without_writing(self):
+        p = Proj(std="backend", profile="nosql")
+        man = lay.manifest_path(p.root)
+        man.write_text(man.read_text() + "planned: {features: [calendar]}\n")
+        before = man.read_text()
+        self.assertTrue(any("blok biçiminde" in m for _, _, m in lay.check(p.root)[1]))   # kurulumda söylenir
+        with self.assertRaisesRegex(lay.LayoutError, "blok biçiminde"):
+            p.scaffold("features", "calendar", "flat")
+        self.assertEqual(man.read_text(), before)                                  # envanter yarım yazılmadı
+        self.assertFalse((p.root / "src/app/features/calendar").exists())
+        man.write_text(before.replace("planned: {features: [calendar]}\n", "planned:\n  features: [calendar]\n"))
+        p.scaffold("features", "calendar", "flat")
+        self.assertIn("calendar", lay.load(p.root).inventory["features"])
+        self.assertNotIn("calendar", lay.load(p.root).planned.get("features", []))
+
     def test_scaffold_refuses_bad_input(self):
         p = Proj(std="backend", profile="nosql")
         p.scaffold("features", "chat", "flat")
@@ -1621,6 +1636,16 @@ class DataModel(unittest.TestCase):
         self.assertTrue(any(ln.startswith("    student ") for ln in one))
         self.assertFalse(any(ln.startswith("    application ") for ln in one))
         self.assertEqual(lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1"), [])
+
+    def test_plan_brief_gives_a_flowless_data_task_its_new_tables(self):
+        p = self.project(self.PLAN + "  payment:\n    feature: applications\n    fields:\n      amount: {type: int}\n")
+        brief = lay.plan_brief(p.root, ["src/app/infra/database/"], [], "W-1")    # tablo henüz kodda yok: model dosyası yok
+        self.assertIn("  planla kodun farkı (nightshift layout data-diff; veri görevi bunları kapatır, işine düşeni yaz):", brief)
+        self.assertTrue(any(ln.startswith("    payment (applications): amount int") for ln in brief), brief)
+        flowed = lay.plan_brief(p.root, ["src/app/infra/database/"], ["applications.applications.list"], "W-1")
+        self.assertFalse(any("planla kodun farkı" in ln for ln in flowed))          # akışlı işe fark listesi gelmez
+        other = lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1")
+        self.assertFalse(any("planla kodun farkı" in ln for ln in other))           # veri klasörüne dokunmayan akışsız işe de
 
     def test_draft_data_from_code_round_trips_with_data_diff(self):
         p = self.project()
