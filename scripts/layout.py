@@ -444,11 +444,14 @@ def _reqs_data(rq, dmod, dec, ddata: dict, all_reqs: list[dict], reqs: list[dict
         out.append(f"  {name}: " + " · ".join(bits))
     if pii_rows:   # görünürlük bütün plandan (faz süzgeci yok): kişisel veriyi kim görür bütün ürünün gerçeğidir
         out.append("kişisel veriyi kim görür (bütün FR'ler; okur/yazar ve kapsam):")
+        seen: dict[tuple[str, str], list[str]] = {}   # aynı varlıkta okuyanı-yazanı aynı alanlar tek satır
         for ent, f in pii_rows:
-            who = [f"{r.get('actor')} {verb} {r.get('scope') or 'kapsamsız'} ({r['id']}, {r.get('phase') or 'fazsız'})"
-                   for r in all_reqs for key, verb in (("reads", "okur"), ("writes", "yazar"))
-                   if any(e == ent and fld in (None, f) for e, fld in hit(r, key))]
-            out.append(f"  {ent}.{f}: " + (", ".join(who) if who else "hiçbir FR okumuyor ya da yazmıyor"))
+            who = ", ".join(f"{r.get('actor')} {verb} {r.get('scope') or 'kapsamsız'} ({r['id']}, {r.get('phase') or 'fazsız'})"
+                            for r in all_reqs for key, verb in (("reads", "okur"), ("writes", "yazar"))
+                            if any(e == ent and fld in (None, f) for e, fld in hit(r, key))) or "hiçbir FR okumuyor ya da yazmıyor"
+            seen.setdefault((ent, who), []).append(f)
+        for (ent, who), fs in seen.items():
+            out.append(f"  {ent}.{', '.join(fs)}: {who}")
     return out
 
 

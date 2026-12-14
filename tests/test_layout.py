@@ -2051,6 +2051,8 @@ class Requirements(unittest.TestCase):
         self.assertIn("P2: FR-0004", one)
         self.assertIn("student yazar own (FR-0001, P1)", one)                     # görünürlük bütün plandan
         self.assertIn("P9: FR yok", p.cli("reqs", "--phase", "P9").stdout)
+        p.write("arch/data.yaml", self.PLAN + "      phone: {type: text, pii: true}\n")
+        self.assertIn("  student.email, phone: student yazar own", p.cli("reqs").stdout)   # okuyanı aynı alanlar tek satır
 
     def test_reqs_summary_derives_the_draft_map(self):
         p = self.project(self.PLAN)
