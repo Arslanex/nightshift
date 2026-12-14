@@ -2061,6 +2061,7 @@ def close_gate(c, pl: Plan, project, exiting: list[str], tests: str | None, who:
 def cmd_advance(c, pl: Plan, project, who: str) -> int:
     """Onaylı planda faz geçişi: biten fazın görev dallarını yerelde birleştir, fazı arşivle, sıradaki onaylı fazı etkinleştir.
     Sıradaki faz onaylı değilse (ya da onaydan sonra görev eklendiyse) durur: plan kullanıcının kararıdır."""
+    pl.sync()   # görevleri biten ve FR'leri taşınan faz plan değişikliğinden beri done olmuş olabilir
     index = pl.index()
     exiting = pl.closing()
     running = [pid for pid, r in index.items() if not r.get("archive") and r.get("status") == "active" and pid not in exiting]

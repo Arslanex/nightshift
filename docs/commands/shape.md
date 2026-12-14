@@ -13,7 +13,7 @@ Bu belge şekillendirmenin araç komutunu anlatır. Komutu `/nightshift:shape` k
 
 ### nightshift shape verify-sources
 
-**Ne yapar.** `scout` ajanının kaynak listesini doğrular: her bağlantıyı açar, birebir alıntıyı sayfanın görünen metninde arar (betik ve stil atılır; boşluk, tırnak/tire türü ve büyük/küçük harf farkı sayılmaz). Bulunan satır `verified`, sayfası açılmayan ya da metni okunamayan (PDF, betikle ya da iç çerçevede yüklenen) satır `unverified` olur ve hiçbir sayıya girmez. Okunan sayfada alıntısı bulunmayan, alıntısı 20–300 karakter dışında olan ya da ürünü listede olmayan satır silinir. Dosya yerinde yeniden yazılır. Çıktı her başlığı kanıtıyla (iddia, bağlantı, alıntı) verir:
+**Ne yapar.** `scout` ajanının kaynak listesini doğrular: her bağlantıyı açar, birebir alıntıyı sayfanın görünen metninde arar (betik ve stil atılır; boşluk, tırnak/tire türü ve büyük/küçük harf farkı sayılmaz). Bulunan satır `verified`, sayfası açılmayan ya da metni okunamayan (PDF, betikle ya da iç çerçevede yüklenen) satır `unverified` olur ve hiçbir sayıya girmez. Okunan sayfada alıntısı bulunmayan, alıntısı 20–300 karakter dışında olan ya da ürünü listede olmayan satır silinir. Hiçbir dosya yazılmaz (YAML standart girdiden okunur). Çıktı her başlığı kanıtıyla (iddia, bağlantı, alıntı) verir:
 
 - **masa bedeli:** en az üç ürünün hepsinde doğrulanmış ve çıkarım olmayan özellik, ya da resmî alan adındaki (devlet, AB, standart kuruluşu) yasal kaynak;
 - **karar adayı:** geri kalan doğrulanmış özellikler; sayı yalnız çıkarım olmayan satırları sayar, çıkarımla görülen ürün ayrıca yazılır (resmîliği belirsiz yasal kaynak da burada).

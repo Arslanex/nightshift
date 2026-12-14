@@ -1637,6 +1637,26 @@ class DataModel(unittest.TestCase):
         self.assertFalse(any(ln.startswith("    application ") for ln in one))
         self.assertEqual(lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1"), [])
 
+    def test_close_warns_when_a_model_changes_without_a_migration(self):
+        from types import SimpleNamespace
+        loader = importlib.machinery.SourceFileLoader("ns_core", str(PKG / "bin" / "nightshift"))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_core", loader))
+        loader.exec_module(core)
+        p = self.project()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        git = lambda *a: subprocess.run(["git", *a], cwd=p.root, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        git("add", "-A"); git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "work")
+        p.write("src/app/infra/database/models/payment.py", "x = 1\n")
+        git("add", "-A"); git("commit", "-qm", "model")
+        rec = {"base": base, "branch": "work"}
+        note = core.migration_note(SimpleNamespace(root=p.root), rec)
+        self.assertIn("model değişti (src/app/infra/database/models/payment.py) ama göç dosyası yok", note or "")
+        p.write("migrations/versions/0002_payment.py", "x = 1\n")
+        git("add", "-A"); git("commit", "-qm", "göç")
+        self.assertIsNone(core.migration_note(SimpleNamespace(root=p.root), rec))
+
     def test_plan_brief_gives_a_flowless_data_task_its_new_tables(self):
         p = self.project(self.PLAN + "  payment:\n    feature: applications\n    fields:\n      amount: {type: int}\n")
         brief = lay.plan_brief(p.root, ["src/app/infra/database/"], [], "W-1")    # tablo henüz kodda yok: model dosyası yok
@@ -1934,6 +1954,17 @@ class Requirements(unittest.TestCase):
         errors, warns = self.rq(p)
         self.assertEqual(errors, [])   # varsayılan rol kayıtla açılır; boş bırakılabilen ref kendi fazında dolar; uses yeter
         self.assertIn("score: hiçbir FR yazmıyor (uyarı)", warns)   # yalnız sahiplik: kademeli benimseme
+
+    def test_role_must_be_opened_before_its_actor_phase(self):
+        p = self.project(self.PLAN + "  user:\n    feature: applications\n    fields:\n      role: {type: enum, values: [student, admin]}\n")
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: \"retention:student\", choice: \"1 yıl\"}\n")
+        reqs = (self.REQS.replace("writes: [student], phase: P1}", "writes: [student, user], phase: P1}")
+                + "  - {id: FR-0004, feature: applications, actor: admin, scope: all, does: \"listeler\", reads: [application], phase: P1}\n"
+                  "  - {id: FR-0005, feature: applications, actor: system, does: \"yöneticiyi tohumlar\", writes: [user.role=admin], phase: P2}\n")
+        p.write("arch/requirements.yaml", reqs)
+        self.assertIn("FR-0004: aktör admin P1 fazında, rolü açan FR (user.role=admin) P2 fazında: rolü açan önce gelmeli", self.rq(p)[0])
+        p.write("arch/requirements.yaml", reqs.replace("user.role=admin], phase: P2}", "user.role=admin], phase: P1}"))
+        self.assertEqual(self.rq(p)[0], [])                                   # aynı fazda açılır: geçer
 
     def test_flow_satisfies_must_name_a_requirement(self):
         p = self.project(self.PLAN)

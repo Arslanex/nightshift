@@ -145,10 +145,11 @@ def problems(data: dict, *, entities: dict | None, features: list[str] | None, r
     return list(dict.fromkeys(errs)), list(dict.fromkeys(warns))
 
 
-def first_phases(reqs: list[dict]) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
-    """(varlığı ilk yazan FR'nin faz no'su, alanı açıkça ilk yazan FR'nin faz no'su): varlığın ve alanın fazı."""
+def first_phases(reqs: list[dict]) -> tuple[dict[str, int], dict[tuple[str, str], int], dict[tuple[str, str, str], int]]:
+    """(varlığı, alanı ve alanın değerini (ent.alan=değer) ilk yazan FR'nin faz no'su): varlığın, alanın ve durumun fazı."""
     first: dict[str, int] = {}
     field_first: dict[tuple[str, str], int] = {}
+    value_first: dict[tuple[str, str, str], int] = {}
     for r in reqs:
         ph = r.get("phase")
         if not (isinstance(ph, str) and PHASE.match(ph)):
@@ -157,11 +158,13 @@ def first_phases(reqs: list[dict]) -> tuple[dict[str, int], dict[tuple[str, str]
         for t in targets(r, "writes"):
             m = TARGET.match(t)
             if m:
-                ent, field, _ = m.groups()
+                ent, field, value = m.groups()
                 first[ent] = min(first.get(ent, n), n)
                 if field:
                     field_first[(ent, field)] = min(field_first.get((ent, field), n), n)
-    return first, field_first
+                if field and value:
+                    value_first[(ent, field, value)] = min(value_first.get((ent, field, value), n), n)
+    return first, field_first, value_first
 
 
 def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[str]) -> tuple[list[str], list[str]]:
@@ -170,7 +173,7 @@ def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[
     pii = {n: {f for f, x in fs.items() if isinstance(x, dict) and x.get("pii") is True} for n, fs in fields.items()}
     written: set[str] = set()
     created: set[str] = set()                   # varlığın kendisini (alan değil) yazan FR'si olanlar
-    first, first_field = first_phases(reqs)
+    first, first_field, value_first = first_phases(reqs)
     reached: dict[tuple[str, str], set[str]] = {}
     for r in reqs:
         where = r["id"]
@@ -241,4 +244,12 @@ def _data_rules(reqs: list[dict], actors: list[str], ents: dict, retention: set[
             if a != SYSTEM and a not in opened:
                 errs.append(f"rol {a}: hiçbir FR writes'ında user.role={a} yok (hesabı açan yol yok; ilk yönetici tohumlanıyorsa "
                             f"system aktörlü bir FR yazar)")
+        # rolü açan ilk faz: ref hedefi gibi rol de onu kullanan FR'den önce açılır
+        opens_at = {v: n for (e, f, v), n in value_first.items() if (e, f) == ("user", "role")}
+        if values and "user" in first:
+            opens_at[values[0]] = min(opens_at.get(values[0], first["user"]), first["user"])
+        for r in reqs:
+            ph, a = r.get("phase"), r.get("actor")
+            if isinstance(ph, str) and PHASE.match(ph) and a in opens_at and opens_at[a] > int(ph[1:]):
+                errs.append(f"{r['id']}: aktör {a} {ph} fazında, rolü açan FR (user.role={a}) P{opens_at[a]} fazında: rolü açan önce gelmeli")
     return errs, warns

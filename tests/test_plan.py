@@ -1008,6 +1008,9 @@ class AutonomousPlan(unittest.TestCase):
         path.write_text(path.read_text() + "\n# W-0001\n")
         r.finish("W-0001", gates=("test", "flows"))
         self.assertIn("P1 kapanmıyor: akışı olmayan FR: FR-0003", r.out("next"))  # döngü açıklamasız durmaz
+        req.write_text(req.read_text().replace('"kitaplığı süzer", reads: [media], phase: P1}', '"kitaplığı süzer", reads: [media], phase: P2}'))
+        r.commit("FR-0003 P2'ye")
+        self.assertIn("faz geçişi: nightshift plan advance (biten: P1", r.out("next"))   # FR taşınınca faz biter, takılmaz
 
     def test_stop_phase_is_not_approved_in_advance(self):
         r = self.scoped_repo()
@@ -1420,6 +1423,22 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("nightshift plan advance", res.stderr)
         self.assertIn("P1   done", r.out("plan"))
         self.assertIn("faz çıkış testleri geçti", r.out("plan", "advance"))   # advance birleştirir ve testleri koşar
+
+    def test_manual_archive_without_merge_says_so_in_the_summary(self):
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library")
+        r.commit("görev")
+        r.out("take", "P1-F01")
+        change(r, "W-0001", "src/app/features/library/__init__.py")
+        r.out("close", "W-0001")                                               # dal birleşmeden
+        self.assertIn("faz kapısı atlandı", r.nightshift("archive").stderr)
+        summary = (r.root / ".claude/plan/archive/P1.summary.md").read_text()
+        self.assertIn("Faz kapısı atlandı", summary)                          # sonraki fazın hazırlığı bunu okur
+        self.assertIn("dallar ana dala girmeden arşivlendi: P1-F01 W-0001", summary)
 
     def test_phase_gate_reopens_phase_on_open_data_difference(self):
         r = Repo()

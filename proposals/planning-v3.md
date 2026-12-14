@@ -115,7 +115,7 @@ Aşama 1–6 şekillendirmedir (`/nightshift:shape`), kod yazılmaz. 7 kurulum. 
 | 2.2 | Her satır: link, tarih, birebir kısa alıntı; "nasıl çalışır" çıkarımı `inferred` | scout |
 | 2.3 | Araç her linki çeker, alıntıyı arar; bulunamayan satır silinir, açılmayan `unverified` | `nightshift shape verify-sources` |
 | 2.4 | Masa bedeli yalnız doğrulanmış ve `inferred` olmayan 3/3 satırdan ya da yasal kaynaktan | ana oturum |
-| 2.5 | Kullanıcıya en çok 4 karar, her biri iştaha etkisiyle ("MVP'yi yaklaşık bir hafta büyütür"); kalan varsayım listesinde | kullanıcı |
+| 2.5 | Kullanıcıya en çok 3 karar (Tur 4'ün kalanı: tur başına 4 sorudan biri açılış sorusudur), her biri iştaha etkisiyle ("MVP'yi yaklaşık bir hafta büyütür"); kalan varsayım listesinde | kullanıcı |
 
 Araştırma kaydı ayrı dosyada durmaz: eklenen özellik kartına ve kararın `why` alanına link ve alıntıyla girer. Ağ yoksa ya da kullanıcı istemezse aşama kararla atlanır (`subject: research, choice: skipped`). Kopyalama: davranış serbest; marka, logo, arayüz metni, birebir görsel alınmaz. "Kaynakta görülmedi" yazılır, "üründe yok" yazılmaz.
 
@@ -324,4 +324,4 @@ Her dilim kendi belgesini birlikte günceller; 4. dilim bütün akışı tek met
 - Kapanış kilitlenmesi: kapsam `plan check`'te onaydan önce; kapı advance ve archive'da ortak.
 - Gece plan değişikliği: writer durur, iş kenara.
 - Keşifli proje ve Yol B yolu eklendi.
-- Sektör karşılaştırması isteğe bağlı, atlanabilir, `inferred` satırlar sayılmaz, en çok 4 karar.
+- Sektör karşılaştırması isteğe bağlı, atlanabilir, `inferred` satırlar sayılmaz, en çok 3 karar.

@@ -1268,7 +1268,22 @@ def cmd_close(project: Project, a) -> int:
             print(f"  yerelde birleşti: {rec.get('branch')} → {root_branch(project) or '?'} (push yok)")
             if facts_note:
                 print(f"  {facts_note}")
+    if final == "done" and (note := migration_note(project, rec)):
+        print(f"  uyarı: {note}")
     return 0
+
+
+def migration_note(project: Project, rec: dict) -> str | None:
+    """İşin dalında model değişip göç değişmediyse uyarı (layout.migration_gap; veri görevi göçsüz kapanmasın)."""
+    lay = layout_module()
+    if not rec.get("base") or not rec.get("branch"):
+        return None
+    try:
+        cfg = lay.load(project.root)
+    except lay.LayoutError:
+        return None
+    rc, out = git(["diff", "--name-only", f"{rec['base']}...{rec['branch']}"], project.root)
+    return lay.migration_gap(cfg, out.split()) if rc == 0 else None
 
 
 DERIVED = ["arch/entries.yaml", "arch/auth.yaml", "arch/tests.yaml", "arch/runtime.yaml", "arch/packages"]
@@ -1970,6 +1985,7 @@ def cmd_next(project: Project, a) -> int:
     pl.require()
     with project.mutex():
         drop_stale(project)
+        pl.sync()   # FR'leri başka faza taşınan, görevleri bitmiş faz done olur: döngü onu geçişe götürür
     res = pl.schedule(a.phase)
     if a.json:
         print(json.dumps({k: [{"id": tid, "touches": t.get("touches"), "title": t.get("title"), "why": why} for tid, t, why in v]
@@ -2321,6 +2337,10 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
         return []
     pm = plan_module()
     one = lambda x: " ".join(str(x or "").split())
+    if closing.get("skipped"):   # elle yürütülen faz kapısız arşivlendi: sonraki faz bunu doğrulanmış sanmasın
+        return ["", "## Kapanış", "", f"Faz kapısı atlandı ({closing.get('at') or '?'}): {one(closing['skipped'])}. Faz çıkış testleri, "
+                "veri kıyası ve FR akışları sınanmadı; sonraki fazın hazırlığı bunları doğrulanmış saymaz "
+                "(nightshift layout data-diff, nightshift layout verify --run)."]
     out = ["", "## Kapanış", "", f"Faz kapısı geçti: {closing.get('at') or '?'} · testler: {one(closing.get('tests'))}", ""]
     out += ["### Veri modeli", ""] + [f"- {one(x)}" for x in closing.get("data") or []]
     lay = pl.std()[0]
@@ -2398,10 +2418,15 @@ def cmd_archive(project: Project, a) -> int:
                     raise Refuse(f"onaylı fazın dalları ana dala girmedi ({', '.join(loose)}); faz arşivlenmedi: "
                                  "nightshift plan advance birleştirir ve faz çıkış testlerini koşar", EXIT_LIMIT)
                 if loose:   # elle yürütülen faz: birleştirme kullanıcının kararı; fazın kodu olmadan koşan kapı bir şey kanıtlamaz
-                    print("uyarı: faz kapısı atlandı (faz çıkış testleri koşulmadı, veri kıyası ve FR akışları sınanmadı; özette "
-                          "kapanış bölümü olmaz): biten fazın dalları ana dala girmedi (" + ", ".join(loose) + "). Kapı isteniyorsa "
+                    print("uyarı: faz kapısı atlandı (faz çıkış testleri koşulmadı, veri kıyası ve FR akışları sınanmadı; özetin "
+                          "kapanış bölümü bunu yazar): biten fazın dalları ana dala girmedi (" + ", ".join(loose) + "). Kapı isteniyorsa "
                           "dallar arşivden önce birleşir; onaylı planda nightshift plan advance birleştirir ve kapıyı koşar",
                           file=sys.stderr)
+                    for pid in done_phases:   # sonraki fazın hazırlığı kapanış bölümünü okur: kapının atlandığını orada görür
+                        ph = pl.load(pid)
+                        if ph.get("status") == "done" and not ph.get("closing"):   # yalnız arşivlenen faz; geçmiş kapının kaydı ezilmez
+                            ph["closing"] = {"at": stamp(), "skipped": "dallar ana dala girmeden arşivlendi: " + ", ".join(loose)}
+                            pl.save(pid, ph)
                 else:   # advance ile aynı kapı: testler, veri kıyası, FR akışları; düşen faz active'e döner
                     me = sys.modules[__name__]
                     plan_module().close_gate(me, pl, project, done_phases, plan_module().exit_tests(me, pl, project, done_phases), who_default())

@@ -1102,7 +1102,7 @@ def phase_due(project: Path, pid: str):
     data, bad = rq.read(project, NIGHTSHIFT.parse_yaml)
     if data is None or bad:
         return lambda _e, _f: False
-    n, (first, field_first) = int(pid[1:]), rq.first_phases(rq.rows(data))
+    n, (first, field_first, _) = int(pid[1:]), rq.first_phases(rq.rows(data))
     return lambda e, f: first.get(e, n + 1) <= n and (f is None or field_first.get((e, f), first[e]) <= n)
 
 
@@ -1110,6 +1110,18 @@ def code_models(cfg: Cfg) -> tuple[list[dict], list[str]]:
     """Koddaki veri modelleri, profilin okuyucusuyla: sql modeller, nosql koleksiyonlar (aynı kayıt biçimi)."""
     dmod = datamodel()
     return dmod.code_collections(cfg.src) if str(cfg.manifest.get("profile") or "") == "nosql" else dmod.code_tables(cfg.src)
+
+
+def migration_gap(cfg: Cfg, files: list[str]) -> str | None:
+    """sql: değişen dosyalarda model (models/ klasörü, datamodel'in tanıdığı yer) var ama göç (alembic klasörü:
+    migrations/ ya da versions/) yok. Uyarıdır: göçsüz model değişikliği de olur."""
+    if cfg.ts or str(cfg.manifest.get("profile") or "") != "sql":
+        return None
+    models = sorted((f for f in files if f.endswith(".py") and Path(f).parent.name == "models"), key=lambda f: f.endswith("__init__.py"))
+    if not models or any({"migrations", "versions"} & set(Path(f).parts) for f in files):
+        return None
+    return (f"model değişti ({', '.join(models[:3])}) ama göç dosyası yok: yeni tablo ya da alan göçsüz canlıya çıkmaz "
+            "(alembic revision --autogenerate; ortam kapısının migrate adımı alembic check ile biterse faz kapısı yakalar)")
 
 
 def alembic_check_missing(cfg: Cfg) -> str | None:
