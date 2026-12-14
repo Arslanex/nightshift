@@ -1472,6 +1472,78 @@ class DataModel(unittest.TestCase):
         self.assertFalse(any(ln.startswith("    application ") for ln in one))
         self.assertEqual(lay.plan_brief(p.root, ["src/app/features/scoring/"], [], "W-1"), [])
 
+    def test_draft_data_from_code_round_trips_with_data_diff(self):
+        p = self.project()
+        res = p.cli("draft", "--data")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = res.stdout
+        for want in ("  application:", "      student_id: {type: ref, to: student, on_delete: restrict}",
+                     "      status: {type: enum, values: [draft, submitted]}", "      note: {type: text, null: true}",
+                     "    unique: [[period, student_id]]", "      email: {type: text, unique: true}", "pii alanlarını elle"):
+            self.assertIn(want, text)
+        self.assertNotIn("tenant_id", text.split("entities:")[1])                  # tenant_id ve birincil anahtar yazılmaz
+        self.assertNotIn("      id:", text)
+        self.assertFalse((p.root / "arch/data.yaml").exists())                     # yazmaz
+        p.write("arch/data.yaml", text.replace('feature: ""', "feature: applications"))
+        diff = p.cli("data-diff")
+        self.assertEqual(diff.returncode, 0, diff.stdout + diff.stderr)
+        self.assertIn("plan ve kod eşit", diff.stdout)                            # taslak kodla birebir
+        self.assertIn("draft: feature adı ya da --data", p.cli("draft").stderr)
+        self.assertIn("feature ve --sync almaz", p.cli("draft", "--data", "applications").stderr)
+
+    def test_draft_data_handles_hard_cases_and_keeps_existing_ownership(self):
+        p = self.project()
+        p.write("src/app/infra/database/models/order.py",
+                "import enum\nfrom typing import Optional\n"
+                "from sqlalchemy import Enum, ForeignKey, UniqueConstraint\n"
+                "from sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n\n"
+                "class Kind(enum.Enum):\n    null = 'null'\n    real = 'real'\n\n"
+                "class Order(Base):\n    __tablename__ = 'orders'\n"
+                "    __table_args__ = (UniqueConstraint('code'), UniqueConstraint('tenant_id', 'email'))\n"
+                "    id: Mapped[int] = mapped_column(primary_key=True)\n"
+                "    tenant_id: Mapped[int]\n"
+                "    code: Mapped[str]\n    email: Mapped[str]\n"
+                "    kind: Mapped[Kind] = mapped_column(Enum(Kind))\n"
+                "    coupon_id: Mapped[Optional[int]] = mapped_column(ForeignKey('coupons.id', ondelete='SET DEFAULT'))\n")
+        p.write("arch/data.yaml", "entities:\n  application: {feature: applications, modules: [application_repo]}\n"
+                "  student: {feature: applications}\n  order: {feature: scoring}\n")
+        res = p.cli("draft", "--data")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = res.stdout
+        for want in ("      code: {type: text, unique: true}",                         # tek sütunlu UniqueConstraint
+                     "    unique: [[email, tenant_id]]",                              # kiracı kapsamlı unique
+                     'values: ["null", real]',                                        # ayrılmış sözcük tırnaklı
+                     "coupon_id: {type: ref, to: coupons, on_delete: no_action, null: true}",
+                     "kodda on_delete set_default", "  coupons: {feature: scoring}",   # modellerde olmayan ref hedefi
+                     "    modules: [application_repo]", "  order:\n    feature: scoring"):
+            self.assertIn(want, text)
+        self.assertEqual(text.count("application_repo"), 1)                        # diğer ad ayrı varlık olmaz
+        p.write("arch/data.yaml", text)
+        dm = [m for c, _, m in p.check()[0] if c == "DM"]
+        self.assertEqual(dm, ["order.coupon_id: on_delete planda no_action, kodda set_default"])   # yalnız yorumun söylediği seçim
+        self.assertIn("planlı alan taşıyor", p.cli("draft", "--data").stderr)          # alanlı data.yaml: kıyas data-diff'in işi
+
+    def test_draft_data_names_extra_tables_without_sharing_ownership_keys(self):
+        p = self.project()
+        hdr = "from sqlalchemy import ForeignKey\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n\n"
+        p.write("src/app/infra/database/models/catalog.py", hdr +
+                "class Catalog(Base):\n    __tablename__ = 'catalogs'\n    id: Mapped[int] = mapped_column(primary_key=True)\n    name: Mapped[str]\n\n"
+                "class Tag(Base):\n    __tablename__ = 'tags'\n    id: Mapped[int] = mapped_column(primary_key=True)\n"
+                "    catalog_id: Mapped[int] = mapped_column(ForeignKey('catalogs.id'))\n\n"
+                "class Bee(Base):\n    __tablename__ = 'bee'\n    id: Mapped[int] = mapped_column(primary_key=True)\n")
+        p.write("src/app/infra/database/models/bee.py", hdr +
+                "class Hive(Base):\n    __tablename__ = 'hives'\n    id: Mapped[int] = mapped_column(primary_key=True)\n")
+        res = p.cli("draft", "--data")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = res.stdout
+        self.assertNotIn("modules:", text)                                         # ikinci tablo modül anahtarını almaz
+        for want in ("  catalog:\n", "  tags:\n", "  catalog_bee:\n    feature", "    table: bee", "  bee:\n", "    table: hives",
+                     "catalog_id: {type: ref, to: catalog"):
+            self.assertIn(want, text)
+        p.write("arch/data.yaml", text.replace('feature: ""', "feature: applications"))
+        dm = [m for c, _, m in p.check()[0] if c == "DM"]
+        self.assertEqual(dm, [])
+
     def test_plan_equal_to_code(self):
         p = self.project(self.PLAN)
         self.assertEqual(self.dm(p), ([], []))   # birincil anahtar ve tenant_id planda yazılmaz, ilişki alan değil

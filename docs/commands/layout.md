@@ -1130,7 +1130,7 @@ Yeni paketin paket kartı (`arch/packages/<paket>.yaml`) yoktur; `nightshift lay
 
 ### nightshift layout draft
 
-**Ne yapar.** Bir feature için akış taslağı yazdırır (`# ═══ arch/flows/...` bölümleriyle); **dosya yazmaz**. `--sync <akış>` akışın adımlarını koddan yeniden yazar (yalnız writer, akış dosyasını değiştirir); zaten aynıysa `adımlar zaten kodla aynı` der.
+**Ne yapar.** Bir feature için akış taslağı yazdırır (`# ═══ arch/flows/...` bölümleriyle); **dosya yazmaz**. `--data` koddaki SQL modellerinden `arch/data.yaml` taslağı yazdırır (yalnız sql profili ve standart yerleşim; yine yazmaz). `data.yaml` planlı alan taşıyorsa reddeder (kıyas `data-diff`'in işi); alansız varlıkların adı, sahibi, `modules` ve `table`'ı korunur, sahip yoksa `owns`'tan gelir. Kurallar ve yorum satırları taslağın başındadır. Yorumlu satırlar (okunamayan alan ya da taban, desteklenmeyen `on_delete`) elle tamamlanınca `layout data-diff` "plan ve kod eşit" der. Çıktıyı doğrudan `arch/data.yaml`'a yönlendirme: kabuk dosyayı önce boşaltır. `--sync <akış>` akışın adımlarını koddan yeniden yazar (yalnız writer, akış dosyasını değiştirir); zaten aynıysa `adımlar zaten kodla aynı` der.
 
 **Kim çalıştırır.** Taslak herkes; `--sync` yalnız writer ve ana oturum.
 
@@ -1139,6 +1139,7 @@ Yeni paketin paket kartı (`arch/packages/<paket>.yaml`) yoktur; `nightshift lay
 ```bash
 nightshift layout draft <feature>
 nightshift layout draft --sync <akış>
+nightshift layout draft --data
 ```
 
 **Örnek.** Akış dosyasında olmayan bir giriş (burada `logout` akışı dosyadan silindi) için taslak:

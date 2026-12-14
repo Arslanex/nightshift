@@ -7,6 +7,7 @@ okunamayan yer tahmin edilmez, "okunamadı" diye söylenir. Hiçbir şey dosyaya
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -151,7 +152,7 @@ def problems(data: dict, features: list[str] | None) -> list[str]:
                 out.append(f"{name}: unique alan grupları listesi olmalı ([[a, b]])")
             else:
                 for g in uniq:
-                    miss = [str(x) for x in g if str(x) not in fields]
+                    miss = [str(x) for x in g if str(x) not in fields and str(x) not in IMPLICIT]   # kiracı kapsamlı unique
                     if miss:
                         out.append(f"{name}: unique içinde fields'ta olmayan alan: {', '.join(miss)}")
     seen: dict[str, str] = {}
@@ -419,6 +420,118 @@ def _field(inner, optional: bool, call: ast.Call | None) -> tuple[dict, str | No
     f["unique"] = _const(_kw(call, "unique")) is True
     f["pk"] = pk
     return f, ("enum?" if f["type"] == "enum" else None)
+
+
+# ── Taslak (layout draft --data) ──
+RESERVED = {"true", "false", "null", "yes", "no", "on", "off", "~"}
+
+
+def _word(v) -> str:
+    v = str(v)
+    plain = re.fullmatch(r"[A-Za-z0-9_.-]+", v) and v.lower() not in RESERVED and not re.fullmatch(r"[-+.\d]+", v)
+    return v if plain else json.dumps(v, ensure_ascii=False)
+
+
+def draft(tables: list[dict], notes: list[str], data: dict | None, owner: dict[str, str]) -> str:
+    """Koddaki tablolardan data.yaml taslağı. Varlık adı model modülüdür (sahiplik anahtarının kökü); var olan
+    alansız varlığın adı, sahibi, modules ve table'ı korunur; birincil anahtar ve IMPLICIT alanlar yazılmaz; ref hedefi
+    varlık adına çevrilir, modellerde olmayan hedef alansız varlık olarak eklenir; pii türetilmez. owner: anahtar ->
+    özellik (manifest owns). Okunamayan alan, taban ve on_delete yorum satırı olur: elle tamamlanınca kıyas eşit çıkar."""
+    known = entities(data)
+    by_key = {k: n for n, sp in known.items() for k in keys_of(n, sp)}
+    # varlık adı: var olan varlık, yoksa modül (sahiplik anahtarı); aynı modülün sonraki tablosu tablo adını alır, o ad
+    # bir modülün ya da var olan anahtarın adıysa <modül>_<tablo> (bir anahtar tek varlıkta kalır)
+    taken = set(by_key) | {t["module"] for t in tables}
+    rows, used = [], set()
+    for t in tables:
+        hit = next((n for n, sp in known.items() if sp.get("table") == t["table"]), None) or by_key.get(t["module"])
+        if hit and hit not in used:
+            name = hit
+        elif t["module"] not in used and t["module"] not in by_key:
+            name = t["module"]
+        else:
+            name = t["table"] if t["table"] not in taken else f"{t['module']}_{t['table']}"
+        taken.add(name)
+        used.add(name)
+        rows.append((name, t))
+    by_table = {t["table"]: n for n, t in rows}
+    out = [f"# {FILE} taslağı: koddan çıkarıldı, yazılmadı. Kullanıcıya düz dille göster; onaylananı dosyaya yaz",
+           f"# (çıktıyı doğrudan {FILE}'a yönlendirme: kabuk dosyayı önce boşaltır, sahipler kaybolur).",
+           "# Birincil anahtar ve tenant_id yazılmaz; pii alanlarını elle işaretle (pii: true).",
+           "# Yorumlu satırlar elle tamamlanmazsa layout data-diff onları fark sayar."]
+    out += [f"# okunamadı: {n}" for n in notes]
+    if not tables:
+        out.append("# modellerde tablo bulunamadı (infra/*/models/*.py)")
+    out.append("entities:")
+    missing: dict[str, str] = {}   # modellerde olmayan ref hedefi -> onu anan varlığın sahibi
+    for name, t in rows:
+        spec = known.get(name) or {}
+        kin = known.get(by_key.get(t["module"], "")) or {}   # aynı modülün var olan varlığı
+        feat = spec.get("feature") or owner.get(t["module"]) or owner.get(name) or kin.get("feature") or ""
+        out.append(f"  {name}:")
+        out.append("    feature: " + (_word(feat) if feat else '""   # sahibi bulunamadı: feature adını yaz'))
+        mods = [m for m in (spec.get("modules") or []) if isinstance(m, str)]   # diğer ad yalnız var olan kayıttan
+        if mods:
+            out.append(f"    modules: [{', '.join(map(_word, mods))}]")
+        if t["table"] != name:
+            out.append(f"    table: {_word(t['table'])}")
+        lines, unread = [], []
+        singles = {next(iter(g)) for g in t["unique"] if len(g) == 1}
+        for fname, f in t["fields"].items():
+            if f.get("pk") or fname in IMPLICIT:
+                continue
+            if f.get("type") is None:
+                unread.append(fname)
+                continue
+            bits, comments = [f"type: {f['type']}"], []
+            if f["type"] == "ref":
+                to = by_table.get(f.get("to_table"))
+                if to is None:
+                    to = f.get("to_table") or "?"
+                    missing.setdefault(to, feat)
+                    comments.append("hedef tablo modellerde yok: alansız varlık olarak eklendi")
+                od = f.get("on_delete") or "no_action"
+                bits += [f"to: {_word(to)}", f"on_delete: {od if od in ON_DELETE else 'no_action'}"]
+                if od not in ON_DELETE:
+                    comments.append(f"kodda on_delete {od} desteklenmiyor: kodu {', '.join(ON_DELETE)} değerlerinden birine çevir")
+            if f["type"] == "enum" and f.get("values"):
+                bits.append("values: [" + ", ".join(map(_word, f["values"])) + "]")
+            if f.get("null"):
+                bits.append("null: true")
+            if f.get("unique") or fname in singles:
+                bits.append("unique: true")
+            lines.append(f"      {fname}: {{{', '.join(bits)}}}" + (f"   # {'; '.join(comments)}" if comments else ""))
+        if lines or unread:
+            out.append("    fields:")
+            out += lines
+            out += [f"      # {x}: tipi okunamadı; koda bakıp elle yaz ({{type: …}})" for x in unread]
+        groups = sorted(sorted(g) for g in t["unique"] if len(g) > 1)
+        if groups:
+            out.append("    unique: [" + ", ".join("[" + ", ".join(map(_word, g)) + "]" for g in groups) + "]")
+        if t.get("partial"):
+            out.append("    # tabanı okunamadı: alanlar eksik olabilir, koda bakıp tamamla")
+    named = used   # satır adları; bare() tekrar yazmaz
+
+    def bare(name: str, feat: str, why: str, spec: dict | None = None) -> None:   # alansız varlık satırı
+        if name in named:
+            return
+        named.add(name)
+        extra = ""
+        if spec and spec.get("modules"):
+            extra += ", modules: [" + ", ".join(map(_word, spec["modules"])) + "]"
+        if spec and spec.get("table"):
+            extra += f", table: {_word(spec['table'])}"
+        shown = _word(feat) if feat else '""'
+        out.append(f"  {name}: {{feature: {shown}{extra}}}   # {why}")
+
+    for name, spec in known.items():
+        bare(name, str(spec.get("feature") or ""), "kodda tablosu yok", spec)
+    for key, feat in owner.items():
+        if key not in by_key:
+            bare(key, feat, "yalnız sahiplik (tablosu yok)")
+    for to, feat in missing.items():
+        bare(to, feat, "ref hedefi, modellerde yok: sahibini doğrula")
+    return "\n".join(out) + "\n"
 
 
 # ── Kıyas ──────────────────────────────────────────────────────────────────────────────────────

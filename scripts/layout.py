@@ -827,6 +827,22 @@ def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<
     return out
 
 
+def draft_data(project: Path) -> str:
+    """layout draft --data: koddaki SQL modellerinden arch/data.yaml taslağı (yazmaz; datamodel.draft). Planlı alanı olan
+    data.yaml varsa reddeder: kıyas layout data-diff'in işidir."""
+    cfg = load(project)
+    if cfg.ts or str(cfg.manifest.get("profile") or "") != "sql" or cfg.mapped:
+        raise LayoutError("draft --data yalnız sql profilinde ve standart yerleşimde (koddan tablo okunur)")
+    dmod = datamodel()
+    planned = [n for n, sp in dmod.entities(cfg.data).items() if sp.get("fields")]
+    if planned:
+        raise LayoutError(f"{dmod.FILE} planlı alan taşıyor ({', '.join(planned[:5])}): taslak yalnız alansız ya da yokken; "
+                          "kodla farkı nightshift layout data-diff verir")
+    tables, notes = dmod.code_tables(cfg.src)
+    manifest_owns = {k: feat for feat, keys in (cfg.manifest.get("owns") or {}).items() for k in keys or []}
+    return dmod.draft(tables, notes, cfg.data, manifest_owns)
+
+
 def edit_list(text: str, block: str, layer: str, change) -> str | None:
     """architecture.yaml '<block>:' altındaki '<layer>: [a, b]' satırını change(öğeler) ile yeniden yazar; satır o blokta
     yoksa None. unplan, register ve resource add ortak kullanır."""
@@ -3672,7 +3688,8 @@ def main(argv: list[str], project: Path) -> int:
     di.add_argument("--app", action="append", help="uygulama klasörü; verilmezse eski bloktan, yoksa kökte Dockerfile'ı olan klasörler ve kaynak kökünün klasörü (çok uygulamalı depoda paket tanımı olanlar da)")
     di.add_argument("--dry-run", action="store_true", help="yazmadan ne yazılacağını göster")
     d = sub.add_parser("draft", help="var olan koddan akış taslağı (arch/flows/<feature>/<kavram>.yaml) üret; yazmaz, ekrana basar")
-    d.add_argument("feature", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")
+    d.add_argument("feature", nargs="?", help="feature adı; --sync ile akış kimliği (<feature>.<kavram>.<ad>)")
+    d.add_argument("--data", action="store_true", help="koddaki SQL modellerinden arch/data.yaml taslağı (yazmaz; keşifle gelen projede)")
     d.add_argument("--sync", action="store_true",
                    help="tek akışın adımlarını koddan yeniden yazar (do/note/writes korunur; giriş, dallar, testler değişmez)")
     args = p.parse_args(argv)
@@ -3901,6 +3918,13 @@ def main(argv: list[str], project: Path) -> int:
             for line in deploy_init(project, args.scenario, args.env, edge, args.monitoring, args.app, args.dry_run):
                 print(line)
             return 0
+        if args.cmd == "draft" and args.data:
+            if args.feature or args.sync:
+                raise LayoutError("--data feature ve --sync almaz: bütün modellerden tek taslak")
+            print(draft_data(project), end="")
+            return 0
+        if args.cmd == "draft" and not args.feature:
+            raise LayoutError("draft: feature adı ya da --data gerekli")
         if args.cmd == "draft" and args.sync:
             for line in sync_flow(project, args.feature):
                 print(line)

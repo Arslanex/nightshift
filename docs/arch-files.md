@@ -185,7 +185,7 @@ Durum alanı yoktur: FR'nin karşılanıp karşılanmadığı akışların `sati
 
 **Kim görür.** Writer ve reviewer işin akışlarını karşılayan FR satırlarını ve işin varlıklarının `data.yaml` satırını `nightshift show <iş> --for writer|reviewer` ile alır. Tahta fazın karşılanan FR sayısını (`nightshift plan`), `nightshift plan tasks --reqs` FR başına akışı ve görevi, `nightshift digest` rollere göre listeyi gösterir.
 
-**Var olan projede başlamak.** Dosya yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
+**Var olan projede başlamak.** `nightshift layout draft --data` koddaki modellerden taslak basar (yazmaz); Bağlama adımında kullanıcıya düz dille gösterilir, onaylanınca dosyaya yazılır. Gereksinim dosyası ise yeni özellikle başlar: eski tabloları yazan FR'ler sonradan eklenir. Alanı olmayan (yalnız sahiplik) ya da `shared` varlığı hiçbir FR yazmıyorsa uyarıdır; alanı planlı varlıkta hatadır. Zaten çalışan tabloları yazan FR'lere planda bitmiş bir fazın kimliği verilir ve onları var olan akışlar `satisfies` ile karşılar; etkin faza yazılırsa `plan check` akışını ister.
 
 ---
 
