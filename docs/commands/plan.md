@@ -344,6 +344,8 @@ Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kend
 
 **Kanıt örneklemi.** Kapanışta en çok üç FR seçilir (onay isteyen risk sınıfındaki görevlerin akışları önce) ve FR → akış → `ok` dalının testi (dosya:satır) olarak özete ve kapanışın sabah raporuna girer; kullanıcı testin FR'yi gerçekten sınayıp sınamadığına bakar. Kapanış kaydı kapının geçtiği commit'i de tutar.
 
+**Etkinlik.** Kapanış, fazın değiştirdiği ve risk sınıfı onay isteyen alanlardaki fonksiyonlara mutasyon uygular (`nightshift layout mutate --since <fazın ilk işinin tabanı>`; en çok `mutation_limit` mutasyon, süre `gate_timeout_minutes` ile en çok 10 dakika). Sonuç özete ve sabah raporuna girer; yaşayan mutasyon kullanıcıya sorulur. Faz kapanışını tutmaz. Ortam kapılı (`tests.env`) takımda ortam kapandıktan sonra koştuğu için "mutasyon koşmadı" yazar. `mutation_limit: 0` kapatır.
+
 **Kart onayı.** Fazda ilk kez görünen lib ve infra paketlerinden kartı onaysız olanlar kapanış kaydına yazılır; özetin kapanış bölümü ve `nightshift digest` "senden beklenen" listesi onları sınırıyla (amaç, işlemler, bağımlılık, kullanan) gösterir. Faz kapanışını tutmaz; onay `nightshift layout review <paket>` ile, kullanıcının sözüyle.
 
 **Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3).

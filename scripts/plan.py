@@ -2539,6 +2539,30 @@ def tier_gates(c, pl: Plan, project, who: str) -> None:
                                                                                    "geçti" if rec["ok"] else "kaldı"))
 
 
+def phase_mutation(c, pl: Plan, project, pid: str, ph: dict) -> list[str]:
+    """Faz kapanışında etkinlik: fazın değiştirdiği, risk sınıfı onay isteyen alanlardaki fonksiyonlara mutasyon
+    (layout mutate). Bilgidir, kapıyı tutmaz; yaşayan mutasyon sabah raporunda sorulur."""
+    limit = int(project.setting("mutation_limit"))
+    lay, std, _ = pl.std()
+    if limit <= 0 or std is None or std.ts or not (std.manifest.get("tests") or {}).get("run"):
+        return []
+    cfg = lay.load(project.root)   # ana dal (advance iş worktree'sinden çağrılsa da)
+    bases = [r["base"] for r in project.records() if r.get("task") in ph["tasks"] and r.get("base")]
+    rc, start = c.git(["merge-base", "--octopus", *bases], cfg.project) if bases else (1, "")
+    if rc != 0 or not start:
+        return []
+    src = cfg.src.relative_to(cfg.project).as_posix()
+    areas = project.ownership().get("areas") or {}
+    risky = lambda f: any(c.requires_for(project, areas[n].get("risk"))["approval"]
+                          for n in c.path_areas(areas, (cfg.project / f).relative_to(project.root).as_posix()))
+    files = [f for f in c.git(["diff", "--name-only", "--relative", start, "--", src], cfg.project)[1].split()
+             if f.endswith(".py") and (cfg.project / f).is_file() and risky(f)]
+    if not files:
+        return []
+    minutes = min(10.0, float(project.setting("gate_timeout_minutes")))
+    return lay.mutate_lines(lay.mutate(project.root, files, since=start, limit=limit, minutes=minutes))
+
+
 def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
     """Faz kapısı (birleştirme ve çıkış testlerinden sonra, ana dalda): fazın veri kıyasında açık fark yok
     (layout data-diff --phase) ve fazın FR'lerini karşılayan akışlar verify'da tam. Düşen faz active'e döner ve açık
@@ -2577,9 +2601,14 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
                 sample = pl.evidence_sample(pid, ph)
             except Exception as exc:   # noqa: BLE001
                 sample = [f"örneklem çıkarılamadı: {' '.join(str(exc).split())[:200]}"]
+            try:   # etkinlik bilgidir, kapıyı tutmaz
+                mutation = phase_mutation(c, pl, project, pid, ph)
+            except Exception as exc:   # noqa: BLE001
+                mutation = [f"mutasyon koşmadı: {' '.join(str(exc).split())[:200]}"]
             head = c.git(["rev-parse", "HEAD"], project.root)[1].strip()
             ph.update(status="done", closing={"at": c.stamp(), "data": data, "tests": tests or "-", **({"moved": moved} if moved else {}),
                                               **({"cards": cards} if cards else {}), **({"evidence": sample} if sample else {}),
+                                              **({"mutation": mutation} if mutation else {}),
                                               **({"commit": head} if head else {}),
                                               **({"dirty": len(dirty)} if dirty else {})})   # kapı çalışma ağacını sınadı
         index[pid] = {**index[pid], "status": ph["status"]}

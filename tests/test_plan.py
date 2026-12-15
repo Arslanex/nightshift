@@ -1864,6 +1864,37 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("mimari bildirimi okunamadı", res.stderr)
         self.assertIn("mimari bildirimi okunamadı", r.nightshift("plan", "check", ok=False).stdout)
 
+    def test_phase_mutation_tries_only_changed_functions_in_approval_areas(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Plan", "--activate")
+        r.out("plan", "add", "P1", "--title", "Sınır", "--touch", "lib/media_plan")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-L01")
+        wt = r.wt("W-0001")
+        (wt / "src/app/lib/media_plan/cap.py").write_text("def capped(n: int) -> int:\n    if n < 0:\n        raise ValueError(n)\n    return n\n")
+        (wt / "tests/unit/lib/media_plan/test_cap.py").write_text(
+            "from app.lib.media_plan.cap import capped\n\n\ndef test_capped():\n    assert capped(2) == 2\n")
+        self.assertEqual(r.finish("W-0001").returncode, 0)
+        r.git("merge", "-q", "nightshift/W-0001")                                    # kapı birleştirmeden sonra koşar
+        loader = importlib.machinery.SourceFileLoader("ns_core", str(NIGHTSHIFT))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_core", loader))
+        loader.exec_module(core)
+        project = core.Project(r.root)
+        pl = core.plan_module().Plan(core, project)
+        run = lambda: core.plan_module().phase_mutation(core, pl, project, "P1", pl.load("P1"))
+        self.assertEqual(run(), [])                                                   # C0 onay istemez: mutasyon yok
+        own = r.root / ".claude/ownership.yaml"
+        own.write_text(own.read_text().replace("C0: {review: false, approval: false}", "C0: {review: true, approval: true}"))
+        lines = run()
+        self.assertRegex(lines[0], r"^mutasyon: \d+ denendi, \d+ öldü, \d+ yaşadı · [0-9a-f]{10}'den beri değişen fonksiyonlar")
+        self.assertIn("  yaşadı  src/app/lib/media_plan/cap.py:2  capped: `n < 0` → `n <= 0`", lines)
+        self.assertIn("  yaşadı  src/app/lib/media_plan/cap.py:3  capped: `raise ValueError(n)` → `pass`", lines)   # negatif sınanmıyor
+        self.assertFalse([x for x in lines if "plan.py" in x])                       # fazın değiştirmediği fonksiyon denenmez
+        own.write_text(own.read_text().replace("version: 1\n", "version: 1\nmutation_limit: 0\n"))
+        self.assertEqual(run(), [])                                                   # kapatılabilir
+
     def test_exit_command_keeps_shell_syntax_and_places_rs_after_pytest(self):
         loader = importlib.machinery.SourceFileLoader("ns_core", str(NIGHTSHIFT))
         core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_core", loader))

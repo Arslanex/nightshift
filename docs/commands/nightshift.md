@@ -148,6 +148,7 @@ Ayarlar `.claude/ownership.yaml` kökünde:
 | `budget_minutes` | 120 | İşin süre bütçesi, dakika (`nightshift beat` denetler). `nightshift layout ownership` taslağı `60` yazar |
 | `stale_after_seconds` | 1800 | Bu kadar yaşam sinyali gelmezse kilit düşer |
 | `gate_timeout_minutes` | 20 | `nightshift gate` komut başına süre sınırı |
+| `mutation_limit` | 20 | Faz kapanışında en çok bu kadar mutasyon (`nightshift layout mutate`); `0` kapatır |
 
 ### Çıkış kodları
 

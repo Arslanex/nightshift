@@ -1,9 +1,11 @@
 """Proje haritası testleri: çapa, akış denetimi (verify), plan, etki, taban listesi, nightshift entegrasyonu.
 Çalıştır: python3 -m unittest discover tests"""
+import base64
+import hashlib
 import importlib.machinery
 import importlib.util
-import os
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1700,6 +1702,70 @@ class Adoption(unittest.TestCase):
         mid = h()
         p.edit("src/app/features/downloads/errors.py", "def helper(x: int)", "def helper(x: int, y: int = 0)")
         self.assertNotEqual(h(), mid)                                                    # aynı ad iki modülde: ilki de görünür
+
+    def test_mutants_cover_boundaries_terms_raises_calls_and_normalizers(self):
+        src = ('''def check(code: str, n: int, ok: bool) -> str:
+    """Doğrulama (docstring mutasyon değil)."""
+    log.info("başladı: ü")   # günlük çağrısı silinmez
+    if n >= 3 and not ok:
+        raise ValueError("çok")
+    save(code)
+    return code.strip()
+
+
+def other(x):
+    return x == 1
+''')
+        got = {(m["old"], m["new"]) for m in lay.mutants(src)}
+        self.assertTrue({("n >= 3", "n > 3"), ("3", "4"), ("n >= 3 and not ok", "(not ok)"), ("n >= 3 and not ok", "(n >= 3)"),
+                         ("not ok", "(ok)"), ('raise ValueError("çok")', "pass"), ("save(code)", "pass"),
+                         ("code.strip()", "(code)"), ("x == 1", "x != 1")} <= got, got)
+        self.assertFalse(any("log.info" in old or "Doğrulama" in old for old, _ in got))
+        for m in lay.mutants(src):                                                       # bayt konumu: Türkçe karakterli satırda da doğru yer
+            self.assertEqual(src.encode()[m["start"]:m["end"]].decode(), m["old"])
+        self.assertEqual({m["fn"] for m in lay.mutants(src, {11})}, {"other"})            # yalnız değişen satıra değen fonksiyon
+
+    def test_mutate_reports_survivors_and_restores_the_source(self):
+        p = Downloader()
+        p.write("src/app/lib/limits/__init__.py", "")
+        rules = "def allowed(n: int, cap: int) -> bool:\n    if n < 0:\n        raise ValueError('negatif')\n    return n < cap\n"
+        p.write("src/app/lib/limits/rules.py", rules)
+        p.write("tests/unit/lib/limits/test_rules.py", "from app.lib.limits.rules import allowed\n\n\ndef test_allowed():\n"
+                "    assert allowed(1, 3) and not allowed(3, 3)\n    try:\n        allowed(-1, 3)\n    except ValueError:\n        return\n"
+                "    raise AssertionError('negatif kabul edildi')\n")
+        p.commit("limits")
+        res = p.cli("mutate", "lib/limits", "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        r = json.loads(res.stdout)
+        survived = {(s["old"], s["new"]) for s in r["survived"]}
+        self.assertEqual(survived, {("n < 0", "n <= 0"), ("0", "1")})                     # sıfır sınanmıyor
+        self.assertEqual(r["killed"], r["tried"] - 2)                                    # n < cap sınırı ve raise sınanıyor
+        self.assertEqual((p.root / "src/app/lib/limits/rules.py").read_text(), rules)    # kaynak geri yazıldı
+        self.assertFalse((p.root / ".claude/mutate-backup.json").exists())
+        self.assertIn("yaşadı  src/app/lib/limits/rules.py:2  allowed: `n < 0` → `n <= 0`", p.cli("mutate", "lib/limits").stdout)
+        self.assertIn(f"1 denendi, ", p.cli("mutate", "lib/limits", "--limit", "1").stdout)
+        self.assertIn(f"{r['tried'] - 1} denenmedi", p.cli("mutate", "lib/limits", "--limit", "1").stdout)
+        p.edit("src/app/lib/limits/rules.py", "return n < cap", "return n <= cap")    # yalnız değişen fonksiyon, takım kırmızı
+        self.assertIn("mutasyonsuz hâlde geçmiyor", p.cli("mutate", "lib/limits", "--since", "HEAD").stderr)
+        bad = rules.replace("n < 0", "n <= 0")
+        backup = lambda now: p.write(".claude/mutate-backup.json", json.dumps({"file": "src/app/lib/limits/rules.py", "original": base64.b64encode(rules.encode()).decode(),
+                                                                               "mutated": hashlib.sha256(now.encode()).hexdigest()}))
+        p.write("src/app/lib/limits/rules.py", bad)
+        backup(bad)                                                                      # yarıda kalan koşu: dosya mutasyonlu
+        self.assertIn("yarıda kalan mutasyon geri alındı", p.cli("mutate", "lib/limits", "--limit", "0").stdout)
+        self.assertEqual((p.root / "src/app/lib/limits/rules.py").read_text(), rules)
+        backup(bad)                                                                      # geri yazma bitmişti: yedek sessizce gider
+        self.assertNotIn("mutasyon yedeği", p.cli("mutate", "lib/limits", "--limit", "0").stdout)
+        mine = rules + "# kullanıcı\n"
+        p.write("src/app/lib/limits/rules.py", mine)
+        backup(bad)                                                                      # kullanıcı o arada değiştirdi: ezilmez
+        self.assertIn("o arada değişmiş", p.cli("mutate", "lib/limits", "--limit", "0").stdout)
+        self.assertEqual((p.root / "src/app/lib/limits/rules.py").read_text(), mine)
+        p.write("src/app/lib/limits/rules.py", rules)
+        crlf = rules.replace("\n", "\r\n").encode()                                     # satır sonu korunur
+        (p.root / "src/app/lib/limits/rules.py").write_bytes(crlf)
+        p.cli("mutate", "lib/limits", "--limit", "2")
+        self.assertEqual((p.root / "src/app/lib/limits/rules.py").read_bytes(), crlf)
 
     def test_route_decorator_is_not_a_service_call(self):
         p = Downloader()

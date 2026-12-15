@@ -1394,7 +1394,7 @@ def self_test() -> int:
         ("nightshift:tester", "FOO=1 ls", False), ("nightshift:tester", "git branch -D x", False), ("nightshift:tester", "git branch -a", True),
         ("nightshift:tester", "git diff --output=x", False), ("nightshift:tester", "curl http://x", False),
         ("nightshift:tester", "ls &", False), ("nightshift:tester", 'echo "$(id)"', False), ("nightshift:tester", "echo $?", True),
-        ("nightshift:tester", "echo x > a.py", False), ("nightshift:tester", "nightshift layout check; echo $?", True), ("nightshift:tester", "git stash", False),
+        ("nightshift:tester", "echo x > a.py", False), ("nightshift:tester", "nightshift layout check; echo $?", True), ("nightshift:tester", "nightshift layout mutate features/x", False), ("nightshift:writer", "nightshift layout mutate features/x", False), ("nightshift:tester", "git stash", False),
         ("nightshift:tester", "rg --pre ./x a", False), ("nightshift:tester", "ls 'unclosed", False),
         ("nightshift:writer", "sed -i s/a/b/ f", True), ("nightshift:writer", "nightshift close W-0001", False), ("nightshift:writer", "nightshift cancel W-0001 x", False), ("nightshift:tester", "nightshift cancel W-0001 x", False),
         ("nightshift:writer", "nightshift report W-0001 --role writer", True),

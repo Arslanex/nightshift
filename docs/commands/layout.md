@@ -837,6 +837,30 @@ taslak harita (FR'lerden; envanter sırası: soldaki sağdakine dayanabilir):
 
 **Çıkış kodları.** 0 · 2 `requirements.yaml` okunamadı ya da `--phase` biçimi yanlış (`data.yaml` ya da `decisions.yaml` okunamazsa çıktıda satır olarak söylenir, çıkış 0). **İlgili.** [arch-files.md](../arch-files.md#archrequirementsyaml), [/nightshift:shape](slash.md#nightshiftshape).
 
+### nightshift layout mutate
+
+**Ne yapar.** Etkinlik seviyesi: testler hatalı davranışı yakalıyor mu? Hedef fonksiyonlara küçük mutasyonlar uygular (stdlib `ast`): karşılaştırma sınırı ve yönü, karşılaştırılan sayı, `and`/`or` teriminin ya da `not`'un düşmesi, `raise` ve çağrı deyiminin silinmesi (günlük çağrısı hariç), `strip`/`lower`'ın düşmesi. Her mutasyonda bütün takımı `tests.run` ile koşar. Takım geçerse mutasyon **yaşadı**: o değişikliği fark eden test yok, ya da mutasyon eşdeğer; hangisi olduğuna insan karar verir. Süre aşımı (sonsuz döngü) öldü sayılır. Mutasyonsuz takım geçmiyorsa koşmaz; `tests.env` isteyen (veritabanlı) takımda ortam açık değilse bu yüzden koşmaz.
+
+Dosya yerinde değişir ve her mutasyondan sonra bayt olarak geri yazılır. Yarıda öldürülen koşunun yedeği (`.claude/mutate-backup.json`) bir sonraki koşuda geri alınır; dosya o arada değiştiyse ezilmez, uyarılır. Mutasyonlar fonksiyonlar arasında sırayla denenir; `--limit` ve `--minutes` aşılınca kalanlar "denenmedi" sayılır. `--since` yalnız o commit'ten beri değişen satırlara değen fonksiyonları dener. Faz kapanışı bunu kendisi koşar (plan.md, Etkinlik).
+
+**Kim çalıştırır.** Ana oturum (alt ajanlara kapalı: dosyayı yerinde değiştirir).
+
+**Söz dizimi.**
+
+```bash
+nightshift layout mutate <dosya|katman/paket>... [--since <ref>] [--limit N] [--minutes M] [--json]
+```
+
+**Örnek.**
+
+```text
+$ nightshift layout mutate features/accounts --limit 40
+mutasyon: 40 denendi, 36 öldü, 4 yaşadı
+  yaşadı  backend/src/app/features/accounts/service.py:61  install_admin: `len(data.temp_password) < MIN_PASSWORD_LENGTH` → `len(data.temp_password) <= MIN_PASSWORD_LENGTH`
+  ...
+yaşayan mutasyon: testler bu değişikliği fark etmedi; davranışı sınayan testi ekle ya da mutasyon eşdeğerse geç
+```
+
 ### nightshift layout resource add
 
 **Ne yapar.** Bir dış kaynağı kaydeder: `arch/system.yaml` `resources` bölümüne satırı yazar (dosya yoksa açar), `--via` paketi envanterde ya da `planned`'da değilse `architecture.yaml` `planned.infra`'ya ekler, `--decision` verilmişse o kararın `resources` alanına kaynağı ekler (karar geçerli değilse uyarır). Hepsi önce hesaplanır ve yeniden okunarak doğrulanır; biri olmazsa hiçbir şey yazılmaz. `--kind` tek sözcük (harf, rakam, `. _ -`), `--env` büyük harf ortam anahtarı olmalı. `arch/resources.yaml` ya da `architecture.yaml` `deploy:` bloğu duruyorsa önce `migrate` ister; aynı adda kaynak varsa reddeder. Yalnız backend.

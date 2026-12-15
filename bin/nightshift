@@ -37,7 +37,7 @@ VERDICTS = ("uygun", "düzeltilmeli")
 EXIT_LIMIT, EXIT_BUDGET, EXIT_CONFLICT = 3, 4, 5
 # İş dalı öneki; 1.1 öncesi açılan işlerin dalı crew/W-xxxx. Var olmayan dal birleştirmede atlanır.
 BRANCH_PREFIXES = ("nightshift", "crew")
-DEFAULTS = {"max_rounds": 2, "budget_minutes": 120, "stale_after_seconds": 1800, "gate_timeout_minutes": 20}
+DEFAULTS = {"max_rounds": 2, "budget_minutes": 120, "stale_after_seconds": 1800, "gate_timeout_minutes": 20, "mutation_limit": 20}
 
 
 class Refuse(Exception):
@@ -2380,10 +2380,16 @@ def cmd_digest(project: Project, a) -> int:
             if state != "onaylı":
                 asks.append(f"{nxt} planı: gözden geçir ve onayla (nightshift plan check {nxt})")
     for pid, closing in pl.closings() if pl.ready() else []:   # bu rapor penceresinde kapanan fazın örneklemi (her sabah tekrar sorulmaz)
-        if closing.get("evidence") and closing.get("at") and parse_stamp(closing["at"]) >= since - timedelta(minutes=0 if a.hours is not None else 10):   # varsayılan pencere: kapanış açılış işaretinden saniyeler önce
+        fresh = bool(closing.get("at")) and parse_stamp(closing["at"]) >= since - timedelta(minutes=0 if a.hours is not None else 10)   # varsayılan pencere: kapanış açılış işaretinden saniyeler önce
+        if closing.get("evidence") and fresh:
             print(f"kanıt örneklemi ({pid}; ayrıntı: nightshift layout reqs --evidence --phase {pid}):")
             print("\n".join(f"  {x}" for x in closing["evidence"]))
             asks.append(f"{pid} kanıt örneklemi: her FR'yi sınayan test doğru mu? yanlışsa söyle, düzeltme görevi açılır")
+        if closing.get("mutation") and fresh:
+            print(f"etkinlik ({pid}):")
+            print("\n".join(f"  {x}" for x in closing["mutation"]))
+            if any(x.startswith("  yaşadı  ") for x in closing["mutation"]):
+                asks.append(f"{pid} yaşayan mutasyon: testler bu değişiklikleri fark etmedi; hangisi için test eklensin (eşdeğer olanı geç)?")
     for pkg, card in pl.pending_cards() if pl.ready() else []:   # kapanmış fazın onaysız kartı: sınırı onaylanır (kullanıcının sözüyle)
         asks.append(card_ask(pkg, card))
     opened = pl.open_assumptions() if pl.ready() else []
@@ -2468,6 +2474,8 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
     out += ["### Veri modeli", ""] + [f"- {one(x)}" for x in closing.get("data") or []]
     if closing.get("evidence"):   # insan gözüyle ucuz denetim: FR'nin gerçekten o testle sınandığı
         out += ["", "### Kanıt örneklemi", ""] + [f"- {one(x)}" for x in closing["evidence"]]
+    if closing.get("mutation"):   # etkinlik: testlerin fark etmediği değişiklik (faz kapanışını tutmaz)
+        out += ["", "### Etkinlik (mutasyon)", ""] + [f"- {one(x)}" for x in closing["mutation"]]
     if closing.get("cards"):   # faz kapanışını tutmaz: sınır onayı sabah raporunda istenir
         card_path = pl.std()[0].archfacts().card_path
         out += ["", "### Onay bekleyen paket kartı", ""]
