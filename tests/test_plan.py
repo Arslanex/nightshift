@@ -1422,7 +1422,21 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(res.returncode, 3)
         self.assertIn("P2 onaylı değil", res.stderr)
         self.assertIn("(1 görev, archive/P1.yaml)", r.out("plan"))             # biten faz yine de arşivlendi
-        self.assertIn("P2 planı: gözden geçir ve onayla", r.out("digest"))
+        digest = r.out("digest")
+        self.assertIn("P2 planı: gözden geçir ve onayla", digest)
+        # fazda ilk kez görünen paketin onaysız kartı: sınırıyla sabah raporunda (faz kapanışını tutmadı)
+        self.assertIn("infra/store kartı: Belge deposu", digest)
+        self.assertIn("işlemler: ", digest)
+        self.assertIn("kullanan: features/downloads, features/library; uygunsa nightshift layout review infra/store", digest)
+        self.assertIn("### Onay bekleyen paket kartı", (r.root / ".claude/plan/archive/P1.summary.md").read_text())
+        card = r.root / "arch/packages/infra.store.yaml"
+        good = card.read_text()
+        card.write_text("- bozuk\n")
+        self.assertIn("infra/store kartı: -", r.out("digest"))                     # bozuk kart raporu düşürmez
+        card.write_text(good)
+        r.out("layout", "review", "infra/store")
+        self.assertNotIn("infra/store kartı", r.out("digest"))                     # onaylanınca düşer
+        r.out("layout", "review", "infra/fetcher")                                  # P2'nin paketi kapanmadan onaylı
         r.out("plan", "approve", "P2", "--why", "evet")
         r.out("plan", "assume", "P1", "Önce indirme", "--on", "P1-I01")
         r.out("plan", "mode", "faz")
@@ -1437,6 +1451,7 @@ class AutonomousPlan(unittest.TestCase):
         change(r, "W-0002", "src/app/infra/fetcher/client.py")
         r.out("close", "W-0002", "--merge")
         self.assertIn("plan bitti", r.out("plan", "advance"))
+        self.assertNotIn("Onay bekleyen paket kartı", (r.root / ".claude/plan/archive/P2.summary.md").read_text())   # onaylı kart listelenmez
 
     def test_tier_gate_runs_all_tests_once_on_main_before_the_upper_tier(self):
         r = Repo()

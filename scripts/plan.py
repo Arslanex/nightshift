@@ -940,22 +940,33 @@ class Plan:
                  for p in ph["tasks"].get(uid, {}).get("touches") or []}   # onayda riskli diye gösterilen paket: kullanıcı onu gördü
         return set(t["touches"]) <= planned and (self.risky(tid, t) is None or set(t["touches"]) <= shown) and not self.reviewed_behavior(t)
 
+    def approved(self, pkg: str) -> bool:
+        """Paket kartı onaylı mı (bayat da olsa: kayıttaki durum)."""
+        lay, cfg, _ = self.std()
+        rev = lay.archfacts().load_card(cfg, pkg).get("review") if cfg is not None else None
+        return isinstance(rev, dict) and rev.get("state") == "onaylandı"
+
+    def new_cards(self, pid: str) -> list[str]:
+        """Fazda ilk kez görünen lib ve infra paketleri (fazın görevlerinin touches'u; önceki fazların dokunmadığı)."""
+        num = lambda q: int(q[1:]) if q[1:].isdigit() else None   # faz sırası numaradan (index ekleme sırası değil; şerit faz değil)
+        before = {p for q in self.index() if num(q) is not None and num(q) < num(pid)
+                  for t in self.load(q)["tasks"].values() if t.get("status") != "dropped" for p in t.get("touches") or []}
+        return sorted({p for t in self.load(pid)["tasks"].values() if t.get("status") != "dropped" for p in t.get("touches") or []
+                       if p.split("/")[0] in ("lib", "infra") and p not in before})
+
+    def pending_cards(self) -> list[tuple[str, dict]]:
+        """Kapanmış fazların onay bekleyen paket kartları: (paket, kart). Onaylanınca düşer."""
+        lay, cfg, _ = self.std()
+        if cfg is None:
+            return []
+        pkgs = dict.fromkeys(pkg for pid in self.index() for pkg in (self.load(pid).get("closing") or {}).get("cards") or [])
+        return [(pkg, lay.archfacts().load_card(cfg, pkg)) for pkg in pkgs if not self.approved(pkg)]
+
     def reviewed_behavior(self, t: dict) -> str | None:
         """`need: behavior` önerisi onaylı (bayat da olsa) karta dokunuyorsa neden: onaylı sınırın davranışı değişiyor, insan karar verir."""
         if t.get("need") != "behavior":
             return None
-        lay, cfg, _ = self.std()
-        if cfg is None:
-            return None
-        for p in t.get("touches") or []:   # kart dosyası doğrudan: Project kurmadan (next her öneri için sorar)
-            card = cfg.project / lay.archfacts().card_path(p)
-            try:
-                rev = (self.c.parse_yaml(card.read_text(encoding="utf-8")) or {}).get("review") if card.is_file() else None
-            except Exception:
-                rev = None
-            if isinstance(rev, dict) and rev.get("state") == "onaylandı":
-                return f"onaylı kartın işlemi değişiyor: {p}.{t.get('op') or '?'}"
-        return None
+        return next((f"onaylı kartın işlemi değişiyor: {p}.{t.get('op') or '?'}" for p in t.get("touches") or [] if self.approved(p)), None)
 
     def side(self, t: dict) -> bool:
         return bool(t.get("touches")) and all(self.layer_of(p) == SIDE for p in t["touches"])
@@ -2532,7 +2543,9 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
             project.event(who, pid, "plan", why=f"faz kapısında açık fark: {gap_text(gaps)}")
         else:   # kapıdan döndükten sonra başka faza taşınan FR'ler kapanışta görünür
             moved = sorted(set((ph.pop("gate", None) or {}).get("frs") or []) - set(frs))
+            cards = [p for p in pl.new_cards(pid) if not pl.approved(p)]
             ph.update(status="done", closing={"at": c.stamp(), "data": data, "tests": tests or "-", **({"moved": moved} if moved else {}),
+                                              **({"cards": cards} if cards else {}),
                                               **({"dirty": len(dirty)} if dirty else {})})   # kapı çalışma ağacını sınadı
         index[pid] = {**index[pid], "status": ph["status"]}
         pl.save(pid, ph)

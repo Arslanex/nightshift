@@ -494,8 +494,24 @@ def _pkg_mods(p, pkg: str) -> list:
 
 
 def package_hash(p, pkg: str) -> str:
-    """Paketin kodunun özeti: onaydan sonra kod değişti mi. Sözdizim ağacından alınır; boşluk, yorum ve
-    docstring değişikliği kartı bayatlatmaz (her dokunuşta bayat uyarısı çıkarsa uyarı okunmaz olur)."""
+    """Paketin sınırının özeti: onay açıklamayı değil sınırı onaylar. Genel işlemlerin ve dışa açılan tiplerin imzaları
+    (portlar dahil), projedeki diğer paketlere ve dış paketlere bağımlılık adları; feature'da akış dosyaları. Gövde değişikliği kartı
+    bayatlatmaz; yeni ya da değişen işlem, yeni bağımlılık bayatlatır."""
+    import hashlib
+    sigs = p.boundary(pkg)
+    deps = sorted(p.graph()[0].get(pkg, set())) + sorted(_externals(p, pkg))
+    return hashlib.sha1(json.dumps([sorted(sigs.items()), deps], ensure_ascii=False).encode() + _flow_bytes(p, pkg)).hexdigest()[:12]
+
+
+def _flow_bytes(p, pkg: str) -> bytes:
+    """Feature'ın akış dosyaları: akış niyeti de onayın parçası (akış dosyası değişirse kart bayatlar)."""
+    flows = p.cfg.project / "arch" / "flows" / pkg.split('/', 1)[1] if pkg.startswith("features/") else None
+    return b"".join(b"flows\0" + f.relative_to(flows).as_posix().replace("/", ".").encode() + b"\0" + f.read_bytes()
+                    for f in (sorted(flows.rglob("*.yaml")) if flows and flows.is_dir() else []))
+
+
+def _legacy_package_hash(p, pkg: str) -> str:
+    """0.x özeti (bütün kodun sözdizim ağacı): bununla onaylanmış kart bayat görünmez; yeni onay yeni özeti yazar."""
     import ast
     import hashlib
     h = hashlib.sha1()
@@ -511,10 +527,7 @@ def package_hash(p, pkg: str) -> str:
         except SyntaxError:
             text = m.text
         h.update(m.rel.encode() + b"\0" + text.encode() + b"\0")
-    if pkg.startswith("features/"):   # akış niyeti de onayın parçası: akış dosyası değişirse kart bayatlar
-        flows = p.cfg.project / "arch" / "flows" / pkg.split('/', 1)[1]
-        for f in sorted(flows.rglob("*.yaml")) if flows.is_dir() else []:
-            h.update(b"flows\0" + f.relative_to(flows).as_posix().replace("/", ".").encode() + b"\0" + f.read_bytes())
+    h.update(_flow_bytes(p, pkg))
     return h.hexdigest()[:12]
 
 
@@ -666,12 +679,13 @@ def _ports(p, pkg: str) -> dict[str, list[str]]:
     return out
 
 
-def _load_card(p, pkg: str) -> dict:
-    path = p.cfg.project / card_path(pkg)
+def load_card(cfg, pkg: str) -> dict:
+    """Paket kartı; yoksa, bozuksa ya da eşleme değilse boş."""
+    path = cfg.project / card_path(pkg)
     if not path.exists():
         return {}
     try:
-        data = p.cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
+        data = cfg.parse_yaml(path.read_text(encoding="utf-8")) or {}
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
@@ -737,7 +751,7 @@ def lib_block(p, am, pkg: str) -> list[str]:
 def package_card(p, am, pkg: str) -> str:
     """Bir paketin kartı: amaç, tür, bağımlılıklar, portlar, dışarıdan kullanılan işlemler (girdi, çıktı, hata, etki, kullanan
     akışlar ve paketler, test) ve gözden geçirme durumu. İnsan alanları (contracts, notes, review) korunur."""
-    old = _load_card(p, pkg)
+    old = load_card(p.cfg, pkg)
     uses, used = p.graph()
     deps = sorted(uses.get(pkg, ()))
     externals = _externals(p, pkg)
@@ -748,7 +762,7 @@ def package_card(p, am, pkg: str) -> str:
     review = old.get("review") if isinstance(old.get("review"), dict) else {}
     state = str(review.get("state") or "bekliyor")
     out = [f"# {pkg}: paket kartı. operations, depends, ports koddan türetilir (nightshift layout facts); contracts ve notes insanındır,",
-           "# review onayla yazılır (nightshift layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.",
+           "# review onayla yazılır (nightshift layout review). Onaydan sonra sınır (işlem, imza, bağımlılık) değişirse check 'bayat' uyarısı verir.",
            f"package: {pkg}",
            f"kind: {_kind(p, pkg, ports, externals)}",
            f"purpose: {q(p.purpose(pkg) or '')}",
@@ -871,14 +885,15 @@ def review_states(p) -> list[tuple[str, str, str]]:
     """(paket, durum, ayrıntı): bekliyor | onaylandı | bayat (onaydan sonra kod değişti) | kart yok."""
     out = []
     for pkg in packages(p):
-        card = _load_card(p, pkg)
+        card = load_card(p.cfg, pkg)
         if not card:
             out.append((pkg, "kart yok", ""))
             continue
         rev = card.get("review") if isinstance(card.get("review"), dict) else {}
         state = str(rev.get("state") or "bekliyor")
-        if state == "onaylandı" and str(rev.get("hash") or "") != package_hash(p, pkg):
-            state = "bayat"
+        stored = str(rev.get("hash") or "")
+        if state == "onaylandı" and stored != package_hash(p, pkg) and stored != _legacy_package_hash(p, pkg):
+            state = "bayat"   # eski özetle onaylı kart toplu bayatlamaz (pahalı eski özet yalnız gerekirse)
         out.append((pkg, state, str(rev.get("at") or "")))
     return out
 

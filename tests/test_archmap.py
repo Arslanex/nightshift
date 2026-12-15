@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -1602,19 +1603,64 @@ class Adoption(unittest.TestCase):
         self.assertIn('  - "ağa çıkmaz"', card)
         self.assertIn('state: "onaylandı"', card)
         self.assertEqual([w for w in lay.check(p.root)[1] if w[0] in ("PK", "AR")], [])
-        # yorum ve boşluk kartı bayatlatmaz; kod değişince bayat
+        # onay sınırı onaylar: yorum, gövde ve modül sabiti kartı bayatlatmaz
+        stale = lambda: [w for w in lay.check(p.root)[1] if w[0] == "PK" and "lib/media_plan" in w[2]]
         p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "# yalnız yorum\n\ndef make_plan(")
-        self.assertEqual([w for w in lay.check(p.root)[1] if w[0] == "PK"], [])
+        p.edit("src/app/lib/media_plan/plan.py", '        raise PlanError("url")', '        raise PlanError("url")  # gövde\n    url = url.strip()')
         p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "EXTRA = 1\n\n\ndef make_plan(")
-        warns = lay.check(p.root)[1]
-        self.assertTrue(any(w[0] == "PK" and "lib/media_plan" in w[2] for w in warns), warns)
+        self.assertEqual(stale(), [])
+        # yeni bağımlılık bayatlatır
+        p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "import zlib  # noqa\n\n\ndef make_plan(")
+        self.assertEqual(stale(), [])                                                   # stdlib bağımlılık değildir
+        text = (p.root / "src/app/lib/media_plan/plan.py").read_text()
+        p.edit("src/app/lib/media_plan/plan.py", "import zlib  # noqa", "import httpx  # noqa")
+        self.assertTrue(stale())
+        (p.root / "src/app/lib/media_plan/plan.py").write_text(text)
+        self.assertEqual(stale(), [])
+        # değişen imza bayatlatır
+        p.edit("src/app/lib/media_plan/plan.py", "def make_plan(url: str, quality: str)", "def make_plan(url: str, quality: str, fast: bool = False)")
+        self.assertTrue(stale())
+        (p.root / "src/app/lib/media_plan/plan.py").write_text(text)
+        # yeni genel işlem bayatlatır
+        p.edit("src/app/lib/media_plan/plan.py", "def make_plan(", "def other_plan(url: str) -> str:\n    return url\n\n\ndef make_plan(")
+        self.assertTrue(stale())
         self.assertIn("lib/media_plan                   bayat", p.cli("packages").stdout)
+        # eski özetle (bütün kod) onaylanmış kart bayat görünmez: yükseltme toplu bayatlatmaz
+        prj = p.project()
+        af = lay.archfacts()
+        card = p.root / "arch/packages/lib.media_plan.yaml"
+        card.write_text(re.sub(r'hash: "[0-9a-f]+"', f'hash: "{af._legacy_package_hash(prj, "lib/media_plan")}"', card.read_text()))
+        self.assertEqual(stale(), [])
         # akış niyeti de onayın parçası: akış dosyası değişince feature kartı bayatlar
         self.assertEqual(p.cli("review", "features/library").returncode, 0)
         self.assertFalse(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
         flows = p.root / "arch/flows/library/library.yaml"
         flows.write_text(flows.read_text() + "\n# niyet değişti\n")
         self.assertTrue(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
+
+    def test_card_boundary_covers_types_enums_and_same_names(self):
+        p = Downloader()
+        af = lay.archfacts()
+        h = lambda: af.package_hash(p.project(), "features/downloads")
+        start = h()
+        p.edit("src/app/features/downloads/service.py", "class DownloadsService:", "X = 1\n\n\nclass DownloadsService:")
+        self.assertEqual(h(), start)                                                     # modül sabiti sınır değil
+        legacy = af._legacy_package_hash(p.project(), "features/downloads")
+        p.edit("src/app/features/downloads/schema.py", "class DownloadOut:", "class DownloadOut:\n    note: str = ''")
+        self.assertNotEqual(h(), start)                                                  # dönüş tipinin alanı (__all__ dışı)
+        self.assertNotEqual(af._legacy_package_hash(p.project(), "features/downloads"), legacy)   # eski özet kodla değişir: onay bayatlar
+        mid = h()
+        p.edit("src/app/features/downloads/errors.py", "class DownloadsErrorCode(str, Enum):", "class DownloadsErrorCode(str, Enum):\n    NEW = \"new\"")
+        self.assertNotEqual(h(), mid)                                                    # Enum üyesi
+        mid = h()
+        p.edit("src/app/features/downloads/service.py", "async def run(self, download_id: str) -> None:", "async def run(self, download_id: str) -> bool:")
+        self.assertNotEqual(h(), mid)                                                    # yöntemin dönüş tipi
+        mid = h()
+        for rel in ("errors.py", "schema.py"):
+            p.edit(f"src/app/features/downloads/{rel}", "\nclass ", "\ndef helper(x: int) -> int:\n    return x\n\n\nclass ")
+        mid = h()
+        p.edit("src/app/features/downloads/errors.py", "def helper(x: int)", "def helper(x: int, y: int = 0)")
+        self.assertNotEqual(h(), mid)                                                    # aynı ad iki modülde: ilki de görünür
 
     def test_route_decorator_is_not_a_service_call(self):
         p = Downloader()

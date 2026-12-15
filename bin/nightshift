@@ -2373,6 +2373,8 @@ def cmd_digest(project: Project, a) -> int:
             print(f"sıradaki faz: {nxt} {ph.get('title') or ''} ({state})")
             if state != "onaylı":
                 asks.append(f"{nxt} planı: gözden geçir ve onayla (nightshift plan check {nxt})")
+    for pkg, card in pl.pending_cards() if pl.ready() else []:   # kapanmış fazın onaysız kartı: sınırı onaylanır (kullanıcının sözüyle)
+        asks.append(card_ask(pkg, card))
     opened = pl.open_assumptions() if pl.ready() else []
     if opened:
         print("gece verilen kararlar (varsayım):")
@@ -2383,6 +2385,16 @@ def cmd_digest(project: Project, a) -> int:
     for i, q in enumerate(asks, 1):
         print(f"  {i}. {q}")
     return 0
+
+
+def card_ask(pkg: str, card: dict) -> str:
+    """Sabah raporunda kart onayı: sınır (amaç, işlemler, bağımlılık, kullanan), uzun listeler kısaltılır."""
+    short = lambda xs: ", ".join(xs[:8]) + (f" +{len(xs) - 8}" if len(xs) > 8 else "") if xs else "-"
+    dep = card.get("depends") if isinstance(card.get("depends"), dict) else {}
+    ops = list(card["operations"]) if isinstance(card.get("operations"), dict) else []
+    return (f"{pkg} kartı: {card.get('purpose') or '-'}; işlemler: {short(ops)}; "
+            f"bağımlı: {short([str(x) if k == 'external' else f'{k}/{x}' for k, v in dep.items() for x in v or []])}; "
+            f"kullanan: {short(list(card.get('used_by') or []))}; uygunsa nightshift layout review {pkg}")
 
 
 def work_summary(rec: dict, events: list[dict]) -> str:
@@ -2443,6 +2455,10 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
            + (f" · ana dal kirliydi: {closing['dirty']} commit'lenmemiş dosya (kapı o hâli sınadı; commit'lenen kod farklı olabilir)"
               if closing.get("dirty") else ""), ""]
     out += ["### Veri modeli", ""] + [f"- {one(x)}" for x in closing.get("data") or []]
+    if closing.get("cards"):   # faz kapanışını tutmaz: sınır onayı sabah raporunda istenir
+        card_path = pl.std()[0].archfacts().card_path
+        out += ["", "### Onay bekleyen paket kartı", ""]
+        out += [f"- {p} ({card_path(p)}; uygunsa nightshift layout review {p})" for p in closing["cards"]]
     lay = pl.std()[0]
     rq = lay.requirements()
     data, sat, _ = pl.reqs()

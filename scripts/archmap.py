@@ -1510,6 +1510,17 @@ class Project:
         mod = self.idx.by_path.get(pkg)
         return list(mod.all or []) if mod else []
 
+    def boundary(self, pkg: str) -> dict[str, str]:
+        """Paketin sınırı (kart onayı bunu onaylar): dışa açılan adlar ve paket modüllerinin `_`'sız her sınıf ve işlevi,
+        modül yoluyla (aynı ad iki modülde olabilir): işlev imzası; sınıfta genel yöntem imzaları, alanlar ve Enum üyeleri."""
+        out = dict(_signatures(self.idx, pkg))
+        for m in self.idx.by_path.values():
+            if m.path == pkg or m.path.startswith(pkg + "/"):
+                for n in [*m.classes.values(), *m.funcs.values()]:
+                    if not n.name.startswith("_"):
+                        out[f"{m.path}:{n.name}"] = _arrow(n) if not isinstance(n, ast.ClassDef) else _class_shape(n)
+        return out
+
 
 # Testin kendisi değil, koştuğu ortam hazır değil: veritabanı, kuyruk ya da başka bir servise bağlanılamadı.
 ENV_DOWN = re.compile(
@@ -2861,14 +2872,19 @@ def _signatures(idx: Index, pkg: str) -> dict[str, str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             out[name] = _arrow(node)
         elif isinstance(node, ast.ClassDef):
-            meths = sorted(f"{f.name}({ast.unparse(f.args)})" for f in node.body
-                           if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_") or
-                           isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name == "__init__")
-            fields = sorted(ast.unparse(f) for f in node.body if isinstance(f, ast.AnnAssign))
-            out[name] = "|".join(meths + fields)
+            out[name] = _class_shape(node)
         else:
             out[name] = "?"
     return out
+
+
+def _class_shape(node: ast.ClassDef) -> str:
+    """Sınıfın dışa görünen biçimi: genel yöntemler ve kurucu imzaları, alanlar, sınıf düzeyi adlar (Enum üyeleri; değerleri değil)."""
+    meths = sorted(f"{f.name}({_arrow(f)})" for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and (not f.name.startswith("_") or f.name == "__init__"))
+    fields = sorted(ast.unparse(f) for f in node.body if isinstance(f, ast.AnnAssign))
+    names = sorted(t.id for f in node.body if isinstance(f, ast.Assign) for t in f.targets if isinstance(t, ast.Name))
+    return "|".join(meths + fields + names)
 
 
 def _arrow(f) -> str:

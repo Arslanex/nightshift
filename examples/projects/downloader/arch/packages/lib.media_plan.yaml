@@ -1,5 +1,5 @@
 # lib/media_plan: paket kartı. operations, depends, ports koddan türetilir (nightshift layout facts); contracts ve notes insanındır,
-# review onayla yazılır (nightshift layout review). Onaydan sonra kod değişirse check 'bayat' uyarısı verir.
+# review onayla yazılır (nightshift layout review). Onaydan sonra sınır (işlem, imza, bağımlılık) değişirse check 'bayat' uyarısı verir.
 package: lib/media_plan
 kind: pure
 purpose: "İndirme planı: adresi doğrula, kalite ve biçimi seç (I/O yok)."

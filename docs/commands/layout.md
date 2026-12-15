@@ -979,7 +979,7 @@ Taslakta `budget_minutes: 60` yazılır; ayar hiç yazılmazsa `nightshift`'un v
 
 **Ne yapar.** İnsan gözden geçirmesini kaydeder. İki biçim:
 
-- **Paket:** paket kartını onaylar (`arch/packages/<paket>.yaml`).
+- **Paket:** paket kartını onaylar (`arch/packages/<paket>.yaml`). Onay sınırı onaylar: genel işlem ve dışa açılan tip imzaları, projedeki diğer paketlere ve dış paketlere bağımlılık adları, feature'da akış dosyaları. Gövde değişikliği kartı bayatlatmaz; kapanan fazın onaysız kartları için [plan advance](plan.md#nightshift-plan-advance).
 - **Akış:** `--state doğru|yanlış|bilmiyorum` ve `--note` ile kullanıcının cevabını `arch/reviews.yaml`'a yazar.
 
 **Kim çalıştırır.** Ana oturum ya da insan; kullanıcının cevabı olmadan yazılmaz.
