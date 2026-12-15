@@ -2859,7 +2859,7 @@ def _signatures(idx: Index, pkg: str) -> dict[str, str]:
     for name in mod.all or []:
         d_mod, node = idx.definition(*idx.resolve(pkg, name))
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out[name] = ast.unparse(node.args) + "->" + (ast.unparse(node.returns) if node.returns else "")
+            out[name] = _arrow(node)
         elif isinstance(node, ast.ClassDef):
             meths = sorted(f"{f.name}({ast.unparse(f.args)})" for f in node.body
                            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_") or
@@ -2868,6 +2868,35 @@ def _signatures(idx: Index, pkg: str) -> dict[str, str]:
             out[name] = "|".join(meths + fields)
         else:
             out[name] = "?"
+    return out
+
+
+def _arrow(f) -> str:
+    return ast.unparse(f.args) + "->" + (ast.unparse(f.returns) if f.returns else "")
+
+
+def base_index(cfg, base: str, pkgs: set[str]) -> Index:
+    """Tabandaki yalnız verilen paketlerin dosyaları (yüzey karşılaştırması için yeter)."""
+    rels = [r for r in base_rels(cfg, base) if pkg_key(r.removesuffix(".py").removesuffix("/__init__")) in pkgs]
+    return Index(cfg, base_reader(cfg, base)).load(rels)
+
+
+def op_signatures(idx: Index, pkg: str) -> dict[str, str]:
+    """Paketin dışa açtığı işlemler tek tek (sınıfın her genel yöntemi ayrı): yeni yöntem eklemek var olanı değiştirmez.
+    Kurucu ve alan değişikliği burada görünmez (sınıf bütün olarak _signatures'ta)."""
+    mod = idx.by_path.get(pkg)
+    nodes = [idx.definition(*idx.resolve(pkg, name))[1] for name in (mod.all or [])] if mod else []
+    for m in idx.by_path.values():   # __all__ dışındaki genel sınıf ve işlevler de (depoya UnitOfWork'ten ulaşılsa da)
+        if m.path == pkg or m.path.startswith(pkg + "/"):
+            nodes += [n for n in [*m.classes.values(), *m.funcs.values()] if not n.name.startswith("_")]
+    out = {}
+    for node in nodes:
+        name = getattr(node, "name", None)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out[name] = _arrow(node)
+        elif isinstance(node, ast.ClassDef):
+            out |= {f"{name}.{f.name}": _arrow(f) for f in node.body
+                    if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")}
     return out
 
 
@@ -2905,7 +2934,10 @@ def src_pkgs(cfg, files: list[str]) -> set[str]:
     return out
 
 
-def impact(p: Project, files: list[str], base: str | None) -> dict:
+def impact(p: Project, files: list[str], base: str | None, behavior: bool = False) -> dict:
+    """Değişikliğin seçtiği akışlar ve testler. Yüzeyi değişen paketin (ya da `behavior`: imzası aynı, davranışı değişen
+    işin paketlerinin) kullanıcıları geçişli alınır: core → lib → feature zincirinde feature akışı da seçilir. Seçilen
+    test dosyası bütün takımın (en az 20 dosya) yarısını geçerse bütün takım koşar."""
     cfg = p.cfg
     src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
     troot = tests_root(cfg).relative_to(cfg.project).as_posix() + "/"
@@ -2922,31 +2954,48 @@ def impact(p: Project, files: list[str], base: str | None) -> dict:
             tests.add(f)
     uses, used = p.graph()
     surface_changed: set[str] = set()
-    base_idx = None
-    if base:  # tabanda yalnız değişen paketlerin dosyaları okunur (yüzey karşılaştırması için yeter)
-        rels = [r for r in base_rels(cfg, base) if pkg_key(r.removesuffix(".py").removesuffix("/__init__")) in changed_pkgs]
-        base_idx = Index(cfg, base_reader(cfg, base)).load(rels)
+    base_idx = base_index(cfg, base, changed_pkgs) if base else None
     for pkg in changed_pkgs:
         if base_idx is None or _signatures(base_idx, pkg) != _signatures(p.idx, pkg):
             surface_changed.add(pkg)
     if not base:
         notes.append("taban verilmedi: dışa açık yüzey değişmiş sayıldı (fazla test koşar, eksik koşmaz)")
     affected = set(changed_pkgs)
-    for pkg in surface_changed:
-        affected |= used.get(pkg, set())
+    todo = list(surface_changed | (changed_pkgs if behavior else set()))
+    reach: set[str] = set(todo)
+    while todo:   # geçişli kullanıcılar
+        for user in used.get(todo.pop(), set()) - reach:
+            reach.add(user)
+            todo.append(user)
+    affected |= reach
+    touched = changed_pkgs | reach
     for pkg in affected:
         tests |= set(mirror_dirs(cfg, pkg))
     flows = []
     for f in p.flows:
         spec = f["spec"] if isinstance(f["spec"], dict) else {}
         targets = {str(s.get("uses", "")).split(":")[0] for s in spec.get("steps") or [] if isinstance(s, dict)}
-        if f"features/{f['feature']}" in changed_pkgs or targets & changed_pkgs or (targets & surface_changed):
+        if f"features/{f['feature']}" in touched or targets & touched:
             flows.append(f["id"])
             for oc in (spec.get("outcomes") or {}).values():
                 for h in p.test_hits(f, str(oc.get("test"))) if isinstance(oc, dict) else ():
                     tests.add(node_id(h, str(oc["test"])))
+    picked = _whole_suite(cfg, _dedupe(tests), notes)
     return {"changed": sorted(changed_pkgs), "surface_changed": sorted(surface_changed),
-            "affected": sorted(affected), "flows": sorted(flows), "tests": _dedupe(tests), "notes": notes}
+            "affected": sorted(affected), "flows": sorted(flows), "tests": picked, "notes": notes}
+
+
+def _whole_suite(cfg, picked: list[str], notes: list[str]) -> list[str]:
+    """Seçim bütün takımın (en az 20 dosya) yarısından çok dosyayı kapsıyorsa bütün takım: seçimin anlamı kalmaz.
+    Küçük takımda seçim olduğu gibi kalır (okunur; bütünü zaten ucuz)."""
+    root = tests_root(cfg)
+    every = [f.relative_to(cfg.project).as_posix() for f in root.rglob("test_*.py")] if root.is_dir() else []
+    heads = {t.split("::")[0] for t in picked}
+    covered = [f for f in every if f in heads or any(f.startswith(h + "/") for h in heads)]
+    if len(every) < 20 or len(covered) * 2 <= len(every):
+        return picked
+    notes.append(f"seçim {len(covered)}/{len(every)} test dosyası: yarıdan çok, bütün takım koşar")
+    return [root.relative_to(cfg.project).as_posix()]
 
 
 def _dedupe(tests: set[str]) -> list[str]:

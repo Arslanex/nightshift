@@ -3487,8 +3487,9 @@ def was_before(ident: str, label: str, detail: str, old: set[tuple[str, str, str
 
 
 def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None,
-             strict: bool = False) -> tuple[list[str], list[str]]:
-    """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
+             strict: bool = False, need: str | None = None) -> tuple[list[str], list[str]]:
+    """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister.
+    `need`: işin bağlı olduğu bayrak önerisinin türü (surface beyanı koddan denetlenir)."""
     cfg = load(project)
     if cfg.ts:
         return ui_gate(cfg, flows, base)
@@ -3500,7 +3501,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     if base:  # işin değiştirdiği paketleri adım olarak kullanan her akış da tam olmalı (başka feature'ın akışı bozulmasın)
         try:
             files = am.changed_files(cfg, base)
-            affected = am.impact(proj, files, base)["flows"]
+            affected = am.impact(proj, files, base, behavior=need == "behavior")["flows"]
         except ValueError as exc:
             problems.append(str(exc))
     others: list[tuple[str, str, str]] = []   # etkilenen (işin olmayan) akışların eksikleri: base'de de varsa bu iş kırmadı
@@ -3526,6 +3527,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
         reasons = am.contract_changes(cfg, proj, base, strict) if base else []
         if base:   # testlerin silinmesi ya da zayıflaması onay ister, iddiasız ve yüzeyi testsiz iş yazara döner
             problems += untested_surface(cfg, proj, am, base, files)
+            reasons += surface_breaks(cfg, proj, am, base, files) if need == "surface" else []
             weak, why = am.test_changes(cfg, base, files)
             problems += weak
             reasons += why
@@ -3533,6 +3535,20 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
         problems.append(str(exc))
         reasons = []
     return problems, reasons
+
+
+def surface_breaks(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[str]:
+    """`need: surface` (yeni işlem) beyanlı işte var olan ve başka paketin kullandığı işlemin imzası değiştiyse onay nedeni."""
+    pkgs = am.src_pkgs(cfg, [f for f in files if f.endswith(".py")])
+    old_idx = am.base_index(cfg, base, pkgs)
+    out = []
+    for pkg in sorted(pkgs):
+        old, new = am.op_signatures(old_idx, pkg), am.op_signatures(proj.idx, pkg)
+        for op in sorted(k for k in old if old[k] != new.get(k)):
+            if who := archfacts().users_of(proj, pkg, op):
+                out.append(f"beyan yeni işlem, var olan {pkg}.{op} {'değişti' if op in new else 'silindi'} (kullanan: {', '.join(who)}); "
+                           f"davranış değişikliğiyse bayrak --need behavior --op {op} olmalıydı")
+    return out
 
 
 def untested_surface(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[str]:
@@ -3674,7 +3690,7 @@ def code_command(project: Path, args) -> int:
             return 0
         if args.cmd == "impact":
             files = args.files or am.changed_files(cfg, args.base or "HEAD")
-            res = am.impact(proj, files, args.base)
+            res = am.impact(proj, files, args.base, behavior=args.behavior)
             if args.json:
                 say(json.dumps(res, ensure_ascii=False, indent=2))
             else:
@@ -3693,7 +3709,7 @@ def code_command(project: Path, args) -> int:
             flows += [f for f in got if f not in flows]
             named |= {f["id"] for f in got}
         if args.base:
-            for ident in am.impact(proj, am.changed_files(cfg, args.base), args.base)["flows"]:
+            for ident in am.impact(proj, am.changed_files(cfg, args.base), args.base, behavior=args.behavior)["flows"]:
                 f = proj.flow(ident)
                 if f and f not in flows:
                     flows.append(f)
@@ -4083,6 +4099,7 @@ def main(argv: list[str], project: Path) -> int:
     v.add_argument("target", nargs="*", help="akış kimlikleri ya da feature'lar (ör. identity.identity.register identity.password billing); boşsa hepsi")
     v.add_argument("--run", action="store_true", help="her dalın testini koş (tests.run)")
     v.add_argument("--base", help="bu git ref'ten bu yana değişen paketleri kullanan akışları da ekle")
+    v.add_argument("--behavior", action="store_true", help="imzası aynı, davranışı değişen iş: değişen paketin kullanıcıları geçişli eklenir")
     v.add_argument("--json", action="store_true")
     v.add_argument("--all", action="store_true", help="tam akışları ve ✓ satırlarını da göster (varsayılan: yalnız eksikler)")
     fl = sub.add_parser("flow", help="tek akış dosya açmadan: niyet, giriş (kodda nerede), servis, adımlar, dallar ve testleri")
@@ -4097,6 +4114,7 @@ def main(argv: list[str], project: Path) -> int:
     im = sub.add_parser("impact", help="değişen dosyaların etkilediği paketler, akışlar ve koşulacak testler")
     im.add_argument("files", nargs="*", help="proje-göreli yollar (boşsa git diff)")
     im.add_argument("--base", help="karşılaştırılacak git ref (yüzey değişimi için)")
+    im.add_argument("--behavior", action="store_true", help="imzası aynı, davranışı değişen iş: değişen paketin kullanıcıları geçişli eklenir")
     im.add_argument("--json", action="store_true")
     o = sub.add_parser("ownership", help="haritadan risk alanları taslağı (.claude/ownership.yaml); --write yoksa yalnız basar")
     og = o.add_mutually_exclusive_group()

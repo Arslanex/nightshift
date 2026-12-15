@@ -331,6 +331,65 @@ class Plan(unittest.TestCase):
         self.assertIn("bekleme bağı kaldırıldı", r.out("claim", "W-0004"))
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
 
+    def flag_ready(self) -> "Repo":
+        """Onaylı P1, alt katman bitti, P1-F01 W-0004 olarak alındı: bayrak açılabilir."""
+        r = Repo()
+        r.phase()
+        r.out("plan", "approve", "P1", "--why", "test fikstürü")
+        r.commit("onay")
+        for tid in ("P1-I01", "P1-I02", "P1-L01"):
+            r.out("take", tid)
+        for w in ("W-0001", "W-0002", "W-0003"):
+            self.assertEqual(r.finish(w).returncode, 0)
+        r.out("take", "P1-F01")
+        return r
+
+    def test_behavior_flag_names_the_operation_and_asks_only_on_a_reviewed_card(self):
+        r = self.flag_ready()
+        wt = r.wt("W-0004")
+        bad = r.nightshift("flag", "W-0004", "infra/store", "sıra", "--need", "behavior", "--op", "MediaRepo.nwest", cwd=wt, ok=False)
+        self.assertIn("MediaRepo.nwest işlemi yok; benzerleri: MediaRepo.newest", bad.stderr)
+        self.assertIn("--need yalnız paket", r.nightshift("flag", "W-0004", "P1-I02", "x", "--need", "surface", cwd=wt, ok=False).stderr)
+        self.assertIn("--op", r.nightshift("flag", "W-0004", "infra/store", "x", "--need", "behavior", cwd=wt, ok=False).stderr)
+        self.assertIn("--op yalnız", r.nightshift("flag", "W-0004", "infra/store", "x", "--need", "surface", "--op", "MediaRepo.newest",
+                                                  cwd=wt, ok=False).stderr)
+        self.assertIn("faz içi tamamlama: P1-I03", r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=wt))
+        self.assertNotIn("need", (r.root / ".claude/plan/P1.yaml").read_text())     # tür verilmeyen bayrak bugünkü gibi
+        out = r.out("flag", "W-0004", "infra/store", "En yeni sıralaması yükleme anına göre olmalı", "--need", "behavior",
+                    "--op", "MediaRepo.newest", cwd=wt)
+        self.assertIn("P1-I03 bağlandı", out)                               # aynı öneriye bağlanır, behavior baskın
+        self.assertIn("etkilenen: features/library", out)
+        self.assertIn("faz içi tamamlama: P1-I03", out)                     # kart onaysız: sorusuz
+        self.assertIn("need: behavior, op: MediaRepo.newest, affects: [features/library]", (r.root / ".claude/plan/P1.yaml").read_text())
+        r.out("layout", "facts")
+        r.out("layout", "review", "infra/store")
+        r.commit("kart onayı")
+        self.assertIn("onaylı kartın işlemi değişiyor: infra/store.MediaRepo.newest", r.out("next"))   # onaylı sınır: insan karar verir
+        self.assertNotIn("P1-I03", ready(r))
+
+    def test_surface_flag_that_changes_an_existing_used_operation_needs_approval(self):
+        r = self.flag_ready()
+        r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=r.wt("W-0004"))   # tür verilmedi: yeni işlem
+        r.out("take", "P1-I03")
+        path = r.wt("W-0005") / "src/app/infra/store/repos/media.py"
+        text = path.read_text().replace("async def newest(self, limit: int)", "async def newest(self, limit: int, offset: int = 0)")
+        path.write_text(text.replace("class MediaRepo(TenantRepo):\n", "class MediaRepo(TenantRepo):\n"
+                                     "    async def page(self, offset: int) -> list[Media]:\n        return list(self.rows())[offset:]\n\n"))
+        res = r.finish("W-0005")
+        self.assertIn("beyan yeni işlem, var olan infra/store.MediaRepo.newest değişti (kullanan: features/library)", res.stdout + res.stderr)
+        self.assertNotIn("MediaRepo.page değişti", res.stdout + res.stderr)   # yeni yöntem var olanı değiştirmez
+        path.write_text(text.replace("    async def newest(self, limit: int, offset: int = 0)", "    async def _newest(self, limit: int, offset: int = 0)"))
+        res = r.finish("W-0005")
+        self.assertIn("var olan infra/store.MediaRepo.newest silindi (kullanan: features/library)", res.stdout + res.stderr)
+
+    def test_behavior_flag_does_not_bind_to_a_task_already_taken(self):
+        r = self.flag_ready()
+        r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=r.wt("W-0004"))   # P1-I03, faz içi tamamlama
+        r.out("take", "P1-I03")
+        out = r.out("flag", "W-0004", "infra/store", "Sıra değişmeli", "--need", "behavior", "--op", "MediaRepo.newest", cwd=r.wt("W-0004"))
+        self.assertIn("P1-I04 önerildi", out)                               # alınmış göreve bağlanıp beyanı kaybetmez
+        self.assertIn("need: behavior  işlem MediaRepo.newest; etkilenen: features/library", r.out("plan", "show", "P1-I04"))
+
     def test_flow_written_after_the_task_is_attached_without_replanning(self):
         r = Repo()
         r.out("plan", "init")

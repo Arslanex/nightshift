@@ -32,7 +32,8 @@ FINISHED = {"done", "dropped"}
 GATE_RETRY = 600       # saniye: aynı commit'te koşulamayan katman kapısı en erken bu kadar sonra yeniden denenir
 HELD = {"taken", "blocked", "waiting"}          # paketi tutan görev durumları
 SIDE = "side"   # side/<alan>: kaynak kökü dışındaki uygulama ya da dağıtım (ör. frontend, deploy); katman sırasına girmez, sırası --after ile
-TASK_KEYS = ("kind", "title", "touches", "flows", "after", "from", "status", "on", "work", "note")
+TASK_KEYS = ("kind", "title", "touches", "flows", "after", "from", "need", "op", "affects", "status", "on", "work", "note")
+NEEDS = ("surface", "behavior")   # bayrağın ihtiyaç türü: yeni işlem | var olan işlemin davranışı
 WAIT_STATE = "bagimlilik-bekliyor"
 MAX_TASKS = 40
 CARD_LINES = 40
@@ -608,7 +609,7 @@ class Plan:
         return f"{pid}-{code}{(max(used) + 1 if used else 1):02d}"
 
     def add(self, pid: str, kind: str, title: str, touches: list[str], flows: list[str], after: list[str],
-            frm: str | None = None, status: str | None = None) -> str:
+            frm: str | None = None, status: str | None = None, extra: dict | None = None) -> str:
         if kind not in KINDS:
             raise self.c.Refuse(f"tür şunlardan biri: {', '.join(KINDS)}", 2)
         if not touches:
@@ -635,7 +636,7 @@ class Plan:
                 raise self.c.Refuse(f"after: görev yok: {a}", 2)
         tid = self.next_task_id(pid, ph, self.code(touches))
         ph["tasks"][tid] = {"kind": kind, "title": title, "touches": touches, "flows": flows, "after": after,
-                            "from": frm, "status": status or ("proposed" if kind == "arch" else "todo")}
+                            "from": frm, **(extra or {}), "status": status or ("proposed" if kind == "arch" else "todo")}
         self.save(pid, ph)
         return tid
 
@@ -937,7 +938,24 @@ class Plan:
                    and (uid in ap["tasks"] or self.in_scope(pid, ph, uid)) for p in u.get("touches") or []}   # düşürülen paket sorusuz dönmez
         shown = {p for uid in ap.get("risky") or [] if ph["tasks"].get(uid, {}).get("status") != "dropped"
                  for p in ph["tasks"].get(uid, {}).get("touches") or []}   # onayda riskli diye gösterilen paket: kullanıcı onu gördü
-        return set(t["touches"]) <= planned and (self.risky(tid, t) is None or set(t["touches"]) <= shown)
+        return set(t["touches"]) <= planned and (self.risky(tid, t) is None or set(t["touches"]) <= shown) and not self.reviewed_behavior(t)
+
+    def reviewed_behavior(self, t: dict) -> str | None:
+        """`need: behavior` önerisi onaylı (bayat da olsa) karta dokunuyorsa neden: onaylı sınırın davranışı değişiyor, insan karar verir."""
+        if t.get("need") != "behavior":
+            return None
+        lay, cfg, _ = self.std()
+        if cfg is None:
+            return None
+        for p in t.get("touches") or []:   # kart dosyası doğrudan: Project kurmadan (next her öneri için sorar)
+            card = cfg.project / lay.archfacts().card_path(p)
+            try:
+                rev = (self.c.parse_yaml(card.read_text(encoding="utf-8")) or {}).get("review") if card.is_file() else None
+            except Exception:
+                rev = None
+            if isinstance(rev, dict) and rev.get("state") == "onaylandı":
+                return f"onaylı kartın işlemi değişiyor: {p}.{t.get('op') or '?'}"
+        return None
 
     def side(self, t: dict) -> bool:
         return bool(t.get("touches")) and all(self.layer_of(p) == SIDE for p in t["touches"])
@@ -1323,7 +1341,8 @@ class Plan:
                 elif st in HELD:
                     out["running"].append((tid, t, [f"{st}" + (f" {t['work']}" if t.get("work") else "") + (f" → {t['on']}" if t.get("on") else "")]))
                 elif st == "proposed" and not self.startable(pid, ph, tid, t):
-                    out["proposed"].append((tid, t, [f"onay bekliyor (from {t['from']})" if t.get("from") else "onay bekliyor"]))
+                    out["proposed"].append((tid, t, [f"onay bekliyor (from {t['from']})" if t.get("from") else "onay bekliyor",
+                                                     *filter(None, [self.reviewed_behavior(t)])]))
             if ph.get("status") not in ("active", "lane"):
                 continue
             todo = sorted(((tid, t) for tid, t in ph["tasks"].items() if self.startable(pid, ph, tid, t)),
@@ -1582,6 +1601,8 @@ class Plan:
         lines = [f"{tid} {t.get('kind')}  {t.get('title', '')}" + (f"   (faz {pid}: {ph['goal']})" if ph.get("goal") else "")]
         lines.append(f"durum   {t.get('status')}" + (f"  iş {t['work']}" if t.get("work") else "") + (f"  bekliyor → {t['on']}" if t.get("on") else "")
                      + (f"  kaynak {t['from']}" if t.get("from") else ""))
+        if t.get("need") == "behavior":   # yazar ve inceleyici: etki geçişli (layout impact --behavior)
+            lines.append(f"need: behavior  işlem {t.get('op')}; etkilenen: {', '.join(t.get('affects') or []) or '-'}")
         ap = None
         if cfg is not None and cfg.std == "backend":
             try:
@@ -2745,10 +2766,13 @@ def backlog_gate(c, pl: Plan, exiting: list[str]) -> None:
                        + "\n  ".join(backlog_line(it) for it in hold), c.EXIT_LIMIT)
 
 
-def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str) -> tuple[str, bool]:
-    """Bayrağın hedefini fazda bir göreve bağlar ya da önerilmiş görev açar. (görev, yeni mi)"""
+def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str, need: dict | None = None) -> tuple[str, bool]:
+    """Bayrağın hedefini fazda bir göreve bağlar ya da önerilmiş görev açar. (görev, yeni mi). `need`: {need, op, affects};
+    var olan göreve bağlanırken behavior baskındır, affects birleşir."""
     _, cfg, _ = pl.std()
     if TASK.match(target):   # bekleyeceği görev adıyla (aynı paketteki birden çok görevden biri)
+        if need:
+            raise c.Refuse("--need yalnız paket hedefli bayrakta (görev kimliğiyle bekleyişte tür zaten o görevindir)", 2)
         _, _, u = pl.find(target)
         if target == src or u.get("status") in FINISHED:
             raise c.Refuse(f"{target} beklenemez (durum {u.get('status')})")
@@ -2774,5 +2798,10 @@ def flag_target(c, pl: Plan, pid: str, ph: dict, src: str, target: str, why: str
         if uid != src and u.get("status") not in FINISHED and set(touches) & set(u.get("touches") or []) \
                 and (u.get("kind") == kind or (pid == LANE and {u.get("kind"), kind} <= {"build", "fix"})) \
                 and src not in (u.get("after") or []) and u.get("on") != src:
+            if need and not (u.get("status") == "proposed" and u.get("from")):
+                continue   # alınmış ya da planlı göreve bağlanırsa davranış beyanı (ve onaylı kartın sorusu) kaybolur: yeni öneri
+            if need:   # bayrak önerisine bağlanır: behavior baskın
+                pl.set_task(uid, need="behavior", op=u.get("op") or need["op"],   # ilk işlem kalır, kullananlar birleşir
+                            affects=sorted({*(u.get("affects") or []), *need["affects"]}))
             return uid, False
-    return pl.add(pid, kind, why, touches, flows, [], frm=src, status="proposed"), True
+    return pl.add(pid, kind, why, touches, flows, [], frm=src, status="proposed", extra=need), True

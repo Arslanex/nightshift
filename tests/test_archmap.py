@@ -720,6 +720,39 @@ class Impact(unittest.TestCase):
         self.assertEqual(res["affected"], ["lib/passwords"])
 
 
+    def test_behavior_change_reaches_users_transitively(self):
+        p = Identity()
+        p.edit("src/app/lib/passwords/hashing.py", "    return hashlib.sha256(password.encode()).hexdigest()",
+               "    return hashlib.sha256(password.strip().encode()).hexdigest()")
+        plain = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
+        self.assertEqual(plain["affected"], ["lib/passwords"])              # beyansız: yalnız paketin kendisi
+        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD", behavior=True)
+        self.assertEqual(res["surface_changed"], [])                       # imza aynı, davranış değişti
+        self.assertTrue({"features/identity", "interface/api"} <= set(res["affected"]), res["affected"])   # lib → feature → arayüz
+        self.assertIn("identity.identity.login", res["flows"])
+        self.assertIn("tests/unit/features/identity", res["tests"])
+        self.assertIn("identity.identity.login", p.cli("impact", "src/app/lib/passwords/hashing.py", "--base", "HEAD", "--behavior").stdout)
+
+
+    def test_selection_over_half_of_a_large_suite_runs_everything(self):
+        p = Identity()
+        root = p.root / "tests/unit/extra"
+        root.mkdir(parents=True)
+        for i in range(19):
+            (root / f"test_x{i}.py").write_text("def test_x():\n    assert True\n")
+        cfg = lay.load(p.root)
+        am = lay.archmap()
+        every = sorted(f.relative_to(p.root).as_posix() for f in (p.root / "tests").rglob("test_*.py"))
+        self.assertEqual(len(every), 20)
+        notes = []
+        self.assertEqual(am._whole_suite(cfg, every[:len(every) // 2], notes), every[:len(every) // 2])   # yarı: seçim kalır
+        self.assertEqual(am._whole_suite(cfg, ["tests/unit/extra", every[0]], notes), ["tests"])          # yarıdan çok: bütün takım
+        self.assertIn("bütün takım koşar", notes[0])
+        (root / "test_x0.py").unlink()
+        small = sorted(f.relative_to(p.root).as_posix() for f in (p.root / "tests").rglob("test_*.py"))
+        self.assertEqual(am._whole_suite(cfg, small, []), small)                                            # 19 dosya: seçim kalır
+
+
 class Baseline(unittest.TestCase):
     def test_baseline_hides_old_and_only_shrinks(self):
         p = Identity()

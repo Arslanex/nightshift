@@ -588,6 +588,12 @@ def _raises(fn) -> list[str]:
     return out
 
 
+def users_of(p, pkg: str, op: str) -> list[str]:
+    """İşlemi adıyla kullanan paket dışı paketler (ada göre, yaklaşık)."""
+    short = op.rpartition(".")[2]
+    return sorted(k for k, names in _outside_refs(p, pkg).items() if short in names)
+
+
 def _outside_refs(p, pkg: str) -> dict[str, set[str]]:
     """Paket dışındaki modüller: paketten bir şey import eden her modülün kullandığı adlar -> o modülün paketi."""
     cache = p.__dict__.setdefault("_outside_refs", {})

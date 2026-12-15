@@ -11,6 +11,7 @@ Kayıtlar ana checkout'taki .claude/work/ altındadır; hangi worktree'den çağ
 from __future__ import annotations
 
 import argparse
+import difflib
 import fcntl
 import fnmatch
 import importlib.machinery
@@ -1177,7 +1178,8 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
                 reasons.append(f"{name} değişti")
         try:
             flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], rec.get("base"), defer,
-                                                   strict=bool(requires_for(project, rec.get("risk"))["approval"]))   # onaylı sınıfta her akış değişikliği gerekçede görünür
+                                                   strict=bool(requires_for(project, rec.get("risk"))["approval"]),
+                                                   need=need_of(project, rec))   # onaylı sınıfta her akış değişikliği gerekçede görünür
             problems += flow_problems
             reasons += contract
             problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt) + pl.missing_calls(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar ve çağrılar
@@ -1726,8 +1728,9 @@ def cmd_gate(project: Project, a) -> int:
         wt = project.worktree_of(rec)
         if not wt.exists():
             raise Refuse(f"çalışma klasörü yok: {wt}")
-        cmd = [sys.executable, str(Path(__file__).resolve()), "layout", "verify", *flows, "--base", rec["base"], "--run"]
-        print(f"nightshift gate flows: nightshift layout verify {' '.join(flows)} --base {rec['base']} --run", flush=True)
+        behavior = ["--behavior"] if need_of(project, rec) == "behavior" else []
+        cmd = [sys.executable, str(Path(__file__).resolve()), "layout", "verify", *flows, "--base", rec["base"], "--run", *behavior]
+        print(f"nightshift gate flows: nightshift layout verify {' '.join([*flows, '--base', rec['base'], '--run', *behavior])}", flush=True)
         rc = subprocess.run(cmd, cwd=str(wt), env=env).returncode
         print(f"nightshift gate flows: çıkış {rc}", flush=True)
         return rc
@@ -2152,13 +2155,14 @@ def cmd_flag(project: Project, a) -> int:
             return 0
         if a.topic or a.severity:
             raise Refuse("--topic ve --severity yalnız --backlog ile (birikim notu); bayrak işi bekletir", 2)
+        need = flag_need(project, a)
         src = rec.get("task")
         if not src:
             raise Refuse(f"{a.id} bir plan görevine bağlı değil; nightshift block kullan")
         if rec.get("status") in CLOSED:
             raise Refuse(f"{a.id} kapalı")
         pid, ph, _ = pl.find(src)
-        target, new = pm.flag_target(sys.modules[__name__], pl, pid, ph, src, a.target, a.why)
+        target, new = pm.flag_target(sys.modules[__name__], pl, pid, ph, src, a.target, a.why, need)
         previous = rec.get("status")
         rec["status"] = "blocked"
         rec["block"] = {"state": "bagimlilik-bekliyor", "question": f"{target}: {a.why}", "at": stamp()}
@@ -2170,13 +2174,62 @@ def cmd_flag(project: Project, a) -> int:
     state = pl.status_of(target)
     print(f"{target} {'önerildi' if new else 'bağlandı'} ({state}); {a.id} bekliyor.")
     tpid, tph, tt = pl.find(target)
-    if state == "proposed" and pl.completes(tpid, tph, target, tt):
+    if tt.get("affects"):
+        print(f"  etkilenen: {', '.join(tt['affects'])} (kapanışta testleri koşar)")
+    if state == "proposed" and (why := pl.reviewed_behavior(tt)):
+        print(f"  {why}: kullanıcı onaylar (nightshift plan approve {target} --why \"<kullanıcının sözü>\"); gece sorma, sabah raporuna girer")
+    elif state == "proposed" and pl.completes(tpid, tph, target, tt):
         print(f"  faz içi tamamlama: {target} fazın onaylı paketine dokunuyor, plan onayıyla kapsanır; sormadan alınır "
               f"(nightshift next). Karar, veri modeli ya da akış niyeti değiştirirse kapanışta kullanıcıya sorulur")
     elif state == "proposed":
         print(f"  ana oturum: kullanıcı onaylarsa nightshift plan approve {target} --why \"<kullanıcının sözü>\"; onaylı plan gece yürütülüyorsa "
               f"sorma, iş bekler ve sabah raporuna (nightshift digest) girer")
     return 0
+
+
+def need_of(project: Project, rec: dict) -> str | None:
+    return plan_task(project, rec, lambda pl, tid: task_need(pl.find(tid)[2]), None)
+
+
+def task_need(t: dict) -> str | None:
+    """Bayraktan doğan önerinin türü: alanı yoksa yeni işlem (surface); planlı görevde beyan yok."""
+    return (t.get("need") or "surface") if t.get("from") else None
+
+
+def flag_need(project: Project, a) -> dict | None:
+    """Paket hedefli bayrak: hedef paketin canlı koddaki işlemleri (kart değil: kart kırpılır ve kullanıcısız işlemi taşımaz).
+    Benzer adları bilgi olarak basar; --need behavior için --op'u doğrular ve onu kullanan paketleri (affects) bulur."""
+    pm = plan_module()
+    if a.need and a.need not in pm.NEEDS:
+        raise Refuse(f"--need şunlardan biri: {', '.join(pm.NEEDS)}", 2)
+    if a.op and a.need != "behavior":
+        raise Refuse("--op yalnız --need behavior ile (var olan işlemin davranışı değişiyor)", 2)
+    if "/" not in a.target or pm.TASK.match(a.target):
+        if a.need:
+            raise Refuse("--need yalnız paket hedefli bayrakta (katman/paket)", 2)
+        return None
+    lay = layout_module()
+    try:
+        cfg = lay.load(arch_root(project))
+    except lay.LayoutError:
+        if a.need == "behavior":
+            raise Refuse("mimari bildirimi okunamadı: --op doğrulanamaz", 2)
+        return None
+    pkg = a.target.rstrip("/")
+    proj = lay.archmap().Project(cfg, lay.list_files(cfg))
+    ops = [name for name, *_ in lay.archfacts().surface_ops(proj, pkg, every=True)[0]]
+    words = [a.op] if a.op else re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", a.why)
+    similar = sorted({n for w in words for n in ops if difflib.get_close_matches(w.rpartition(".")[2], [n.rpartition(".")[2]], 1, 0.6)})
+    if similar and not (a.op and a.op in ops):
+        print(f"{pkg} içinde benzer işlemler: {', '.join(similar)} (var olanı kullanabiliyorsan bayrağa gerek yok: nightshift layout api {pkg})")
+    if a.need != "behavior":
+        return None   # yeni işlem: alanı yazılmaz (bayrak önerisinde varsayılan surface)
+    if not a.op:
+        raise Refuse("--need behavior hangi işlemin değiştiğini ister: --op <işlem> (Sınıf.yöntem ya da işlev)", 2)
+    if a.op not in ops:
+        raise Refuse(f"{pkg} içinde {a.op} işlemi yok" + (f"; benzerleri: {', '.join(similar)}" if similar else "")
+                     + f" (yeni işlemse --need surface; liste: nightshift layout api {pkg})", 2)
+    return {"need": "behavior", "op": a.op, "affects": lay.archfacts().users_of(proj, pkg, a.op)}
 
 
 def _event_item(line: str) -> str | None:
@@ -2663,6 +2716,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--backlog", action="store_true", help="işi bekletme, birikime yaz (reviewer)")
     s.add_argument("--topic", help="birikim: konu anahtarı, kısa kebab (aynı paket ve konu tek madde)")
     s.add_argument("--severity", choices=plan_module().SEVERITY, help="birikim önemi")
+    s.add_argument("--need", help="ihtiyacın türü: surface (yeni işlem, varsayılan) ya da behavior (var olan işlemin davranışı)")
+    s.add_argument("--op", help="--need behavior: davranışı değişen işlem (Sınıf.yöntem ya da işlev)")
     s = add("digest", cmd_digest, ident=False, help="sabah raporu: biten, kenara alınan, bekleyen ve senden beklenen kararlar")
     s.add_argument("--hours", type=int, help="bu kadar saat içinde biten işler (varsayılan: son plan onayından beri, en az 24 saat)")
     s = add("archive", cmd_archive, ident=False, help="biten fazları ve kapanmış işleri arşive taşı")
