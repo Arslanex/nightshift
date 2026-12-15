@@ -792,12 +792,15 @@ arch/data.yaml: 3 varlık (2 alanlı, kıyasa giren) · 1 hata · 1 uyarı
 
 **Ne yapar.** Şekillendirmenin onay ekranı ve faz hazırlığı için ham bilgiyi `arch/requirements.yaml`, `arch/data.yaml` ve `arch/decisions.yaml`'dan derler (bölümler örnekte); ajan bunu kullanıcıya düz dille anlatır, dosyaları elle okuyup saymaz. `--phase P<n>` rolleri, kuralları ve veriyi o faza süzer; faz sayıları, kişisel veri görünürlüğü ve kararlar bütün plandandır. Karar alanları `plan approve` ile aynı okunur (`reversible: "no"` da geri alınmaz). `--phase` yokken sonda taslak harita gelir (FR'lerden türer, elle yazılmaz): özellikler envanter sırasıyla (soldaki sağdakine dayanabilir; başka özelliğin varlığını okuyan ya da yazan ona dayanır, sahip `arch/data.yaml`'dan), döngüler kuran FR'leriyle, geç faza dayanan erken faz, dış kaynaklar (`uses`), arka plan işleri (`system` FR'leri) ve birden çok özelliğin andığı kural (lib adayı); her biri en erken fazıyla. Kurulum paketleri buradan yazar. Okunamayan FR satırını sayıyla uyarır. Yazmaz; manifest istemez (kurulumdan önce koşar), git deposu ister.
 
+**Kanıt haritası (`--evidence`).** İki türetilmiş bölüm: FR → akışlar → dallar → testleri (dosya:satır), ve lib/infra işlemi → kodu → onu adım olarak çağıran akışlar → FR'leri, varlık (doğrudan test) ve kapsam (çağıran akışların dal testleri) sayılarıyla; `--phase` ile koşma satırı (faz kapısı ne zaman, hangi commit'te). `boşluk:` akışsız FR, testsiz dal ve testsiz işlemi işaretler; hiçbir akışın çağırmadığı işlem "kullanıcısı yok" (bilgi). `--phase` ikisini de fazın akışlarına, paket adı işlem bölümünü o pakete süzer; `--json` makine içindir.
+
 **Kim çalıştırır.** Ana oturum.
 
 **Söz dizimi.**
 
 ```bash
 nightshift layout reqs [--phase P<n>]
+nightshift layout reqs --evidence [--phase P<n>] [<paket>] [--json]
 ```
 
 **Örnek.**

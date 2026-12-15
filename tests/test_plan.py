@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import types
 
 PKG = Path(__file__).resolve().parent.parent
 NIGHTSHIFT = PKG / "bin" / "nightshift"
@@ -1978,8 +1979,37 @@ class AutonomousPlan(unittest.TestCase):
         summary = (r.root / ".claude/plan/archive/P1.summary.md").read_text()
         for want in ("## Kapanış", "faz çıkış testleri geçti", "faz kapısında açık fark: veri: sahiplik iki yerde", "**user olarak gir:**",
                      "ana dal kirliydi: 1 commit'lenmemiş dosya", f"{fix} düşürüldü: migrate yeter",
-                     "  1. kitaplığı görür — FR-0001; akış: library.library.browse (GET /v1/library)"):
+                     "  1. kitaplığı görür — FR-0001; akış: library.library.browse (GET /v1/library)",
+                     "### Kanıt örneklemi", "- FR-0001 kitaplığı görür → akış library.library.browse → dal ok: test_browse_lists_newest_first tests/unit/features/library/test_service.py:5"):
             self.assertIn(want, summary)
+        digest = r.out("digest")                                                # sabah raporu: son kapanan fazın örneklemi
+        self.assertIn("kanıt örneklemi (P1; ayrıntı: nightshift layout reqs --evidence --phase P1)", digest)
+        self.assertIn("P1 kanıt örneklemi: her FR'yi sınayan test doğru mu?", digest)
+        self.assertNotIn("kanıt örneklemi (P1", r.out("digest", "--hours", "0"))             # pencere dışında kapanan faz yeniden sorulmaz
+        ev = json.loads(r.out("layout", "reqs", "--evidence", "--phase", "P1", "--json"))
+        self.assertRegex(ev["run"]["commit"], r"^[0-9a-f]{40}$")                 # koşma faz düzeyinde: kapı hangi commit'te geçti
+        self.assertIn("koşma: faz kapısı geçti", r.out("layout", "reqs", "--evidence", "--phase", "P1"))
+
+    def test_evidence_sample_puts_risky_flows_first_and_picks_the_specific_flow(self):
+        br = lambda *names: [{"name": n, "test": f"t_{n}", "loc": f"x.py:{i}", "gap": None} for i, n in enumerate(names, 1)]
+        frs = [{"id": "FR-0001", "does": "a", "flows": [{"id": "f.common", "branches": br("ok")}, {"id": "f.one", "branches": br("ok", "bad")}]},
+               {"id": "FR-0002", "does": "b", "flows": [{"id": "f.common", "branches": br("ok")}]},
+               {"id": "FR-0003", "does": "c", "flows": [{"id": "f.pay", "branches": br("ok")}]},
+               {"id": "FR-0004", "does": "d", "flows": []},
+               {"id": "FR-0005", "does": "e", "flows": [{"id": "f.gap", "branches": [{"name": "ok", "test": "eksik", "loc": None, "gap": "testi yazılmamış"}]}]}]
+        pl = PLAN.Plan.__new__(PLAN.Plan)
+        pl.project = types.SimpleNamespace(root=Path("."))
+        pl.std = lambda: (types.SimpleNamespace(evidence=lambda root, pid, ops: {"frs": pl.frs}), types.SimpleNamespace(ts=False), None)
+        pl.risky = lambda tid, t: "risk C3" if tid == "P1-F02" else None
+        pl.risky = lambda tid, t: "risk C3" if tid in ("P1-F02", "P1-A01") else None
+        ph = {"tasks": {"P1-F01": {"flows": ["f.common"]}, "P1-F02": {"flows": ["f.pay#ok"]}, "P1-F03": {"flows": ["f.one"], "status": "dropped"},
+                        "P1-A01": {"kind": "arch", "flows": ["f.common"]}}}   # dal ekli akış da riskli; mimari görev öncelik vermez
+        pl.frs = frs
+        lines = pl.evidence_sample("P1", ph)
+        self.assertEqual([x.split()[0] for x in lines], ["FR-0003", "FR-0001", "FR-0002"])          # riskli akışın FR'si önce, en çok 3
+        self.assertIn("FR-0001 a → akış f.one → dal ok: t_ok x.py:1", lines)                        # iki FR'nin akışı değil, FR'ye özgü olanı
+        pl.frs = frs[3:]
+        self.assertEqual(pl.evidence_sample("P1", ph), ["FR-0004 d → boşluk: akışı yok", "FR-0005 e → akış f.gap → dal ok: boşluk: testi yazılmamış"])
 
     def test_skipped_tests_reads_common_runners(self):
         sk = PLAN.skipped_tests

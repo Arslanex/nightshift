@@ -555,6 +555,88 @@ def _reqs_map(rq, dmod, ddata: dict | None, reqs: list[dict]) -> list[str]:
     return out
 
 
+def evidence(project: Path, phase: str | None = None, pkg: str | None = None, ops: bool = True) -> dict:
+    """layout reqs --evidence: türetilmiş kanıt haritası (yazmaz). FR'ler: FR → satisfies eden akışlar → dallar → testleri
+    (dosya:satır). İşlemler (lib, infra): işlem → kodu → onu adım olarak çağıran akışlar (niyet; `sıra` kodla eşler) → o
+    akışların FR'leri ve dal testleri. Seviyeler: varlık (doğrudan test), kapsam (çağıran akışların dal testleri), etkinlik
+    (mutasyon yok); koşma faz düzeyinde. --phase işlemleri de fazın akışlarının çağırdıklarına süzer."""
+    cfg = load(project)
+    am, af, rq = archmap(), archfacts(), requirements()
+    p = am.Project(cfg, list_files(cfg))
+    flows = {f["id"]: f for f in am.load_flows(project, NIGHTSHIFT.parse_yaml)[0] if isinstance(f["spec"], dict)}
+    data, _ = rq.read(project, NIGHTSHIFT.parse_yaml)
+    sat = {fid: ids for fid, ids in satisfies_map(project).items() if fid in flows}
+
+    def branches(fid: str) -> list[dict]:
+        out = []
+        for name, oc in (flows[fid]["spec"].get("outcomes") or {}).items():
+            test, hits, gap = p.branch_test(flows[fid], oc)
+            out.append({"name": name, "test": test or None, "loc": f"{hits[0][0]}:{hits[0][2]}" if hits else None, "gap": gap})
+        return out
+
+    frs = [{"id": r["id"], "does": r.get("does"), "actor": r.get("actor"),
+            "flows": [{"id": fid, "branches": branches(fid)} for fid in sorted(f for f, ids in sat.items() if r["id"] in ids)]}
+           for r in (rq.rows(data) if data is not None else []) if not phase or r.get("phase") == phase]
+    out = {"phase": phase, "run": _phase_closing(project, phase), "frs": frs, "ops": []}
+    if not ops:
+        return out
+    scope = {fl["id"] for x in frs for fl in x["flows"]} if phase else set(flows)
+    calls: dict[tuple[str, str], set[str]] = {}   # (paket, işlem) -> onu adım olarak çağıran akışlar (kapsamdakiler)
+    for fid in scope:
+        for st in flows[fid]["spec"].get("steps") or []:
+            if isinstance(st, dict) and st.get("call") and st.get("uses"):   # ardışık çağrılar tek adımda: "A.get, A.save"
+                for name in am._calls(st["call"]):
+                    calls.setdefault((str(st["uses"]).partition(":")[0], name), set()).add(fid)
+    if pkg and pkg not in [k for k in af.packages(p) if k.split("/")[0] in ("lib", "infra")]:
+        raise LayoutError(f"{pkg}: envanterde lib ya da infra paketi değil (ör. infra/store)")
+    pkgs = [pkg] if pkg else [k for k in af.packages(p) if not phase or any(c[0] == k for c in calls)]
+    for k in (k for k in pkgs if k.split("/")[0] in ("lib", "infra")):
+        for name, (n, path, first, _) in sorted(af.surface_tests(p, am, k).items()):
+            by = sorted(calls.get((k, name), set()))
+            if phase and not by:
+                continue
+            out["ops"].append({"pkg": k, "op": name, "loc": f"{path}:{first}", "direct": n, "flows": by,
+                               "frs": sorted({x for fid in by for x in sat.get(fid, [])}),
+                               "cover": sorted({b["loc"] for fid in by for b in branches(fid) if b["loc"]})})   # aynı adlı iki test ayrı
+    return out
+
+
+def _phase_closing(project: Path, phase: str | None) -> dict | None:
+    """Koşma seviyesi faz düzeyinde: fazın kapanış kaydı (faz kapısı ne zaman, hangi commit'te geçti ya da atlandı)."""
+    for path in (project / ".claude/plan" / f"{phase}.yaml", project / ".claude/plan/archive" / f"{phase}.yaml") if phase else ():
+        if path.is_file():
+            closing = (NIGHTSHIFT.parse_yaml(path.read_text(encoding="utf-8")) or {}).get("closing") or {}
+            return {k: closing[k] for k in ("at", "commit", "tests", "skipped") if closing.get(k)} or None
+    return None
+
+
+def evidence_lines(ev: dict) -> list[str]:
+    """Kanıt haritasının metni; boşluklar `boşluk:` ile işaretli."""
+    run = ev["run"] or {}
+    out = [f"kanıt haritası{' (' + ev['phase'] + ')' if ev['phase'] else ''}",
+           "seviyeler: varlık = doğrudan test, kapsam = çağıran akışların dal testleri, etkinlik yok (mutasyon koşmuyor)"]
+    if ev["phase"] and run.get("skipped"):
+        out.append(f"koşma: faz kapısı atlandı: {run['skipped']}")
+    elif ev["phase"] and run:
+        out.append(f"koşma: faz kapısı geçti {run.get('at') or '?'}" + (f", commit {str(run['commit'])[:10]}" if run.get("commit") else "")
+                   + f": {run.get('tests') or '-'}")
+    elif ev["phase"]:
+        out.append("koşma: faz kapısı henüz koşmadı")
+    out.append("FR'ler:")
+    for r in ev["frs"]:
+        out.append(f"  {r['id']} {r.get('does') or ''} ({r.get('actor') or '?'})" + ("" if r["flows"] else "  boşluk: akışı yok"))
+        for fl in r["flows"]:
+            out.append(f"    akış {fl['id']}")
+            out += [f"      dal {b['name']}: " + (f"boşluk: {b['gap']}" if b["gap"] else f"{b['test']}  {b['loc']}") for b in fl["branches"]]
+    out.append("işlemler:" if ev["ops"] else "işlemler: yok")
+    for o in ev["ops"]:
+        gaps = (["boşluk: testsiz işlem"] if not o["direct"] else []) + ([] if o["flows"] else ["kullanıcısı yok (bilgi)"])
+        out.append(f"  {o['pkg']}.{o['op']}  {o['loc']}  varlık {o['direct']} · kapsam {len(o['cover'])}"
+                   + (f" · akış: {', '.join(o['flows'])}" if o["flows"] else "") + (f" ({', '.join(o['frs'])})" if o["frs"] else "")
+                   + (f"  {'; '.join(gaps)}" if gaps else ""))
+    return out
+
+
 def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
     """layout reqs: onay ekranının ve faz hazırlığının ham bilgisi (yazmaz; manifest istemez, git deposu ister). Rol başına
     yetenekler fazıyla (kapsam, tetikleyici, kaynak, kural), iş kuralları, faz başına FR sayısı, veri özeti (sahip, ref ve
@@ -4128,6 +4210,10 @@ def main(argv: list[str], project: Path) -> int:
     rq = sub.add_parser("reqs", help="onay ekranının ham bilgisi: rol başına yetenekler (fazıyla), faz başına FR sayısı, veri özeti, "
                         "kişisel veriyi kim görür, geri alınmaz ve açık kararlar, varsayımlar. Yazmaz")
     rq.add_argument("--phase", help="yalnız bu fazın FR'leri ve dokundukları varlıklar")
+    rq.add_argument("--evidence", action="store_true", help="kanıt haritası: FR → akış → dal → test (dosya:satır) ve lib/infra işlemi → "
+                    "çağıran akışlar → FR'ler, dört seviye; boşlukları işaretler")
+    rq.add_argument("package", nargs="?", help="--evidence ile: işlem bölümünü bu pakete süz (ör. infra/store)")
+    rq.add_argument("--json", action="store_true", help="--evidence ile: JSON")
     dd = sub.add_parser("data-diff", help="planlı veri modeli (arch/data.yaml) ile koddaki tablolar: kodda olmayan, planda olmayan, farklı (tip, null, unique, ref, on_delete, enum). Yazmaz")
     dd.add_argument("--phase", help="faz kapısı: fazı bu faz ya da öncesi olan (requirements.yaml'dan) varlığın kodda olmaması da hata")
     ra = sub.add_parser("resource", help="kaynak kaydı: resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]")
@@ -4399,6 +4485,12 @@ def main(argv: list[str], project: Path) -> int:
         if args.cmd == "reqs":
             if args.phase and not re.fullmatch(r"P\d+", args.phase):
                 raise LayoutError(f"--phase P<n> olmalı: {args.phase}")
+            if args.evidence:
+                ev = evidence(project, args.phase, args.package)
+                print(json.dumps(ev, ensure_ascii=False, indent=1) if args.json else "\n".join(evidence_lines(ev)))
+                return 0
+            if args.package or args.json:
+                raise LayoutError("paket ve --json yalnız --evidence ile")
             print("\n".join(reqs_summary(project, args.phase)))
             return 0
         if args.cmd == "data-diff":

@@ -1155,6 +1155,12 @@ class Project:
             self._tests = test_index(self.cfg)
         return self._tests
 
+    def branch_test(self, flow: dict, oc) -> tuple[str, list, str | None]:
+        """Dalın testi: (ad, bulunan dosyalar en yakından, boşluk metni ya da None)."""
+        test = str(oc.get("test") or "") if isinstance(oc, dict) else ""
+        hits = self.test_hits(flow, test) if test and test not in ("eksik", "TODO") else []
+        return test, hits, None if hits else "testi yazılmamış" if test in ("", "eksik", "TODO") else f"{test} yok"
+
     def test_hits(self, flow: dict, name: str) -> list[tuple[str, str | None, int]]:
         """Akışın dalındaki test adının dosyaları, en yakından: servisin alt paketinin test klasörü, feature'ın test ağacı,
         feature'ı import eden test, sonra geri kalan. Aynı adlı test başka feature'da da olabilir (test_service.py:test_create);
@@ -1261,10 +1267,9 @@ class Project:
                     self.env_note = self.env_note or note.partition("\n")[0][:200]
                     self.env_hosts += [h for h in endpoints(note) if h not in self.env_hosts]
         for name, oc in spec["outcomes"].items():
-            test = str(oc["test"])
-            hits = self.test_hits(flow, test)
-            if not hits:
-                rows.append((f"dal {name}", False, "testi yazılmamış" if test in ("eksik", "TODO") else f"{test} yok"))
+            test, hits, gap = self.branch_test(flow, oc)
+            if gap:
+                rows.append((f"dal {name}", False, gap))
                 continue
             loc = f"{hits[0][0]}:{hits[0][2]}" + (f" (+{len(hits) - 1} aynı adlı; hepsi koşulur)" if len(hits) > 1 else "")
             if run:

@@ -1638,6 +1638,45 @@ class Adoption(unittest.TestCase):
         flows.write_text(flows.read_text() + "\n# niyet değişti\n")
         self.assertTrue(any(w[0] == "PK" and "features/library" in w[2] for w in lay.check(p.root)[1]))
 
+    def test_evidence_map_links_requirements_operations_and_tests(self):
+        p = Downloader()
+        p.write("arch/requirements.yaml", "actors: [user]\nrequirements:\n"
+                "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n"
+                "  - {id: FR-0002, feature: library, actor: user, does: \"medyayı indirir\", reads: [media], phase: P1}\n"
+                "  - {id: FR-0003, feature: library, actor: user, does: \"paylaşır\", phase: P2}\n")
+        p.edit("arch/flows/library/library.yaml", "browse:\n", "browse:\n  satisfies: [FR-0001]\n")
+        p.edit("arch/flows/library/library.yaml", "link:\n", "link:\n  satisfies: [FR-0002]\n")
+        p.edit("tests/unit/features/library/test_service.py", "def test_link_unknown_media", "def test_link_unknown_media_renamed")   # dalın testi silindi
+        ev = lay.evidence(p.root, "P1")
+        self.assertEqual([r["id"] for r in ev["frs"]], ["FR-0001", "FR-0002"])                # faza süzülür
+        text = "\n".join(lay.evidence_lines(ev))
+        self.assertIn("dal ok: test_browse_lists_newest_first  tests/unit/features/library/test_service.py:5", text)
+        self.assertIn("dal not_found: boşluk: test_link_unknown_media yok", text)
+        self.assertIn("koşma: faz kapısı henüz koşmadı", text)
+        self.assertEqual(sum("boşluk" in ln for ln in text.splitlines() if ln.lstrip().startswith(("dal ", "FR-"))), 1)   # tam dal boşluk sayılmaz
+        ops = {f"{o['pkg']}.{o['op']}": o for o in ev["ops"]}
+        newest = ops["infra/store.MediaRepo.newest"]                                          # işlem → akış → FR
+        self.assertEqual((newest["flows"], newest["frs"], newest["cover"]), (["library.library.browse"], ["FR-0001"], ["tests/unit/features/library/test_service.py:5"]))
+        self.assertEqual(len(ops["infra/objects.ObjectsClient.signed_url"]["cover"]), 1)              # silinen test kapsama girmez
+        self.assertNotIn("infra/store.DownloadsRepo.add", ops)                                  # faz görünümü: yalnız fazın akışlarının çağırdığı işlem
+        self.assertNotIn("infra/fetcher.FetcherClient.probe", ops)                             # fazın akışlarının çağırmadığı paket
+        p.edit("arch/flows/library/library.yaml", "not_found: {error: not_found, test: test_link_unknown_media}", "not_found: {error: not_found, test: eksik}")
+        p.edit("arch/flows/library/library.yaml", 'call: "MediaRepo.get",', 'call: "MediaRepo.get, MediaRepo.newest",')
+        ev = lay.evidence(p.root, "P1")
+        self.assertIn("dal not_found: boşluk: testi yazılmamış", "\n".join(lay.evidence_lines(ev)))
+        newest = next(o for o in ev["ops"] if o["op"] == "MediaRepo.newest")                     # tek adımda iki çağrı: ikisi de eşlenir
+        self.assertEqual(newest["flows"], ["library.library.browse", "library.library.link"])
+        with self.assertRaises(lay.LayoutError):
+            lay.evidence(p.root, None, "features/library")                                    # paket süzgeci yalnız lib ve infra
+        full = lay.evidence(p.root, None, "infra/store")
+        lines = "\n".join(lay.evidence_lines(full))
+        self.assertEqual({o["pkg"] for o in full["ops"]}, {"infra/store"})
+        self.assertIn("infra/store.TenantRepo.rows  src/app/infra/store/tenant.py:13  varlık 0 · kapsam 0  boşluk: testsiz işlem; kullanıcısı yok (bilgi)", lines)
+        self.assertRegex(lines, r"infra/store\.JobQueue\.claim .* varlık 1 · kapsam 0  kullanıcısı yok \(bilgi\)")
+        cli = subprocess.run([sys.executable, str(PKG / "scripts" / "layout.py"), "reqs", "--evidence", "--json", "--phase", "P1"], cwd=p.root, env=ENV,
+                             capture_output=True, text=True)
+        self.assertEqual(json.loads(cli.stdout)["frs"][0]["id"], "FR-0001", cli.stderr)
+
     def test_card_boundary_covers_types_enums_and_same_names(self):
         p = Downloader()
         af = lay.archfacts()

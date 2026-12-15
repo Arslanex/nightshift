@@ -954,12 +954,39 @@ class Plan:
         return sorted({p for t in self.load(pid)["tasks"].values() if t.get("status") != "dropped" for p in t.get("touches") or []
                        if p.split("/")[0] in ("lib", "infra") and p not in before})
 
+    def evidence_sample(self, pid: str, ph: dict) -> list[str]:
+        """Kapanan fazın kanıt örneklemi: en çok 3 FR → akış → ok dalının testi (dosya:satır). Onay isteyen risk sınıfındaki
+        görevlerin akışları önce; FR başına ona en özgü akış (az FR'ye hizmet eden, çok dallı)."""
+        lay, cfg, _ = self.std()
+        if cfg is None or cfg.ts:
+            return []
+        frs = lay.evidence(self.project.root, pid, ops=False)["frs"]
+        risky = {flow_id(f) for tid, t in ph["tasks"].items()   # alanın risk sınıfı (mimari görev değil)
+                 if t.get("status") != "dropped" and t.get("kind") != "arch" and self.risky(tid, t) for f in t.get("flows") or []}
+        uses: dict[str, int] = {}
+        for r in frs:
+            for fl in r["flows"]:
+                uses[fl["id"]] = uses.get(fl["id"], 0) + 1
+        lines = []
+        for r in sorted(frs, key=lambda r: (not any(fl["id"] in risky for fl in r["flows"]), r["id"]))[:3]:
+            mine = [fl for fl in r["flows"] if fl["id"] in risky] or r["flows"]
+            fl = min(mine, key=lambda fl: (uses[fl["id"]], -len(fl["branches"]), fl["id"])) if mine else None
+            b = next((b for b in fl["branches"] if b["name"] == "ok"), fl["branches"][0] if fl["branches"] else None) if fl else None
+            tail = ("boşluk: akışı yok" if not fl else f"akış {fl['id']} → boşluk: dalı yok" if not b else
+                    f"akış {fl['id']} → dal {b['name']}: " + (f"boşluk: {b['gap']}" if b["gap"] else f"{b['test']} {b['loc']}"))
+            lines.append(f"{r['id']} {' '.join(str(r.get('does') or '').split())} → {tail}")
+        return lines
+
+    def closings(self) -> list[tuple[str, dict]]:
+        """Kapanmış fazlar ve kapanış kayıtları (index sırasıyla; atlanan kapı dahil)."""
+        return [(pid, c) for pid in self.index() for c in [self.load(pid).get("closing") or {}] if c]
+
     def pending_cards(self) -> list[tuple[str, dict]]:
         """Kapanmış fazların onay bekleyen paket kartları: (paket, kart). Onaylanınca düşer."""
         lay, cfg, _ = self.std()
         if cfg is None:
             return []
-        pkgs = dict.fromkeys(pkg for pid in self.index() for pkg in (self.load(pid).get("closing") or {}).get("cards") or [])
+        pkgs = dict.fromkeys(pkg for _, c in self.closings() for pkg in c.get("cards") or [])
         return [(pkg, lay.archfacts().load_card(cfg, pkg)) for pkg in pkgs if not self.approved(pkg)]
 
     def reviewed_behavior(self, t: dict) -> str | None:
@@ -2544,8 +2571,14 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
         else:   # kapıdan döndükten sonra başka faza taşınan FR'ler kapanışta görünür
             moved = sorted(set((ph.pop("gate", None) or {}).get("frs") or []) - set(frs))
             cards = [p for p in pl.new_cards(pid) if not pl.approved(p)]
+            try:   # örneklem bilgidir, kapıyı tutmaz
+                sample = pl.evidence_sample(pid, ph)
+            except Exception as exc:   # noqa: BLE001
+                sample = [f"örneklem çıkarılamadı: {' '.join(str(exc).split())[:200]}"]
+            head = c.git(["rev-parse", "HEAD"], project.root)[1].strip()
             ph.update(status="done", closing={"at": c.stamp(), "data": data, "tests": tests or "-", **({"moved": moved} if moved else {}),
-                                              **({"cards": cards} if cards else {}),
+                                              **({"cards": cards} if cards else {}), **({"evidence": sample} if sample else {}),
+                                              **({"commit": head} if head else {}),
                                               **({"dirty": len(dirty)} if dirty else {})})   # kapı çalışma ağacını sınadı
         index[pid] = {**index[pid], "status": ph["status"]}
         pl.save(pid, ph)
