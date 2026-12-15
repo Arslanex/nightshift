@@ -1274,7 +1274,7 @@ Bu komutlar `.claude/plan/` altındaki fazlı planla çalışır; plan yoksa `pl
 
 ### nightshift next
 
-**Ne yapar.** Etkin fazda şimdi aynı anda başlatılabilecek görevleri ve bekleyenleri listeler. Bakım şeridinin (`M`) onaylı görevleri faz görevlerinden sonra gelir. Beş küme: `başlatılabilir (aynı anda)`, `devam ettirilebilir` (beklediği görev bitti: `nightshift claim`), `sürüyor`, `bekliyor` (nedenleriyle: katman sırası, `after`, paket meşgul, dosya çakışması, onaysız görev), `onay bekleyen öneri`. Kilidi düşmüş işleri önce `stalled` yapar. Hiçbir iş kalmadıysa ve faz bittiyse `faz geçişi: nightshift plan advance` önerir. Faz kapısından dönen fazda açık farkları ve ne yapılacağını söyler (`P1: faz kapısında açık fark …`): düzeltme sürüyorsa bekle, değişiklik varsa kapıyı yeniden koş, yoksa dur ve kullanıcıya sor.
+**Ne yapar.** Etkin fazda şimdi aynı anda başlatılabilecek görevleri ve bekleyenleri listeler. Bakım şeridinin (`M`) onaylı görevleri faz görevlerinden sonra gelir. Beş küme: `başlatılabilir (aynı anda)`, `devam ettirilebilir` (beklediği görev bitti: `nightshift claim`), `sürüyor`, `bekliyor` (nedenleriyle: katman sırası, katman kapısı, `after`, paket meşgul, dosya çakışması, onaysız görev), `onay bekleyen öneri`. Kilidi düşmüş işleri önce `stalled` yapar. **Katman kapısı:** fazda bir katmanın görevleri bitip ana dala birleşince, üst katmanın ilk görevi verilmeden önce `next` (ya da `take`) ana dalda bütün test takımını bir kez koşar (`tests.run`, varsa `tests.env` ile; çıktı stderr'e). Sonuç faz dosyasına (`tier_gates`) yazılır; geçen kapı o katman için bir daha koşmaz. Kalan testler üst katmanı tutar: düzeltme görevi (`--kind fix`, kapıdan muaf) birleşince kapı yeniden koşar. Ortam ya da süre sorunu kaydedilmez, sonraki çağrı yeniden dener. Atlanan testler faz çıkışında sorulur. Şerit, yan uygulama görevi ve `tests.run`'sız proje kapısızdır. Hiçbir iş kalmadıysa ve faz bittiyse `faz geçişi: nightshift plan advance` önerir. Faz kapısından dönen fazda açık farkları ve ne yapılacağını söyler (`P1: faz kapısında açık fark …`): düzeltme sürüyorsa bekle, değişiklik varsa kapıyı yeniden koş, yoksa dur ve kullanıcıya sor.
 
 **Kim çalıştırır.** Ana oturum ve dört ajan.
 
@@ -1422,7 +1422,7 @@ $ nightshift next --json
 
 **Ne yapar.** Bir plan görevini işe çevirir: görevin dosyalarından ve sınıfından iş kaydını açar (`nightshift open` ile aynı hesap; `arch` türü görev onay ister), worktree'yi kurar, daha önce biten alt katman görevlerinin dallarını worktree'ye birleştirir, görevi `taken` yapar. Görev kartı: `nightshift plan show <görev>`.
 
-Reddedilir: faz aktif değilse, görev `todo`/`failed` değilse, `nightshift next` o görevi başlatılabilir saymıyorsa (katman sırası, `after`, paket meşgul, onaydan sonra eklenmiş, birleşmemiş önceki iş). Bağımlılık dalı çakışırsa iş `abandoned` yapılır ve komut 5 döner.
+Reddedilir: faz aktif değilse, görev `todo`/`failed` değilse, `nightshift next` o görevi başlatılabilir saymıyorsa (katman sırası, kalan katman kapısı, `after`, paket meşgul, onaydan sonra eklenmiş, birleşmemiş önceki iş). Bağımlılık dalı çakışırsa iş `abandoned` yapılır ve komut 5 döner.
 
 **Kim çalıştırır.** Ana oturum.
 

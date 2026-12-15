@@ -1,6 +1,7 @@
 """nightshift plan testleri: kimlik, katman sırası, çakışma, kayıt dosyaları, bağımlılık dalları, bayrak, arşiv.
 Çalıştır: python3 -m unittest discover tests"""
 import importlib.machinery
+import json
 import importlib.util
 import os
 import re
@@ -1315,6 +1316,31 @@ class AutonomousPlan(unittest.TestCase):
         change(r, "W-0002", "src/app/infra/fetcher/client.py")
         r.out("close", "W-0002", "--merge")
         self.assertIn("plan bitti", r.out("plan", "advance"))
+
+    def test_tier_gate_runs_all_tests_once_on_main_before_the_upper_tier(self):
+        r = Repo()
+        stub_tests(r, output="FAILED tests/unit/x.py::test_a\n", code=1)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        res = r.nightshift("next", "--json")                      # alt katman birleşti: bütün takım ana dalda bir kez
+        self.assertIn("katman kapısı (P1 katman 2): ana dalda bütün testler", res.stderr)   # çıktı stderr'de: JSON bozulmaz
+        self.assertIn("katman kapısı: ana dalda testler kalıyor", json.loads(res.stdout)["waiting"][0]["why"][0])
+        self.assertIn("FAILED tests/unit/x.py::test_a", r.out("next"))  # neden kayıtta
+        self.assertNotIn("katman kapısı (", r.nightshift("next").stderr)   # aynı commit'te yeniden koşmaz
+        self.assertIn("testler kalıyor", r.nightshift("take", "P1-F01", ok=False).stderr)
+        r.out("plan", "add", "P1", "--title", "Düzelt", "--touch", "features/library", "--kind", "fix")
+        self.assertIn("P1-F02", ready(r))                         # üst katmandaki düzeltme kapıdan muaf
+        (r.root / "tests/stub.py").write_text("print('ok   tests/unit/x.py::test_a')\n")   # düzeltme ana dala girdi
+        r.commit("düzeltme")
+        self.assertIn("katman kapısı geçti", r.nightshift("next").stderr)
+        self.assertIn("P1-F01", ready(r))
+        self.assertIn("ok: true", (r.root / ".claude/plan/P1.yaml").read_text())
 
     def test_advance_merges_unmerged_branches_and_stops_on_conflict(self):
         r = Repo()

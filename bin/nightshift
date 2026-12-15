@@ -2007,6 +2007,7 @@ def cmd_next(project: Project, a) -> int:
     with project.mutex():
         drop_stale(project)
         pl.sync()   # FR'leri başka faza taşınan, görevleri bitmiş faz done olur: döngü onu geçişe götürür
+    plan_module().tier_gates(sys.modules[__name__], pl, project, a.who or who_default())
     res = pl.schedule(a.phase)
     if a.json:
         print(json.dumps({k: [{"id": tid, "touches": t.get("touches"), "title": t.get("title"), "why": why} for tid, t, why in v]
@@ -2067,6 +2068,7 @@ def cmd_take(project: Project, a) -> int:
     """Görevi işe çevirir: iş kaydı, kilit, worktree; tamamlanmış alt katman dallarını worktree'ye birleştirir."""
     pl = the_plan(project)
     pl.require()
+    plan_module().tier_gates(sys.modules[__name__], pl, project, a.who or who_default())
     with project.mutex():
         pid, ph, t = pl.find(a.task)
         if ph.get("status") not in ("active", "lane"):

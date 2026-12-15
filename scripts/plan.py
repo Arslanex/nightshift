@@ -21,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PHASE = re.compile(r"^P(\d+)$")
@@ -86,6 +87,8 @@ def render_phase(c, pid: str, ph: dict) -> str:
         lines.append(f"accepted_skips: {emit(c, ph['accepted_skips'])}   # faz çıkışında kullanıcının sözüyle kabul edilen atlanan testler")
     if ph.get("gate"):
         lines.append(f"gate: {emit(c, ph['gate'])}   # faz kapısının son koşusundaki açık farklar: faz bunlar kapanmadan biter sayılmaz")
+    if ph.get("tier_gates"):
+        lines.append(f"tier_gates: {emit(c, ph['tier_gates'])}   # katman kapısı: ana dalda bütün testlerin son koşusu")
     if ph.get("assumptions"):
         lines.append(f"assumptions: {emit(c, ph['assumptions'])}   # gece verilen kararlar (nightshift plan assume); settled: kullanıcının sözü")
     if ph.get("closing"):
@@ -395,6 +398,39 @@ class Plan:
     def tiers(self, t: dict) -> tuple[int, int]:
         ts = [self.tier(p) for p in t.get("touches") or []] or [0]
         return min(ts), max(ts)
+
+    def below(self, pid: str, ph: dict, tid: str, t: dict) -> list[tuple[str, dict]]:
+        """Görevin katman sırasında beklediği alt katman görevleri (bitenler dahil). Yan uygulama (side/...) ve şerit katman
+        sırasına girmez: sırası yalnız --after ile."""
+        if self.side_only(t) or ph.get("status") == "lane":
+            return []
+        hi = self.tiers(t)[1]
+        return [(uid, u) for uid, u in ph["tasks"].items()
+                if uid != tid and u.get("status") != "dropped" and self.tiers(u)[0] < hi
+                and (u.get("status") != "proposed" or self.completes(pid, ph, uid, u))   # sorusuz alınacak tamamlama alt katmandır
+                and u.get("on") != tid and not self.side_only(u)]  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
+
+    def tier_gate_key(self, ph: dict, t: dict, below: list[tuple[str, dict]]) -> str | None:
+        """Katman kapısının anahtarı (görevin üst katmanı): alt katmanı bitti ve en az biri birleşti; kapısızsa None.
+        Düzeltme görevi kapıdan muaftır (kalan kapıyı o kapatır); tests.run'sız proje kapısızdır."""
+        _, cfg, _ = self.std()
+        if t.get("kind") == "fix" or not (cfg and (cfg.manifest.get("tests") or {}).get("run")):
+            return None
+        if not any(u.get("status") == "done" for _, u in below) or any(u.get("status") not in FINISHED for _, u in below):
+            return None
+        return str(self.tiers(t)[1])
+
+    def tier_gate_block(self, pid: str, ph: dict, t: dict, below: list[tuple[str, dict]]) -> str | None:
+        key = self.tier_gate_key(ph, t, below)
+        if key is None:
+            return None
+        rec = (ph.get("tier_gates") or {}).get(key) or {}
+        if rec.get("ok"):
+            return None
+        if rec and rec.get("commit") == self.c.git(["rev-parse", "HEAD"], self.project.root)[1].strip():
+            return (f"katman kapısı: ana dalda testler kalıyor ({rec['commit'][:8]}: {rec.get('tail') or '?'}); düzeltme görevi "
+                    f"ekle (nightshift plan add {pid} --kind fix …), birleşince kapı yeniden koşar")
+        return "katman kapısı: alt katman birleşti, ana dalda bütün testler koşmadı (nightshift next ya da take koşar)"
 
     def code(self, touches: list[str]) -> str:
         _, _, pc = self.std()
@@ -1216,15 +1252,13 @@ class Plan:
             if why is not None:   # None: kapsam içi
                 reasons.append("plan onayından sonra eklendi" + (f" (kapsam dışı: {why})" if why else "")
                                + f"; kullanıcı onaylayınca başlar (nightshift plan approve {tid} ya da faz)")
-        lo, hi = self.tiers(t)
-        # yan uygulama (side/...) katman sırasına girmez: sırası yalnız --after ile (ör. ekran API görevinden sonra)
-        lower = [] if self.side_only(t) or ph.get("status") == "lane" else sorted(   # şerit görevleri birbirinden bağımsız
-            uid for uid, u in ph["tasks"].items()
-            if uid != tid and u.get("status") not in FINISHED and self.tiers(u)[0] < hi
-            and (u.get("status") != "proposed" or self.completes(pid, ph, uid, u))   # sorusuz alınacak tamamlama alt katmandır
-            and u.get("on") != tid and not self.side_only(u))  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
+        below = self.below(pid, ph, tid, t)
+        lower = sorted(uid for uid, u in below if u.get("status") not in FINISHED)
         if lower:
             reasons.append("katman sırası: alt katman bitmedi (" + ", ".join(lower) + ")")
+        else:
+            gate = self.tier_gate_block(pid, ph, t, below)
+            reasons += [gate] if gate else []
         waits = [a for a in t.get("after") or [] if self.status_of(a) != "done"]
         if waits:
             reasons.append("after: " + ", ".join(waits))
@@ -2230,18 +2264,18 @@ def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | N
     return rc, tail
 
 
-def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
-    """Faz çıkışı: bütün test takımını ana dalda bir kez koşar. Kalan test ya da kabul edilmemiş atlanan test hatadır
-    (atlanan test, ortamı olmadığı için hiç koşmamış testtir). tests.env varsa önce ortamı kaldırır ve göçleri koşar,
-    testleri env.run ile (servis adresleriyle) koşar, en sonda her durumda ortamı kapatır. tests.run yoksa koşmaz."""
+def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, str] | str:
+    """Bütün test takımını ana dalda bir kez koşar: (çıkış, çıktı, sınır) ya da tests.run yoksa açıklama. tests.env varsa
+    önce ortamı kaldırır ve göçleri koşar, testleri env.run ile (servis adresleriyle) koşar, en sonda her durumda ortamı
+    kapatır. Bildirim, ortam ya da süre sorunu ret olur (label: koşunun adı, stake: reddin sonu); kalan testler çıkış kodudur."""
     import signal
     _, cfg, _ = pl.std()
     bad = pl.manifest_error()
     if bad:   # bozuk bildirim testsiz geçiş olmaz
-        raise c.Refuse(f"faz çıkış testleri koşulamadı, faz arşivlenmedi: {bad}", c.EXIT_LIMIT)
+        raise c.Refuse(f"{label} koşulamadı, {stake}: {bad}", c.EXIT_LIMIT)
     tests = (cfg.manifest.get("tests") or {}) if cfg else {}
     if not tests.get("run"):
-        return "faz çıkış testleri koşulmadı: architecture.yaml tests.run tanımlı değil"
+        return f"{label} koşulmadı: architecture.yaml tests.run tanımlı değil"
     root = c.tests_root(cfg.manifest)   # kapıdaki gibi göreli
     env = tests.get("env") or {}
     line = exit_command(c, str(env.get("run") or tests["run"]), str(root))
@@ -2258,8 +2292,8 @@ def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
                 rc, tail = gate_step(c, project, step, env[step], limit * 60)
                 if rc != 0:
                     raise c.Refuse(f"ortam kapısı ({step}) " + ("süre sınırını aştı" if rc is None else f"başarısız (çıkış {rc})")
-                                   + f"; faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
-        print(f"faz çıkış testleri: {line}", flush=True)
+                                   + f"; {stake}:\n  {tail}", c.EXIT_LIMIT)
+        print(f"{label}: {line}", flush=True)
         rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
     finally:
         try:
@@ -2272,7 +2306,17 @@ def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
             for s, h in old.items():
                 signal.signal(s, h)
     if rc is None:
-        raise c.Refuse(f"faz çıkış testleri süre sınırını aştı ({limit:g} dk); faz arşivlenmedi", c.EXIT_LIMIT)
+        raise c.Refuse(f"{label} süre sınırını aştı ({limit:g} dk); {stake}", c.EXIT_LIMIT)
+    return rc, out, line
+
+
+def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
+    """Faz çıkışı: bütün test takımı ana dalda bir kez. Kalan test ya da kabul edilmemiş atlanan test hatadır (atlanan
+    test, ortamı olmadığı için hiç koşmamış testtir). tests.run yoksa koşmaz."""
+    res = run_suite(c, pl, project, "faz çıkış testleri", "faz arşivlenmedi")
+    if isinstance(res, str):
+        return res
+    rc, out, _ = res
     if rc != 0:
         tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
         raise c.Refuse(f"faz çıkışında testler kalıyor (çıkış {rc}); faz arşivlenmedi:\n  {tail}", c.EXIT_LIMIT)
@@ -2307,6 +2351,62 @@ def flow_gaps(c, project, flows: list[str]) -> list[str]:
         raise c.Refuse(f"faz kapısı koşulamadı (layout verify): {(proc.stderr or proc.stdout).strip()[-200:]}; faz arşivlenmedi", c.EXIT_LIMIT)
     return [f"{r['flow']}: {row['check']} {row['detail']}" for r in report if r.get("ok") is False
             for row in r.get("rows") or [] if row.get("ok") is False]
+
+
+def tier_gates(c, pl: Plan, project, who: str) -> None:
+    """Bekleyen katman kapılarını koşar (bütün takım ana dalda bir kez) ve sonucu fazın tier_gates alanına yazar. Yalnız kalan
+    testler commit'e bağlanır (düzeltme birleşince commit değişir, kapı yeniden koşar); ortam, süre ya da bildirim sorunu
+    yazılmaz, sonraki çağrı yeniden dener. Çıktı stderr'e gider (next --json bozulmasın). Aynı anda tek kapı koşar."""
+    import contextlib
+    head = c.git(["rev-parse", "HEAD"], project.root)[1].strip()
+    pending = set()
+    for pid, ph in pl.live().items():
+        for tid, t in ph["tasks"].items():
+            if ph.get("status") != "active" or not pl.startable(pid, ph, tid, t):
+                continue
+            below = pl.below(pid, ph, tid, t)
+            key = pl.tier_gate_key(ph, t, below)
+            rec = ((ph.get("tier_gates") or {}).get(key) or {}) if key else {}
+            if key and not rec.get("ok") and rec.get("commit") != head:
+                pending.add((pid, key))
+    if not pending:
+        return
+    lock = project.locks / "tier-gate.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    limit = float(project.setting("gate_timeout_minutes")) * 60
+    if lock.exists() and time.time() - lock.stat().st_mtime > limit + 300:
+        lock.unlink(missing_ok=True)   # çöken koşunun kilidi
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return   # başka çağrı koşuyor: görevler beklemede kalır
+    os.close(fd)
+    rec = None
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            print(f"katman kapısı ({', '.join(f'{p} katman {k}' for p, k in sorted(pending))}): ana dalda bütün testler", flush=True)
+            try:
+                res = run_suite(c, pl, project, "katman kapısı testleri", "üst katman başlamaz; sonraki çağrı yeniden dener")
+            except c.Refuse as exc:
+                print(str(exc), flush=True)
+                return
+            if isinstance(res, str):
+                return
+            rc, out, _ = res
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            rec = {"commit": head, "ok": rc == 0}
+            if rc:
+                rec["tail"] = " | ".join(lines[-3:])[:300] or f"çıkış {rc}"
+            print("katman kapısı geçti" if rc == 0 else f"katman kapısında testler kalıyor (çıkış {rc}):\n  " + "\n  ".join(lines[-15:]), flush=True)
+    finally:
+        lock.unlink(missing_ok=True)
+        if rec:
+            with project.mutex():
+                for pid, key in pending:
+                    ph = pl.load(pid)
+                    ph.setdefault("tier_gates", {})[key] = rec
+                    pl.save(pid, ph)
+                    project.event(who, pid, "plan", why=f"katman kapısı {key}: " + ("geçti" if rec["ok"] else "kaldı"))
 
 
 def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
