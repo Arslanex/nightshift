@@ -1218,6 +1218,23 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("P1   done", r.out("plan"))                                 # arşivlenmedi
         self.assertIn("BİRLEŞMEDİ", r.out("digest"))
 
+    def test_check_refuses_uncommitted_uv_lock(self):
+        """`uv run` kapısı izlenmeyen kilidi her worktree'de yazar: onaydan önce hata olarak görünür."""
+        r = Repo()
+        stub_tests(r, run="DATABASE_URL=x uv run --project backend pytest -q {ids}")   # başta ortam ayarı olabilir
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        (r.root / "backend").mkdir()
+        (r.root / "backend/uv.lock").write_text("version = 1\n")
+        r.git("add", "backend/uv.lock")                                           # yalnız index'te: worktree'de yine olmaz
+        res = r.nightshift("plan", "check", ok=False)
+        out = res.stdout + res.stderr
+        self.assertIn("kilit dosyası commit'te yok: backend/uv.lock", out)
+        self.assertIn("uv lock --project backend", out)
+        r.commit("kilit")
+        self.assertNotIn("kilit dosyası", r.out("plan", "check"))
+
     def test_advance_runs_the_suite_and_refuses_unaccepted_skips(self):
         r = Repo()
         stub_tests(r, "SKIPPED [2] tests/integration/test_db.py:12: DATABASE_URL yok\n1 passed, 2 skipped in 0.1s\n",

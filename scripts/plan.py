@@ -1594,6 +1594,9 @@ class Plan:
                      for d in self.unsettled()] + self.superseded_leftovers()
         if cfg is not None and gate_missing(cfg):
             warnings.append(GATE_MISSING)
+        lock = lock_missing(cfg) if cfg is not None else None
+        if lock:
+            errors.append(lock)
         all_ids = {tid: (pid, t) for pid, ph in self.live().items() for tid, t in ph["tasks"].items()}
         for pid, ph in self.live().items():
             if only and pid != only:
@@ -2029,6 +2032,22 @@ def gate_missing(cfg) -> bool:
     """Servisleri olan (dağıtım betiği ya da veritabanı paketi) ama ortam kapısı tanımlamamış proje."""
     return not (cfg.manifest.get("tests") or {}).get("env") and \
         ((cfg.project / "deploy/scripts/dev/start-services.sh").exists() or (cfg.src / "infra/database").exists())
+
+
+def lock_missing(cfg) -> str | None:
+    """`uv run` kilit dosyası commit'te yoksa her worktree'de onu yazar: tester ağacı kirli bulur, her iş durur."""
+    m = re.match(r"\s*(?:env\s+)?(?:\w+=\S*\s+)*uv run\b(?:.*?--project[= ](\S+))?",
+                 str((cfg.manifest.get("tests") or {}).get("run") or ""))
+    if not m:
+        return None
+    proj = (m.group(1) or "").removeprefix("./").rstrip("/")
+    lock = f"{proj}/uv.lock" if proj else "uv.lock"
+    git = lambda *args: subprocess.run(["git", *args], cwd=cfg.project, capture_output=True).returncode == 0
+    if git("cat-file", "-e", f"HEAD:{lock}") or git("check-ignore", "-q", lock):   # yok sayılan kilit ağacı kirletmez
+        return None
+    where = f" --project {proj}" if proj else ""
+    return (f"kilit dosyası commit'te yok: {lock} (test kapısı `uv run` onu her worktree'de yazar, tester ağacı kirli bulur ve "
+            f"her iş durur): `uv lock{where}`, sonra commit'le")
 
 
 def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | None, str]:
