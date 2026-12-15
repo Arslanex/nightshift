@@ -2,6 +2,20 @@
 
 Bu belge sistemin dış dünyaya açılan kapılarını anlatır: `interface/` (dışarının başlattığı girişler: HTTP API, webhook, WebSocket, ajan araçları, olay tüketicisi, operatör komutu) ve `worker/` (bizim başlattığımız işler: kuyruk ve zamanlanmış iş). Bir uç, webhook, komut ya da arka plan işi ekleyen geliştirici okumalıdır. Genel resim için [overview.md](overview.md), kural kodları için [rules.md](rules.md).
 
+## `http` ile `api` aynı şey değildir
+
+`interface/` altında yan yana duran klasörlerin ikisi farklı roldedir:
+
+```text
+interface/
+├── http/       çekirdek: sunucu, hata tablosu (STATUS), security/. Rota yoktur; hiçbir özelliği bilmez.
+├── api/        yüzey: gerçek uçlar (routes/), oturum ve rol denetimi (deps.py)
+├── webhooks/   yüzey: sağlayıcıdan gelen çağrılar (providers/)
+└── cli/        yüzey: operatör komutları (HTTP kullanmaz)
+```
+
+`http` bir kapı değil, HTTP kapılarının ortak makine dairesidir; `api`, `admin`, `webhooks`, `realtime` ve `mcp` onu kullanır. `cli` ve `events` HTTP kullanmaz. Yüzeyler `http`'nin içinde değil yanında durur, çünkü paket kimliği `katman/paket` (iki seviye) ve görev kilidi, paket kartı ve içe aktarma yönü bu birim üzerinden çalışır. Yüzeyleri `http/` altına almak ayrı ve büyük bir değişikliktir (yapılmadı; aşağıdaki karar tablosuna bak).
+
 ## Amaç
 
 **Yüzey girdiyi alır, servisi çağırır, sonucu döner. Başka iş yapmaz.** Karar, transaction ve veri erişimi feature'dadır. Bu yüzden bir yüzey dosyası kısa ve okunaklıdır: rota, doğrulama, servis çağrısı.
@@ -17,6 +31,7 @@ Aşağıdaki kararlar birbiriyle çelişmez; çelişki gibi görünen sorular bu
 | Soru | Karar | Neden |
 |---|---|---|
 | HTTP bir yüzey mi? | Hayır. `interface/http` **taşıma çekirdeğidir**: sunucu, ortak zincir, hata tablosu, `deps.py`, `security/`. Rota ve feature bilmez. | HTTP üstünden giren birden çok yüzey var (api, admin, webhooks, realtime, mcp); ortak olan tek yerde durur |
+| Yüzeyler `interface/http/<yüzey>/` altına girsin mi? | Şimdilik hayır (ertelendi, reddedilmedi). Klasör ağacı bağımlılığı daha doğru gösterirdi, ama paket kimliği iki seviyelidir (`katman/paket`); üçüncü seviye paket anahtarı, görev kilidi, paket kartı ve içe aktarma yönü denetimini değiştirir ve var olan projeler için taşıma ister | Ayrı bir sürümde, `layout migrate` taşıma adımıyla yapılacak iş |
 | Webhook'lar api'nin içinde mi? | Hayır. `interface/webhooks` ayrı yüzey paketidir, api'nin yanında durur ve aynı çekirdeği kullanır | Kimlik doğrulaması (imza, oturum değil), zinciri (replay, dedupe), hata davranışı (hızlı 2xx) ve ölçeklenmesi farklı |
 | Ayrı paketse ayrı süreç mi? | Küçükken aynı süreç: `main.py` bütün HTTP yüzeylerini tek uygulamada önekleriyle bağlar. Büyüyünce ayrı süreç: `python -m app.main http webhooks`. Kod değişmez, yalnız dağıtım | Paket sınırı kodun sınırıdır, süreç sınırı dağıtımın; ikisi ayrı karar |
 | Yüzeyler birbirini kullanabilir mi? | Hayır (B2) | Bir yüzeyi ayrı sürece taşırken diğerlerini sürüklememek için |
