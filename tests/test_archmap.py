@@ -893,6 +893,26 @@ class NightshiftIntegration(unittest.TestCase):
         _, strict = lay.job_gate(p.root, ["identity.identity.login"], base, strict=True)
         self.assertTrue(any("akış sözleşmesi değişti" in r for r in strict))
 
+    def test_close_refuses_claimless_tests_and_asks_when_tests_weaken(self):
+        p = Identity()
+        base = p.git("rev-parse", "HEAD").strip()
+        p.edit(TEST, "def test_register_ok():", "def test_register_works():")                 # ad değişikliği: toplam düşmez
+        with open(p.root / TEST, "a") as fh:
+            fh.write("\n\ndef test_register_twice():\n    svc = make()\n    run(svc.register(CredentialsIn(\"b@x.io\", \"pw\")))\n")
+        p.commit("ad ve yeni test")
+        problems, reasons = lay.job_gate(p.root, ["identity.identity.login"], base)
+        self.assertIn(f"iddiasız test: {TEST}::test_register_twice (iddia yok: assert, assert*, raises ya da iddialı yardımcı; "
+                      "atlanan test de iddiasızdır)", problems)
+        self.assertFalse([x for x in problems if "test_logout_ok" in x])   # tabanda zaten iddiasız, iş dokunmadı: bu işin değil
+        self.assertFalse([r for r in reasons if "zayıfladı" in r])
+        p.edit(TEST, '    assert exc.value.code == "email_taken"\n', "")
+        p.commit("iddia silindi")
+        reasons = lay.job_gate(p.root, ["identity.identity.login"], base)[1]
+        self.assertIn(f"testler zayıfladı (test 6→7, iddia 6→5): iddia azaldı {TEST}::test_register_email_taken (2→1)", reasons)
+        p.edit(TEST, "def test_login_ok():", "@pytest.mark.skip\ndef test_login_ok():")      # atlanan test iddiasızdır
+        p.commit("atla")
+        self.assertIn(f"iddia azaldı {TEST}::test_login_ok (1→0)", lay.job_gate(p.root, ["identity.identity.login"], base)[1][-1])
+
     def test_placeholder_test_binding_counts_as_unbound(self):
         af = lay.archfacts()
         flow = lambda t, extra="": {"entry": "POST /x", "outcomes": {"ok": {"test": t}, "bad": {"error": "e" + extra}}}

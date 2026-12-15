@@ -3522,6 +3522,10 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     problems += [f"akış {i} (değişiklikten etkilenen akış) [{lb}] {d}" for i, lb, d in others]
     try:
         reasons = am.contract_changes(cfg, proj, base, strict) if base else []
+        if base:   # testlerin silinmesi ya da zayıflaması onay ister, iddiasız test yazara döner
+            weak, why = am.test_changes(cfg, base, am.changed_files(cfg, base))
+            problems += weak
+            reasons += why
     except ValueError as exc:
         problems.append(str(exc))
         reasons = []

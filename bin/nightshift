@@ -1110,6 +1110,8 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
         return bool(m) and set(x.strip() for x in m.group(1).split(",")) <= own_flows
     def covered(r: str) -> bool:   # plan onayı kapsar: işin kendi akışlarında adım eşitlemesi (yüksek risk), test türünde test bağı
         return own(r, "akış adımları koda eşitlendi") or (t.get("kind") == "test" and own(r, r"akış testi (?:değişti|bağı değişti|bağlandı)"))
+    if any(r.startswith(("testler zayıfladı", "akış testi silindi")) for r in reasons):   # test kaybı hiçbir görevde plan onayıyla geçmez
+        return None
     if reasons and t.get("kind") != "arch" and not all(covered(r) for r in reasons):
         return None
     return pid

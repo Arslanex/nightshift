@@ -1815,6 +1815,24 @@ risk:
             else:
                 self.assertIn("akış adımları koda eşitlendi: arch/flows/library/library.yaml (library.library.link)", res.stderr)
 
+    def test_plan_approval_never_covers_lost_tests(self):
+        """Test silmek ya da iddiasını azaltmak hiçbir görevde (mimari görev dahil) plan onayıyla geçmez: insana gider."""
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "K", "--activate")
+        r.out("plan", "add", "P1", "--kind", "arch", "--title", "Harita", "--touch", "lib/media_plan")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("take", "P1-L01")
+        f = r.wt("W-0001") / "tests/unit/lib/media_plan/test_plan.py"
+        text = f.read_text()
+        f.write_text(text[:text.index("\ndef test_")])
+        r.commit("test sil", cwd=r.wt("W-0001"))
+        r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "lint=pass", cwd=r.wt("W-0001"))
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        res = r.nightshift("close", "W-0001", ok=False)
+        self.assertIn("insan onayı yok — gerekçe: testler zayıfladı", res.stderr)
+
     def test_plan_approval_covers_a_test_task_rebinding_its_own_flow(self):
         """Yüksek riskli alanda akış dosyası her değişiklikte onay ister; yalnız kendi akışının test bağı çevrildiyse
         gerekçe bunu söyler ve onaylı test görevi plan onayıyla kapanır. Başka akışın bağı insana gider."""

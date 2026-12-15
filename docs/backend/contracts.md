@@ -288,9 +288,12 @@ flow-diff: niyet değişikliği var (dal, hata kodu, giriş, test ya da paket; o
 - Akış niyeti değişti (yukarıdaki üçüncü tür).
 - Taban listesi (`arch/baseline.json`) büyüdü.
 - Tabandaki bir akışın dal testi değişti ya da silindi (gerekçe `akış testi değişti: <dosya>::<test> (<akış>, …)` ya da `akış testi silindi: …`; sonda o testi bağlayan akış kimlikleri durur).
+- Tabandaki testler toplamda azaldı ya da iddiaları düştü, akışa bağlı olmayanlar dahil (`testler zayıfladı (test 6→5, iddia 6→5): …`; ad değişikliği ve taşıma sayılmaz). Bu gerekçeyi plan onayı hiçbir görevde kapsamaz.
 - Bir dalın dolu `test:` bağı başka teste çevrildi ya da boşaltıldı (`akış testi bağı değişti: <dosya>::<akış> (<akış kimliği>)`).
 - API sözleşmesi kırıldı (aşağıda).
 - `arch/architecture.yaml` ya da `arch/decisions.yaml` değişti.
+
+**İddia** (test kökündeki `test_*.py` ve `*_test.py`): sabit olmayan `assert`, `assert*` çağrısı, `raises`/`warns`/`expect`/`fail` ya da iddialı yardımcı (aynı dosyada ya da test kökünün conftest ve yardımcı modüllerinde; düz adla ya da `self.` ile çağrılan). Koşulsuz atlanan test (`skip`, `skipTest`, koşulsuz ya da sabit koşullu `skipif`/`skipIf`/`skipUnless`/`xfail`; test, sınıf ya da modül düzeyinde) iddiasızdır; platforma bağlı koşullu atlama sayılmaz. Yeni ya da değişen test iddiasızsa bu onay değil kapanış sorunudur (`iddiasız test: …`): yazar düzeltir.
 
 Yüksek riskli iş sınıfında (onay isteyen alan) her akış dosyası değişikliği "akış sözleşmesi değişti" diye gerekçede görünür. Onaylı bir planın görevi olan işte insan onayının yerini plan onayı alabilir (`bin/nightshift` `plan_approval`; [../execution/overnight.md](../execution/overnight.md)): `arch` türündeki görev kendi akış ve mimari değişikliğiyle kapsanır; `test` türündeki görev yalnız kendi akışlarının testini değiştirdiyse ya da bağını çevirdiyse (silmediyse) kapsanır; onayda riskli gösterilen, kapsam içi ya da faz içi tamamlama görevi yalnız kendi akışlarının adımlarını koda eşitlediyse ya da açıklamasını yazdıysa (gerekçe `akış adımları koda eşitlendi: <dosya> (<akışlar>)`) kapsanır. Başka akışın testi, bir testin silinmesi ve niyet değişikliği yine insana gider. Yalnız açıklama ve adımları koda eşitleme değişiklikleri onay istemez; onay anında inceleyici bunu `verify`'ın `sıra` satırından ayrıca doğrular.
 
