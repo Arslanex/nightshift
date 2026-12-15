@@ -1302,7 +1302,13 @@ class AutonomousPlan(unittest.TestCase):
         self.assertIn("(1 görev, archive/P1.yaml)", r.out("plan"))             # biten faz yine de arşivlendi
         self.assertIn("P2 planı: gözden geçir ve onayla", r.out("digest"))
         r.out("plan", "approve", "P2", "--why", "evet")
-        self.assertIn("P2 active", r.out("plan", "advance"))
+        r.out("plan", "assume", "P1", "Önce indirme", "--on", "P1-I01")
+        r.out("plan", "mode", "faz")
+        res = r.nightshift("plan", "advance", ok=False)                              # her fazda dur: etkinleşir ama döngü durur
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("P2 active", res.stdout)
+        self.assertIn("durma biçimi faz: dur", res.stdout)
+        self.assertIn("  P1 1. Önce indirme → P1-I01", r.out("digest"))             # arşivlenen fazın açık kararı raporda kalır
         self.assertEqual(ready(r), ["P2-I01"])
         r.out("take", "P2-I01")
         self.assertEqual(r.git("merge-base", "--is-ancestor", tip, "HEAD", cwd=r.wt("W-0002")), "")   # yeni iş birleşmiş koddan başlar
@@ -1814,6 +1820,28 @@ risk:
                 self.assertIn("(onay: plan P1)", res.stdout)
             else:
                 self.assertIn("akış adımları koda eşitlendi: arch/flows/library/library.yaml (library.library.link)", res.stderr)
+
+    def test_assumptions_and_stop_mode_survive_outside_the_conversation(self):
+        r = Repo()
+        r.phase()
+        self.assertIn("durma biçimi değişiklik: büyük değişiklikte", r.out("next"))          # yazılmadıysa varsayılan
+        r.out("plan", "add", "P1", "--title", "y", "--touch", "features/library")
+        self.assertIn("dediyse şimdi: nightshift plan mode faz|kesintisiz", r.out("plan", "approve", "P1", "--why", "evet"))
+        r.out("plan", "mode", "kesintisiz")
+        self.assertIn("durma biçimi kesintisiz: büyük değişiklik ya da geri alınmaz soru çıkan işi kenara al", r.out("next"))
+        r.out("plan", "add", "P1", "--title", "x", "--touch", "features/library")         # index yeniden yazılır: biçim kalır
+        self.assertIn("stop: kesintisiz", (r.root / ".claude/plan/index.yaml").read_text())
+        r.out("plan", "assume", "P1", "Liste en yeniden eskiye", "--on", "library.library.browse")
+        self.assertIn("P1: 1. varsayım güncellendi", r.out("plan", "assume", "P1", "Liste en yeniden eskiye", "--on", "P1-F01"))
+        self.assertIn("→ library.library.browse, P1-F01 (açık)", r.out("plan", "assume", "P1"))
+        self.assertEqual(r.nightshift("plan", "assume", "P1", "--settle", "0", "--why", "x", ok=False).returncode, 2)
+        digest = r.out("digest")
+        self.assertIn("  P1 1. Liste en yeniden eskiye → library.library.browse", digest)
+        self.assertIn("P1 1. varsayım: Liste en yeniden eskiye", digest)
+        self.assertEqual(r.nightshift("plan", "assume", "P1", "--settle", "1", ok=False).returncode, 2)   # kullanıcının sözü şart
+        r.out("plan", "assume", "P1", "--settle", "1", "--why", "olur")
+        self.assertIn("(karar: olur)", r.out("plan", "assume", "P1"))
+        self.assertNotIn("varsayım", r.out("digest"))
 
     def test_plan_approval_never_covers_lost_tests(self):
         """Test silmek ya da iddiasını azaltmak hiçbir görevde (mimari görev dahil) plan onayıyla geçmez: insana gider."""

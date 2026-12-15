@@ -2021,6 +2021,8 @@ def cmd_next(project: Project, a) -> int:
                 print(f"  {pl.task_line(tid, t)}" if key == "ready" else f"  {tid:8} {'; '.join(why)}")
     if not any(res.values()):
         print("dağıtılacak görev yok")
+    stop = pl.stop()
+    print(f"durma biçimi {stop}: {plan_module().STOPS[stop]}; karar verdiğinde: nightshift plan assume <faz> \"<varsayım>\" --on <akış>")
     lane = plan_module().LANE + "-"   # şerit görevi faz işini (hazırlık, geçiş) tutmaz
     phase_work = any(not tid.startswith(lane) for key in ("ready", "running", "resume") for tid, _, _ in res[key])
     if not phase_work:
@@ -2316,6 +2318,12 @@ def cmd_digest(project: Project, a) -> int:
             print(f"sıradaki faz: {nxt} {ph.get('title') or ''} ({state})")
             if state != "onaylı":
                 asks.append(f"{nxt} planı: gözden geçir ve onayla (nightshift plan check {nxt})")
+    opened = pl.open_assumptions() if pl.ready() else []
+    if opened:
+        print("gece verilen kararlar (varsayım):")
+        for pid, i, x in opened:
+            print(f"  {pid} {i}. {x.get('text')} → {', '.join(x.get('on') or []) or '-'}")
+            asks.append(f"{pid} {i}. varsayım: {x.get('text')} — uygunsa nightshift plan assume {pid} --settle {i} --why \"<sözün>\"")
     print("senden beklenen:" if asks else "senden beklenen: yok")
     for i, q in enumerate(asks, 1):
         print(f"  {i}. {q}")

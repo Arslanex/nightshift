@@ -55,9 +55,20 @@ def emit(c, v) -> str:
     return c._emit_scalar(v) if v != "" else '""'
 
 
-def render_index(c, phases: dict) -> str:
+STOPS = {   # durma biçimi: döngü neyde durur (nightshift plan mode; nightshift next her çağrıda kuralı basar)
+    "faz": "her faz geçişinden sonra dur (plan advance çıkış 3); faz içinde 'değişiklik' kuralı geçerli",
+    "değişiklik": "büyük değişiklikte ya da geri alınmaz soruda dur: gereksinim, veri, karar ya da kaynak kaydı değişikliği, "
+                  "yeni paket, risk sınıfının yükselmesi, kapsam dışı görev, durak fazı",
+    "kesintisiz": "büyük değişiklik ya da geri alınmaz soru çıkan işi kenara al (nightshift block; faz hazırlığında soru "
+                  "varsayım olur), bağımsız işlerle sür; yalnız iş kalmayınca, durak fazında ya da kapsamı düşen fazda dur",
+}
+
+
+def render_index(c, phases: dict, stop: str | None = None) -> str:
     lines = ["# nightshift plan: fazlar (her faz .claude/plan/<P>.yaml; biten faz archive/ altında).",
              "# Yapıyı yalnız ana oturum nightshift plan komutlarıyla değiştirir; durum alanlarını nightshift yazar."]
+    if stop:
+        lines.append(f"stop: {stop}   # durma biçimi (nightshift plan mode)")
     lines.append("phases:" if phases else "phases: {}")
     lines += [f"  {pid}: {emit(c, row)}" for pid, row in phases.items()]
     return "\n".join(lines) + "\n"
@@ -75,6 +86,8 @@ def render_phase(c, pid: str, ph: dict) -> str:
         lines.append(f"accepted_skips: {emit(c, ph['accepted_skips'])}   # faz çıkışında kullanıcının sözüyle kabul edilen atlanan testler")
     if ph.get("gate"):
         lines.append(f"gate: {emit(c, ph['gate'])}   # faz kapısının son koşusundaki açık farklar: faz bunlar kapanmadan biter sayılmaz")
+    if ph.get("assumptions"):
+        lines.append(f"assumptions: {emit(c, ph['assumptions'])}   # gece verilen kararlar (nightshift plan assume); settled: kullanıcının sözü")
     if ph.get("closing"):
         lines.append(f"closing: {emit(c, ph['closing'])}   # faz kapısı geçtiğinde: veri kıyası ve testler (özetin kapanış bölümü)")
     tasks = ph.get("tasks") or {}
@@ -210,8 +223,23 @@ class Plan:
         data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}
         return dict(data.get("phases") or {})
 
-    def write_index(self, phases: dict) -> None:
-        write_atomic(self.index_path, render_index(self.c, phases))
+    def write_index(self, phases: dict, stop: str | None = None) -> None:
+        write_atomic(self.index_path, render_index(self.c, phases, stop or self._stop()))
+
+    def _stop(self) -> str | None:
+        if not self.index_path.exists():
+            return None
+        stop = (self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}).get("stop")
+        return stop if stop in STOPS else None
+
+    def stop(self) -> str:
+        """Durma biçimi; yazılmadıysa 'değişiklik' (büyük değişiklikte dur)."""
+        return self._stop() or "değişiklik"
+
+    def open_assumptions(self) -> list[tuple[str, int, dict]]:
+        """Kullanıcının henüz karar vermediği varsayımlar, arşivlenen fazlar dahil: (faz, sıra, kayıt)."""
+        return [(pid, i, a) for pid in self.index() for i, a in enumerate(self.load(pid).get("assumptions") or [], 1)
+                if not a.get("settled")]
 
     def phase_path(self, pid: str) -> Path:
         row = self.index().get(pid) or {}
@@ -1839,6 +1867,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--class", dest="cls", action="append", default=[], metavar="ALAN",
                    help="--scope ile: kullanıcının açıkça onayladığı onay isteyen alan, sahiplik tablosundaki adıyla (yinelenebilir)")
     s.add_argument("--preview", action="store_true", help="--scope ile: onaydan önce kullanıcıya gösterilecekleri bas, yazma")
+    s = sub.add_parser("assume", help="gece verilen kararı (varsayım) kaydet ya da listele; --settle kullanıcının kararıyla kapatır (ana oturum)")
+    s.add_argument("phase")
+    s.add_argument("text", nargs="?", help="varsayım: ne seçildi ve neden (yoksa fazın varsayımlarını listeler)")
+    s.add_argument("--on", action="append", default=[], help="etkilenen akış ya da görev (yinelenebilir)")
+    s.add_argument("--settle", type=int, metavar="N", help="N. varsayımı kullanıcının kararıyla kapat")
+    s.add_argument("--why", help="--settle ile: kullanıcının sözü")
+    s = sub.add_parser("mode", help="durma biçimi: faz | değişiklik | kesintisiz (boşsa gösterir; ana oturum, kullanıcının sözüyle)")
+    s.add_argument("stop", nargs="?", choices=tuple(STOPS))
     sub.add_parser("advance", help="biten fazı birleştir, testleri koş, arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
     s = sub.add_parser("accept-skip", help="faz çıkışında atlanan bir testi kullanıcının sözüyle kabul et (ana oturum)")
     s.add_argument("phase")
@@ -2017,9 +2053,21 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 print(f"  onaylı riskli görev {r}")
             for w in warnings:   # onayı engellemez ama kullanıcı görmeden geçmesin
                 print(f"  uyarı {w}")
+            if TASK.match(a.task) is None:   # faz onayı: gece ne zaman durulacağı da kullanıcının sözüdür
+                print(f"  durma biçimi {pl.stop()}: {STOPS[pl.stop()]}; kullanıcı \"her fazda dur\" ya da \"hiç durma\" "
+                      f"dediyse şimdi: nightshift plan mode faz|kesintisiz")
             return 0
         if a.cmd == "advance":
             return cmd_advance(c, pl, project, who)
+        if a.cmd == "assume":
+            return cmd_assume(c, pl, a, who)
+        if a.cmd == "mode":
+            if a.stop:
+                pl.write_index(pl.index(), a.stop)
+                project.event(who, "plan", "plan", why=f"durma biçimi: {a.stop}")
+            stop = a.stop or pl.stop()
+            print(f"durma biçimi: {stop}: {STOPS[stop]}")
+            return 0
         if a.cmd == "accept-skip":
             row = pl.index().get(a.phase)
             if not PHASE.match(a.phase) or not row or row.get("archive"):
@@ -2353,6 +2401,40 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
     pl.save(nxt, ph)
     project.event(who, nxt, "plan", why=f"faz active (onaylı plan): {ph.get('title')}")
     print(f"{nxt} active: {ph.get('title')}")
+    if pl.stop() == "faz":
+        print("durma biçimi faz: dur, nightshift digest ile rapor ver")
+        return c.EXIT_LIMIT
+    return 0
+
+
+def cmd_assume(c, pl: Plan, a, who: str) -> int:
+    ph = pl.load(a.phase)
+    rows = ph.get("assumptions") or []
+    if a.settle is not None:
+        if not a.why:
+            raise c.Refuse("--settle kullanıcının sözünü ister: --why \"<kullanıcının sözü>\"", 2)
+        if not 1 <= a.settle <= len(rows):
+            raise c.Refuse(f"{a.phase}: {a.settle}. varsayım yok ({len(rows)} varsayım)", 2)
+        i, verb = a.settle, "kapandı"
+        rows[i - 1]["settled"] = a.why
+    elif a.text:
+        same = next((k for k, x in enumerate(rows, 1) if x.get("text") == a.text), None)
+        if same:   # aynı karar: yalnız yeni etkilenenler eklenir
+            i, verb = same, "güncellendi"
+            rows[i - 1]["on"] = list(dict.fromkeys([*(rows[i - 1].get("on") or []), *a.on]))
+        else:
+            rows.append({"text": a.text, "on": list(dict.fromkeys(a.on)), "at": c.stamp()})
+            i, verb = len(rows), "kaydedildi"
+    else:
+        for k, x in enumerate(rows, 1):
+            print(f"{k}. {x.get('text')} → {', '.join(x.get('on') or []) or '-'} ({'karar: ' + x['settled'] if x.get('settled') else 'açık'})")
+        if not rows:
+            print(f"{a.phase}: varsayım yok")
+        return 0
+    ph["assumptions"] = rows
+    pl.save(a.phase, ph)
+    pl.project.event(who, a.phase, "plan", why=f"varsayım {i}. {verb}: {rows[i - 1]['text']}")
+    print(f"{a.phase}: {i}. varsayım {verb}")
     return 0
 
 

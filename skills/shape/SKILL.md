@@ -129,7 +129,7 @@ Keşif yapıyı çıkarır, ürünü çıkarmaz. İlk istekten önce bu adım bi
 
 ## Faz hazırlığı ve özellik tasarımı (Yol A aşama 8; her faz etkinleşmeden önce)
 
-Fazın görevleri faz başında yazılır, baştan değil: önceki fazdan öğrenilen yeni bilgi böyle girer. Yeni özellik, riski düşük görünse de bu adımı atlamaz. Kapsam onaylı faz gece de hazırlanabilir; o zaman soru sorulmaz ve durma kuralları `/nightshift:start` plan.md döngüsündedir.
+Fazın görevleri faz başında yazılır, baştan değil: önceki fazdan öğrenilen yeni bilgi böyle girer. Yeni özellik, riski düşük görünse de bu adımı atlamaz. Kapsam onaylı faz gece de hazırlanabilir; o zaman soru sorulmaz, karar `nightshift plan assume` ile kaydedilir ve durma kuralları `/nightshift:start` plan.md döngüsündedir.
 
 1. **Önceki fazı oku** (P0'da yok). `.claude/plan/archive/P<n-1>.summary.md` kapanış bölümü (karşılanan FR'ler, veri farkı, plan değişiklikleri, sonraki faza taşınanlar). Bayat FR, varlık ya da özellik kartı varsa düzelt ve kullanıcıya söyle. Fazın FR'leri ve dokundukları varlıklar: `nightshift layout reqs --phase P<n>`.
 2. **Davranış turu** (özellik başına, en çok 4 soru): nasıl başlar, kullanıcı ne alır, boşken, hata olunca, sınır aşılınca, yetkisi olmayan denerse ne olur. Cevaplardan dalları çıkar, "şu durumda şu olur" diye düz dille göster, onaylat. YAML gösterme.

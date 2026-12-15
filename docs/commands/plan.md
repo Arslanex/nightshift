@@ -377,7 +377,7 @@ $ nightshift plan advance
 nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 ```
 
-**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, ortam kapısı kalkmadı ya da göçler başarısız, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, ortam kapısı kalkmadı ya da göçler başarısız, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor), durma biçimi `faz` (sıradaki faz etkinleşti, döngü durur) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
 
 ### nightshift plan backlog
 
@@ -451,6 +451,36 @@ nightshift plan accept-skip <P1> "<anahtar>" --why "<kullanıcının sözü>"
 ```
 
 **Çıkış kodları.** 0 · 1 faz yok ya da arşivlenmiş. **İlgili.** [nightshift plan advance](#nightshift-plan-advance).
+
+### nightshift plan assume
+
+**Ne yapar.** Gece, kullanıcıya sorulmadan verilen kararı (varsayım) fazın dosyasına yazar: ne seçildi, neden, hangi akış ya da görevleri etkiliyor. Konuşmada değil dosyada durduğu için bağlam sıkışsa da kaybolmaz; döngü karar vermeden önce kayıtlı varsayımlara bakar. `nightshift digest` açık varsayımları (arşivlenen fazınkiler dahil) "gece verilen kararlar" başlığıyla ve "senden beklenen" listesinde basar. Aynı metin yeniden yazılırsa yalnız yeni `--on` değerleri eklenir. `--settle` varsayımı kullanıcının kararıyla kapatır.
+
+**Kim çalıştırır.** Ana oturum; `--settle` yalnız kullanıcının sözüyle. Alt ajanlar çalıştıramaz.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan assume <P1> "<ne seçildi, neden>" --on <akış ya da görev> [--on ...]
+nightshift plan assume <P1>                     # listeler
+nightshift plan assume <P1> --settle <sıra> --why "<kullanıcının sözü>"
+```
+
+**Çıkış kodları.** 0 · 1 faz yok · 2 `--settle` sırası yok ya da `--why` eksik.
+
+### nightshift plan mode
+
+**Ne yapar.** Döngünün durma biçimini plan kaydına (`index.yaml` `stop`) yazar ya da gösterir; `nightshift next` kuralı her çağrıda basar. Biçimler: `faz` (her faz geçişinden sonra durur: `plan advance` sıradaki fazı etkinleştirip çıkış 3 verir), `değişiklik` (varsayılan: büyük değişiklikte ya da geri alınmaz soruda durur), `kesintisiz` (sorun çıkan işi kenara alır, bağımsız işlerle sürer). Kuralın tam metni komutun çıktısındadır.
+
+**Kim çalıştırır.** Ana oturum, kullanıcının sözüyle ("her fazda dur", "hiç durma"). Alt ajanlar çalıştıramaz.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan mode [faz|değişiklik|kesintisiz]
+```
+
+**Çıkış kodları.** 0 · 2 bilinmeyen biçim.
 
 ### nightshift plan drop
 
