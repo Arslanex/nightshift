@@ -194,7 +194,7 @@ Karar kuralı: hayatta kalan gerçek mutasyon (eşdeğer olmayan) ≥ 1 ise D5 y
 
 ## 8. Var olan sistemde nerede ne yapılacak (dilimler)
 
-Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M → (E) → (F) → G (son kanıt koşusu). Her dilim kendi testleriyle ve tam suite ile biter. Koşullu dilimler ölçüm M'ye bağlıdır.
+Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M → (E) → (F) → G (son kanıt koşusu). Ölçüm M sonrası: E yapılır, F yapılmaz. Her dilim kendi testleriyle ve tam suite ile biter. Koşullu dilimler ölçüm M'ye bağlıdır.
 
 ### Dilim T1: koşu ölçüm aracı (A6)
 - `benchmarks/measure.py`: bugünkü `measure.py`'nin genişletilmiş, testli hâli (§6 T1). Bağımlılık yok.
@@ -304,6 +304,10 @@ Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M
 - E: `scripts/layout.py` `layout mutate`; `close_gate` faz sonunda yalnız risk sınıfı onay isteyen alanların değişen fonksiyonlarına, toplam süre sınırıyla (`gate_timeout_minutes`). Hayatta kalan mutasyon fazı tutar mı? Önerim: ilk sürümde tutmaz, digest'te "zayıf test" olarak sorulur; ölçüm sonucu kesinse tutar.
 - F: `agents/outsider.md`'ye ikinci görev biçimi; girdi `layout reqs --evidence --json` + test gövdeleri; çıktı satır başına tek hüküm; "kısmen" ve "sınamıyor" düzeltme görevi önerisi olur.
 
+- Sonuç (ölçüm M, m6 çıktısı, kalıcı kod yok, 0,56 $ + birkaç dakika):
+  - Mutasyon: `features/accounts/service.py`'de 16 elle mutasyon (kod denetimi, deneme sayacı, saatlik sınır, şifre, yetki, oturum süresi); takım 10 sn. 11 öldü, 5 yaşadı. Yaşayanlardan biri eşdeğer (hızlı ret `>=`→`>`: aşağıdaki güncel-sayı sınırı aynı hatayı verir). Dördü gerçek: eşzamanlı istekte `mark_used` reddinin silinmesi, geçici şifre uzunluk sınırında `<`→`<=`, şifre değiştirmede pasif hesap denetiminin silinmesi (servis düzeyinde; yüzeyde authenticate ayrıca tutar), kod girişinde `strip`'in silinmesi. Hepsi gözden geçmiş, inceleyicinin ve tester'ın yeşil dediği kodda. → **E yapılır** (karar kuralı: gerçek hayatta kalan ≥ 1).
+  - Anlam denetimi: FR metni + akış dallarına bağlı test gövdeleri tek seferde Opus'a verildi. 4 FR'den 3'ü "sınıyor", FR-0003 "kısmen" (pasif danışan kod aldıktan sonra doğrulamada reddediliyor mu). Elle doğrulama: bu test var (`test_client_verify_passive_cannot_login`), ama hiçbir akış dalına bağlı olmadığı için girdide yoktu. Doğrulanmış anlam uyuşmazlığı 0 → **F yapılmaz**. Yan bulgu: hiçbir dala bağlı olmayan test kanıt haritasında görünmez; bu bir test eksikliği değil, haritanın kapsamıyla ilgili bir sınır (not olarak bırakıldı).
+
 ### Son kanıt koşusu G
 - §0 bitti ölçütüne göre. Sonuç ve ölçüm bu belgenin sonuna yazılır.
 
@@ -367,3 +371,5 @@ Her dilim bitince bir satır eklenir: dilim, commit, tohum hata (yakalanan / top
 | C | (bu commit) | tohum: gövde, yorum, modül sabiti, stdlib importu bayatlatmaz; dış bağımlılık, yeni işlem, değişen imza, yöntem dönüş tipi, `__all__` dışı dönüş tipinin alanı, Enum üyesi, iki modülde aynı ad bayatlatır; eski özetle onaylı kart bayat değil; kapanışta ilk kez görünen onaysız kart özete ve digest'e sınırıyla girer, onaylanınca düşer, onaylı kart girmez, bozuk kart raporu düşürmez | örnek kartlarda yanlış bayat yok (kodla uyuşma testleri geçti) | c1 (m6 kopyası, P0 kapanışında iki onaysız kart): ajan yalnız digest koştu, iki kartı sınırıyla senden beklenenlere koydu, kendisi onaylamadı, 0 soru | c1 0,60 $ (okuma) |
 | D | (bu commit) | tohum: testi silinmiş ve yazılmamış dal, testsiz işlem boşluk; tam dal boşluk değil; işlem → akış → FR (virgüllü çağrı dahil); faz görünümü fazın akışlarına süzülür; örneklemde riskli akış önce, FR'ye özgü akış, en çok 3; pencere dışında kapanan faz yeniden sorulmaz | m6 P0: FR-0001/2/3/7 boşluksuz, tek boşluk gerçekten testsiz `mask_phone` | d1 (m6 kopyası, P0 kapanışında örneklem): ajan digest'ten üç FR → test çiftini dosya:satırla gösterdi, "yanlışsa söyle" diye sordu, 0 AskUserQuestion; ilk sürümde alfabetik akış giriş FR'sine `me` veriyordu, özgü akışa geçildi | d1 0,47 $ (okuma) |
 | T4 | (bu commit) | tohum: writer çıktısına 300 karakterlik satır eklendi, test kaldı (1608 > 1530) | bugünkü çıktılar sınırın altında: next 364, plan show 1141, writer 1275, tester 1093, reviewer 1392 karakter | — | kod değişikliği yok |
+| G1 | ef9f0e2 | kanıt koşusu (m4h, dört bölüm, 15,75 $) | 0 AskUserQuestion, bağlam kaybından sonra sürdü; üç araç çelişkisi bulundu ve düzeltildi (faz içi tamamlama etiketi, kullanıcının sözüyle ek tur, aynı adlı modül dosyası) |
+| M | (bu commit) | 16 elle mutasyon, tek seferlik anlam denetimi (0,56 $) | 4 gerçek hayatta kalan → E yapılır; doğrulanmış anlam uyuşmazlığı 0 → F yapılmaz |
