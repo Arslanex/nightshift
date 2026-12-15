@@ -203,6 +203,7 @@ Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M
 - İlk dilim: sonraki bütün simülasyonlar bununla ölçülür.
 
 ### Dilim A: ortam kapısı zorunlu (D1) ve ortam hatası görünürlüğü (A5)
+> Uygulamada değişen: `tests.env`'i bugün kurulum değil bir P0 görevi yazıyor (servis betiği o anda iskelet). Bu yüzden kural "kapı yok ve onu yazacak açık görev (başlığında `tests.env`) da yok" ise onay hatasıdır; görev varken uyarı. Katman kapısı kaydı `env_error` değil `{error, at, commit}`: yeni commit'te hemen, aynı commit'te 10 dakika sonra yeniden denenir.
 - `scripts/plan.py`
   - `gate_missing(cfg)`: değişmez (dış kaynak algısı). Muafiyet: `arch/decisions.yaml`'da `subject: test-env:none` varsa `False`.
   - `Plan.check` (satır ~1774): `warnings.append(GATE_MISSING)` → onay engelleyen hataya dönüşür (`unready` gibi "<faz>: ..." satırı), metin çareyi söyler: "tests.env (up, migrate, run, down) yaz ve bir kez dene: nightshift plan check --env; ortamsız çalışmak kullanıcının kararıysa decisions.yaml subject test-env:none".
@@ -334,3 +335,4 @@ Her dilim bitince bir satır eklenir: dilim, commit, tohum hata (yakalanan / top
 | Dilim | Commit | Tohum hata | Yanlış alarm | Simülasyon | Not |
 |---|---|---|---|---|---|
 | T1 | (bu commit) | gerçek kayıtlarda bağımsız sayımla eşleşme: m6, m8, m3d; tohum: tırnaklı metin, yardım çağrısı, bağımlılık kimliği, sondaki eş result | run.py `usage_stale` her çok result'lu koşuda yanlış alarm veriyordu, düzeltildi | — (geliştirici aracı; kullanıcı simülasyonu yerine gerçek kayıtlar) | m6 iş başına 2,03 $, m8 2,20 $ |
+| A | (bu commit) | tohum: veritabanlı projede kapısız ve görevsiz onay reddi; varsayım, açık ve yerine geçen muafiyet kaydı reddi; sonraki fazın ve onaysız şerit görevinin hatayı kapatmaması; kalkmayan ortamda katman kapısı nedeni ve bekleme; sonraki fazda kapı yokken advance durması (hepsi testte) | m4h (kurulum akışının ürettiği P0) yalnız uyarı verir, onay engellenmez | a9, a9b, a9c: görev silinmiş kopyada ajan onayı zorlamadı, önerilen çareyi (ortam görevi, doğru bağımlılıkla) sunup tek soru sordu; 0 tekrar | 0,41–0,62 $ (onay adımı) |

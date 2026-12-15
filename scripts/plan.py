@@ -29,6 +29,7 @@ LANE = "M"            # bakım şeridi (issue #9): kalıcı, faz değil; durumu 
 TASK = re.compile(r"^(P\d+|M)-([A-Z])(\d+)$")
 KINDS = ("build", "test", "fix", "arch")
 FINISHED = {"done", "dropped"}
+GATE_RETRY = 600       # saniye: aynı commit'te koşulamayan katman kapısı en erken bu kadar sonra yeniden denenir
 HELD = {"taken", "blocked", "waiting"}          # paketi tutan görev durumları
 SIDE = "side"   # side/<alan>: kaynak kökü dışındaki uygulama ya da dağıtım (ör. frontend, deploy); katman sırasına girmez, sırası --after ile
 TASK_KEYS = ("kind", "title", "touches", "flows", "after", "from", "status", "on", "work", "note")
@@ -427,6 +428,11 @@ class Plan:
         rec = (ph.get("tier_gates") or {}).get(key) or {}
         if rec.get("ok"):
             return None
+        if rec.get("error"):
+            same = rec.get("commit") == self.c.git(["rev-parse", "HEAD"], self.project.root)[1].strip()
+            wait = max(0, int((float(rec.get("at") or 0) + GATE_RETRY - time.time() + 59) // 60)) if same else 0
+            return (f"katman kapısı koşulamadı ({rec['error']}); " + (f"sonraki deneme {wait} dk sonra" if wait else
+                    "sonraki nightshift next ya da take yeniden dener") + "; ortamı düzelt (nightshift plan check --env)")
         if rec and rec.get("commit") == self.c.git(["rev-parse", "HEAD"], self.project.root)[1].strip():
             return (f"katman kapısı: ana dalda testler kalıyor ({rec['commit'][:8]}: {rec.get('tail') or '?'}); düzeltme görevi "
                     f"ekle (nightshift plan add {pid} --kind fix …), birleşince kapı yeniden koşar")
@@ -1109,6 +1115,27 @@ class Plan:
                                 + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
                                               + (" (varsayım)" if self.std()[0].decisions().yes(d.get("assumption")) else " (açık)") for d in open_), self.c.EXIT_LIMIT)
 
+    def env_gate_missing(self) -> bool:
+        """Ortam kapısı gereken ama yazılmamış proje; kullanıcının sözüyle ortamsız çalışma kararı (decisions.yaml subject
+        test-env:none, varsayım değil) muaf tutar."""
+        std, cfg, _ = self.std()
+        if cfg is None or not gate_missing(cfg):
+            return False
+        dec = std.decisions()
+        return not any(str(d.get("subject") or "").strip() == ENV_EXEMPT and word(d.get("status")) not in ("superseded", "open")
+                       and not dec.yes(d.get("assumption")) for d in self.decisions())
+
+    def env_gate_task(self, upto: str | None) -> str | None:
+        """Ortam kapısını yazacak açık görev (başlığında tests.env), denetlenen fazda ya da öncesinde."""
+        for pid, ph in self.live().items():
+            if upto and pid != LANE and upto != LANE and phase_no(pid) > phase_no(upto):
+                continue
+            for tid, t in ph["tasks"].items():
+                if t.get("status") not in FINISHED and "tests.env" in str(t.get("title") or "") and \
+                        not (pid == LANE and t.get("status") == "proposed"):   # onaysız şerit görevi hiçbir fazı kapatmaz
+                    return tid
+        return None
+
     def superseded_leftovers(self) -> list[str]:
         """Yerine geçen kararın bağlı paketi kaynakta duruyor ve ona dokunan açık görev yok: temizlik önerisi."""
         _, cfg, _ = self.std()
@@ -1771,8 +1798,12 @@ class Plan:
             warnings.append(f"arch/decisions.yaml okunamadı: {bad} (faz onayı ve geçişi kayıt düzelene kadar durur)")
         warnings += [f"karar onay bekliyor (geri dönüşü zor): {d.get('subject')}: {d.get('choice') or '?'}; faz onayı ve geçişi bunu ister"
                      for d in self.unsettled()] + self.superseded_leftovers()
-        if cfg is not None and gate_missing(cfg):
-            warnings.append(GATE_MISSING)
+        if self.env_gate_missing():   # gece fark edilmesi geç: göçler ve erişim kuralları hiç koşmadan faz kapanır
+            planned = self.env_gate_task(only)
+            if planned:
+                warnings.append(f"{GATE_MISSING}; {planned} yazınca kalkar (bitince nightshift plan check --env ile dene)")
+            else:
+                errors.append(f"{GATE_MISSING}; {GATE_FIX_HINT}")
         lock = lock_missing(cfg) if cfg is not None else None
         if lock:
             errors.append(lock)
@@ -1871,6 +1902,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("task")
     s = sub.add_parser("check", help="planı mimariye karşı doğrula")
     s.add_argument("phase", nargs="?")
+    s.add_argument("--env", action="store_true", help="ortam kapısını bir kez dene (up, migrate, bütün testler, down); plan denetlenmez")
     sub.add_parser("init", help="plan klasörü ve union birleştirme kuralları (ana oturum)")
     s = sub.add_parser("phase", help="faz aç ya da güncelle (ana oturum)")
     s.add_argument("id")
@@ -1957,6 +1989,8 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
     if a.cmd == "show":
         print("\n".join(pl.card(a.task)))
         return 0
+    if a.cmd == "check" and a.env:
+        return check_env(c, pl, project)
     if a.cmd == "check":
         errors, warnings = pl.check(a.phase)
         for e in errors:
@@ -2231,6 +2265,13 @@ GATE_MISSING = ("ortam kapısı tanımlı değil (architecture.yaml tests.env): 
                 "isteyen testler atlanır ya da sahte veritabanıyla geçer, göçler hiç koşmaz")
 
 
+ENV_EXEMPT = "test-env:none"
+GATE_FIX_HINT = ("önerilen: yazacak görevi ekle (nightshift plan add <faz> --kind arch --touch side/deploy --title "
+                 "\"Faz çıkışı ortam kapısı (tests.env)\" --after <dağıtım görevi>) ve kullanıcıya gösterip onayı yeniden iste; "
+                 "ya da tests.env'i yaz ve dene (nightshift plan check --env); ortamsız çalışma yalnız kullanıcının kararıyla "
+                 f"(arch/decisions.yaml subject: {ENV_EXEMPT})")
+
+
 def gate_missing(cfg) -> bool:
     """Servisleri olan (dağıtım betiği ya da veritabanı paketi) ama ortam kapısı tanımlamamış proje."""
     return not (cfg.manifest.get("tests") or {}).get("env") and \
@@ -2280,7 +2321,7 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
     env = tests.get("env") or {}
     line = exit_command(c, str(env.get("run") or tests["run"]), str(root))
     limit = float(project.setting("gate_timeout_minutes"))
-    if gate_missing(cfg):
+    if pl.env_gate_missing():   # onaydan sonra yazılan veritabanı paketi: koşu sürer, uyarı görünür
         print(f"uyarı: {GATE_MISSING}", flush=True)
 
     def stop(signum, _frame):   # SIGTERM/SIGHUP (ör. çağıranın süre aşımı): KeyboardInterrupt gibi; adım öldürülür, down koşar
@@ -2308,6 +2349,27 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
     if rc is None:
         raise c.Refuse(f"{label} süre sınırını aştı ({limit:g} dk); {stake}", c.EXIT_LIMIT)
     return rc, out, line
+
+
+def check_env(c, pl: Plan, project) -> int:
+    """Ortam kapısını faz çıkışı olmadan bir kez koşar: kurulumda tests.env'in gerçekten çalıştığı görülür."""
+    _, cfg, _ = pl.std()
+    if cfg is None or not (cfg.manifest.get("tests") or {}).get("env"):
+        raise c.Refuse("tests.env tanımlı değil (architecture.yaml): up, migrate, run, down yaz, sonra yeniden dene", c.EXIT_LIMIT)
+    res = run_suite(c, pl, project, "ortam kapısı denemesi", "ortam kapısı çalışmıyor")
+    if isinstance(res, str):
+        raise c.Refuse(res, c.EXIT_LIMIT)
+    rc, out, _ = res
+    env = cfg.manifest["tests"]["env"]
+    done = ", ".join({"up": "ortam kalktı", "migrate": "göçler koştu"}[k] for k in ("up", "migrate") if env.get(k)) or "ortam adımı yok"
+    tail = "\n  ".join([ln for ln in out.splitlines() if ln.strip()][-15:])
+    if rc != 0:
+        print(f"{done}; testler kalıyor (çıkış {rc}):\n  {tail}")
+        return 1
+    count, _ = skipped_tests(out)
+    print(f"ortam kapısı çalışıyor: {done}, testler geçti"
+          + (f" ({count} atlanan test: ortam eksik olabilir, nedenine bak)" if count else ", atlanan yok"))
+    return 0
 
 
 def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
@@ -2356,7 +2418,7 @@ def flow_gaps(c, project, flows: list[str]) -> list[str]:
 def tier_gates(c, pl: Plan, project, who: str) -> None:
     """Bekleyen katman kapılarını koşar (bütün takım ana dalda bir kez) ve sonucu fazın tier_gates alanına yazar. Yalnız kalan
     testler commit'e bağlanır (düzeltme birleşince commit değişir, kapı yeniden koşar); ortam, süre ya da bildirim sorunu
-    yazılmaz, sonraki çağrı yeniden dener. Çıktı stderr'e gider (next --json bozulmasın). Aynı anda tek kapı koşar."""
+    commit'iyle hata olarak yazılır; yeni commit'te ya da GATE_RETRY dolunca yeniden denenir. Çıktı stderr'e gider (next --json bozulmasın). Aynı anda tek kapı koşar."""
     import contextlib
     head = c.git(["rev-parse", "HEAD"], project.root)[1].strip()
     pending = set()
@@ -2367,7 +2429,10 @@ def tier_gates(c, pl: Plan, project, who: str) -> None:
             below = pl.below(pid, ph, tid, t)
             key = pl.tier_gate_key(ph, t, below)
             rec = ((ph.get("tier_gates") or {}).get(key) or {}) if key else {}
-            if key and not rec.get("ok") and rec.get("commit") != head:
+            if not key or rec.get("ok"):
+                continue
+            # bozuk ortam her çağrıyı tutmasın: koşulamayan kapı yeni commit'te (ör. ortam düzeltmesi) ya da GATE_RETRY sonra
+            if rec.get("commit") != head or (rec.get("error") and time.time() - float(rec.get("at") or 0) >= GATE_RETRY):
                 pending.add((pid, key))
     if not pending:
         return
@@ -2386,9 +2451,12 @@ def tier_gates(c, pl: Plan, project, who: str) -> None:
         with contextlib.redirect_stdout(sys.stderr):
             print(f"katman kapısı ({', '.join(f'{p} katman {k}' for p, k in sorted(pending))}): ana dalda bütün testler", flush=True)
             try:
-                res = run_suite(c, pl, project, "katman kapısı testleri", "üst katman başlamaz; sonraki çağrı yeniden dener")
-            except c.Refuse as exc:
+                res = run_suite(c, pl, project, "katman kapısı testleri", "üst katman başlamaz")
+            except c.Refuse as exc:   # ortam, süre ya da bildirim: commit'iyle hata kaydı, bekleme nedeni olur
                 print(str(exc), flush=True)
+                lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()] or ["?"]
+                why = lines[0].removesuffix(":") + (f": {lines[-1]}" if len(lines) > 1 else "")   # asıl hata son satırda
+                rec = {"error": why[:200], "at": int(time.time()), "commit": head}
                 return
             if isinstance(res, str):
                 return
@@ -2406,7 +2474,8 @@ def tier_gates(c, pl: Plan, project, who: str) -> None:
                     ph = pl.load(pid)
                     ph.setdefault("tier_gates", {})[key] = rec
                     pl.save(pid, ph)
-                    project.event(who, pid, "plan", why=f"katman kapısı {key}: " + ("geçti" if rec["ok"] else "kaldı"))
+                    project.event(who, pid, "plan", why=f"katman kapısı {key}: " + ("koşulamadı" if rec.get("error") else
+                                                                                   "geçti" if rec["ok"] else "kaldı"))
 
 
 def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:

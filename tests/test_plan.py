@@ -1504,6 +1504,123 @@ class AutonomousPlan(unittest.TestCase):
         r.out("archive")
         self.assertIn("M-I02", r.out("plan"))                                         # şerit arşivlenmez
 
+    def test_env_gate_required_before_approval_unless_planned_or_exempt(self):
+        """Veritabanı paketi olan projede ortam kapısı da onu yazacak görev de yoksa plan onaylanmaz; görev ya da
+        kullanıcının ortamsız çalışma kararı (varsayım değil) hatayı kaldırır."""
+        r = Repo()
+        stub_tests(r)
+        db = r.root / "src/app/infra/database"
+        db.mkdir(parents=True)
+        (db / "__init__.py").write_text("")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        res = r.nightshift("plan", "check", "P1", ok=False)
+        self.assertIn("HATA   ortam kapısı tanımlı değil", res.stdout)
+        self.assertIn("nightshift plan check --env", res.stdout)                   # çare: yaz ve dene, görev ekle ya da karar
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("ortam kapısı tanımlı değil", res.stderr)
+        r.out("plan", "add", "P1", "--title", "Faz çıkışı ortam kapısı (tests.env)", "--touch", "infra/store")   # gerçekte side/deploy
+        out = r.out("plan", "check", "P1")
+        self.assertIn("uyarı  ortam kapısı tanımlı değil", out)
+        self.assertIn("P1-I02 yazınca kalkar", out)
+        r.out("plan", "drop", "P1-I02", "--why", "deneme")
+        r.out("plan", "phase", "P2", "--title", "Sonra")
+        r.out("plan", "add", "P2", "--title", "Faz çıkışı ortam kapısı (tests.env)", "--touch", "infra/store")
+        self.assertIn("HATA   ortam kapısı", r.nightshift("plan", "check", "P1", ok=False).stdout)   # sonraki fazın görevi P1'i kapatmaz
+        r.out("plan", "add", "M", "--title", "Faz çıkışı ortam kapısı (tests.env)", "--touch", "infra/store")
+        self.assertIn("HATA   ortam kapısı", r.nightshift("plan", "check", "P1", ok=False).stdout)   # onaysız şerit görevi de
+        dec = r.root / "arch/decisions.yaml"
+        dec.write_text("decisions:\n  - {subject: test-env:none, choice: ortamsız, id: D-0001, assumption: true}\n")
+        self.assertIn("HATA   ortam kapısı", r.nightshift("plan", "check", "P1", ok=False).stdout)   # varsayım muaf tutmaz
+        for status in ("open", "superseded"):                                     # açık soru ya da yerine geçen karar da
+            dec.write_text(f"decisions:\n  - {{subject: test-env:none, choice: ortamsız, id: D-0001, status: {status}}}\n")
+            self.assertIn("HATA   ortam kapısı", r.nightshift("plan", "check", "P1", ok=False).stdout)
+        dec.write_text("decisions:\n  - {subject: test-env:none, choice: ortamsız, id: D-0001, why: kullanıcı yerel veritabanı istemedi}\n")
+        self.assertNotIn("ortam kapısı", r.out("plan", "check", "P1"))
+        r.out("plan", "approve", "P1", "--why", "evet")
+
+    def test_advance_stops_when_next_phase_lacks_env_gate(self):
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "phase", "P2", "--title", "Kitaplık")
+        r.out("plan", "add", "P2", "--title", "Kitaplık", "--touch", "features/library")
+        r.out("plan", "approve", "P2", "--why", "evet")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        db = r.root / "src/app/infra/database"                                     # onaydan sonra yazılan veritabanı paketi
+        db.mkdir(parents=True)
+        (db / "__init__.py").write_text("")
+        r.commit("veritabanı")
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("P2 plan hataları var; etkinleşmedi", res.stderr)
+        self.assertIn("ortam kapısı tanımlı değil", res.stderr)
+        self.assertIn("P2   planned", r.out("plan"))
+
+    def test_check_env_tries_the_gate_once(self):
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        res = r.nightshift("plan", "check", "--env", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("tests.env tanımlı değil", res.stderr)
+        arch = r.root / "arch/architecture.yaml"
+        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'touch env_up', run: 'python3 tests/stub.py {ids}', down: 'touch env_down'}",
+                               arch.read_text(), count=1))
+        out = r.out("plan", "check", "--env")
+        self.assertIn("ortam kapısı çalışıyor", out)
+        self.assertTrue((r.root / "env_up").exists() and (r.root / "env_down").exists())
+        arch.write_text(arch.read_text().replace("up: 'touch env_up'", "up: 'echo bağlantı reddedildi; exit 1'"))
+        res = r.nightshift("plan", "check", "--env", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("ortam kapısı (up) başarısız", res.stderr)
+        self.assertIn("bağlantı reddedildi", res.stderr)
+        arch.write_text(arch.read_text().replace("up: 'echo bağlantı reddedildi; exit 1'", "up: 'true'"))
+        stub_tests(r, output="FAIL tests/unit/x.py::test_a\n", code=1, run="python3 tests/stub.py {ids}")
+        res = r.nightshift("plan", "check", "--env", ok=False)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("ortam kalktı; testler kalıyor", res.stdout)
+
+    def test_tier_gate_records_env_failure_and_waits_before_retrying(self):
+        """Ortam kalkmazsa katman kapısı nedeni kaydeder; aynı commit'te 10 dakika yeniden denemez, yeni commit hemen dener."""
+        r = Repo()
+        stub_tests(r)
+        arch = r.root / "arch/architecture.yaml"
+        arch.write_text(re.sub(r"(?m)^(  run: .*)$", lambda m: m.group(1) + "\n  env: {up: 'echo docker yok; exit 1', run: 'python3 tests/stub.py {ids}'}",
+                               arch.read_text(), count=1))
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Depo", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        res = r.nightshift("next", "--json")
+        self.assertIn("ortam kapısı (up) başarısız", res.stderr)
+        why = json.loads(res.stdout)["waiting"][0]["why"][0]
+        self.assertIn("katman kapısı koşulamadı (ortam kapısı (up) başarısız", why)
+        self.assertIn("sonraki deneme 10 dk sonra", why)
+        res = r.nightshift("next")
+        self.assertNotIn("katman kapısı (", res.stderr)                              # aynı commit'te beklemede: koşmaz
+        self.assertIn("koşulamadı", r.nightshift("take", "P1-F01", ok=False).stderr)
+        self.assertIn("docker yok", why)                                            # asıl hata satırı kayıtta
+        ph = r.root / ".claude/plan/P1.yaml"
+        ph.write_text(re.sub(r"at: \d+", "at: 1", ph.read_text()))                 # 10 dakika doldu: aynı commit'te yeniden dener
+        self.assertIn("katman kapısı (", r.nightshift("next").stderr)
+        arch.write_text(arch.read_text().replace("up: 'echo docker yok; exit 1'", "up: 'true'"))
+        r.commit("ortam düzeltildi")
+        self.assertIn("katman kapısı geçti", r.nightshift("next").stderr)          # yeni commit: hemen yeniden dener
+        self.assertIn("P1-F01", ready(r))
+
     def test_environment_gate_brings_the_system_up_and_always_down(self):
         """tests.env: faz çıkışında servisler kalkar, göçler koşar, testler o ortama karşı koşar, ortam her durumda kapanır."""
         r = Repo()
