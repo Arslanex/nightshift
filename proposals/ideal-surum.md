@@ -60,7 +60,7 @@ Yeni dosya türü yok. Değişen ve eklenen alanlar:
 | `.claude/plan/<P>.yaml` | `tier_gates` alanına son ortam hatası (`env_error`, kalıcı değil, yalnız bilgi) eklenir; bekleme nedeni stdout'ta görünür (§8 dilim A, küçük ek). | A5 |
 | `.claude/plan/archive/P<n>.summary.md` | Kapanış bölümüne "onay bekleyen paket kartı" (dilim C) ve "kanıt örneklemi" (FR → akış → test, dosya:satır; dilim D) satırları eklenir. | A3; A4 için ucuz insan denetimi |
 | `.claude/plan/<P>.yaml` | `shown_evidence`: sabah örnekleminde gösterilen FR'ler (dönüşüm için; dilim D). | A4 |
-| `benchmarks/trace.py` | **Yeni araç dosyası** (nightshift'in kendi geliştirme aracı, kullanıcı projesine girmez): koşu ölçümü (§6 T1). | A6 |
+| `benchmarks/measure.py` | **Yeni araç dosyası** (nightshift'in kendi geliştirme aracı, kullanıcı projesine girmez): koşu ölçümü (§6 T1). | A6 |
 
 Değişmeyenler, bilerek: `requirements.yaml`, `data.yaml`, `system.yaml`, `flows/`, `ownership.yaml`, iş kayıtları, olay günlüğü.
 
@@ -178,7 +178,7 @@ Karar kuralı: hayatta kalan gerçek mutasyon (eşdeğer olmayan) ≥ 1 ise D5 y
 
 | Kod | Araç | Ne yapar | Neden |
 |---|---|---|---|
-| T1 | `benchmarks/trace.py <koşu.jsonl>` | Simülasyon kaydından: rol başına ajan çağrısı, ana oturum ve alt ajan komutları, 3+ kez tekrar eden komut, soru sayısı, izin reddi, en çok okunan dosyalar, maliyet, süre. `--compare a.jsonl b.jsonl` iki koşuyu yan yana koyar. | A6; her dilimin simülasyonu aynı ölçüyle karşılaştırılır. Bugünkü `measure.py`'nin testli, repodaki hâli. |
+| T1 | `benchmarks/measure.py <koşu.jsonl>` | Simülasyon kaydından: rol başına ajan çağrısı, ana oturum ve alt ajan komutları, 3+ kez tekrar eden komut, soru sayısı, izin reddi, en çok okunan dosyalar, maliyet, süre. `--compare a.jsonl b.jsonl` iki koşuyu yan yana koyar. | A6; her dilimin simülasyonu aynı ölçüyle karşılaştırılır. Bugünkü `measure.py`'nin testli, repodaki hâli. |
 | T2 | `nightshift layout reqs --evidence [--phase P] [<paket>] [--json]` | İki bölüm, ikisi de türetilmiş. **FR'ler:** FR → `satisfies` eden akışlar → dallar → bağlı testler (dosya:satır). **İşlemler** (lib, infra): işlem → kodu (dosya:satır) → onu çağıran akış adımları → o akışların FR'leri → testleri (sayı ve adlar). Her satırda dört seviye (§5). Boşlukları işaretler: testsiz işlem, testsiz dal, hiçbir akışın çağırmadığı işlem ("kullanıcısı yok": bilgi, hata değil). | A8; D4 örneklemi ve D6 denetçisinin girdisi; ajan akış ve kart dosyalarını tek tek açmaz. |
 | T3 | `nightshift layout mutate <paket> [--limit N]` (koşullu, dilim E; yapılırsa ilke 6'nın tek istisnası olan yeni alt komut, ya da `layout check --mutate` bayrağı: dilimde karar verilir) | Değişen riskli fonksiyonlarda AST tabanlı küçük mutasyonlar, her biri için takımın ilgili kısmı süre sınırıyla; hayatta kalanları dosya:satır ile basar. Dış bağımlılık yok (stdlib `ast`). | D5 |
 | T4 | Çıktı bütçesi testi | `show --for writer|tester|reviewer`, `plan show <görev>`, `next` çıktılarının boyutu için test fixture'ında üst sınır (karakter); aşılırsa test kalır. | Ajana giden bağlamın sessizce büyümesini önler; her eklenen satır bir bedeldir. |
@@ -197,7 +197,7 @@ Karar kuralı: hayatta kalan gerçek mutasyon (eşdeğer olmayan) ≥ 1 ise D5 y
 Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M → (E) → (F) → G (son kanıt koşusu). Her dilim kendi testleriyle ve tam suite ile biter. Koşullu dilimler ölçüm M'ye bağlıdır.
 
 ### Dilim T1: koşu ölçüm aracı (A6)
-- `benchmarks/trace.py`: bugünkü `measure.py`'nin genişletilmiş, testli hâli (§6 T1). Bağımlılık yok.
+- `benchmarks/measure.py`: bugünkü `measure.py`'nin genişletilmiş, testli hâli (§6 T1). Bağımlılık yok.
 - `tests/test_nightshift.py` ya da `benchmarks/run.py --selftest` içine küçük bir sahte jsonl ile test.
 - Belge: `docs/architecture/internals.md` ölçüm paragrafı.
 - İlk dilim: sonraki bütün simülasyonlar bununla ölçülür.
@@ -298,7 +298,7 @@ Her dilim dört soruya ayrı ayrı cevap vermeden bitmiş sayılmaz. Her sorunun
 |---|---|---|
 | **1. Yakalıyor mu?** Mekanizma, yakalaması gereken hatayı yakalıyor mu? | **Tohum hata:** bilinen bir hata kasıtlı eklenir (birim testinde ve gerçek proje kopyasında), mekanizmanın onu durdurduğu görülür | Her tohum hata yakalanır |
 | **2. Yanlış alarm var mı?** Doğru işi durduruyor mu? | Değişmemiş gerçek proje kopyalarında (m6, m7) mekanizma koşturulur; çıkan her ret elle incelenir | 0 yanlış alarm; çıkan her gerçek ret bir bulgu olarak yazılır |
-| **3. Ajan doğru kullanıyor mu?** Ajan yeni komutu, bayrağı ya da kuralı kendiliğinden doğru kullanıyor mu? | Gerçek kullanıcı simülasyonu (`claude -p`), senaryo dilime özgü; sonuç `benchmarks/trace.py` ile | Ajan doğru komutu kullanır, soru sormaz, aynı komutu 3+ kez tekrarlamaz |
+| **3. Ajan doğru kullanıyor mu?** Ajan yeni komutu, bayrağı ya da kuralı kendiliğinden doğru kullanıyor mu? | Gerçek kullanıcı simülasyonu (`claude -p`), senaryo dilime özgü; sonuç `benchmarks/measure.py` ile | Ajan doğru komutu kullanır, soru sormaz, aynı komutu 3+ kez tekrarlamaz |
 | **4. Bedeli ne?** Maliyet ve süre arttı mı? | T1 ile önceki koşuyla karşılaştırma: iş başına maliyet, ajan çağrısı, ana oturum komutu, kapı süresi | İş başına maliyet artmaz ya da artış gerekçesiyle yazılır |
 
 Bunların yanında her dilimde değişmeyenler: ilgili birim testleri, iki inceleme (doğruluk ve sadelik), tam suite.
@@ -333,4 +333,4 @@ Her dilim bitince bir satır eklenir: dilim, commit, tohum hata (yakalanan / top
 
 | Dilim | Commit | Tohum hata | Yanlış alarm | Simülasyon | Not |
 |---|---|---|---|---|---|
-
+| T1 | (bu commit) | gerçek kayıtlarda bağımsız sayımla eşleşme: m6, m8, m3d; tohum: tırnaklı metin, yardım çağrısı, bağımlılık kimliği, sondaki eş result | run.py `usage_stale` her çok result'lu koşuda yanlış alarm veriyordu, düzeltildi | — (geliştirici aracı; kullanıcı simülasyonu yerine gerçek kayıtlar) | m6 iş başına 2,03 $, m8 2,20 $ |

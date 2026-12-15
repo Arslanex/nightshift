@@ -14,7 +14,7 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 | `standards/` | Standartlar: `backend/` (`core.yaml`, `profiles/`, `surfaces/`, `template/`, `README.md`), `frontend/` (`core.yaml`, `template/`, `README.md`), `deploy/README.md` |
 | `schemas/` | JSON şemaları: `work-item`, `event`, `ownership` |
 | `tests/` | Birim testleri ve örnek veri (`tests/fixtures/`) |
-| `benchmarks/` | Ölçüm düzeneği: `tasks.md`, `tasks.json`, `arms.json`, `run.py`, `fixture/`, `acceptance/`, `solutions/` |
+| `benchmarks/` | Ölçüm düzeneği: `tasks.md`, `tasks.json`, `arms.json`, `run.py`, `measure.py`, `fixture/`, `acceptance/`, `solutions/` |
 | `examples/` | Örnek sahiplik dosyası, kural dosyaları, CI adımı, örnek mimari dosyaları ve üç örnek proje (`projects/`: kimlik servisi, indirici, React arayüzü) |
 | `.claude-plugin/` | `plugin.json` (sürüm, depo adresi) ve `marketplace.json` |
 | `.mcp.json` | Context7 doküman sunucusu |
@@ -233,6 +233,8 @@ claude plugin validate .                       # eklenti bildirimi
 CI (`.github/workflows/tests.yml`) Python 3.11 ve 3.13'te `python3 -m unittest discover tests` ile üç koruma öz-testini (`guard_bash.py`, `guard_scope.py`, `guard_read.py`) koşar.
 
 Ölçüm düzeneği (`benchmarks/`): aynı isteği nightshift'li ve nightshift'siz kollara verip sonucu gizli kabul testleriyle karşılaştırır. Ayrıntı ve görev listesi: [`benchmarks/tasks.md`](../../benchmarks/tasks.md). Düzeneğin kendi sağlamlık testi: `python3 benchmarks/run.py --selftest`.
+
+Koşu ölçümü: `python3 benchmarks/measure.py KOŞU.jsonl` bir `claude -p --output-format stream-json --verbose` kaydından soru, tekrar eden komut, alt ajan sayısı, izin reddi, iş başına maliyet ve süreyi çıkarır; `--compare a.jsonl b.jsonl` iki koşuyu yan yana koyar. Ayrıntı dosyanın başındaki açıklamada.
 
 Eklentiyi düzenledikten sonra açık Claude Code oturumunda `/reload-plugins` çalıştır.
 

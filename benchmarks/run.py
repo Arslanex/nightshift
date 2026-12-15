@@ -163,13 +163,19 @@ def stream_metrics(messages: list[dict]) -> dict:
     results = [m for m in messages if m.get("type") == "result"]
     # Arka plan ajanı bitince oturum yeni bir result yazar; her result oturumun birikimli kullanımını taşır (çoğu kez
     # ilk result'ınkini aynen). Toplamak maliyeti result sayısı kadar katlar: oturum başına sonuncusu sayılır.
-    # Aynı kullanımı tekrar eden result'lar sonraki turları kaydetmemiştir: usage_stale bunu bildirir, maliyet eksik kalır.
+    # Arada model turu (assistant olayı) olduğu hâlde kullanımı tekrar eden result o turları kaydetmemiştir: usage_stale
+    # bunu bildirir, maliyet eksik kalır. Koşu sonunda arka arkaya yazılan eş result'lar eksik değildir.
     # num_turns ve duration_ms ise result başına sayılır, toplanır.
-    last, stale = {}, False
-    for r in results:
-        prev = last.get(r.get("session_id"))
-        stale = stale or (prev is not None and prev.get("modelUsage") == r.get("modelUsage"))
-        last[r.get("session_id")] = r
+    last, stale, turned = {}, False, set()
+    for m in messages:
+        if m.get("type") == "assistant":
+            turned = set(last)
+        elif m.get("type") == "result":
+            sid = m.get("session_id")
+            prev = last.get(sid)
+            stale = stale or (prev is not None and sid in turned and prev.get("modelUsage") == m.get("modelUsage"))
+            last[sid] = m
+            turned.discard(sid)
     tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     by_model = {}
     for r in last.values():
@@ -612,9 +618,12 @@ def selftest() -> int:
     sm = stream_metrics([init, result])
     check("akıştan token toplamı (alt ajan modelleri dahil)", sm["tokens"] == {"input": 11, "output": 22, "cache_read": 33, "cache_write": 44}, str(sm["tokens"]))
     check("akıştan maliyet ve tur", sm["cost_usd"] == 1.25 and sm["turns"] == 7)
-    sm2 = stream_metrics([init, {**result, "session_id": "s"}, {**result, "session_id": "s", "num_turns": 2}])
-    check("arka plan result'ları maliyeti katlamaz, eksik kullanım bildirilir",
+    turn = {"type": "assistant", "message": {"content": []}}
+    sm2 = stream_metrics([init, {**result, "session_id": "s"}, turn, {**result, "session_id": "s", "num_turns": 2}])
+    check("arka plan result'ları maliyeti katlamaz, arada tur varken eş kullanım eksik bildirilir",
           sm2["cost_usd"] == 1.25 and sm2["tokens"]["output"] == 22 and sm2["turns"] == 9 and sm2["usage_stale"], str(sm2["cost_usd"]))
+    check("koşu sonunda arka arkaya eş result'lar eksik sayılmaz",
+          stream_metrics([init, {**result, "session_id": "s"}, {**result, "session_id": "s"}])["usage_stale"] is False)
     check("tek result'ta eksik kullanım yok", sm["usage_stale"] is False)
     check("kol B: nightshift yüklü init kanıtlanır", check_plugins(init, "B") == [])
     check("kol A: nightshift yüklü init reddedilir", bool(check_plugins(init, "A")))
