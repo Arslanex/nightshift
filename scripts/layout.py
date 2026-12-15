@@ -1503,7 +1503,8 @@ def migration_gap(cfg: Cfg, files: list[str]) -> str | None:
 def alembic_check_missing(cfg: Cfg) -> str | None:
     """sql: ortam kapısı göç adımı alembic check koşmuyorsa model ile göç ayrışması kapıda yakalanmaz (uyarı)."""
     migrate = str(((cfg.manifest.get("tests") or {}).get("env") or {}).get("migrate") or "")
-    if (str(cfg.manifest.get("profile") or "") != "sql" or not migrate or "alembic check" in migrate
+    if (str(cfg.manifest.get("profile") or "") != "sql" or not migrate
+            or re.search(r"\balembic(\s+-\S+(\s+[^-\s]\S*)?)*\s+check(?![\w./-])", migrate)   # alt komuttan önce yalnız seçenek (-c x.ini)
             or alembic_ini(cfg) is None):
         return None
     return ("model değişip göç yazılmadıysa faz kapısı fark etmez: architecture.yaml tests.env.migrate adımının sonuna "

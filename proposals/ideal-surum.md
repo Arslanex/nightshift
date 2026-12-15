@@ -314,6 +314,30 @@ Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M
 ### Son kanıt koşusu G
 - §0 bitti ölçütüne göre. Sonuç ve ölçüm bu belgenin sonuna yazılır.
 
+- Sonuç (G, m4h kopyası, "P0 onaylıyorum, hiç durma"):
+  - **İlk deneme (g2):** 5,81 $, 15 dk, 3 iş. İki araç çelişkisi işi tur sınırında kenara aldı:
+    1. Kapanışın "yüzey işleminin testi yok" kuralı, belirsiz yöntem adlarında (`insert`, `get`) `uow.users.insert(...)` çağrısını saymıyordu. → **Düzeltildi** (4a89259): tek sınıfı tutan nitelikle çağrı o sınıfı gösterir.
+    2. İnceleyici, yalnız satır eklenen kayıt dosyasında var olan satırı değiştirmeyi istedi. → **Düzeltildi** (4a89259).
+  - **Yeniden koşu (g3, temiz kopya):** dört oturum, toplam 21,05 $, 75 dk.
+    - P0'ın 14 görevinin 14'ü kapandı ve `main`'e birleşti; 1 görev yazarın açtığı faz içi tamamlamadır (oturum fabrikası, sormadan alındı).
+    - Faz kapısı gerçek Postgres'te koştu: göç ileri, geri ve tekrar ileri alındı, bütün testler geçti, atlanan yok.
+    - Faz arşivlendi; onaysız P1'de durdu.
+    - Sabah raporu biten, bekleyen, birikim, mutasyon ve örneklem bölümlerini bastı.
+    - 0 AskUserQuestion. Son metindeki sorular, kullanıcı kararı isteyen birikim, issue taslağı ve P1 onayıdır.
+    - İş başına maliyet 1,50 $ (14 görev). m6'da 2,03 $ idi, yani azaldı.
+  - **Kesintiler:** ikisi de nightshift dışından geldi.
+    1. `claude -p` arka plan ajanını 10 dakika sonra durdurdu (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`). Yeni oturumda "devam et" ile sürdü.
+    2. Makinede kurulu eski nightshift eklentisinin (1.3.1) `guard_scope` kancası da koşuyordu. Bu kanca `interface/api/deps.py`'yi eski kuralla reddetti; ajan bunu doğru biçimde "nightshift çelişkisi" olarak kenara aldı. `--setting-sources project,local` ile yalıtılınca sürdü.
+  - **Bulunan ve düzeltilen nightshift sorunları (bu commit):**
+    - `next` CLI görevini başlatılabilir gösterdi, `take` iki kez reddetti (3 tekrar). Nedeni: iki işin de yalnız satır eklediği kayıt dosyası (`interface/api/app.py`), öbür işin sahip olduğu klasörün içinde kaldığı için kesişim sayıldı. Artık iki taraf da ortak kayıt sayıyorsa kesişim değil; iki sırada da, `widen` dahil.
+    - Göç adımı `alembic -c backend/alembic.ini check` biçiminde yazılınca faz kapanışında yanlış "alembic check ekle" uyarısı çıkıyordu. Artık alt komuttan önceki seçenekler tanınıyor.
+  - **Tasarım gereği bırakılanlar** (ajanın taslakladığı I-0001 ve I-0003): giriş ucu sonraki görevdeyken `from: entry` dalının testi servis testine bağlanabiliyor. `verify` dalı tam sayıyor, `audit` "şüpheli bağ" diye gösteriyor. Uyarı var, sessiz değil; ertelenen giriş dalını sonraki göreve taşımak ayrı bir iyileştirme.
+  - **Tohum denetimi (kanıt haritası elle):**
+    - 3 işlem doğru: `LoginCodesRepo.mark_used` 1 test, `TrustedDevicesRepo.exists` 2 test, `make_engine` 0 test (boşluk olarak gösterilir).
+    - 3 daldan 2'si doğru: `client_verify.expired`, `staff_verify.locked`.
+    - Üçüncüsü `change_password.anonymous`. Rotayı değil `authenticate`'i sınayan teste bağlı; rota testi ayrıca var ve audit bu bağı "şüpheli" diye işaretliyor. Harita sessizce yalan söylemiyor.
+  - **Etkinlik:** faz kapanışı mutasyonu `accounts/service.py`'de 20 denedi, 5 yaşadı (4'ü `strip()` ve uzunluk sınırı, 1'i `_read_token` boş gövde denetimi). Sabah raporu bunları sordu.
+
 ## 9. Riskler ve açık sorular
 
 - **Ortam kapısı zorunluluğu kurulumu ağırlaştırır.** Docker yoksa ya da kullanıcı yerel Postgres istemiyorsa? Cevap: muafiyet kararı var, ama varsayılan zorunlu. Simülasyonda kurulumun kaç tur sürdüğü ölçülür.
@@ -375,5 +399,6 @@ Her dilim bitince bir satır eklenir: dilim, commit, tohum hata (yakalanan / top
 | D | (bu commit) | tohum: testi silinmiş ve yazılmamış dal, testsiz işlem boşluk; tam dal boşluk değil; işlem → akış → FR (virgüllü çağrı dahil); faz görünümü fazın akışlarına süzülür; örneklemde riskli akış önce, FR'ye özgü akış, en çok 3; pencere dışında kapanan faz yeniden sorulmaz | m6 P0: FR-0001/2/3/7 boşluksuz, tek boşluk gerçekten testsiz `mask_phone` | d1 (m6 kopyası, P0 kapanışında örneklem): ajan digest'ten üç FR → test çiftini dosya:satırla gösterdi, "yanlışsa söyle" diye sordu, 0 AskUserQuestion; ilk sürümde alfabetik akış giriş FR'sine `me` veriyordu, özgü akışa geçildi | d1 0,47 $ (okuma) |
 | T4 | (bu commit) | tohum: writer çıktısına 300 karakterlik satır eklendi, test kaldı (1608 > 1530) | bugünkü çıktılar sınırın altında: next 364, plan show 1141, writer 1275, tester 1093, reviewer 1392 karakter | — | kod değişikliği yok |
 | G1 | ef9f0e2 | kanıt koşusu (m4h, dört bölüm, 15,75 $) | 0 AskUserQuestion, bağlam kaybından sonra sürdü; üç araç çelişkisi bulundu ve düzeltildi (faz içi tamamlama etiketi, kullanıcının sözüyle ek tur, aynı adlı modül dosyası) |
-| M | (bu commit) | 16 elle mutasyon, tek seferlik anlam denetimi (0,56 $) | 4 gerçek hayatta kalan → E yapılır; doğrulanmış anlam uyuşmazlığı 0 → F yapılmaz |
-| E | (bu commit) | tohum: `n < 0` sınırı ve `raise` testleri yalnız pozitif değeri sınayan pakette yaşadı; geri yazma, CRLF, yarıda kalan yedek, kullanıcı değişikliğini ezmeme | m6'da elle bulunan 4 gerçek açığın 4'ü; kapanış yolu C3 alanında 20 mutasyon 1 dk 48 sn |
+| M | 1e5bf03 | 16 elle mutasyon, tek seferlik anlam denetimi (0,56 $) | 4 gerçek hayatta kalan → E yapılır; doğrulanmış anlam uyuşmazlığı 0 → F yapılmaz |
+| E | 64bd381 | tohum: `n < 0` sınırı ve `raise` testleri yalnız pozitif değeri sınayan pakette yaşadı; geri yazma, CRLF, yarıda kalan yedek, kullanıcı değişikliğini ezmeme | m6'da elle bulunan 4 gerçek açığın 4'ü; kapanış yolu C3 alanında 20 mutasyon 1 dk 48 sn |
+| G | (bu commit) | koşu sonu tohum: 3 işlem, 3 dal elle; 6'dan 5'i doğru, 1'i audit'te şüpheli işaretli | `alembic -c … check` yanlış uyarısı, düzeltildi | g2 + g3 (m4h, 26,86 $): P0 14/14 kapandı, gerçek Postgres kapısı, onaysız P1'de durdu, 0 soru; iki koşuda dört araç çelişkisi bulundu ve düzeltildi | g3 iş başına 1,50 $ (m6 2,03 $) |

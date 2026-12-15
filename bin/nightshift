@@ -556,7 +556,8 @@ def latest_report(events: list[dict], role: str) -> dict | None:
 
 def active_overlap(project: Project, files: list[str], skip: str | None = None, locks: list[str] | None = None,
                    shared: list[str] | tuple = (), task: str | None = None) -> list[str]:
-    """Açık işlerle yol kesişimi. İki işin de ortak kayıt dosyası (shared) saydığı dosya kesişim değildir: ikisi de yalnız satır ekler.
+    """Açık işlerle yol kesişimi. İki işin de ortak kayıt dosyası (shared) saydığı dosya kesişim değildir: ikisi de yalnız satır ekler
+    (öbürünün klasörü o dosyayı kapsasa bile).
     Açılan görevi bekleyen iş (nightshift flag: bagimlilik-bekliyor) kesişim değildir: o yazmaz, sürdüğünde bu dalı birleştirir."""
     hits = []
     for rec in project.records():
@@ -566,11 +567,10 @@ def active_overlap(project: Project, files: list[str], skip: str | None = None, 
             continue
         for name in sorted(set(locks or []) & set(rec.get("locks") or [])):
             hits.append(f"{rec['id']}: kaynak kilidi {name}")
+        both = set(shared) & set(rec.get("shared") or [])
         for mine in files:
             for theirs in rec.get("files") or []:
-                if mine == theirs and mine in shared and theirs in (rec.get("shared") or []):
-                    continue
-                if paths_overlap(mine, theirs):
+                if (mine not in both and theirs not in both) and paths_overlap(mine, theirs):
                     hits.append(f"{rec['id']}: {theirs} ↔ {mine}")
     return hits
 
@@ -832,7 +832,7 @@ def widen(project: Project, rec: dict, added: list[str], new_shared: list[str], 
     dosyaları taşır. Çağıran mutex'i tutar."""
     areas = project.ownership().get("areas") or {}
     locks = {l for f in added for n in path_areas(areas, f) for l in (areas[n].get("locks") or [])} - set(rec.get("locks") or [])
-    hits = active_overlap(project, added, skip=rec["id"], locks=sorted(locks), shared=new_shared, task=tid)
+    hits = active_overlap(project, added, skip=rec["id"], locks=sorted(locks), shared=[*(rec.get("shared") or []), *new_shared], task=tid)
     if hits:
         raise Refuse("yol kesişimi, kapsam genişlemedi:\n  " + "\n  ".join(hits), EXIT_CONFLICT)
     if locks:

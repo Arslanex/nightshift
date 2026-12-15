@@ -1581,6 +1581,12 @@ class NosqlData(unittest.TestCase):
         self.assertIn("tests.env.migrate adımının sonuna `&& alembic check` ekle", p.cli("data-diff").stdout)
         man.write_text(man.read_text().replace('migrate: "alembic upgrade head"', 'migrate: "alembic upgrade head && alembic check"'))
         self.assertNotIn("alembic check` ekle", p.cli("data-diff").stdout)
+        man.write_text(man.read_text().replace("&& alembic check", "&& alembic -c alembic.ini check"))   # genel seçenek alt komuttan önce
+        self.assertNotIn("alembic check` ekle", p.cli("data-diff").stdout)
+        text = man.read_text()
+        for wrong in ("&& echo check", "> check.log", "&& alembic -c check/alembic.ini current"):   # check koşmayan yazımlar uyarıyı susturmaz
+            man.write_text(text.replace("&& alembic -c alembic.ini check", wrong))
+            self.assertIn("alembic check` ekle", p.cli("data-diff").stdout, wrong)
 
 class DataModel(unittest.TestCase):
     """arch/data.yaml: planlı veri modeli, sahipliğin tek yeri ve koddaki tablolarla kıyas (DM, layout data-diff)."""

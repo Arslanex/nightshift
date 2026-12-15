@@ -172,6 +172,22 @@ class Plan(unittest.TestCase):
         self.assertIn("# fetcher hazır", boot)
         self.assertEqual(r.finish("W-0004", gates=("test", "flows")).returncode, 0)  # taban birleşmeden sonra: kapsam temiz
 
+    def test_shared_registry_inside_other_works_folder_is_not_an_overlap(self):
+        r = Repo()
+        r.phase()
+        r.out("take", "P1-I01")
+        rec = next((r.root / ".claude" / "work").glob("W-0001-*.yaml"))
+        rec.write_text(rec.read_text().replace("files:\n", "files:\n  - src/app/worker/\n", 1))   # klasörü kinds.py'yi kapsar
+        self.assertIn("W-0002 açıldı", r.out("take", "P1-I02"))   # ikisi de kinds.py'yi ortak kayıt sayar: next ile take aynı der
+        res = r.nightshift("open", "--title", "kuyruk", "--file", "src/app/worker/kinds.py", ok=False)
+        self.assertIn("W-0001: src/app/worker/ ↔ src/app/worker/kinds.py", res.stderr)   # ortak kayıt saymayan iş için yine kesişim
+        loader = importlib.machinery.SourceFileLoader("ns_core", str(NIGHTSHIFT))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_core", loader))
+        loader.exec_module(core)
+        hits = core.active_overlap(core.Project(r.root), ["src/app/worker/", "src/app/worker/kinds.py"], skip="W-0001",
+                                   shared=["src/app/worker/kinds.py"])
+        self.assertEqual(hits, [])   # ters sıra: klasör sahibi sonra açılırken de ortak kayıt kesişim değil
+
     def test_flag_waits_for_approved_dependency_then_resumes_with_its_branch(self):
         r = Repo()
         r.phase()
