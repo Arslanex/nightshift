@@ -88,7 +88,38 @@ def test_files(cfg, am) -> list[dict]:
 
 
 def _names(node) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+    """Gövdedeki adlar; `uow.users.insert` için ayrıca alıcısıyla çift (`users.insert`)."""
+    attrs = [n for n in ast.walk(node) if isinstance(n, ast.Attribute)]
+    pairs = {f"{v.id if isinstance(v, ast.Name) else v.attr}.{n.attr}" for n in attrs if isinstance(v := n.value, (ast.Name, ast.Attribute))}
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in attrs} | pairs
+
+
+def attr_types(p) -> dict[str, set[str]]:
+    """Sınıf adı -> örneğinin tutulduğu nitelik adları: yöntemlerde `self.users: UsersRepo = UsersRepo(...)`, sınıf
+    gövdesinde `users: UsersRepo`. Yerel değişken sayılmaz; birden çok sınıfı tutan nitelik adı (`self.repo`) sınıfı
+    göstermez. Belirsiz yöntem adında testin `uow.users.insert(...)` kullanımı sınıfı böyle gösterir."""
+    held: dict[str, set[str]] = {}   # nitelik adı -> tuttuğu sınıflar
+    for m in p.idx.by_path.values():
+        for c in m.classes.values():
+            nodes = [n for n in c.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
+            nodes += [n for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in ast.walk(f)
+                      if isinstance(n, (ast.Assign, ast.AnnAssign))]
+            for n in nodes:
+                target = n.target if isinstance(n, ast.AnnAssign) else n.targets[0] if len(n.targets) == 1 else None
+                if isinstance(target, ast.Name) and n in c.body:
+                    attr = target.id
+                elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                    attr = target.attr
+                else:
+                    continue
+                for k in ([n.annotation] if isinstance(n, ast.AnnAssign) else []) + ([n.value.func] if isinstance(n.value, ast.Call) else []):
+                    if isinstance(k, ast.Name):   # tip ya da kurucu çağrısı; düz değişken (`self.media = media`) sınıf değil
+                        held.setdefault(attr, set()).add(k.id)
+    out: dict[str, set[str]] = {}
+    for attr, classes in held.items():
+        if len(classes) == 1:
+            out.setdefault(next(iter(classes)), set()).add(attr)
+    return out
 
 
 def _helpers(tree) -> dict[str, set[str]]:
@@ -120,14 +151,16 @@ def _test_funcs(tree, conftest: dict[str, set[str]] | None = None) -> list[set[s
     return out
 
 
-def op_tests(files: list[dict], name: str, ambiguous: bool = True) -> dict[str, int]:
+def op_tests(files: list[dict], name: str, ambiguous: bool = True, aliases: frozenset[str] | set[str] = frozenset()) -> dict[str, int]:
     """İşlemi adıyla kullanan test işlevleri, türe göre sayı. Yöntemin adı belirsizse (başka sınıfta ya da yerleşik
-    tiplerde de var) sınıf adı da aynı test işlevinde geçmeli; değilse `uow.media.newest(...)` gibi kullanım yeter.
+    tiplerde de var) sınıf adı ya da sınıfın tutulduğu nitelikle çağrı (`uow.users.insert`, aliases) aynı test işlevinde
+    geçmeli; değilse `uow.media.newest(...)` gibi kullanım yeter.
     Dolaylı test (işlemi çağıran başka işlemin testi) sayılmaz."""
     cls, _, short = name.rpartition(".")
     out: dict[str, int] = {}
     for f in files:
-        n = sum(1 for got in f["funcs"] if short in got and (not cls or not ambiguous or cls in got))
+        n = sum(1 for got in f["funcs"] if short in got and (not cls or not ambiguous or cls in got
+                                                             or any(f"{a}.{short}" in got for a in aliases)))
         if n:
             out[f["kind"]] = out.get(f["kind"], 0) + n
     return out
@@ -876,7 +909,8 @@ def surface_tests(p, am, pkg: str) -> dict[str, tuple[int, str, int, int]]:
                     owners[f.name] = owners.get(f.name, 0) + 1
     common = {x for t in (dict, list, set, str, bytes) for x in dir(t)}
     amb = lambda name: owners.get(name.rpartition(".")[2], 0) > 1 or name.rpartition(".")[2] in common
-    return {name: (sum(op_tests(files, name, amb(name)).values()), loc(p, mod.rel), min([fn.lineno, *(d.lineno for d in fn.decorator_list)]),
+    held = attr_types(p)
+    return {name: (sum(op_tests(files, name, amb(name), held.get(name.rpartition(".")[0], set())).values()), loc(p, mod.rel), min([fn.lineno, *(d.lineno for d in fn.decorator_list)]),
                    max(fn.lineno, fn.body[0].lineno - 1))
             for name, mod, fn, _ in surface_ops(p, pkg, every=True)[0]}
 

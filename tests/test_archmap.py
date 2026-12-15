@@ -1767,6 +1767,17 @@ def other(x):
         p.cli("mutate", "lib/limits", "--limit", "2")
         self.assertEqual((p.root / "src/app/lib/limits/rules.py").read_bytes(), crlf)
 
+    def test_ambiguous_method_counts_through_the_attribute_that_holds_the_class(self):
+        p = Downloader()
+        af = lay.archfacts()
+        count = lambda: af.surface_tests(p.project(), lay.archmap(), "infra/store")["MediaRepo.get"][0]
+        before = count()
+        p.write("src/app/infra/store/uow.py", "from .repos.media import MediaRepo\n\n\nclass UnitOfWork:\n"
+                "    def __init__(self, store):\n        self.media: MediaRepo = MediaRepo(store)\n        repo = MediaRepo(store)\n")
+        p.write("tests/unit/infra/store/test_uow.py", "def test_get_through_uow(uow):\n    assert uow.media.get('x') is None\n\n\n"
+                "def test_other_get(uow):\n    assert uow.downloads.get('x') is None\n\n\ndef test_local(repo):\n    assert repo.get('x') is None\n")
+        self.assertEqual(count(), before + 1)                                            # `get` belirsiz: `media.get` MediaRepo'yu gösterir; `downloads.get` ve yerel `repo.get` göstermez
+
     def test_route_decorator_is_not_a_service_call(self):
         p = Downloader()
         r = next(r for r in p.project().routes if r["path"] == "" and r["method"] == "GET")
