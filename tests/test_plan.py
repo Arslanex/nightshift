@@ -215,6 +215,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(ready(r), ["P1-I03"])                        # insan onayı beklemez; üst katman (P1-F03) onu bekler
         nxt = r.out("next")
         self.assertNotIn("onay bekliyor", nxt)
+        self.assertIn("(faz içi tamamlama: plan onayıyla kapsanır, sormadan al)", nxt)   # ana oturum flag çıktısını görmez (yazar açtı)
         self.assertIn("katman sırası: alt katman bitmedi (P1-I03)", nxt)
         check = r.out("plan", "check", "P1")
         self.assertIn("faz içi tamamlama: P1-I03", check)
@@ -2015,6 +2016,16 @@ class AutonomousPlan(unittest.TestCase):
         ev = json.loads(r.out("layout", "reqs", "--evidence", "--phase", "P1", "--json"))
         self.assertRegex(ev["run"]["commit"], r"^[0-9a-f]{40}$")                 # koşma faz düzeyinde: kapı hangi commit'te geçti
         self.assertIn("koşma: faz kapısı geçti", r.out("layout", "reqs", "--evidence", "--phase", "P1"))
+
+    def test_package_task_covers_the_same_named_module_file(self):
+        r = Repo()
+        (r.root / "src/app/lib/media_plan.py").write_text("# paketin gölgesinde kalmış eski modül\n")
+        r.out("plan", "init")
+        r.commit("plan")
+        tid = r.out("plan", "add", "M", "--kind", "fix", "--title", "Eski modülü sil", "--touch", "lib/media_plan").split()[0]
+        card = r.out("plan", "show", tid)
+        self.assertIn("dosya   src/app/lib/media_plan/", card)
+        self.assertIn("dosya   src/app/lib/media_plan.py", card)                     # silinecek dosya görevin kapsamında
 
     def test_evidence_sample_puts_risky_flows_first_and_picks_the_specific_flow(self):
         br = lambda *names: [{"name": n, "test": f"t_{n}", "loc": f"x.py:{i}", "gap": None} for i, n in enumerate(names, 1)]

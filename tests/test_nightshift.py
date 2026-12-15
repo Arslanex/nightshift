@@ -559,6 +559,11 @@ class RoundBlockTests(Base):
         res = self.r.nightshift("round", "W-0001")
         self.assertEqual(res.returncode, 3)
         self.assertIn("tur sınırı", res.stderr)
+        self.assertIn("--why", res.stderr)                                     # kullanıcı evet derse yolu söyler
+        more = self.r.nightshift("round", "W-0001", "--why", "kullanıcı: bir tur daha aç")   # sınırdan sonra yalnız kullanıcının sözüyle
+        self.assertEqual(more.returncode, 0, more.stderr)
+        self.assertIn("tur 3/2", more.stdout)
+        self.assertEqual(self.rounds()[-1]["data"]["asked"], "kullanıcı: bir tur daha aç")
 
     def rounds(self):
         return [e for e in self.r.events() if (e.get("data") or {}).get("kind") == "round"]

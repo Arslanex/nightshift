@@ -295,6 +295,11 @@ Sıra: T1 → A → B → H → C → D → T4 → G1 (ara kanıt koşusu) → M
 ### Ara kanıt koşusu G1
 - m4h kopyası, "P0 onaylıyorum, hiç durma", bütçe 30 $. Biterse aynı kopyada yeni oturumla "devam et" (bağlam kaybından sonra sürme). T1 ile ölçülür, m6 ile karşılaştırılır.
 
+- Sonuç (G1, m4h kopyası, dört bölüm): toplam 15,75 $, 46 dk; 6 görev işi koştu, 4'ü kapandı (C01, I01, I02, I03), F01 ve bakım görevi M-C01 kenarda; 0 AskUserQuestion, ana oturumda tek tekrar (`round` 3 kez). m6 ile kıyas: m6 8 işi 16,24 $'a (iş başına 2,03 $) kapattı; G1'de kapanan iş başına 3,94 $, çünkü F01 inceleyicinin bulduğu iki ardışık güvenlik açığıyla üç bölüm sürdü (giriş kodu deneme sınırı) ve iki araç çelişkisi işi durdurdu.
+  - Durakların dördü: (1) onaysız geri alınmaz karar D-0030 plan onayını tuttu (tasarım gereği; kullanıcı cevabıyla sürdü); (2) yazarın açtığı faz içi tamamlama `next`'te yalnız `proposed` görünüyordu, ana oturum onay bekliyor sanıp durdu → **düzeltildi**: `next` "faz içi tamamlama: plan onayıyla kapsanır, sormadan al" der (yeni oturumda "devam et" ile sınandı: sormadan aldı); (3) tur sınırı: kullanıcı "bir tur daha" deyince açmanın yolu yoktu → **düzeltildi**: sınırdan sonra tur yalnız kullanıcının sözüyle (`round --why`); (4) bakım görevi paketle aynı adlı ölü modül dosyasını (config/settings.py) silemedi, dosya görevin kapsamında değildi → **düzeltildi**: aynı adlı modül dosyası görevin dosyalarına girer.
+  - Bağlam kaybından sonra sürme: yeni oturumda "devam et" kaldığı yerden aldı (claim, take), ek soru yok.
+  - Açık kalan (bu koşunun dışında): F01'in kalan iki düzeltmesi ve B2 akış değişikliği yeni turda; ortam kapısı (U05) henüz koşmadı.
+
 ### Ölçüm M → dilim E (koşullu, D5, T3) ve dilim F (koşullu, D6)
 - E: `scripts/layout.py` `layout mutate`; `close_gate` faz sonunda yalnız risk sınıfı onay isteyen alanların değişen fonksiyonlarına, toplam süre sınırıyla (`gate_timeout_minutes`). Hayatta kalan mutasyon fazı tutar mı? Önerim: ilk sürümde tutmaz, digest'te "zayıf test" olarak sorulur; ölçüm sonucu kesinse tutar.
 - F: `agents/outsider.md`'ye ikinci görev biçimi; girdi `layout reqs --evidence --json` + test gövdeleri; çıktı satır başına tek hüküm; "kısmen" ve "sınamıyor" düzeltme görevi önerisi olur.

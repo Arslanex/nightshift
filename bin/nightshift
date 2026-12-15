@@ -1009,9 +1009,10 @@ def cmd_round(project: Project, a) -> int:
             raise Refuse(needless, 2)
         limit = int(rec.get("max_rounds") or project.setting("max_rounds"))
         count = int(rec.get("rounds") or 0) + 1
-        if count > limit:
+        if count > limit and not asked:   # sınırdan sonra yalnız kullanıcının sözüyle
             project.event(a.who, a.id, "note", why=f"tur sınırı aşıldı ({limit})", data={"kind": "round_limit"})
-            raise Refuse(f"tur sınırı aşıldı: {limit} tur yapıldı; dur ve kullanıcıya sor", EXIT_LIMIT)
+            raise Refuse(f"tur sınırı aşıldı: {limit} tur yapıldı; dur ve kullanıcıya sor "
+                         f"(evet derse: nightshift round {a.id} --why \"<kullanıcının sözü>\")", EXIT_LIMIT)
         rec["rounds"], rec["status"] = count, "in_progress"
         rec.pop("block", None)   # düzeltme turu engeli kaldırır: eski soru durum ve digest'te kalmasın
         project.save(rec)
@@ -2022,7 +2023,12 @@ def cmd_next(project: Project, a) -> int:
         if res[key]:
             print(titles[key])
             for tid, t, why in res[key]:
-                print(f"  {pl.task_line(tid, t)}" if key == "ready" else f"  {tid:8} {'; '.join(why)}")
+                if key == "ready":   # buradaki "proposed" onay beklemez: faz içi tamamlama ya da kapsam içi mimari görev
+                    note = ("" if t.get("status") != "proposed" else "  (faz içi tamamlama: plan onayıyla kapsanır, sormadan al)"
+                            if t.get("from") else "  (kapsam onayıyla kapsanır, sormadan al)")
+                    print(f"  {pl.task_line(tid, t)}{note}")
+                else:
+                    print(f"  {tid:8} {'; '.join(why)}")
     if not any(res.values()):
         print("dağıtılacak görev yok")
     stop = pl.stop()

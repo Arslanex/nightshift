@@ -503,7 +503,7 @@ nightshift: süre bütçesi aşıldı (2026-12-09T21:25:55); dur ve nightshift b
 
 ### nightshift round
 
-**Ne yapar.** Reviewer "düzeltilmeli" dediğinde (ya da tester kapısı kırmızı kaldığında) bir düzeltme turu açar: tur sayacını artırır ve durumu `in_progress` yapar. Sayaç `max_rounds` değerini aşarsa tur açmaz, `round_limit` notu yazar ve kullanıcıya sormanı ister.
+**Ne yapar.** Reviewer "düzeltilmeli" dediğinde (ya da tester kapısı kırmızı kaldığında) bir düzeltme turu açar: tur sayacını artırır ve durumu `in_progress` yapar. Sayaç `max_rounds` değerini aşarsa tur açmaz, `round_limit` notu yazar ve kullanıcıya sormanı ister; kullanıcı bir tur daha isterse tur yalnız onun sözüyle (`--why`) açılır, söz olaya yazılır.
 
 Güncel commit'te inceleyici hükmü `uygun` ise ve kapanışı insan onayı dışında bir eksik engellemiyorsa tur açmaz (çıkış 2; tur sayacı değişmez): should fix ve nice to have kapanışı engellemez, tur ise yazar, tester ve inceleyiciyi yeniden koşturur. Hükümden sonra insan reddi (`nightshift reject`) geldiyse ya da rapor bayatsa tur açılır. Kullanıcı bulguların yine de düzeltilmesini isterse onun sözüyle `--why` verilir; söz olaya yazılır.
 

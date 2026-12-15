@@ -490,6 +490,8 @@ class Plan:
             if kind != "test":
                 if name:
                     files.append(f"{root}/{pkg}/")
+                    if (cfg.src / f"{pkg}.py").is_file():   # aynı adlı modül dosyası (config/settings.py)
+                        files.append(f"{root}/{pkg}.py")
                 else:   # dosya-katman (bootstrap.py, main.py) klasör değildir
                     files.append(f"{root}/{layer}.py" if f"{layer}.py" in (cfg.core.get("root_files") or []) else f"{root}/{layer}/")
             if kind != "test" and name:
