@@ -3032,7 +3032,7 @@ def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[
         except (OSError, ValueError):
             scripts = {}
         why = ("komutlar package.json betiklerinden" if pkg.is_file()
-               else "arch/system.yaml'da bildirildi, package.json henüz yok: gelince lint ve test satırlarını nightshift layout ownership taslağından al")
+               else "arch/system.yaml'da bildirildi, package.json henüz yok: gelince: nightshift layout ownership --gates")
         out += [f"  {name}:" + " " * max(1, 21 - len(name)) + f"# haritanın dışında (nightshift layout check bakmaz); {why}",
                 f'    paths: ["{name}/**"]',
                 "    risk: C2", f"    rules: {RULES_FILE}"]
@@ -3041,6 +3041,40 @@ def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[
         if scripts.get("test"):
             out.append(f"    test: {q([f'cd {name} && npm test'])}")
     return out
+
+
+def fill_gates(project: Path) -> list[str]:
+    """Var olan ownership.yaml'da lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün package.json'u
+    sonradan geldi). Başka satıra dokunmaz; elle yazılmış kapı korunur."""
+    dest = project / OWNERSHIP
+    if not dest.exists():
+        raise LayoutError(f"{OWNERSHIP} yok: nightshift layout ownership --write")
+    def blocks(lines: list[str]) -> dict[str, list[int]]:   # areas altındaki alan adı -> [başlık satırı, blok sonu]
+        out: dict[str, list[int]] = {}
+        name, inside = None, False
+        for i, ln in enumerate(lines):
+            if ln.strip() and not ln.startswith((" ", "#")):
+                inside, name = ln.startswith("areas:"), None
+            elif inside and (m := re.match(r"  ([\w-]+):", ln)):
+                name, out[m.group(1)] = m.group(1), [i, i + 1]
+            elif name and ln.startswith("    "):
+                out[name][1] = i + 1
+        return out
+    draft = ownership_draft(project)[0].splitlines()
+    lines = dest.read_text(encoding="utf-8").splitlines()
+    have, want = blocks(lines), blocks(draft)
+    added: list[str] = []
+    for name, (i, j) in sorted(have.items(), key=lambda kv: kv[1][0], reverse=True):   # sondan: önceki konumlar kaymaz
+        if name not in want or any(re.match(r"    (lint|test):", ln) for ln in lines[i:j]):
+            continue
+        new = [ln for ln in draft[want[name][0]:want[name][1]] if re.match(r"    (lint|test):", ln)]
+        if new:
+            lines[j:j] = new
+            lines[i] = re.sub(r"arch/system\.yaml'da bildirildi, package\.json henüz yok.*$", "komutlar package.json betiklerinden", lines[i])
+            added.append(f"{name}: " + "; ".join(ln.strip() for ln in new))
+    if added:
+        dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return [f"kapı eklendi: {x}" for x in sorted(added)] or ["eklenecek kapı yok (kapısız alanın taslakta da komutu yok)"]
 
 
 def write_ownership(project: Path) -> list[str]:
@@ -4027,7 +4061,9 @@ def main(argv: list[str], project: Path) -> int:
     im.add_argument("--base", help="karşılaştırılacak git ref (yüzey değişimi için)")
     im.add_argument("--json", action="store_true")
     o = sub.add_parser("ownership", help="haritadan risk alanları taslağı (.claude/ownership.yaml); --write yoksa yalnız basar")
-    o.add_argument("--write", action="store_true", help="dosya yoksa yaz (insan gözden geçirir)")
+    og = o.add_mutually_exclusive_group()
+    og.add_argument("--write", action="store_true", help="dosya yoksa yaz (insan gözden geçirir)")
+    og.add_argument("--gates", action="store_true", help="var olan dosyada kapısız alana taslağın lint ve test satırlarını ekle")
     b = sub.add_parser("baseline", help="mevcut ihlalleri taban listesine yaz (yalnız küçülür)")
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
@@ -4203,7 +4239,8 @@ def main(argv: list[str], project: Path) -> int:
             print("sonra: nightshift layout facts (türetilen dosyalar yeni kimlikleri alır), nightshift layout check")
             return 0
         if args.cmd == "ownership":
-            print("\n".join(write_ownership(project)) if args.write else ownership_draft(project)[0])
+            out = fill_gates(project) if args.gates else write_ownership(project) if args.write else [ownership_draft(project)[0]]
+            print("\n".join(out))
             return 0
         if args.cmd == "scaffold":
             traits = tuple(t.strip() for t in (args.traits or "").split(",") if t.strip())

@@ -345,7 +345,7 @@ class Plan(unittest.TestCase):
         (r.root / "web" / "src").mkdir(parents=True)
         (r.root / "web" / "src" / "a.ts").write_text("x\n")
         own = r.root / ".claude" / "ownership.yaml"
-        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  deploy:\n    paths: ["deploy/**", ".github/**", "**/Dockerfile*"]\n    risk: C3\n', 1))
+        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  web:\n    paths: ["web/**"]\n    risk: C2\n    test: ["true"]\n  deploy:\n    paths: ["deploy/**", ".github/**", "**/Dockerfile*"]\n    risk: C3\n    lint: ["true"]\n', 1))
         r.commit("web")
         self.assertIn("side/yok", r.nightshift("plan", "add", "P1", "--title", "y", "--touch", "side/yok", ok=False).stderr)
         r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web", "--after", "P1-F02")
@@ -361,6 +361,40 @@ class Plan(unittest.TestCase):
         self.assertIn("dosya   .github/\ndosya   **/Dockerfile*", show)
         self.assertIn("bitti   kapılar yeşil", show)
         self.assertIn("dosya   web/", r.out("plan", "show", "P1-U01"))
+
+    def test_check_refuses_gateless_area_and_uninstalled_app_before_approval(self):
+        r = Repo()
+        r.phase()
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  web:\n    paths: ["web/**"]\n    risk: C2\n', 1))
+        (r.root / "web").mkdir()
+        (r.root / "web" / "README.md").write_text("ekranlar\n")
+        r.commit("web")
+        r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("P1: P1-U01: web alanında kapı yok (lint ve test)", res.stderr)   # gece tester koşamaz: onaydan önce
+        (r.root / "web" / "package.json").write_text('{"scripts": {"test": "true"}}\n')   # uygulama sonradan kuruldu
+        self.assertIn('kapı eklendi: web: test: ["cd web && npm test"]', r.out("layout", "ownership", "--gates"))
+        self.assertIn("eklenecek kapı yok", r.out("layout", "ownership", "--gates"))   # ikinci çağrı dokunmaz
+        own.write_text(own.read_text().replace('  web:', "  web:  # arch/system.yaml'da bildirildi, package.json henüz yok: gelince", 1).replace('    test: ["cd web && npm test"]\n', ""))
+        r.out("layout", "ownership", "--gates")
+        self.assertIn("web:  # komutlar package.json betiklerinden\n", own.read_text())   # eskiyen açıklama da düzelir
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertNotIn("kapı yok", check)
+        self.assertIn("P1-U01: web: bağımlılıklar kurulu değil (node_modules yok): kapı koşamaz; kullanıcı onayıyla npm --prefix web install", check)
+        (r.root / "node_modules").mkdir()                                              # kökten kurulan çalışma alanı da sayılır
+        self.assertNotIn("node_modules", r.nightshift("plan", "check", "P1", ok=False).stdout)
+        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  kilavuz:\n    paths: ["kilavuz/**"]\n    risk: C0\n', 1))
+        for d in ("kilavuz", "notlar"):
+            (r.root / d).mkdir()
+            (r.root / d / "a.md").write_text("x\n")
+        r.commit("yan klasörler")
+        r.out("plan", "add", "P1", "--title", "Kılavuz", "--touch", "side/kilavuz")   # belge sınıfı (inceleme yok): kapı beklemez
+        r.out("plan", "add", "P1", "--title", "Notlar", "--touch", "side/notlar")
+        check = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertNotIn("kilavuz alanında", check)
+        self.assertIn("P1-U03: yolu hiçbir alanda değil", check)
 
     def test_side_job_waiting_on_a_fix_in_the_same_app_does_not_deadlock(self):
         r = Repo()
@@ -1070,7 +1104,7 @@ class AutonomousPlan(unittest.TestCase):
         (r.root / "web").mkdir()
         (r.root / "web/a.ts").write_text("x\n")
         own = r.root / ".claude/ownership.yaml"
-        own.write_text(own.read_text().replace("risk:\n  C0:", '  web:\n    paths: ["web/**"]\n    risk: C0\nrisk:\n  C0:', 1))
+        own.write_text(own.read_text().replace("risk:\n  C0:", '  web:\n    paths: ["web/**"]\n    risk: C0\n    test: ["true"]\nrisk:\n  C0:', 1))
         u01 = add("--title", "Ekran", "--touch", "side/web", "--after", f01)              # aynı depodaki ön yüz: paket değil, alan
         u02 = add("--title", "Bağsız ekran", "--touch", "side/web")
         check = r.nightshift("plan", "check", "P1", ok=False).stdout

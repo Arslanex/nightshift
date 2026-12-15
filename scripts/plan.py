@@ -479,6 +479,48 @@ class Plan:
         paths = [str(x) for x in area.get("paths") or []]
         return [x[:-2] if x.endswith("/**") else x for x in paths] or [f"{name}/"]
 
+    def unready(self, live: dict) -> list[str]:
+        """Kesintisiz koşuyu durduracak ortam eksikleri: yolu alansız, alanı kapısız, `test: app` ama tests.run yok, JavaScript
+        kapısının bağımlılıkları kurulu değil (worktree node_modules'u ana kopyadan bağlar). Mimari görev kapı istemez."""
+        own = self.project.ownership()
+        areas, risk, root = own.get("areas") or {}, own.get("risk") or {}, self.project.root
+        if not areas:
+            return []
+        rows: dict[str, list[str]] = {}
+        def note(msg: str, tid: str) -> None:
+            if tid not in rows.setdefault(msg, []):
+                rows[msg].append(tid)
+        for tid, t in live.items():
+            if t.get("status") in FINISHED or t.get("kind") == "arch":
+                continue
+            files = sum(self.task_files(t, tid), [])
+            hit = list(dict.fromkeys(n for f in files for n in self.c.path_areas(areas, f)))
+            if not hit:
+                note("yolu hiçbir alanda değil: iş kapısız açılır; .claude/ownership.yaml'da alana ekle", tid)
+            elif not any(areas[n].get(g) for n in hit for g in ("lint", "test")) and \
+                    any((risk.get(areas[n].get("risk")) or {}).get("review", True) for n in hit):
+                note(f"{', '.join(hit)} alanında kapı yok (lint ve test): tester koşamaz, iş durur; uygulamayı kur "
+                     f"(kullanıcı onayıyla), sonra nightshift layout ownership --gates", tid)
+            for n in hit:
+                if areas[n].get("test_missing"):
+                    note(f"{n} alanında test: app yazılı ama architecture.yaml tests.run yok: tests.run'ı yaz", tid)
+                if not any(re.search(r"\b(npm|pnpm|yarn|npx|vitest|jest|tsc|eslint)\b", str(c))
+                           for g in ("lint", "test") for c in areas[n].get(g) or []):
+                    continue
+                for d in self.side_files(n):
+                    home = root / d.split("*")[0].rstrip("/")
+                    while home != root and not (home / "package.json").is_file():
+                        home = home.parent
+                    chain = [home, *home.parents][:len(home.relative_to(root).parts) + 1]   # uygulamadan köke
+                    if not (home / "package.json").is_file() or (root / ".pnp.cjs").exists() or \
+                            any((q / "node_modules").is_dir() for q in chain):
+                        continue
+                    rel = home.relative_to(root).as_posix()
+                    pm = next((c for lock, c in (("pnpm-lock.yaml", "pnpm -C"), ("yarn.lock", "yarn --cwd"))
+                               if (home / lock).exists() or (root / lock).exists()), "npm --prefix")
+                    note(f"{rel}: bağımlılıklar kurulu değil (node_modules yok): kapı koşamaz; kullanıcı onayıyla {pm} {rel} install", tid)
+        return [f"{', '.join(ts)}: {msg}" for msg, ts in rows.items()]
+
     def side_only(self, t: dict) -> bool:
         touches = t.get("touches") or []
         return bool(touches) and all(self.layer_of(p) == SIDE for p in touches)
@@ -1697,6 +1739,7 @@ class Plan:
                 if flow_id(f) not in covered:
                     errors.append(f"{pid}: çıkış akışı {f} hiçbir görevde yok")
             errors += [f"{pid}: {o}" for o in self.orphaned(ph)]
+            errors += [f"{pid}: {e}" for e in self.unready(live)]
             for tid, t in live.items():
                 for p in t.get("touches") or []:
                     layer, _, name = p.partition("/")

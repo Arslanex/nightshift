@@ -932,14 +932,14 @@ facts: hepsi güncel
 
 ### nightshift layout ownership
 
-**Ne yapar.** Projenin klasörlerinden `.claude/ownership.yaml` taslağı üretir ve ekrana yazar; `--write` dosyayı yazar (dosya varsa yazmaz). Hassas alan paket adından (kimlik, yetki, para) ve katmandan tahmin edilir; `arch/data.yaml`'da kişisel alanı (`pii: true`) olan varlığın sahibi özellik de (envanterde ya da `planned:`'da; kodu henüz yokken de) hassastır. Keşifle bağlanmış (eşlenmiş) projede yol gerçek dosyalardan çıkar: kodu olmayan paket yazılmaz. Alanlar, risk sınıfları ve kapı komutları buradan gelir.
+**Ne yapar.** Projenin klasörlerinden `.claude/ownership.yaml` taslağı üretir ve ekrana yazar; `--write` dosyayı yazar (dosya varsa yazmaz). `--gates` var olan dosyada lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün `package.json`'u sonradan geldi); başka satıra dokunmaz. Hassas alan paket adından (kimlik, yetki, para) ve katmandan tahmin edilir; `arch/data.yaml`'da kişisel alanı (`pii: true`) olan varlığın sahibi özellik de (envanterde ya da `planned:`'da; kodu henüz yokken de) hassastır. Keşifle bağlanmış (eşlenmiş) projede yol gerçek dosyalardan çıkar: kodu olmayan paket yazılmaz. Alanlar, risk sınıfları ve kapı komutları buradan gelir.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
 
 ```bash
-nightshift layout ownership [--write]
+nightshift layout ownership [--write | --gates]
 ```
 
 **Örnek.**
