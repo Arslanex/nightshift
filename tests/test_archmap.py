@@ -1266,6 +1266,28 @@ class WorkerAndCalls(unittest.TestCase):
         p.edit("src/app/features/library/service.py", "seconds=row.seconds)", "seconds=row.seconds or 0)")
         self.assertEqual(state(), "bayat")   # yardımcının mantığı değişti
 
+    def test_affected_flow_listing_fewer_missing_codes_is_not_a_regression(self):
+        old = {("c.c.create", "hata kodları", "ErrorCode listesinde yok: a, b, c (from: x)"),
+               ("c.c.create", "dal ok", "test_ok yok")}
+        self.assertTrue(lay.was_before("c.c.create", "hata kodları", "ErrorCode listesinde yok: a, c (from: x)", old))   # azaldı
+        self.assertFalse(lay.was_before("c.c.create", "hata kodları", "ErrorCode listesinde yok: a, d (from: x)", old))  # yeni eksik
+        self.assertTrue(lay.was_before("c.c.create", "dal ok", "test_ok yok", old))
+        self.assertFalse(lay.was_before("c.c.other", "hata kodları", "ErrorCode listesinde yok: a (from: x)", old))
+
+    def test_raising_a_code_a_branch_already_declares_is_a_sync(self):
+        archfacts = lay.archfacts()
+        old = {"entry": "call", "steps": [{"call": "Sms.send", "uses": "infra/sms"}],
+               "outcomes": {"ok": {"returns": "Out"}, "down": {"error": "sms_down"}}}
+        added = {**old, "steps": [*old["steps"], {"check": "except ProviderError", "raises": "sms_down"}]}
+        self.assertEqual(archfacts.change_kind(old, added), "sync")                       # dal zaten bildiriyordu
+        self.assertEqual(archfacts.change_kind(added, old), "intent")                     # atılan kodu kaldırmak niyet
+        other = {**old, "steps": [*old["steps"], {"check": "x", "raises": "new_code"}]}
+        self.assertEqual(archfacts.change_kind(old, other), "intent")                     # bildirilmemiş kod
+        archmap = load("archmap_bind", PKG / "scripts" / "archmap.py")
+        bound = {**added, "outcomes": {"ok": {"returns": "Out"}, "down": {"error": "sms_down", "test": "t_down"}}}
+        self.assertTrue(archmap.newly_bound(archfacts, old, bound))   # eşitleme + bağlama: katı sınıfta "mixed", insana gider
+        self.assertFalse(archmap.newly_bound(archfacts, old, added))
+
     def test_descriptions_do_not_stale_reviews_and_flow_diff_tells_them_apart(self):
         p = Downloader()
         lib = "arch/flows/library/library.yaml"

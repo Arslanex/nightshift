@@ -1062,7 +1062,7 @@ Satırın sonundaki tarih onay günüdür; ardından kullanıcının notu gelir.
 
 ### nightshift layout flow-diff
 
-**Ne yapar.** Kodla niyet arasındaki değişikliği karşılaştırır (`--base` verilmezse çalışma ağacına göre). Her akış için dört sonuçtan birini yazar: `yalnız açıklama` (niyet aynı, yalnız metin; boş, `eksik` ya da `TODO` bir test bağını doldurmak da bu sınıftadır), `adımlar koda eşitlendi`, `niyet değişti` (dal, hata kodu, giriş ya da paket değişti; insan onayı gerekir) ve `test bağı değişti` (dolu bir `test:` bağı başka teste çevrildi ya da boşaltıldı; `eksik` yapmak da boşaltmaktır; insan onayı gerekir).
+**Ne yapar.** Kodla niyet arasındaki değişikliği karşılaştırır (`--base` verilmezse çalışma ağacına göre). Her akış için dört sonuçtan birini yazar: `yalnız açıklama` (niyet aynı, yalnız metin; boş, `eksik` ya da `TODO` bir test bağını doldurmak da bu sınıftadır), `adımlar koda eşitlendi` (adımın attığı yeni hata kodu bir dalda zaten bildirilmişse de), `niyet değişti` (dal, hata kodu, giriş ya da paket değişti, ya da adım eskiden attığı kodu artık atmıyor; insan onayı gerekir) ve `test bağı değişti` (dolu bir `test:` bağı başka teste çevrildi ya da boşaltıldı; `eksik` yapmak da boşaltmaktır; insan onayı gerekir).
 
 **Kim çalıştırır.** Herkes. `/nightshift:describe` açıklama yazdıktan sonra bununla niyetin değişmediğini doğrular.
 

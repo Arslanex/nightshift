@@ -3431,6 +3431,27 @@ def deferred_flow(path: str, defer: dict[str, str]) -> str | None:
     return defer_owner(".".join([*file.removeprefix(f"{FLOWS_DIR}/").removesuffix(".yaml").split("/"), name]), "giriş", defer)
 
 
+def was_before(ident: str, label: str, detail: str, old: set[tuple[str, str, str]]) -> bool:
+    """Etkilenen akışın eksiği base'de de var mıydı. Satır sayıları yok sayılır; ad listeli satırda ("…: a, b (…)")
+    yeni liste eskinin alt kümesiyse de eskidir: iş eksiği azalttı, kırmadı."""
+    d = re.sub(r":\d+\b", "", detail)
+    if (ident, label, d) in old:
+        return True
+
+    def listed(text: str) -> tuple[str, set[str]] | None:   # "ön ek: a, b (açıklama)" -> ("ön ek", {a, b})
+        m = re.fullmatch(r"(.*?): ([\w, ]+?)(?: \(.*\))?", text)
+        return (m.group(1), {n.strip() for n in m.group(2).split(",")}) if m else None
+
+    got = listed(d)
+    if got is None:
+        return False
+    for i, lb, od in old:
+        was = listed(od) if (i, lb) == (ident, label) else None
+        if was and was[0] == got[0] and got[1] <= was[1]:
+            return True
+    return False
+
+
 def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None,
              strict: bool = False) -> tuple[list[str], list[str]]:
     """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister."""
@@ -3463,8 +3484,7 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
                 problems.append(f"akış {ident} [{label}] {detail}")
     if others and base:
         before = _flow_problems_at(cfg, base, sorted({i for i, _, _ in others}))
-        key = lambda i, lb, d: (i, lb, re.sub(r":\d+\b", "", d))
-        others = [x for x in others if key(*x) not in before]
+        others = [x for x in others if not was_before(*x, before)]
     problems += [f"akış {i} (değişiklikten etkilenen akış) [{lb}] {d}" for i, lb, d in others]
     try:
         reasons = am.contract_changes(cfg, proj, base, strict) if base else []
@@ -3629,11 +3649,10 @@ def code_command(project: Path, args) -> int:
         suspects = sorted({f["id"] for f, rows in evaluated if f["id"] not in named and any(r[1] is False for r in rows)})
         if args.base and suspects:
             old = _flow_problems_at(cfg, args.base, suspects, run)
-        key = lambda ident, label, detail: (ident, label, re.sub(r":\d+\b", "", detail))
         report, failed, blocked, preexisting = [], 0, 0, 0
         for f, rows in evaluated:
             if f["id"] not in named and old:
-                marked = [(a, "önceden" if b is False and key(f["id"], a, c) in old else b, c) for a, b, c in rows]
+                marked = [(a, "önceden" if b is False and was_before(f["id"], a, c, old) else b, c) for a, b, c in rows]
                 preexisting += any(b == "önceden" for _, b, _ in marked) and not any(b is False for _, b, _ in marked)
                 rows = [(a, None if b == "önceden" else b, f"önceden de böyleydi ({args.base[:10]}): {c}" if b == "önceden" else c)
                         for a, b, c in marked]

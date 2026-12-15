@@ -1748,6 +1748,39 @@ risk:
             else:
                 self.assertIn("(onay: plan P1)", res.stdout)
 
+    def test_plan_approval_covers_a_risky_task_syncing_its_own_flow_steps(self):
+        """Yüksek riskli alanda adımları koda eşitlemek de gerekçe olur; onaylı riskli görevin kendi akışındaysa plan onayı
+        kapsar, başka akışın adımı insana gider."""
+        RISKY_LIB = OWNERSHIP.replace("""risk:
+  C0: {review: false, approval: false}""", """  library:
+    paths: ["src/app/features/library/**", "tests/unit/features/library/**", "arch/flows/library/**"]
+    rules: .claude/rules/backend.md
+    risk: C3
+    test: ["true"]
+risk:
+  C0: {review: false, approval: false}
+  C3: {review: true, approval: true}""")
+        for own in (True, False):
+            r = Repo()
+            (r.root / ".claude" / "ownership.yaml").write_text(RISKY_LIB)
+            r.out("plan", "init")
+            r.commit("plan")
+            r.out("plan", "phase", "P1", "--title", "K", "--activate")
+            r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+            r.out("plan", "approve", "P1", "--why", "evet")
+            r.out("take", "P1-F01")
+            f = r.wt("W-0001") / "arch/flows/library/library.yaml"
+            old, new = ('do: "videoları listele"', 'do: "en yeni videoları listele"') if own else ('do: "videoyu bul"', 'do: "videoyu kimliğiyle bul"')
+            f.write_text(f.read_text().replace(old, new, 1))
+            r.commit("adım", cwd=r.wt("W-0001"))
+            r.nightshift("report", "W-0001", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0001"))
+            r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+            res = r.nightshift("close", "W-0001", ok=own)
+            if own:
+                self.assertIn("(onay: plan P1)", res.stdout)
+            else:
+                self.assertIn("akış adımları koda eşitlendi: arch/flows/library/library.yaml (library.library.link)", res.stderr)
+
     def test_plan_approval_covers_a_test_task_rebinding_its_own_flow(self):
         """Yüksek riskli alanda akış dosyası her değişiklikte onay ister; yalnız kendi akışının test bağı çevrildiyse
         gerekçe bunu söyler ve onaylı test görevi plan onayıyla kapanır. Başka akışın bağı insana gider."""

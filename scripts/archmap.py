@@ -3128,6 +3128,8 @@ def flow_changes(cfg, base: str, files: list[str]) -> list[tuple[str, str, str]]
                     kind = "rebind" if af.tests_only(old[key], new[key]) else "intent"
                 elif kind == "describe" and af.bound_only(old[key], new[key]):
                     kind = "bind"   # yalnız bağsız dallar teste bağlandı
+                elif kind in ("sync", "describe") and newly_bound(af, old[key], new[key]):
+                    kind = "mixed"   # eşitlemeyle birlikte dal bağlandı: bağlama eşitlemenin arkasına saklanmaz (katı sınıfta insana)
                 out.append((f, key, kind))
     return out
 
@@ -3145,6 +3147,13 @@ def _archfacts():
     spec.loader.exec_module(mod)
     _AF = mod
     return mod
+
+
+def newly_bound(af, old, new) -> bool:
+    """Bağsız bir dal (boş, eksik, TODO) bu değişiklikte teste bağlandı."""
+    was, now = old.get("outcomes") or {}, new.get("outcomes") or {}
+    return isinstance(was, dict) and isinstance(now, dict) and any(
+        isinstance(oc, dict) and not af._bound(oc) and af._bound(now.get(n) or {}) for n, oc in was.items())
 
 
 def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[str]:
@@ -3166,6 +3175,10 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
             mine = [(key, kind) for g, key, kind in changes if g == f]
             if mine and all(kind in ("rebind", "bind") for _, kind in mine):
                 out += [test_reason(f, key, kind) for key, kind in mine]
+            elif mine and all(kind in ("sync", "describe") for _, kind in mine):   # hangi akışlar: plan onayı işin kendi akışlarını kapsar
+                stem = f.removeprefix(f"{FLOWS_DIR}/").removesuffix(".yaml").replace("/", ".")
+                ids = ", ".join(f"{stem}.{key}" for key, _ in mine)
+                out.append(f"akış adımları koda eşitlendi: {f} ({ids})")
             else:
                 out.append(f"akış sözleşmesi değişti: {f}")
     else:

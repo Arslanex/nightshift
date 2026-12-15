@@ -1103,13 +1103,14 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
     scoped = the_plan(project).in_scope(pid, ph, task) or the_plan(project).completes(pid, ph, task, t)   # faz içi tamamlama da
     if not (shown or scoped):
         return None
-    own = set(rec.get("flows") or [])
+    own_flows = set(rec.get("flows") or [])
 
-    def own_test(reason: str) -> bool:   # "akış testi (bağı) değişti: <dosya>::<ad> (<akış>, ...)": yalnız işin kendi akışlarının testi
-        m = re.fullmatch(r"akış testi (?:değişti|bağı değişti|bağlandı): \S+ \(([^)]*)\)", reason)
-        return bool(m) and set(x.strip() for x in m.group(1).split(",")) <= own
-    test_only = t.get("kind") == "test" and all(own_test(r) for r in reasons)
-    if reasons and t.get("kind") != "arch" and not test_only:
+    def own(reason: str, pattern: str) -> bool:   # "<gerekçe>: <dosya> (<akış>, ...)": yalnız işin kendi akışları
+        m = re.fullmatch(pattern + r": \S+ \(([^)]*)\)", reason)
+        return bool(m) and set(x.strip() for x in m.group(1).split(",")) <= own_flows
+    def covered(r: str) -> bool:   # plan onayı kapsar: işin kendi akışlarında adım eşitlemesi (yüksek risk), test türünde test bağı
+        return own(r, "akış adımları koda eşitlendi") or (t.get("kind") == "test" and own(r, r"akış testi (?:değişti|bağı değişti|bağlandı)"))
+    if reasons and t.get("kind") != "arch" and not all(covered(r) for r in reasons):
         return None
     return pid
 

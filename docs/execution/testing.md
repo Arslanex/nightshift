@@ -70,7 +70,7 @@ Akışlı bir işte (`arch/flows/` altında akışı olan özellik) her dal bir 
 
 - İşin akışlarını ve değişiklikten etkilenen akışları denetler.
 - Her dalın testini ayrı koşar; çıktı yalnız eksik ya da kırmızı satırları basar.
-- Taban commit'te de kırık olan dal ("önceden de böyleydi") kapıyı kırmaz; raporda yalnız sayısı yazılır.
+- Taban commit'te de kırık olan dal ("önceden de böyleydi") kapıyı kırmaz; raporda yalnız sayısı yazılır. Ad listesi yalnız kısaldıysa da öncedendir.
 
 Veritabanı kapalıysa `verify --run` dalları kırmızı değil "koşulamadı" sayar ve "ortam hazır değil" der. `test` kapısı bu ayrımı yapmaz: servis kapalıysa test komutu hata verir ve kapı kırmızı olur.
 

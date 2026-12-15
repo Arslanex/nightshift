@@ -828,7 +828,8 @@ def _behaviour(spec):
 
 def change_kind(old, new) -> str:
     """Akış tanımındaki değişikliğin türü: 'describe' (yalnız açıklama), 'sync' (yalnız adımlar koda eşitlendi: giriş,
-    servis, dallar, hata kodları, testler, adımların gittiği paketler ve attığı hata kodları aynı) ya da 'intent'."""
+    servis, dallar, hata kodları, testler ve paketler aynı; adımlar eski kodları yine atar, yeni kod dalda zaten bildirilmiş)
+    ya da 'intent'."""
     if described_only(old, new):
         return "describe"
     if not (isinstance(old, dict) and isinstance(new, dict)):
@@ -838,8 +839,12 @@ def change_kind(old, new) -> str:
         return "intent"
     steps = lambda d: [x for x in d.get("steps") or [] if isinstance(x, dict)]
     pkgs = lambda d: sorted({str(x.get("uses", "")).split(":")[0] for x in steps(d) if x.get("uses")})
-    codes = lambda d: sorted({str(x["raises"]) for x in steps(d) if x.get("raises")})
-    return "sync" if pkgs(old) == pkgs(new) and codes(old) == codes(new) else "intent"
+    codes = lambda d: {str(x["raises"]) for x in steps(d) if x.get("raises")}
+    outs = new.get("outcomes")
+    declared = {str(oc["error"]) for oc in (outs.values() if isinstance(outs, dict) else ()) if isinstance(oc, dict) and oc.get("error")}
+    kept = codes(old) <= codes(new)                      # atılan kodu kaldırmak niyettir
+    added = codes(new) - codes(old)                      # dalın zaten bildirdiği kodu atan adım eşitlemedir
+    return "sync" if pkgs(old) == pkgs(new) and kept and added <= declared else "intent"
 
 
 UNBOUND = ("", "eksik", "TODO", "None")
