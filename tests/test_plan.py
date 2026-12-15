@@ -1094,6 +1094,32 @@ def change(r: Repo, work: str, rel: str) -> str:
     return r.git("rev-parse", "HEAD", cwd=r.wt(work)).strip()
 
 
+class OutputBudget(unittest.TestCase):
+    """Ajana giden çıktıların karakter bütçesi (proje kökü kısaltılmış): ölçülen değerin yaklaşık %20 üstü; aşılırsa gerekçesiyle yükseltilir."""
+    BUDGET = {"next": 440, "plan show": 1370, "show --for writer": 1530, "show --for tester": 1320, "show --for reviewer": 1680}
+
+    def test_agent_facing_outputs_stay_within_budget(self):
+        r = Repo()
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n")
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        outs = {"next": r.out("next"), "plan show": r.out("plan", "show", "P1-F01")}
+        r.out("take", "P1-F01")
+        for role in ("writer", "tester", "reviewer"):
+            outs[f"show --for {role}"] = r.out("show", "W-0001", "--for", role)
+        for name, text in outs.items():
+            size = len(text.replace(str(r.root), "<root>"))
+            with self.subTest(name):
+                self.assertLessEqual(size, self.BUDGET[name], f"{name}: {size} karakter, bütçe {self.BUDGET[name]}")
+
+
 class AutonomousPlan(unittest.TestCase):
     """Onaylı plan sormadan yürür: plan onayı riskli işi kapatır (inceleme yine şart), iş yerelde birleşir,
     faz bitince sıradaki onaylı faz etkinleşir, takılan iş sabah raporunda soru olur."""
