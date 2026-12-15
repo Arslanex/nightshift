@@ -662,6 +662,11 @@ def check_report(tokens: list[str], role: str) -> None:
         raise Deny(f"nightshift report tek bir --role {role} ile (verilen: {', '.join(given) or '?'})")
 
 
+def without_work(tokens: list[str]) -> list[str]:
+    """`nightshift layout --work W-xxxx <alt komut>`: işin worktree'sini cd'siz seçer; alt komut ondan sonra gelir."""
+    return [*tokens[:2], *tokens[4:]] if tokens[2:3] == ["--work"] else tokens
+
+
 def baseline_read_only(args: list[str]) -> bool:
     """nightshift layout baseline --list yazmaz (check'in özeti onu önerir); yazan biçim (bayraksız ya da --accept-growth) kapalı kalır.
     argparse kısaltmaları da sayılır: --l / --li… listeler, --a… büyütür."""
@@ -678,6 +683,7 @@ def check_deployer(tokens: list[str], ctx: Ctx) -> None:
     if nightshift is not None:   # nightshift dosya okumaz; not ve soru metni serbest yazıdır
         sub = nightshift[1] if len(nightshift) > 1 else ""
         if sub == "layout":
+            nightshift = without_work(nightshift)
             lsub = nightshift[2] if len(nightshift) > 2 else ""
             if lsub == "baseline" and baseline_read_only(nightshift[3:]):
                 return
@@ -1088,6 +1094,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if "$" in sub or "`" in sub:
             raise Deny("nightshift alt komutu değişkenle verilmez; açıkça yaz")
         if sub == "layout":
+            tokens = without_work(tokens)
             lsub = tokens[2] if len(tokens) > 2 else ""
             allowed = LAYOUT_WRITER if role == "writer" else LAYOUT_READ
             if lsub == "baseline" and baseline_read_only(tokens[3:]):
@@ -1423,6 +1430,8 @@ def self_test() -> int:
         ("nightshift:deployer", "nightshift layout draft --sync x.y.z", False),
         ("nightshift:reviewer", "nightshift layout baseline --list --accept-growth", False), ("nightshift:tester", "nightshift layout baseline --list --a", False),
         ("nightshift:deployer", "nightshift layout baseline --list", True), ("nightshift:deployer", "nightshift layout baseline", False), ("nightshift:writer", "/x/bin/nightshift layout check", True),
+        ("nightshift:reviewer", "nightshift layout --work W-0001 check", True), ("nightshift:writer", "nightshift layout --work W-0001 baseline", False),
+        ("nightshift:tester", "nightshift layout --work W-0001 audit --write-tests", False), ("nightshift:deployer", "nightshift layout --work W-0001 scaffold features x", False),
         ("nightshift:reviewer", "nightshift layout audit --details", True), ("nightshift:tester", "nightshift layout audit --write-tests", False), ("nightshift:writer", "nightshift layout audit --wr", False), ("nightshift:writer", "/x/bin/nightshift layout audit --write-tests", False),
         ("nightshift:writer", "crew approve W-0001 --why x", False), ("nightshift:writer", "python3 bin/crew close W-0001", False),
         ("nightshift:writer", "env crew take", False), ("nightshift:writer", "git grep -O'crew close W-0001 #' foo", False),

@@ -198,6 +198,62 @@ class Plan(unittest.TestCase):
         self.assertIn("P1-F01   taken", r.out("plan", "tasks"))
         self.assertEqual(r.finish("W-0004", gates=("test", "flows")).returncode, 0)  # birleşen dalın dosyası kapsam dışı sayılmaz
 
+    def test_flag_into_an_approved_phase_package_completes_without_asking(self):
+        r = Repo()
+        r.phase()
+        r.out("plan", "approve", "P1", "--why", "test fikstürü")
+        r.commit("onay")
+        for tid in ("P1-I01", "P1-I02", "P1-L01"):
+            r.out("take", tid)
+        for w in ("W-0001", "W-0002", "W-0003"):
+            self.assertEqual(r.finish(w).returncode, 0)
+        r.out("take", "P1-F01")
+        flagged = r.out("flag", "W-0004", "infra/store", "Sayfalı listeleme gerekli", cwd=r.wt("W-0004"))
+        self.assertIn("faz içi tamamlama: P1-I03", flagged)
+        self.assertEqual(ready(r), ["P1-I03"])                        # insan onayı beklemez; üst katman (P1-F03) onu bekler
+        nxt = r.out("next")
+        self.assertNotIn("onay bekliyor", nxt)
+        self.assertIn("katman sırası: alt katman bitmedi (P1-I03)", nxt)
+        check = r.out("plan", "check", "P1")
+        self.assertIn("faz içi tamamlama: P1-I03", check)
+        self.assertNotIn("onaysız", check)
+        r.out("take", "P1-I03")
+        (r.wt("W-0005") / "src/app/infra/store/repos/media.py").write_text(
+            (r.wt("W-0005") / "src/app/infra/store/repos/media.py").read_text() + "# sayfalı listeleme\n")
+        self.assertEqual(r.finish("W-0005").returncode, 0)
+        self.assertIn("P1-I03 dalı birleştirildi", r.out("claim", "W-0004"))
+        # fazın onaylı hiçbir görevinin açmadığı paket: öneri yine insan onayı ister
+        flagged = r.out("flag", "W-0004", "infra/objects", "Nesne deposu gerekli", cwd=r.wt("W-0004"))
+        self.assertNotIn("faz içi tamamlama", flagged)
+        self.assertIn("P1-I04   onay bekliyor (from P1-F01)", r.out("next"))
+        # kullanıcının düşürdüğü görevin paketi sorusuz geri gelmez
+        r.out("plan", "drop", "P1-I04", "--why", "gerek yok")
+        r.out("plan", "drop", "P1-I02", "--why", "çekici sonra")
+        flagged = r.out("flag", "W-0004", "infra/fetcher", "Çekici gerekli", cwd=r.wt("W-0004"))
+        self.assertNotIn("faz içi tamamlama", flagged)
+
+    def test_producer_must_write_the_calls_same_phase_flows_make(self):
+        r = Repo()
+        media = r.root / "src/app/infra/store/repos/media.py"
+        text = media.read_text()
+        start = text.index("    async def newest")
+        end = text.index("    async def get")
+        media.write_text(text[:start] + text[end:])
+        r.commit("newest yok")
+        r.phase()
+        self.assertIn("yazmalı infra/store MediaRepo.newest (P1-F01 akışı çağıracak", r.out("plan", "show", "P1-I01"))
+        r.out("take", "P1-I01")
+        r.append_line("W-0001", "src/app/infra/store/repos/media.py", "class MediaRepo(TenantRepo):\n", "    # yalnız not\n")
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("akış çağrısı yok: infra/store MediaRepo.newest tanımlamıyor; P1-F01", res.stderr)
+        inside = r.nightshift("layout", "check", cwd=r.wt("W-0001"), ok=False)
+        outside = r.nightshift("layout", "--work", "W-0001", "check", ok=False)      # cd'siz: aynı ağaç
+        self.assertEqual((inside.returncode, inside.stdout), (outside.returncode, outside.stdout))
+        self.assertIn("W-9999", r.nightshift("layout", "--work", "W-9999", "check", ok=False).stderr)
+        (r.wt("W-0001") / "src/app/infra/store/repos/media.py").write_text(text)
+        self.assertEqual(r.finish("W-0001").returncode, 0)
+
     def test_dropping_the_flagged_task_releases_the_waiting_job(self):
         r = Repo()
         r.phase()
@@ -929,6 +985,27 @@ class AutonomousPlan(unittest.TestCase):
         r.nightshift("report", "W-0002", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0002"))
         self.assertIn("insan onayı yok", r.nightshift("close", "W-0002", ok=False).stderr)
         self.assertIn("W-0002 insan onayı bekliyor", r.out("digest"))
+
+    def test_completing_a_package_shown_risky_at_approval_needs_no_human(self):
+        r = Repo()
+        (r.root / ".claude" / "ownership.yaml").write_text(RISKY)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        self.assertIn("onaylı riskli görev P1-I01", r.out("plan", "approve", "P1", "--why", "evet"))
+        r.commit("onay")
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.nightshift("report", "W-0001", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0001"))
+        r.out("close", "W-0001")
+        r.out("take", "P1-F01")
+        self.assertIn("faz içi tamamlama: P1-I02", r.out("flag", "W-0002", "infra/store", "Sayfalama", cwd=r.wt("W-0002")))
+        r.out("take", "P1-I02")
+        change(r, "W-0003", "src/app/infra/store/client.py")
+        r.nightshift("report", "W-0003", "--role", "reviewer", "--verdict", "uygun", cwd=r.wt("W-0003"))
+        self.assertIn("(onay: plan P1)", r.out("close", "W-0003"))   # kullanıcı riskli paketi onayda gördü
 
     def scoped_repo(self, ownership=RISKY):
         """FR'li iki faz (P1 etkin), owns data.yaml'a taşınmış; commit'lenmemiş."""

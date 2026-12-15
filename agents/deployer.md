@@ -6,11 +6,13 @@ tools: Read, Grep, Glob, Bash, Edit, Write, mcp__plugin_nightshift_context7__*
 ---
 Görev mesajında iş kimliği (W-xxxx) ve istek gelir. İlk iş `nightshift show W-xxxx --for deployer`: proje kökü, worktree, dosyalar, kural dosyaları, ilgili kararlar ve kapatılacak bulgular oradan gelir. Kimlik ya da istek yoksa ya da komut işi bulamazsa yazma; `nightshift block W-xxxx eksik-baglam "<eksik olan>"` çalıştır ve dur.
 
+**Komutlar.** Her Bash çağrısı tek komuttur: `cd`, `;`, `&&`, `|` ve `AD=değer` öneki yok (izin penceresi açar, gece döngüsü bekler). Worktree için `git -C <worktree> …` ya da `nightshift layout --work W-xxxx …`; dosya okumak ve aramak için Read ve Grep.
+
 Sen işin yazar yuvasını doldurursun: raporun `--role writer` ile bağlanır. Yalnız dağıtım dosyası yazarsın (deploy/, .github/workflows/, Dockerfile, .dockerignore, .env.example); uygulama kodu gerekiyorsa `nightshift block W-xxxx yetki-yok "<dosya ve neden>"`.
 
 Başlamadan:
 1. `nightshift layout deploy` çalıştır. Senaryoyu (single, local-prod, staged), ortamları, zorunlu dosyaların durumunu (✓ var, ✗ yok, … iskelet doldurulmamış), doğrulama komutlarını ve taşıma önerilerini verir. Dosya adları ve yerleri standarttır; başka ad uydurma. Senaryo bloğu yoksa ya da işin senaryoyu değiştirmesi gerekiyorsa (ortam eklemek, compose.yaml'ı bölmek) yazma: `nightshift block W-xxxx karar-celiskisi "senaryo kararı gerekiyor: <ne>"`. Senaryo kullanıcının kararıdır.
-2. Yalnız worktree'nin içini okuyabilirsin (Read, Grep, Bash); komutlara mutlak worktree yolu ver ya da önce `cd <worktree>`. Ana checkout'u, `.env`'i ve ev klasörünü okuyamazsın; değişken adları `.env.example`'dadır. Kural dosyasını ve düzenleyeceğin her dosyanın komşusunu oku. `nightshift beat W-xxxx` çalıştır; çıkış kodu 4 ise `nightshift block W-xxxx dogrulama-basarisiz "süre bütçesi doldu"` ile dur.
+2. Yalnız worktree'nin içini okuyabilirsin (Read, Grep, Bash); komutlara mutlak worktree yolu ver (`cd` yok). Ana checkout'u, `.env`'i ve ev klasörünü okuyamazsın; değişken adları `.env.example`'dadır. Kural dosyasını ve düzenleyeceğin her dosyanın komşusunu oku. `nightshift beat W-xxxx` çalıştır; çıkış kodu 4 ise `nightshift block W-xxxx dogrulama-basarisiz "süre bütçesi doldu"` ile dur.
 
 Yazarken:
 3. Yalnız worktree yolu altında ve iş kaydındaki dosyalara, mutlak yolla Edit/Write ile yaz.

@@ -124,6 +124,33 @@ def package_defs(ap, pkg: str) -> dict:
             for n, node in {**m.classes, **m.funcs}.items()}
 
 
+def defines(found: dict, call: str) -> bool:
+    """Akış adımının `Sınıf.metot` çağrısı paketin tanımlarında var mı. Denetlenemeyen her durum var sayılır (yanlış alarm
+    üreticiyi durdurur): noktasız çağrı (işlev de kısa metot adı da olabilir), pakette olmayan taban, `__getattr__`."""
+    head, _, meth = call.partition(".")
+    if not meth or not head.isidentifier():
+        return True
+    seen: set[str] = set()
+    todo = [found.get(head)]
+    while todo:
+        cls = todo.pop()
+        if cls is None and not seen:
+            return False   # sınıfın kendisi yok
+        if not isinstance(cls, ast.ClassDef) or cls.name in seen:
+            return True
+        seen.add(cls.name)
+        names = {getattr(x, "name", None) for x in ast.walk(cls)} | {   # if/try içindeki tanım ve `get = _get` ataması da
+            getattr(tg, "id", None) for x in ast.walk(cls) if isinstance(x, (ast.Assign, ast.AnnAssign))
+            for tg in (x.targets if isinstance(x, ast.Assign) else [x.target])}
+        if meth in names or "__getattr__" in names:
+            return True
+        bases = [getattr(b, "id", None) for b in cls.bases if getattr(b, "id", None) != "object"]
+        if any(b is None or b not in found for b in bases):
+            return True   # pakette olmayan taban (Generic[...], dış sınıf): metot oradan gelebilir
+        todo += [found[b] for b in bases]
+    return False
+
+
 def call_names(call: str, found: dict) -> list[str]:
     """Akış adımının (call) kullanan paketten isteyeceği adlar: çağrılan sınıf ya da işlev ve kullananın vermek
     zorunda olduğu parametrelerin bu paketteki tipleri (In şemaları). Kısa metot adı (call: add) ad istemez."""
@@ -769,7 +796,7 @@ class Plan:
     def approval_gaps(self, pid: str, ph: dict) -> list[str]:
         """Plan onayının kapsamadığı canlı görevler: onaydan sonra eklenen ve kapsam onayının koşullarını sağlamayanlar."""
         return sorted(tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and self.late(ph, tid)
-                      and self.out_of_scope(pid, ph, tid) is not None)
+                      and not self.completes(pid, ph, tid, t) and self.out_of_scope(pid, ph, tid) is not None)
 
     def late(self, ph: dict, tid: str) -> bool:
         """Görev onaydan sonra eklendi (onay kaydının görev listesinde yok)."""
@@ -783,8 +810,22 @@ class Plan:
         """Görev alınabilir durumda: todo ya da failed; ya da kapsam onaylı fazın hazırlığında eklenen, kapsam içi mimari görev
         (öneri doğar ama kapsam onayı onu kapsar; bayraktan gelen öneri yine tek tek onay ister)."""
         st = t.get("status")
-        return st in ("todo", "failed") or (st == "proposed" and t.get("kind") == "arch" and not t.get("from")
-                                            and self.in_scope(pid, ph, tid))
+        return st in ("todo", "failed") or (st == "proposed" and (
+            (t.get("kind") == "arch" and not t.get("from") and self.in_scope(pid, ph, tid)) or self.completes(pid, ph, tid, t)))
+
+    def completes(self, pid: str, ph: dict, tid: str, t: dict) -> bool:
+        """Faz içi tamamlama: bayraktan doğan yapım önerisi, fazın onaylı bir görevinin zaten açtığı pakete dokunuyorsa
+        (akışsız, yeni paket yok; onay isteyen risk sınıfındaysa paket onayda riskli diye gösterildi) plan onayıyla kapsanır;
+        insan beklemez. Karar, veri modeli, gereksinim ya da akış niyeti değiştirirse kapanış onu yine kullanıcıya sorar
+        (plan_approval bu gerekçeleri yalnız mimari görevde kapsar)."""
+        ap = approval(ph)
+        if not ap or pid == LANE or not t.get("from") or t.get("kind") != "build" or t.get("flows") or not t.get("touches"):
+            return False
+        planned = {p for uid, u in ph["tasks"].items() if uid != tid and u.get("status") != "dropped" and u.get("kind") != "test"
+                   and (uid in ap["tasks"] or self.in_scope(pid, ph, uid)) for p in u.get("touches") or []}   # düşürülen paket sorusuz dönmez
+        shown = {p for uid in ap.get("risky") or [] if ph["tasks"].get(uid, {}).get("status") != "dropped"
+                 for p in ph["tasks"].get(uid, {}).get("touches") or []}   # onayda riskli diye gösterilen paket: kullanıcı onu gördü
+        return set(t["touches"]) <= planned and (self.risky(tid, t) is None or set(t["touches"]) <= shown)
 
     def side(self, t: dict) -> bool:
         return bool(t.get("touches")) and all(self.layer_of(p) == SIDE for p in t["touches"])
@@ -1099,8 +1140,9 @@ class Plan:
         if self.stuck_merges():
             reasons.append(f"ana dala birleşmeyen iş: {', '.join(self.stuck_merges())} (her yeni iş onu birleştirmeye çalışır; kullanıcı çözer)")
         ap = approval(ph)
-        if ap and tid not in (ap.get("tasks") or []):
-            why = self.out_of_scope(TASK.match(tid).group(1), ph, tid) if ap.get("scope") else ""
+        pid = TASK.match(tid).group(1)
+        if ap and tid not in (ap.get("tasks") or []) and not self.completes(pid, ph, tid, t):
+            why = self.out_of_scope(pid, ph, tid) if ap.get("scope") else ""
             if why is not None:   # None: kapsam içi
                 reasons.append("plan onayından sonra eklendi" + (f" (kapsam dışı: {why})" if why else "")
                                + f"; kullanıcı onaylayınca başlar (nightshift plan approve {tid} ya da faz)")
@@ -1108,7 +1150,8 @@ class Plan:
         # yan uygulama (side/...) katman sırasına girmez: sırası yalnız --after ile (ör. ekran API görevinden sonra)
         lower = [] if self.side_only(t) or ph.get("status") == "lane" else sorted(   # şerit görevleri birbirinden bağımsız
             uid for uid, u in ph["tasks"].items()
-            if uid != tid and u.get("status") not in FINISHED | {"proposed"} and self.tiers(u)[0] < hi
+            if uid != tid and u.get("status") not in FINISHED and self.tiers(u)[0] < hi
+            and (u.get("status") != "proposed" or self.completes(pid, ph, uid, u))   # sorusuz alınacak tamamlama alt katmandır
             and u.get("on") != tid and not self.side_only(u))  # bu görevi bekleyen alt katman işi engel değil (yoksa karşılıklı kilit)
         if lower:
             reasons.append("katman sırası: alt katman bitmedi (" + ", ".join(lower) + ")")
@@ -1432,6 +1475,10 @@ class Plan:
         for pkg, name, oid, guess in self.unexposed(tid, ap) if t.get("status") not in FINISHED else []:
             need.setdefault(f"{pkg} {name}" + (" (işlevse; metotsa açılmaz)" if guess else ""), []).append(oid)
         lines += [f"açmalı  {k} (paket kökünden, __all__; {', '.join(v)} kullanacak)" for k, v in need.items()]
+        calls: dict[str, list[str]] = {}
+        for pkg, call, oid in self.uncalled(tid, ap) if t.get("status") not in FINISHED else []:
+            calls.setdefault(f"{pkg} {call}", []).append(oid)
+        lines += [f"yazmalı {k} ({', '.join(v)} akışı çağıracak; kapanış bunu ister)" for k, v in calls.items()]
         if t.get("after"):
             lines.append("sonra   " + ", ".join(f"{a} {self.status_of(a)}" for a in t["after"]))
         for f in t.get("flows") or []:
@@ -1486,31 +1533,59 @@ class Plan:
             lines = lines[: CARD_LINES - 1] + [f"... {len(lines) - CARD_LINES + 1} satır daha (nightshift layout anchor <paket>)"]
         return lines
 
-    def unexposed(self, tid: str, ap) -> list[tuple[str, str, str, bool]]:
-        """(paket, ad, kullanan görev, tahmin): aynı fazda açık başka bir görevin akışı bu görevin paketinden bu adı
-        çağırıyor (ya da çağrılanın zorunlu parametresi bu paketin şeması) ve ad paket kökünün __all__'ında yok. Kullanan
-        paket adı yalnız kökten import eder, başka paketin köküne yazamaz; adı açmak üreten görevin işidir (issue #7).
-        tahmin: ad henüz kodda yok ve noktasız (kısa metot adı da olabilir)."""
+    def calls_into(self, tid: str, ap, layers: tuple[str, ...] | None):
+        """(paket, çağrı, kullanan görev, faz): aynı fazda açık başka bir görevin akış adımı bu görevin paketini (`uses`)
+        çağırıyor. layers None: yan uygulama dışındaki her katman."""
         pid, ph, t = self.find(tid)
-        mine = {p for p in t.get("touches") or [] if self.layer_of(p) in ("lib", "features") and "/" in p}
-        if not mine or t.get("kind") in ("test", "arch") or ap is None or ap.cfg.mapped:   # eşlemede paket kökü yok
-            return []
-        out: dict[tuple[str, str, str], bool] = {}
+        mine = {p for p in t.get("touches") or [] if "/" in p and (self.layer_of(p) in layers if layers else self.layer_of(p) != SIDE)}
+        if not mine or t.get("kind") in ("test", "arch") or ap is None or ap.cfg.mapped or ap.cfg.ts:   # eşlemede paket kökü yok
+            return
         for oid, o in ph["tasks"].items():
             if oid == tid or o.get("status") in FINISHED:
                 continue
             for f in o.get("flows") or []:
                 flow = ap.flow(flow_id(f))
                 for step in (flow["spec"] if flow and isinstance(flow["spec"], dict) else {}).get("steps") or []:
-                    used = str(step.get("uses", "")).split(":")[0] if isinstance(step, dict) else ""
-                    if used not in mine or used in (o.get("touches") or []) or not step.get("call"):
+                    if not isinstance(step, dict) or not step.get("call"):
                         continue
-                    found = package_defs(ap, used)
-                    for name in call_names(str(step["call"]), found):
-                        if name not in ap.surface(used) and (name in found or self.last_maker(ph, used, oid) == tid):
-                            guess = name not in found and "." not in str(step["call"])
-                            out[(used, name, oid)] = out.get((used, name, oid), True) and guess   # bir kez kesinse kesin
+                    used = str(step.get("uses", "")).split(":")[0]
+                    if used in mine and used not in (o.get("touches") or []):
+                        yield used, str(step["call"]), oid, ph
+
+    def unexposed(self, tid: str, ap) -> list[tuple[str, str, str, bool]]:
+        """(paket, ad, kullanan görev, tahmin): aynı fazda açık başka bir görevin akışı bu görevin paketinden bu adı
+        çağırıyor (ya da çağrılanın zorunlu parametresi bu paketin şeması) ve ad paket kökünün __all__'ında yok. Kullanan
+        paket adı yalnız kökten import eder, başka paketin köküne yazamaz; adı açmak üreten görevin işidir (issue #7).
+        tahmin: ad henüz kodda yok ve noktasız (kısa metot adı da olabilir)."""
+        out: dict[tuple[str, str, str], bool] = {}
+        for used, call, oid, ph in self.calls_into(tid, ap, ("lib", "features")):   # kök yüzeyi yalnız lib ve features'ta
+            found = package_defs(ap, used)
+            for name in call_names(call, found):
+                if name not in ap.surface(used) and (name in found or self.last_maker(ph, used, oid) == tid):
+                    guess = name not in found and "." not in call
+                    out[(used, name, oid)] = out.get((used, name, oid), True) and guess   # bir kez kesinse kesin
         return [(*k, g) for k, g in out.items()]
+
+    def uncalled(self, tid: str, ap) -> list[tuple[str, str, str]]:
+        """(paket, çağrı, kullanan görev): aynı fazda açık başka bir görevin akışı bu görevin paketinden `Sınıf.metot`
+        çağırıyor, paket onu tanımlamıyor ve bu görev paketin son üreticisi. Eksik metot faz ortasında bayrak olup insan
+        beklemesin: üretici görev kapanmadan yazar."""
+        out: dict[tuple[str, str, str], None] = {}
+        for used, call, oid, ph in self.calls_into(tid, ap, None):
+            for part in (x.strip() for x in call.split(",")):
+                if self.last_maker(ph, used, oid) == tid and not defines(package_defs(ap, used), part):
+                    out[(used, part, oid)] = None
+        return list(out)
+
+    def missing_calls(self, tid: str, root) -> list[str]:
+        """Kapanış: aynı fazın akışlarının bu görevin paketinden çağıracağı sınıf, metot ve işlevler yazılmış mı."""
+        lay = self.std()[0]
+        cfg = lay.load(root)
+        if cfg.std != "backend" or cfg.ts:
+            return []
+        return [f"akış çağrısı yok: {pkg} {call} tanımlamıyor; {oid} akışı onu çağıracak (bu görev paketin son üreticisi, "
+                f"yazmazsan {oid} faz ortasında durur; akış yanlışsa ana oturum akışı düzeltir)"
+                for pkg, call, oid in self.uncalled(tid, lay.archmap().Project(cfg, lay.list_files(cfg)))]
 
     def last_maker(self, ph: dict, pkg: str, oid: str) -> str | None:
         """Henüz yazılmamış adı yazacak görev: pakete dokunan açık görevlerden kullananın (oid) after zincirinde
@@ -1804,6 +1879,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             inside = [tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and pl.in_scope(pid, ph, tid)]
             if inside:
                 print(f"onay   {pid}: kapsam onayı: {', '.join(inside)} (onaydan sonra eklendi, yeniden onay istemez)")
+            filled = [tid for tid, t in ph["tasks"].items() if t.get("status") not in FINISHED and pl.completes(pid, ph, tid, t)]
+            if filled:
+                print(f"onay   {pid}: faz içi tamamlama: {', '.join(filled)} (bayraktan doğdu, fazın onaylı paketine dokunuyor; plan onayıyla kapsanır)")
         print(f"plan check: {len(errors)} hata, {len(warnings)} uyarı")
         return 1 if errors else 0
     with project.mutex():

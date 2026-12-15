@@ -1100,7 +1100,7 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
     # yalnız onayda açıkça gösterilen riskli görevler ya da kapsam onayının alanını onayladığı, sonradan eklenen kapsam içi
     # görev: sonradan riskli çıkan onaylı görev ve kapsam dışı görev kullanıcıya sorulur
     shown = task in (ap.get("tasks") or []) and task in (ap.get("risky") or [])
-    scoped = the_plan(project).in_scope(pid, ph, task)
+    scoped = the_plan(project).in_scope(pid, ph, task) or the_plan(project).completes(pid, ph, task, t)   # faz içi tamamlama da
     if not (shown or scoped):
         return None
     own = set(rec.get("flows") or [])
@@ -1177,7 +1177,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
                                                    strict=bool(requires_for(project, rec.get("risk"))["approval"]))   # onaylı sınıfta her akış değişikliği gerekçede görünür
             problems += flow_problems
             reasons += contract
-            problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar
+            problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt) + pl.missing_calls(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar ve çağrılar
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi: {exc}")
         if reasons:
@@ -1856,6 +1856,11 @@ def cmd_layout(project: Project, a) -> int:
     # İş worktree'sinden çağrıldıysa o ağacı denetle (yazarın değişiklikleri oradadır), değilse proje kökünü.
     here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
     root = Path(here) if here and layout_module().has_manifest(Path(here)) else project.root
+    if a.work:   # cd'siz: ajan klasör değiştirmeden işin ağacını denetler (cd && ... izin istemi açar)
+        wt = project.record(a.work).get("worktree")
+        if not wt or not Path(wt).is_dir():
+            raise Refuse(f"{a.work} worktree'si yok")
+        root = Path(wt)
     return layout_module().main(a.rest, root)
 
 
@@ -2157,7 +2162,11 @@ def cmd_flag(project: Project, a) -> int:
         plan_sync(project)
     state = pl.status_of(target)
     print(f"{target} {'önerildi' if new else 'bağlandı'} ({state}); {a.id} bekliyor.")
-    if state == "proposed":
+    tpid, tph, tt = pl.find(target)
+    if state == "proposed" and pl.completes(tpid, tph, target, tt):
+        print(f"  faz içi tamamlama: {target} fazın onaylı paketine dokunuyor, plan onayıyla kapsanır; sormadan alınır "
+              f"(nightshift next). Karar, veri modeli ya da akış niyeti değiştirirse kapanışta kullanıcıya sorulur")
+    elif state == "proposed":
         print(f"  ana oturum: kullanıcı onaylarsa nightshift plan approve {target} --why \"<kullanıcının sözü>\"; onaylı plan gece yürütülüyorsa "
               f"sorma, iş bekler ve sabah raporuna (nightshift digest) girer")
     return 0
@@ -2618,6 +2627,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("area", cmd_area, ident=False, help="yolları alana, kural dosyasına ve riske çöz")
     s.add_argument("paths", nargs="+")
     s = add("layout", cmd_layout, ident=False, help="mimari yerleşim: check | scaffold | init")
+    s.add_argument("--work", metavar="W-xxxx", help="işin worktree'sini denetle (cd'siz)")
     s.add_argument("rest", nargs=argparse.REMAINDER)
     s = add("discover", cmd_discover, ident=False, help="var olan mimariyi keşfet: (durum) | run | root <yol> | questions | answer | group | files | report | finalize")
     s.add_argument("rest", nargs=argparse.REMAINDER)
