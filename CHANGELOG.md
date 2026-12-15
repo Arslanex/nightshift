@@ -1,5 +1,65 @@
 # Değişiklik günlüğü
 
+## 1.16.0
+
+Plan onaylandıktan sonra fazlar sorusuz, tekrarsız ve çelişkisiz yürür. Her "bitti" kanıta dayanır: gereksinim → akış → test haritası, faz kapanışında gerçek ortam kapısı ve mutasyon denetimi. Sistem haritası dış kaynakların ve dağıtımın tek yeri olur.
+
+**Sistem haritası**
+- `arch/system.yaml`: dış kaynaklar, dağıtım senaryosu, uygulamalar (`apps`) ve süreçler (`processes`) tek yerde. SY uyarısı aynı bilginin iki yerde durmasını yakalar.
+- Kararlara kimlik verilir (`D-0001`). Kaynak bağı tek yönlüdür, kararın `resources` alanında durur. DC denetimi eklendi.
+- `nightshift layout map` sistemi Mermaid haritası olarak çizer. `layout resource add` kaynak kaydı ekler. Veritabanı türü profille denetlenir.
+- SQL göçleri `src` ve `tests` ile aynı seviyededir (`migrations/`). `layout init` `alembic.ini` yazar.
+- Test komutunun tek yeri `architecture.yaml` `tests.run`'dır. `ownership` test komutunu `app:` ile anar.
+
+**Planlama (gereksinim, veri modeli, faz kapanışı)**
+- `arch/requirements.yaml` (FR, RQ denetimi): akış `satisfies` ile FR'ye bağlanır. FR'li fazın çıkışı FR'lerden türer, `plan check` FR kapsamını denetler. Kararlar FR'lere bağlanır.
+- `arch/data.yaml` planlı veri modelidir. Sahiplik (`owns`) buraya taşınır.
+  - `layout data-diff` planı koddaki tablolarla karşılaştırır (DM). nosql'de koleksiyon, `INDEXES` ve `Ref` kıyaslanır.
+  - `layout draft --data` koddaki SQL modellerinden taslak çıkarır.
+  - `tests.env.migrate` `alembic check` ile bitmiyorsa uyarı verir. `alembic -c x.ini check` de tanınır.
+- Ortak faz kapanış kapısı (`plan advance`, `archive`), özetin kapanış bölümü ile birlikte gelir.
+- `plan approve --scope`: fazı FR kapsamıyla bir kerede onaylar. Kapsam içindeki yeni görev ayrıca onay beklemez.
+- `nightshift plan trace`: özellik → FR → akış → görev durum ağacını gösterir.
+- `layout reqs` FR'lerden taslak harita türetir.
+- `show --for` plan dilimini, gereksinimi ve dış kaynağı ajanlara gösterir.
+- Şekillendirme (`/nightshift:shape`) 8 aşamalıdır ve soru bütçesiyle çalışır.
+  - Sektör karşılaştırması `scout` ajanıyla yapılır. `shape verify-sources` alıntıyı sayfada doğrular; masa bedelini ve karar adaylarını kanıtıyla yazar.
+  - Taze göz üç dosyayı okur.
+  - Yüksek riskli P0'da taze göz atlanmaz.
+
+**Gece yürütme**
+- **Faz içi tamamlama:** onaylı fazın paketine açılan bayrak insan beklemez. `next` "plan onayıyla kapsanır, sormadan al" der.
+- **Ortam hazırlığı:** geceyi durduracak eksik kapı ve bağımlılık, plan onayından önce hata verir.
+- **Ortam kapısı zorunludur:** veritabanlı projede `tests.env` ya da onu yazacak görev olmadan plan onaylanmaz. Kaçış kararı `subject: test-env:none`. Faz çıkışında testler gerçek ortamda koşar.
+- **Varsayım kaydı ve durma biçimi:** gece kararları ve durma kuralı konuşmada değil, plan kaydında tutulur.
+- **Test kilidi:** test kaybı insana gider, iddiasız test yazara döner.
+- **Katman kapısı:** birleşmiş alt katman, üst katmandan önce sınanır.
+- **Yüzey testi kuralı:** lib ve infra'ya eklenen ya da imzası değişen işlem doğrudan testi olmadan kapanmaz. Belirsiz yöntem adı, sınıfı tutan nitelikle (`uow.users.insert`) de sayılır.
+- **Yeni ihtiyacın türü:** `nightshift flag --need behavior --op Sınıf.yöntem` var olan işlemin davranış değişikliğini yeni işlemden ayırır. Etkisi geçişli alınır.
+- **Kart onayı sınırı onaylar:** gövde değişikliği kartı bayatlatmaz. Kapanan fazın onaysız kartı sabah raporunda sorulur.
+- **Kanıt haritası:** `layout reqs --evidence` FR → akış → dal testini ve işlem → akış → FR'yi gösterir; boşlukları işaretler. Sabah raporu en çok 3 FR → test örneği sorar.
+- **Mutasyon denetimi:** `nightshift layout mutate` testlerin fark etmediği değişikliği bulur. Faz kapanışında risk sınıfı onay isteyen alanların değişen fonksiyonlarında koşar (`mutation_limit`, varsayılan 20). Yaşayan mutasyon sabah raporunda sorulur.
+- Ortak kayıt dosyası öbür işin klasöründe olsa da kesişim sayılmaz: `next` ile `take` aynı şeyi söyler. Önceden yalnız aynı dosya yolu muaftı.
+- İnceleyici, yalnız satır eklenen kayıt dosyasında var olan satırı değiştirmeyi istemez.
+- Kullanıcının sözüyle tur sınırından sonra ek tur açılır (`round --why`). Paketle aynı adlı modül dosyası görevin dosyalarına girer.
+- `benchmarks/measure.py`: koşu ölçüm aracı. Maliyet, süre, soru ve tekrar eden komut sayılır.
+
+**Yükseltme notu**
+- `nightshift layout migrate` (önce `--dry-run`) eski düzeni taşır:
+  - `arch/resources.yaml` ve deploy bloğu `arch/system.yaml`'a;
+  - kararlara kimlik;
+  - paket içindeki göçler `migrations/`'a.
+- Veritabanlı projede `tests.env` yoksa `plan check` artık hata verir; ilk faz geçişinde bir kez. Hata şu yollardan biri kalkar:
+  - `tests.env` yazmak;
+  - onu yazacak görevi plana koymak;
+  - `test-env:none` kararını kaydetmek.
+
+**Yapılmayanlar**
+- Tek `.claude` ile uygulama başına `arch/` ([#5](https://github.com/Arslanex/nightshift/issues/5)'in özü).
+- Test ile gereksinim arasında anlam denetimi. Ölçümde doğrulanmış uyuşmazlık çıkmadı.
+- Giriş ucu sonraki görevdeyken `from: entry` dalının test bağının o göreve ertelenmesi. `audit` bu bağı "şüpheli bağ" olarak gösterir.
+- Ortam kapılı takımda faz kapanışı mutasyonu ("mutasyon koşmadı" yazar).
+
 ## 1.15.0
 
 Çok uygulamalı depo: backend, frontend ve dağıtım aynı depoda tutarlı ([#4](https://github.com/Arslanex/nightshift/issues/4)); frontend iş worktree'sinde backend'i bulur, girişin bağımlılığının attığı hata akışa yazılır ([#5](https://github.com/Arslanex/nightshift/issues/5)'in küçük maddeleri).
