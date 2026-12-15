@@ -357,6 +357,8 @@ operations:
 types: []
 ```
 
+İşlemin `tests` alanı, işlemi adıyla kullanan test işlevlerinin türe göre sayısıdır (eşleşme kuralı ve kapanıştaki karşılığı: [close, yüzey testi](commands/nightshift.md)); soyut port (`Protocol`, `ABC`) işlem değildir, `types`'ta durur.
+
 Kartları okuma sırası ve onay: `nightshift layout packages` (infra → lib → feature'lar; bağımlılık önce); onay: `nightshift layout review lib/media_plan` → `onaylandı: arch/packages/lib.media_plan.yaml` ve kartta `review: {state: "onaylandı", at: "2026-12-09", hash: "bba3e46427d7"}`. `depends.external` dış kütüphaneleri kilit dosyasındaki (`uv.lock`, `poetry.lock`, `requirements.txt`) sürümle yazar. Feature ve lib kartlarında kavram haritası (`concepts`/`lib` bölümü) bilgidir, kural değildir.
 
 ---

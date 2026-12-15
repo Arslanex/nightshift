@@ -2891,6 +2891,20 @@ def base_rels(cfg, base: str) -> list[str]:
     return [x for x in (cfg.view.logical(r) for r in reals) if x]
 
 
+def src_pkgs(cfg, files: list[str]) -> set[str]:
+    """Kaynak kökündeki değişen dosyaların paket anahtarları (infra/x, lib/y, ...)."""
+    src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
+    src_prefix = "" if src_prefix == "./" else src_prefix
+    out = set()
+    for f in files:
+        if f.startswith(src_prefix):
+            rel = f[len(src_prefix):]
+            rel = (cfg.view.logical(rel) or rel) if _mapped(cfg) else rel
+            if key := pkg_key(rel.removesuffix(".py")):
+                out.add(key)
+    return out
+
+
 def impact(p: Project, files: list[str], base: str | None) -> dict:
     cfg = p.cfg
     src_prefix = cfg.src.relative_to(cfg.project).as_posix() + "/"
@@ -2903,11 +2917,7 @@ def impact(p: Project, files: list[str], base: str | None) -> dict:
             parts = flow_file_parts(f)
             changed_pkgs.add(f"features/{parts[0] if parts else Path(f).stem}")
         elif f.startswith(src_prefix):
-            rel = f[len(src_prefix):]
-            rel = (cfg.view.logical(rel) or rel) if _mapped(cfg) else rel
-            key = pkg_key(rel.removesuffix(".py"))
-            if key:
-                changed_pkgs.add(key)
+            changed_pkgs |= src_pkgs(cfg, [f])
         elif f.startswith(troot) and Path(f).name.startswith("test_") and (cfg.project / f).exists():
             tests.add(f)
     uses, used = p.graph()

@@ -57,7 +57,13 @@ def test_files(cfg, am) -> list[dict]:
     if cache is not None:
         return cache
     root = am.tests_root(cfg)
-    out = []
+    out, shared = [], {}   # conftest.py fixture'ları: her test dosyasına adıyla katılır
+    for path in sorted(root.rglob("conftest.py")) if root.is_dir() else []:
+        try:
+            for k, v in _helpers(ast.parse(path.read_text(encoding="utf-8", errors="replace"))).items():
+                shared[k] = shared.get(k, set()) | v
+        except SyntaxError:
+            pass
     for path in sorted(root.rglob("test_*.py")) if root.is_dir() else []:
         if "__pycache__" in path.parts:
             continue
@@ -67,20 +73,63 @@ def test_files(cfg, am) -> list[dict]:
             continue
         sub = path.relative_to(root).parts
         kind = sub[0] if len(sub) > 1 else "kök"
-        strings, names = set(), set()
+        strings, names = set(), _names(tree)
         for n in ast.walk(tree):
             if isinstance(n, ast.Constant) and isinstance(n.value, str):
                 strings.add(n.value)
             elif isinstance(n, ast.JoinedStr):
                 strings.add("".join(v.value if isinstance(v, ast.Constant) else "{}" for v in n.values))
-            elif isinstance(n, ast.Name):
-                names.add(n.id)
-            elif isinstance(n, ast.Attribute):
-                names.add(n.attr)
         count = sum(1 for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
         out.append({"rel": path.relative_to(cfg.project).as_posix(), "kind": kind, "count": count,
-                    "paths": [_segments(s) for s in strings if s.startswith("/")], "strings": strings, "names": names})
+                    "paths": [_segments(s) for s in strings if s.startswith("/")], "strings": strings, "names": names,
+                    "funcs": _test_funcs(tree, shared)})
     cfg.__dict__["_test_files"] = out
+    return out
+
+
+def _names(node) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+
+
+def _helpers(tree) -> dict[str, set[str]]:
+    fn = (ast.FunctionDef, ast.AsyncFunctionDef)
+    return {n.name: _names(n) for n in tree.body if isinstance(n, fn) and not n.name.startswith("test_")}
+
+
+def _test_funcs(tree, conftest: dict[str, set[str]] | None = None) -> list[set[str]]:
+    """Test işlevi başına gövdede geçen adlar. Aynı sınıfın test olmayan yöntemleri (setUp), testin adıyla andığı
+    (çağırdığı ya da parametre olarak aldığı) aynı dosyadaki yardımcılar ve conftest fixture'ları teste katılır."""
+    fn = (ast.FunctionDef, ast.AsyncFunctionDef)
+    helpers = {**(conftest or {}), **_helpers(tree)}
+    out = []
+
+    def add(t, shared: set[str]) -> None:
+        got, seen = _names(t) | shared | {a.arg for a in t.args.args}, set()
+        while todo := [x for x in got if x in helpers and x not in seen]:   # fixture'ı isteyen fixture da katılır
+            seen |= set(todo)
+            got = got.union(*(helpers[x] for x in todo))
+        out.append(got)
+    for n in tree.body:
+        if isinstance(n, fn) and n.name.startswith("test_"):
+            add(n, set())
+        elif isinstance(n, ast.ClassDef):
+            shared = set().union(*[_names(m) for m in n.body if isinstance(m, fn) and not m.name.startswith("test_")])
+            for m in n.body:
+                if isinstance(m, fn) and m.name.startswith("test_"):
+                    add(m, shared)
+    return out
+
+
+def op_tests(files: list[dict], name: str, ambiguous: bool = True) -> dict[str, int]:
+    """İşlemi adıyla kullanan test işlevleri, türe göre sayı. Yöntemin adı belirsizse (başka sınıfta ya da yerleşik
+    tiplerde de var) sınıf adı da aynı test işlevinde geçmeli; değilse `uow.media.newest(...)` gibi kullanım yeter.
+    Dolaylı test (işlemi çağıran başka işlemin testi) sayılmaz."""
+    cls, _, short = name.rpartition(".")
+    out: dict[str, int] = {}
+    for f in files:
+        n = sum(1 for got in f["funcs"] if short in got and (not cls or not ambiguous or cls in got))
+        if n:
+            out[f["kind"]] = out.get(f["kind"], 0) + n
     return out
 
 
@@ -715,30 +764,7 @@ def package_card(p, am, pkg: str) -> str:
         for name in sorted(ports):
             out.append(f"  {name}: [{', '.join(q(x) for x in ports[name])}]")
     out += concepts_block(p, am, pkg) + lib_block(p, am, pkg)
-    ops, types = [], []
-    surface = p.surface(pkg)
-    nodes = []
-    if surface:
-        for name in surface:
-            path, sym = p.idx.resolve(pkg, name)
-            target = p.idx.by_path.get(path)
-            node = (target.classes.get(sym) or target.funcs.get(sym)) if target and sym else None
-            if node is not None:
-                nodes.append((target, node))
-            else:
-                types.append(name)
-    else:
-        for m in _pkg_mods(p, pkg):
-            nodes += [(m, n) for n in [*m.classes.values(), *m.funcs.values()] if not n.name.startswith("_")]
-    for mod, node in nodes:
-        if isinstance(node, ast.ClassDef):
-            meths = [f for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")]
-            if not meths:
-                types.append(node.name)
-            for f in meths:
-                ops.append((f"{node.name}.{f.name}", mod, f, node))
-        else:
-            ops.append((node.name, mod, node, None))
+    ops, types = surface_ops(p, pkg)
     rows = []
     for name, mod, fn, cls in ops:
         short = name.rpartition(".")[2]
@@ -749,10 +775,7 @@ def package_card(p, am, pkg: str) -> str:
         ol = am.Outline(p.idx, pkg.split("/")[1] if pkg.startswith("features/") else "")
         ol.walk_function(mod, fn, cls)
         effects = [d for d in ol.deps if not d.startswith(pkg) and d.split(":")[0] != pkg]
-        tests = {}
-        for f in files:
-            if f["count"] and short in f["names"] and (cls is None or cls.name in f["names"] or f"/{pkg}/" in "/" + f["rel"]):
-                tests[f["kind"]] = tests.get(f["kind"], 0) + 1
+        tests = op_tests(files, name)
         rows.append((name, mod, fn, effects, by_pkg, by_flow, tests))
     out.append("operations:" if rows else "operations: {}")
     for name, mod, fn, effects, by_pkg, by_flow, tests in rows[:OPS_CAP]:
@@ -775,6 +798,67 @@ def package_card(p, am, pkg: str) -> str:
         out.append(f"  # +{len(rows) - OPS_CAP} işlem daha: nightshift layout api {pkg}")
     out.append(f"types: [{', '.join(sorted(set(types))[:40])}]")
     return "\n".join(out) + "\n"
+
+
+def surface_ops(p, pkg: str, every: bool = False) -> tuple[list[tuple], list[str]]:
+    """Paketin genel işlemleri (ad, modül, işlev düğümü, sınıf düğümü) ve yalnız alan taşıyan tipleri. Paketin dışa açtığı
+    yüzey varsa (__all__) o, yoksa modüllerin `_`'sız sınıf ve işlevleri; `every` ikisinin birleşimi (kapanış: depoya
+    yalnız UnitOfWork gibi bir yüzey sınıfından ulaşılsa da). Soyut port (Protocol, ABC, abstractmethod) işlem değildir."""
+    ops, types, nodes = [], [], []
+    surface = p.surface(pkg)
+    if surface:
+        for name in surface:
+            path, sym = p.idx.resolve(pkg, name)
+            target = p.idx.by_path.get(path)
+            node = (target.classes.get(sym) or target.funcs.get(sym)) if target and sym else None
+            if node is not None:
+                nodes.append((target, node))
+            else:
+                types.append(name)
+    if every or not surface:
+        seen = {id(n) for _, n in nodes}
+        for m in _pkg_mods(p, pkg):
+            nodes += [(m, n) for n in [*m.classes.values(), *m.funcs.values()] if not n.name.startswith("_") and id(n) not in seen]
+    for mod, node in nodes:
+        if isinstance(node, ast.ClassDef):
+            meths = [f for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and not f.name.startswith("_")]
+            if not meths or _abstract(node):
+                types.append(node.name)
+            if _abstract(node):
+                continue
+            for f in meths:
+                ops.append((f"{node.name}.{f.name}", mod, f, node))
+        else:
+            ops.append((node.name, mod, node, None))
+    return ops, types
+
+
+def _abstract(cls) -> bool:
+    return any(_base(b) in ("Protocol", "ABC") for b in cls.bases) or any(
+        isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(_base(d) == "abstractmethod" for d in f.decorator_list)
+        for f in cls.body)
+
+
+def _base(b) -> str:   # Protocol, typing.Protocol, Protocol[T]
+    b = b.value if isinstance(b, ast.Subscript) else b
+    return b.id if isinstance(b, ast.Name) else b.attr if isinstance(b, ast.Attribute) else ""
+
+
+def surface_tests(p, am, pkg: str) -> dict[str, tuple[int, str, int, int]]:
+    """Kapanış için: paketin bütün genel işlemleri (kartın kullanım süzgeci ve kırpması olmadan) -> (doğrudan test
+    işlevi sayısı, gerçek dosya yolu, imzanın ilk ve son satırı)."""
+    files = test_files(p.cfg, am)
+    owners: dict[str, int] = {}   # yöntem adı -> onu tanımlayan sınıf sayısı (projede)
+    for m in p.idx.by_path.values():
+        for c in m.classes.values():
+            for f in c.body:
+                if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    owners[f.name] = owners.get(f.name, 0) + 1
+    common = {x for t in (dict, list, set, str, bytes) for x in dir(t)}
+    amb = lambda name: owners.get(name.rpartition(".")[2], 0) > 1 or name.rpartition(".")[2] in common
+    return {name: (sum(op_tests(files, name, amb(name)).values()), loc(p, mod.rel), min([fn.lineno, *(d.lineno for d in fn.decorator_list)]),
+                   max(fn.lineno, fn.body[0].lineno - 1))
+            for name, mod, fn, _ in surface_ops(p, pkg, every=True)[0]}
 
 
 def review_states(p) -> list[tuple[str, str, str]]:

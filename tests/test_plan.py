@@ -253,7 +253,69 @@ class Plan(unittest.TestCase):
         self.assertEqual((inside.returncode, inside.stdout), (outside.returncode, outside.stdout))
         self.assertIn("W-9999", r.nightshift("layout", "--work", "W-9999", "check", ok=False).stderr)
         (r.wt("W-0001") / "src/app/infra/store/repos/media.py").write_text(text)
-        self.assertEqual(r.finish("W-0001").returncode, 0)
+        res = r.finish("W-0001")                                                        # yeni infra işlemi doğrudan test ister
+        self.assertIn("MediaRepo.newest: yüzey işleminin testi yok (src/app/infra/store/repos/media.py:", res.stderr)
+        t = r.wt("W-0001") / "tests/unit/infra/store/test_media.py"
+        t.parent.mkdir(parents=True, exist_ok=True)
+        t.write_text("from app.infra.store.repos.media import MediaRepo\n\n\ndef test_newest_is_a_repo_query():\n"
+                     "    assert callable(MediaRepo.newest)\n")
+        res = r.finish("W-0001")
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_new_infra_operation_needs_a_direct_test(self):
+        """İşin eklediği infra işlemi doğrudan çağıran bir test işlevi ister; aynı dosyada adı geçmesi, fixture'sız
+        yardımcı yetmez; soyut port ve imzası değişmeyen eski işlem sayılmaz."""
+        r = Repo()
+        r.phase()
+        r.out("take", "P1-I01")
+        rel = "src/app/infra/store/repos/media.py"
+        r.append_line("W-0001", rel, "class MediaRepo(TenantRepo):\n",
+                      "    async def oldest(self, limit: int) -> list[Media]:\n        return list(self.rows())[:limit]\n\n")
+        r.append_line("W-0001", rel, "    async def get(self, media_id: str) -> Media | None:\n", "        media_id = media_id.strip()\n")
+        r.append_line("W-0001", rel, "from ..tenant import TenantRepo\n", "from typing import Protocol\n\n\nclass Sink(Protocol):\n"
+                      "    def push(self, media: Media) -> None: ...\n")
+        init = "src/app/infra/store/__init__.py"
+        r.append_line("W-0001", init, "from .repos.media import MediaRepo", ", Sink")
+        r.append_line("W-0001", init, '"StoreClient"', ', "Sink"')
+        res = r.finish("W-0001")
+        self.assertIn("infra/store.MediaRepo.oldest: yüzey işleminin testi yok", res.stderr)
+        self.assertNotIn("MediaRepo.get:", res.stderr)                                  # imza aynı: eski borç bu işin değil
+        self.assertNotIn("Sink.push", res.stderr)                                       # soyut port işlem değil
+        t = r.wt("W-0001") / "tests/unit/infra/store/test_media.py"
+        t.parent.mkdir(parents=True, exist_ok=True)
+        t.write_text("from app.infra.store.repos.media import MediaRepo\n\n\ndef helper():\n    return MediaRepo.oldest\n\n\n"
+                     "def test_repo():\n    assert MediaRepo is not None\n")
+        self.assertIn("MediaRepo.oldest: yüzey", r.finish("W-0001").stderr)            # yalnız aynı dosyada anılması yetmez
+        t.write_text("from app.infra.store.repos.media import MediaRepo\n\n\ndef helper():\n    return MediaRepo.oldest\n\n\n"
+                     "def test_repo(helper):\n    assert callable(helper)\n")
+        res = r.finish("W-0001")                                                        # fixture olarak kullanılan yardımcı teste katılır
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_moved_file_and_generic_port_are_not_new_operations(self):
+        r = Repo()
+        r.phase()
+        r.out("take", "P1-I01")
+        wt = r.wt("W-0001")
+        subprocess.run(["git", "mv", "src/app/infra/store/repos/media.py", "src/app/infra/store/repos/medias.py"], cwd=wt, check=True)
+        r.append_line("W-0001", "src/app/infra/store/repos/medias.py", "from ..tenant import TenantRepo\n",
+                      "from typing import Protocol, TypeVar\n\nT = TypeVar(\"T\")\n\n\nclass Sink(Protocol[T]):\n"
+                      "    def push(self, item: T) -> None: ...\n")
+        init = wt / "src/app/infra/store/__init__.py"
+        init.write_text(init.read_text().replace("from .repos.media import MediaRepo", "from .repos.medias import MediaRepo, Sink")
+                        .replace('"StoreClient"', '"StoreClient", "Sink"'))
+        res = r.finish("W-0001")
+        self.assertNotIn("yüzey işleminin testi yok", res.stderr)                      # taşınan dosyanın eski işlemleri ve Protocol[T]
+
+    def test_setup_names_join_each_test_of_the_class(self):
+        import ast
+        spec = importlib.util.spec_from_file_location("ns_archfacts", PKG / "scripts" / "archfacts.py")
+        af = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(af)
+        tree = ast.parse("class T:\n    def setUp(self):\n        self.op = MediaRepo.oldest\n\n    def test_a(self):\n        assert self.op\n")
+        self.assertEqual(af.op_tests([{"kind": "unit", "funcs": af._test_funcs(tree)}], "MediaRepo.oldest"), {"unit": 1})
+        other = [{"kind": "unit", "funcs": af._test_funcs(ast.parse("def test_o(uow):\n    assert uow.media.oldest() == []\n"))}]
+        self.assertEqual(af.op_tests(other, "MediaRepo.oldest", ambiguous=False), {"unit": 1})   # tek sahipli ad: sınıfsız kullanım yeter
+        self.assertEqual(af.op_tests(other, "MediaRepo.oldest", ambiguous=True), {})            # belirsiz ad: sınıf adı da gerekir
 
     def test_dropping_the_flagged_task_releases_the_waiting_job(self):
         r = Repo()

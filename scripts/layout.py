@@ -3496,9 +3496,11 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     proj = am.Project(cfg, list_files(cfg))
     problems = []
     affected: list[str] = []
+    files: list[str] = []
     if base:  # işin değiştirdiği paketleri adım olarak kullanan her akış da tam olmalı (başka feature'ın akışı bozulmasın)
         try:
-            affected = am.impact(proj, am.changed_files(cfg, base), base)["flows"]
+            files = am.changed_files(cfg, base)
+            affected = am.impact(proj, files, base)["flows"]
         except ValueError as exc:
             problems.append(str(exc))
     others: list[tuple[str, str, str]] = []   # etkilenen (işin olmayan) akışların eksikleri: base'de de varsa bu iş kırmadı
@@ -3522,14 +3524,46 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     problems += [f"akış {i} (değişiklikten etkilenen akış) [{lb}] {d}" for i, lb, d in others]
     try:
         reasons = am.contract_changes(cfg, proj, base, strict) if base else []
-        if base:   # testlerin silinmesi ya da zayıflaması onay ister, iddiasız test yazara döner
-            weak, why = am.test_changes(cfg, base, am.changed_files(cfg, base))
+        if base:   # testlerin silinmesi ya da zayıflaması onay ister, iddiasız ve yüzeyi testsiz iş yazara döner
+            problems += untested_surface(cfg, proj, am, base, files)
+            weak, why = am.test_changes(cfg, base, files)
             problems += weak
             reasons += why
     except ValueError as exc:
         problems.append(str(exc))
         reasons = []
     return problems, reasons
+
+
+def untested_surface(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[str]:
+    """İşin eklediği ya da imzasını değiştirdiği lib ve infra işlemlerinden testi olmayanlar (yazar düzeltir).
+    İmzası değişmeyen eski testsiz işlem bu işin borcu değildir."""
+    pkgs = sorted(k for k in am.src_pkgs(cfg, [f for f in files if f.endswith(".py")]) if k.split("/")[0] in ("lib", "infra"))
+    added: dict[str, set[int] | None] = {}
+    run = lambda *a: subprocess.run(["git", *a], cwd=cfg.project, capture_output=True, text=True)
+    moved = {p[2]: p[1] for p in (ln.split("\t") for ln in run("diff", "--name-status", "-M", base).stdout.splitlines())
+             if len(p) == 3 and p[0].startswith("R")}   # yeni yol -> tabandaki yol: taşınan dosya yeni değildir
+
+    def lines(path: str) -> set[int] | None:   # tabanda olmayan dosya: hepsi yeni (None)
+        if path not in added:
+            old = moved.get(path, path)
+            if run("cat-file", "-e", f"{base}:{old}").returncode:
+                added[path] = None
+            else:
+                got: set[int] = set()
+                for m in re.finditer(r"(?m)^@@ -\S+ \+(\d+)(?:,(\d+))? @@", run("diff", "-U0", "-M", base, "--", old, path).stdout):
+                    got |= set(range(int(m.group(1)), int(m.group(1)) + int(m.group(2) or 1)))
+                added[path] = got
+        return added[path]
+    out = []
+    for pkg in pkgs:
+        for name, (n, path, first, last) in archfacts().surface_tests(proj, am, pkg).items():
+            if n:
+                continue
+            got = lines(path)
+            if got is None or any(first <= x <= last for x in got):
+                out.append(f"{pkg}.{name}: yüzey işleminin testi yok ({path}:{first}); onu doğrudan çağıran test yaz")
+    return out
 
 
 def ui_gate(cfg: Cfg, flows: list[str], base: str | None) -> tuple[list[str], list[str]]:
