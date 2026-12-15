@@ -316,6 +316,27 @@ class BackendRules(unittest.TestCase):
         self.p.write("src/app/infra/access/__init__.py", "")
         self.assertIn("A1", self.p.rules())
 
+    def test_docstring_format_d3(self):
+        d3 = lambda: [m for r, _, m in self.p.check()[0] if r == "D3"]
+        self.assertEqual(d3(), [])                                  # scaffold çıktısı biçime uyar
+        rel = "src/app/core/__init__.py"
+        for text, want in (('"""\nTek.\n"""\n\nimport os\n', "tek satırlık"),
+                           ('"""Tek."""\nimport os\n', "tam bir boş satır"),
+                           ('"""Tek."""\n\n\nimport os\n', "tam bir boş satır"),
+                           ('"""\nBaşlık\nikinci"""\n\nimport os\n', "çok satırlı"),
+                           ('"""Başlık\nikinci\n"""\n\nimport os\n', "çok satırlı"),
+                           ('"""Tek."""\n\n\n\ndef f():\n    pass\n', "tam bir boş satır"),
+                           ("\'\'\'Tek.\'\'\'\n\nimport os\n", "üç çift tırnak"),
+                           ('"""Tek."""\n\n\ndef f():\n    """Başlık\n    ikinci\n    """\n', "çok satırlı")):
+            with self.subTest(text):
+                self.p.write(rel, text)
+                self.assertTrue(any(want in m for m in d3()), d3())
+        for ok in ('"""Tek."""\n\nimport os\n', '"""\nBaşlık\nikinci\n"""\n\nimport os\n', '"""Yalnız docstring."""\n',
+                   '"""Tek."""\n\n\ndef f():\n    """\n    Başlık\n    ikinci\n    """\n\n\nclass A:\n    """Tek."""\n'):
+            with self.subTest(ok):
+                self.p.write(rel, ok)
+                self.assertEqual(d3(), [])
+
     def test_category_and_bag_names_are_refused(self):
         for rel in ("src/app/infra/auth.py", "src/app/features/chat/misc_service.py", "src/app/lib/chat_engine/utils.py", "src/app/features/chat/helpers/a.py"):
             with self.subTest(rel):
@@ -647,6 +668,29 @@ class ClientShape(unittest.TestCase):
         self.assertTrue([w for w in warns if w[0] == "CR" and "MailError" in w[2]], warns)
         with self.assertRaises(lay.LayoutError):
             lay.scaffold(p.root, "infra", "feed", None, "first", None, ("parse",))
+
+    def test_every_backend_template_passes_d3(self):
+        p = Proj(std="backend", profile="sql")
+        cfg = lay.load(p.root)
+        for layer, kind in (("features", "flat"), ("features", "engine"), ("lib", "engine"), ("lib", "pure"), ("infra", "client"),
+                            ("infra", "database"), ("infra", "telemetry")):
+            with self.subTest(layer=layer, kind=kind):
+                files = {f"{layer}/{k}": v for k, v in lay.templates(cfg, layer, kind, "demo", ()).items()}
+                self.assertEqual(lay.docstring_violations(cfg, files), [])
+        for surface in sorted((PKG / "standards/backend/surfaces").iterdir()):
+            with self.subTest(surface=surface.name):
+                files = {f"interface/{k}": v for k, v in lay.templates(cfg, "interface", None, surface.name, ()).items()}
+                self.assertEqual(lay.docstring_violations(cfg, files), [])
+
+    def test_d3_escaped_newline_on_one_line_is_fine_and_mapped_is_skipped(self):
+        one = '"""Satırları \\n ile böler."""\n\nimport os\n'
+        self.assertEqual(lay.docstring_violations(None, {"a.py": one}), [])
+        p = Proj(std="backend", profile="sql")
+        p.write("src/app/core/__init__.py", '"""\nTek.\n"""\nimport os\n')
+        self.assertIn("D3", p.rules())
+        man = p.root / "arch/architecture.yaml"
+        man.write_text(man.read_text() + 'layout: mapped\nmap:\n  - "clients/{name}.py infra/{name}/sender.py"\n')
+        self.assertNotIn("D3", p.rules())
 
     def test_retry_after_parser(self):
         ns: dict = {}

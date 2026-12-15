@@ -1,9 +1,11 @@
-"""Süreç girişleri: hangi yüzeyler hangi süreçte. Küçükken tek HTTP süreci + worker; büyüyünce yüzey başına süreç.
+"""
+Süreç girişleri: hangi yüzeyler hangi süreçte. Küçükken tek HTTP süreci + worker; büyüyünce yüzey başına süreç.
 
     python -m app.main http            bütün HTTP yüzeyleri (api ...)
     python -m app.main http api        yalnız api
     python -m app.main worker          kuyruk boşalana kadar iş koşar
 """
+
 import asyncio
 import sys
 

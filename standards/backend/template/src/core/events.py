@@ -1,4 +1,5 @@
 """Feature'lar arası olay zarfı: yayımlayan servis aynı transaction'da outbox'a yazar, worker okur, dinleyenin runner'ına verir."""
+
 from dataclasses import dataclass, field
 from datetime import datetime
 

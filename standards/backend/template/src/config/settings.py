@@ -1,5 +1,8 @@
-"""Ayarlar: ortam değişkeni yalnız burada okunur (alan adı = değişkenin küçük harfli hâli; varsayılansız alan zorunlu).
-Ayrıntı: docs/backend/core.md "config"."""
+"""
+Ayarlar: ortam değişkeni yalnız burada okunur (alan adı = değişkenin küçük harfli hâli; varsayılansız alan zorunlu).
+Ayrıntı: docs/backend/core.md "config".
+"""
+
 import os
 from collections.abc import Mapping
 from dataclasses import MISSING, dataclass, fields

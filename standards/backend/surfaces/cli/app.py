@@ -1,5 +1,8 @@
-"""CLI yüzeyinin tek girişi. Her dosya commands/<feature>.py: COMMANDS = {"feature.komut": lambda c, args: c.<feature>.<metot>(...)}.
-python -m app.main cli <komut> '{"json": "argüman"}'"""
+"""
+CLI yüzeyinin tek girişi. Her dosya commands/<feature>.py: COMMANDS = {"feature.komut": lambda c, args: c.<feature>.<metot>(...)}.
+python -m app.main cli <komut> '{"json": "argüman"}'
+"""
+
 import json
 
 from app.bootstrap import Container

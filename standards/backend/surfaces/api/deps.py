@@ -1,4 +1,5 @@
-"""Bu yüzeye özel bağımlılıklar (FastAPI Depends). Teknik parça çekirdekten gelir (security), feature kuralı burada
+"""
+Bu yüzeye özel bağımlılıklar (FastAPI Depends). Teknik parça çekirdekten gelir (security), feature kuralı burada
 servisle uygulanır. Ör.:
     from app.interface.http.security.bearer import bearer
 

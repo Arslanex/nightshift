@@ -1,4 +1,5 @@
 """pytest yerine: 'dosya::test' kimliklerini koşar (yalnız bu örnek için)."""
+
 import importlib.util
 import sys
 import traceback

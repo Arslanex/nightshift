@@ -1,9 +1,12 @@
-"""Canlı yüzeyin tek girişi. Her kanal dosyası channels/<feature>.py: CHANNELS = {"kanal": lambda c, params: <async iterator>}.
+"""
+Canlı yüzeyin tek girişi. Her kanal dosyası channels/<feature>.py: CHANNELS = {"kanal": lambda c, params: <async iterator>}.
 Çekirdek zinciri websocket'e dokunmaz (scope "http" değil). Kimlik ve Origin denetimi bu yüzeyin ara katmanıdır: scope
 "websocket" olanı kendisi ele alır ve yalnız el sıkışmada koşar; mesaj başına doğrulama ve hız sınırı kanalın işidir.
 Bağlantı kabulden sonra kapanış koduyla kapanır (errors.close_code: 4000 + HTTP durumu); kabulden önceki kapanışı
 Starlette HTTP 403 olarak gönderir. Kimlik ara katmanı aktörü bağlama koyar (core.context.bound(actor_id=..., tenant_id=...));
-kanal onu current() ile okur."""
+kanal onu current() ile okur.
+"""
+
 from contextlib import aclosing
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect

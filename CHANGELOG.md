@@ -1,5 +1,12 @@
 # Değişiklik günlüğü
 
+## Yayımlanmadı
+
+**Docstring biçimi (D3)**
+- Yeni hata kodu D3: docstring `"""` ile yazılır; tek satırlık metin tek satırda, çok satırlı metinde açan ve kapayan `"""` kendi satırında; modül docstring'inden sonra tam bir boş satır (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Dosya başına her türün ilki bildirilir; eşlemeli (`layout: mapped`) projede denetlenmez. Eski projede çıkan ihlaller `layout baseline` ile tabana alınır.
+- Bütün iskelet şablonları, `standards/` ve `examples/` yeni biçime çevrildi; yazar ajan talimatına satır eklendi (`agents/writer.md`).
+- Yapılmayan: TypeScript (frontend) docstring biçimi; yüzeyleri `interface/http/` altına almak (ertelendi, `docs/backend/interface.md`).
+
 ## 1.16.0
 
 Plan onaylandıktan sonra fazlar sorusuz, tekrarsız ve çelişkisiz yürür. Her "bitti" kanıta dayanır: gereksinim → akış → test haritası, faz kapanışında gerçek ortam kapısı ve mutasyon denetimi. Sistem haritası dış kaynakların ve dağıtımın tek yeri olur.

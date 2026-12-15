@@ -1,4 +1,5 @@
 """Çekirdek giriş: yüzeyleri (api, webhooks ...) önekleriyle bağlar. Rota taşımaz; yüzeyleri tanımaz, main.py verir."""
+
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, FastAPI

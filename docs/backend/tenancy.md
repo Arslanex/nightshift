@@ -157,6 +157,7 @@ Bir kiracılı tablonun göçü (bu dosya `src` ile aynı seviyedeki `migrations
 
 ```python
 """orders tablosu ve kiracı politikası"""
+
 from alembic import op
 
 

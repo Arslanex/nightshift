@@ -1,8 +1,11 @@
-"""Bütünleşik: uygulama rolüyle RLS ön koşulları (iskelet; nightshift layout init yazar).
+"""
+Bütünleşik: uygulama rolüyle RLS ön koşulları (iskelet; nightshift layout init yazar).
 DATABASE_URL uygulama rolünün adresidir (sahip, superuser ya da BYPASSRLS değil). Adres yoksa test atlanır; faz çıkışında
 atlanan test hatadır: ortam kapısı (arch/architecture.yaml tests.env) testleri bu adresle koşar.
 Bütün denetimler koşar: iki rol doğru kuruluysa uygulama rolü tablo sahibi değildir, tek kiracılıda kiracı sütunu yoktur;
-ikisi de kiracı modelinden bağımsız boş döner."""
+ikisi de kiracı modelinden bağımsız boş döner.
+"""
+
 import os
 
 import pytest

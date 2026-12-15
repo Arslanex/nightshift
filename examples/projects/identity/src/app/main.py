@@ -1,9 +1,11 @@
-"""Süreç girişleri: hangi yüzeyler hangi süreçte. Küçükken tek HTTP süreci + worker; büyüyünce yüzey başına süreç.
+"""
+Süreç girişleri: hangi yüzeyler hangi süreçte. Küçükken tek HTTP süreci + worker; büyüyünce yüzey başına süreç.
 
     python -m app.main http            bütün HTTP yüzeyleri
     python -m app.main http api        yalnız api
 Worker kuyruğa bağlanınca buraya "worker" girişi eklenir: app.worker.app.handler_for(kind) ile işi koşar.
 """
+
 import sys
 
 from app.bootstrap import start

@@ -1,4 +1,5 @@
 """Worker girişi: kuyruktan iş alır, KINDS tablosundan servisi bulur, RUNTIME zinciriyle sarar."""
+
 from app.bootstrap import Container
 
 from .kinds import KINDS

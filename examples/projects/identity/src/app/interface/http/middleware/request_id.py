@@ -1,4 +1,5 @@
 """Her isteğe kimlik: gelen X-Request-ID korunur, yoksa üretilir; yanıta yazılır (loglar ve destek bununla izler)."""
+
 from uuid import uuid4
 
 

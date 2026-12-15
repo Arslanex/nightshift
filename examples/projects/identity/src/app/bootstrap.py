@@ -1,4 +1,5 @@
 """Bileşim kökü: süreç ömürlü istemcileri ve servisleri bir kez kurar."""
+
 import logging
 from dataclasses import dataclass
 

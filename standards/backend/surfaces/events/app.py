@@ -1,5 +1,8 @@
-"""Olay yüzeyinin tek girişi. Her dosya topics/<feature>.py: TOPICS = {"konu": lambda c, yük: c.<feature>.<metot>(yük)}.
-Zincir dosyaları middleware/<ad>.py: wrap(işleyici) -> işleyici (ör. dedupe, tenant bağlamı)."""
+"""
+Olay yüzeyinin tek girişi. Her dosya topics/<feature>.py: TOPICS = {"konu": lambda c, yük: c.<feature>.<metot>(yük)}.
+Zincir dosyaları middleware/<ad>.py: wrap(işleyici) -> işleyici (ör. dedupe, tenant bağlamı).
+"""
+
 from app.bootstrap import Container
 
 MIDDLEWARE: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)

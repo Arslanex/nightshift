@@ -1,4 +1,5 @@
-"""Bu yüzeye özel bağımlılıklar (FastAPI Depends). Teknik parça çekirdekten gelir (security), feature kuralı burada
+"""
+Bu yüzeye özel bağımlılıklar (FastAPI Depends). Teknik parça çekirdekten gelir (security), feature kuralı burada
 servisle uygulanır. admin'in kimliği api'den ayrıdır (SSO, rol): caller burada ayrıca yazılır, rol kapısı eklenir. Ör.:
     def require_role(role: str):
         async def gate(actor: Actor = Depends(caller)) -> Actor:

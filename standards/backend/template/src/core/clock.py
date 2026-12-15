@@ -1,7 +1,10 @@
-"""Zaman standardı: saat nereden gelir, zaman nasıl tutulur ve nasıl yazılır.
+"""
+Zaman standardı: saat nereden gelir, zaman nasıl tutulur ve nasıl yazılır.
 - Servisler ve depolar zamanı Clock'tan alır (bootstrap SystemClock kurar, testler sabit saat verir); datetime.now çağrılmaz.
 - Zaman her zaman saat dilimi farkındadır ve UTC tutulur; yerel saat yalnız gösterimde (ayar: iş saat dilimi config'te).
-- Dışa ISO 8601, "Z" ile yazılır (2026-01-15T09:30:00Z); okurken farksız zaman reddedilir."""
+- Dışa ISO 8601, "Z" ile yazılır (2026-01-15T09:30:00Z); okurken farksız zaman reddedilir.
+"""
+
 from datetime import datetime, timezone
 from typing import Protocol
 

@@ -1,4 +1,5 @@
 """İşleyicilere süreç ömürlü container'ı verir (FastAPI Depends)."""
+
 from fastapi import Request
 
 from app.bootstrap import Container

@@ -1,5 +1,8 @@
-"""Ajan araç yüzeyinin (MCP) tek girişi. Her dosya handlers/<feature>.py: TOOLS = {"araç": lambda c, args: c.<feature>.<metot>(...)}.
-Yazma yapan aracın akışı writes: ile işaretlidir."""
+"""
+Ajan araç yüzeyinin (MCP) tek girişi. Her dosya handlers/<feature>.py: TOOLS = {"araç": lambda c, args: c.<feature>.<metot>(...)}.
+Yazma yapan aracın akışı writes: ile işaretlidir.
+"""
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.bootstrap import Container

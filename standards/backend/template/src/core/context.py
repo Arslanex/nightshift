@@ -1,6 +1,9 @@
-"""İstek ve iş bağlamı (contextvars): HTTP istek kimliği ara katmanı yazar (worker işi koşarken bound(...) ile yazmalı);
+"""
+İstek ve iş bağlamı (contextvars): HTTP istek kimliği ara katmanı yazar (worker işi koşarken bound(...) ile yazmalı);
 kayıt filtresi ve olay zarfı (correlation_id, causation_id varsayılanı) okur.
-Eşzamanlı istekler birbirinin bağlamını görmez; değer bloğun sonunda geri alınır."""
+Eşzamanlı istekler birbirinin bağlamını görmez; değer bloğun sonunda geri alınır.
+"""
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar

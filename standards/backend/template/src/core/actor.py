@@ -1,4 +1,5 @@
 """İsteği ya da işi başlatan kimlik: yüzeyin deps.py'sindeki caller bağımlılığı (kimlik feature'ının servisiyle) kurar, servisler bağlam olarak alır."""
+
 from dataclasses import dataclass, field
 
 
@@ -13,6 +14,8 @@ class Actor:
 
     @classmethod
     def system(cls, tenant_id: str | None = None) -> "Actor":
-        """İnsan olmayan başlatıcı (zamanlanmış iş, olay tüketicisi, göç). Kiracılı iş kiracıyı açıkça verir;
-        kiracısız sistem aktörü kiracı verisine dokunamaz (RLS boş kiracıyı hiçbir satırla eşlemez)."""
+        """
+        İnsan olmayan başlatıcı (zamanlanmış iş, olay tüketicisi, göç). Kiracılı iş kiracıyı açıkça verir;
+        kiracısız sistem aktörü kiracı verisine dokunamaz (RLS boş kiracıyı hiçbir satırla eşlemez).
+        """
         return cls(id="system", tenant_id=tenant_id, roles=frozenset({"system"}))

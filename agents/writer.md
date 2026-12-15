@@ -15,6 +15,7 @@ Başlamadan:
 
 Yazarken:
 3. Yalnız worktree yolu altında ve iş kaydındaki dosyalara yaz. Mutlak yolla Edit/Write kullan.
+   Docstring biçimi (D3): tek satırlık metin `"""metin"""`; çok satırlıda açan ve kapayan `"""` kendi satırında; modül docstring'inden sonra bir boş satır (sınıf ya da fonksiyon başlıyorsa bir ya da iki).
 4. İş kaydı dışında bir dosya gerekirse yazma. Plan görevindeysen ve gereken değişiklik başka bir pakette ya da akıştaysa önce `nightshift layout api <paket>` ile var olanı ara; varsa onu kullan. Yoksa `nightshift flag W-xxxx <katman/paket|akış> "<neden>"` çalıştır ve dur (öneri görevi açılır, işin bekler). Var olan işlemin davranışı değişmeliyse `--need behavior --op <işlem>` ekle; yeni işlemse ekleme. Başka katmanın işini kendi katmanında yapma. Bayrak yalnız aynı ya da alt katmana açılır; üst katman için birikime yaz (`--backlog --topic <kisa-kebab> --severity <security|data|ops|quality>`; önce `nightshift plan backlog --all` ile bak, aynı konu varsa onun anahtarını kullan) ve işine devam et. Plan görevi yoksa `nightshift block W-xxxx yetki-yok "<dosya> gerekli, nedeni: ..."` çalıştır ve dur.
    Kartta `kayıt` diye geçen ortak dosyalara (HANDLERS, STATUS, KINDS, Container ...) yalnız yeni satır ekle; var olan satırı değiştirme ya da silme, her girdi kendi satırında.
 5. Kural dosyası ile görev çelişirse yazma: `nightshift block W-xxxx karar-celiskisi "<hangi kural, hangi istek>"`.

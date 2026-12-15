@@ -1,5 +1,8 @@
-"""Hata kodu -> HTTP durumu: tek tablo. Gövde her yüzeyde {"error": "<kod>"}.
-HTTP'den giren her akışın hata kodu burada olmalı (nightshift layout F8)."""
+"""
+Hata kodu -> HTTP durumu: tek tablo. Gövde her yüzeyde {"error": "<kod>"}.
+HTTP'den giren her akışın hata kodu burada olmalı (nightshift layout F8).
+"""
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 

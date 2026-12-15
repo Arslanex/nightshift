@@ -1,6 +1,9 @@
-"""Gelen isteğin HMAC imzası (webhook sağlayıcıları): gövde ham baytlarla, sabit zamanlı karşılaştırmayla doğrulanır.
+"""
+Gelen isteğin HMAC imzası (webhook sağlayıcıları): gövde ham baytlarla, sabit zamanlı karşılaştırmayla doğrulanır.
 Yalnız onaltılık (hex) imza; base64 ya da zaman damgalı biçim (t=...,v1=...) sağlayıcı dosyasında ayrıştırılır,
-karşılaştırma yine buradan yapılır. Tekrar oynatma (replay) penceresi webhooks yüzeyinin ara katmanıdır."""
+karşılaştırma yine buradan yapılır. Tekrar oynatma (replay) penceresi webhooks yüzeyinin ara katmanıdır.
+"""
+
 import hmac
 
 ALGORITHMS = {"sha256", "sha512", "sha1"}

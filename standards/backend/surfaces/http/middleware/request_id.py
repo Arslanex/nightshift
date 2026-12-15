@@ -1,5 +1,8 @@
-"""Her isteğe kimlik: gelen X-Request-ID korunur, yoksa üretilir; yanıta yazılır ve istek boyunca bağlama konur
-(kayıt satırları ve olaylar bununla izlenir)."""
+"""
+Her isteğe kimlik: gelen X-Request-ID korunur, yoksa üretilir; yanıta yazılır ve istek boyunca bağlama konur
+(kayıt satırları ve olaylar bununla izlenir).
+"""
+
 import logging
 
 from app.core.context import bound

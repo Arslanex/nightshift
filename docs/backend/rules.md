@@ -28,6 +28,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [D0](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket sözdizimi | hata | Paket `__init__.py` ayrıştırılamıyor |
 | [D1](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket amacı | hata | `__init__.py`'de amaç docstring'i yok |
 | [D2](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket yüzeyi | hata | `__init__.py`'de `__all__` yok |
+| [D3](#d3-docstring-biçimi) | docstring biçimi | hata | docstring biçimi uymuyor (tırnak, tek/çok satır, modül docstring'inden sonra boş satır) |
 | [L1](#l1-lib-saflığı) | lib saflığı | hata | lib'de somut I/O |
 | [L2](#l2-lib-dış-paket-izin-listesi) | lib dış paket | hata | İzin listesinde olmayan dış paket |
 | [L3](#l3-lib-paket-kökü) | lib paket kökü | hata | lib'e yalnız paket kökünden girilir |
@@ -473,12 +474,56 @@ from .client import LlmClient            # ✗ amaç ve __all__ yok
 
 ```python
 """LLM istemcisi."""
+
 from .client import LlmClient
 
 __all__ = ["LlmClient"]
 ```
 
 **Düzeltme.** Docstring ve `__all__` ekleyin; `scaffold --purpose "<cümle>"` amacı baştan yazar. **İstisna yok.**
+
+### D3: docstring biçimi
+
+**Ne denetler.** Kaynak kökündeki her `.py` dosyasında modül, sınıf ve fonksiyon docstring'lerinin biçimi: üç çift tırnak (`"""`) kullanılır; metin tek satırsa docstring tek satırda yazılır; metin birden çok satırsa açan ve kapayan `"""` kendi satırında durur; modül docstring'i ile ilk ifade (import) arasında tam bir boş satır olur (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Dosya başına her ihlal türünün ilki bildirilir. Eşlemeli (`layout: mapped`) projede denetlenmez; projenin kendi biçimi korunur.
+
+**Neden.** Aynı bilgi aynı biçimde okunur; yazar ajan ve inceleyici biçim tartışmasına girmez, fark küçük ve temiz çıkar.
+
+✗
+
+```python
+"""
+Tek satırlık metin.
+"""
+import os
+
+
+def f():
+    """Başlık
+    ikinci satır"""
+```
+
+```text
+HATA   [D3] src/app/core/clock.py: satır 1: tek satırlık metnin docstring'i tek satırda yazılır: """metin"""
+HATA   [D3] src/app/core/clock.py: satır 1: modül docstring'i ile ilk ifade (import) arasında tam bir boş satır olur (sınıf ya da fonksiyon başlıyorsa bir ya da iki)
+HATA   [D3] src/app/core/clock.py: satır 8: çok satırlı docstring'te açan ve kapayan """ kendi satırında olur, metin aralarındaki satırlardadır
+```
+
+✓
+
+```python
+"""Tek satırlık metin."""
+
+import os
+
+
+def f():
+    """
+    Başlık
+    ikinci satır
+    """
+```
+
+**Düzeltme.** Biçimi elle düzeltin. Var olan bir projeye yeni sürümle gelen D3 ihlalleri `layout baseline --accept-growth` ile tabana alınabilir (insan kararı); yeni yazılan kod tabana girmez.
 
 ---
 

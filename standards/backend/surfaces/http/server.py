@@ -1,5 +1,8 @@
-"""Çekirdek giriş: yüzeyleri (api, webhooks ...) önekleriyle bağlar; yüzeyleri tanımaz, main.py verir.
-İş rotası taşımaz; yalnız süreç sağlığı (/health/live, /health/ready) buradadır."""
+"""
+Çekirdek giriş: yüzeyleri (api, webhooks ...) önekleriyle bağlar; yüzeyleri tanımaz, main.py verir.
+İş rotası taşımaz; yalnız süreç sağlığı (/health/live, /health/ready) buradadır.
+"""
+
 import asyncio
 from dataclasses import dataclass, field
 

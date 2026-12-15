@@ -1,4 +1,5 @@
 """API yüzeyi uçtan uca (FastAPI kuruluysa): çekirdek zinciri, hata tablosu, yüzey öneki."""
+
 import unittest
 
 from support import URL, kit

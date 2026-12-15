@@ -2700,6 +2700,52 @@ def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
+DOC_MESSAGES = {
+    "tirnak": 'docstring üç çift tırnakla yazılır ("""metin""")',
+    "tek": 'tek satırlık metnin docstring\'i tek satırda yazılır: """metin"""',
+    "cok": 'çok satırlı docstring\'te açan ve kapayan """ kendi satırında olur, metin aralarındaki satırlardadır',
+    "bosluk": "modül docstring'i ile ilk ifade (import) arasında tam bir boş satır olur (sınıf ya da fonksiyon başlıyorsa bir ya da iki)",
+}
+
+
+def docstring_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
+    """D3: docstring biçimi. Dosya başına her tür ihlalin ilki bildirilir (satır numarası taban anahtarına girmez)."""
+    defs = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    out: list[Violation] = []
+    for rel, text in files.items():
+        if not rel.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue   # D0 ayrıştırılamayanı bildirir
+        lines, first = text.splitlines(), {}
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Module, *defs)):
+                continue
+            stmt = node.body[0] if node.body else None
+            if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)):
+                continue
+            seg = (ast.get_source_segment(text, stmt) or "").lstrip("rRuU")
+            kinds = []
+            if not seg.startswith('"""'):
+                kinds.append("tirnak")
+            elif stmt.lineno != stmt.end_lineno:
+                inner = seg[3:-3]
+                if "\n" not in inner.strip():
+                    kinds.append("tek")
+                elif not inner.startswith("\n") or inner.rsplit("\n", 1)[-1].strip():
+                    kinds.append("cok")
+            if isinstance(node, ast.Module) and len(node.body) > 1:
+                blanks = next((i for i, line in enumerate(lines[stmt.end_lineno:]) if line.strip()), 0)
+                if blanks not in ((1, 2) if isinstance(node.body[1], defs) else (1,)):
+                    kinds.append("bosluk")
+            for kind in kinds:
+                first.setdefault(kind, stmt.lineno)
+        out += [("D3", rel, f"satır {line}: {DOC_MESSAGES[kind]}") for kind, line in first.items()]
+    return out
+
+
 # ── Denetim ──────────────────────────────────────────────────────────────────────────────────
 def norm(v: Violation) -> Violation:
     """Taban listesi anahtarı (archmap.baseline_key: kapanıştaki büyüme denetimi de aynı anahtarı kullanır)."""
@@ -2726,6 +2772,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         warns = warns + ui.warnings()
     else:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
+        errors += [] if cfg.mapped else docstring_violations(cfg, files)
         ce, cw = contract_violations(cfg, files)
         errors += ce
         ten, ten_bad = tenancy(cfg.project)
@@ -2983,13 +3030,13 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
     if cfg.std == "backend":
         table = {
             ("features", "flat"): {
-                "__init__.py": f'"""{PURPOSE}"""\nfrom .service import {C}Service\n\n__all__ = ["{C}Service"]\n',
+                "__init__.py": f'"""{PURPOSE}"""\n\nfrom .service import {C}Service\n\n__all__ = ["{C}Service"]\n',
                 "errors.py": f"from enum import Enum\n\n\nclass {C}ErrorCode(str, Enum):\n    not_found = \"{N}_not_found\"\n",
                 "schema.py": f"from pydantic import BaseModel\n\n\nclass {C}In(BaseModel):\n    pass\n\n\nclass {C}Out(BaseModel):\n    id: str\n",
                 "service.py": f"class {C}Service:\n    \"\"\"Açık metot *In alır, *Out döner. Akış tek metotta: yükle, karar ver, modeli kur, depoya ver, Out dön.\"\"\"\n",
             },
             ("features", "engine"): {
-                "__init__.py": f'"""{PURPOSE}"""\n__all__: list[str] = []\n',
+                "__init__.py": f'"""{PURPOSE}"""\n\n__all__: list[str] = []\n',
                 "errors.py": f"from enum import Enum\n\n\nclass {C}ErrorCode(str, Enum):\n    unavailable = \"{N}_unavailable\"\n",
                 "wiring.py": f"from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass {C}Deps:\n    \"\"\"Süreç ömürlü istemciler (bootstrap kurar).\"\"\"\n",
                 "adapters.py": "# Motor portlarının gerçek uygulamaları\n",
@@ -2998,44 +3045,44 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 f"{N}/schema.py": "from pydantic import BaseModel\n",
             },
             ("lib", "engine"): {
-                "__init__.py": f'"""{PURPOSE}"""\nfrom .config import {C}Config\nfrom .engine import {C}Engine\n\n__all__ = ["{C}Config", "{C}Engine"]\n',
-                "engine.py": f"class {C}Engine:\n    \"\"\"Cephe: tek orkestratör; aşamaları (alt paketler) kapılarından sırayla çağırır. Durumsuz: çağrının verisi alanda "
-                             f"saklanmaz.\n    Süreç ömürlü bağımlılıklar (LLM, saat, config) kurucudan, işe özgü port (ilerleme) metot argümanından gelir.\"\"\"\n",
+                "__init__.py": f'"""{PURPOSE}"""\n\nfrom .config import {C}Config\nfrom .engine import {C}Engine\n\n__all__ = ["{C}Config", "{C}Engine"]\n',
+                "engine.py": f"class {C}Engine:\n    \"\"\"\n    Cephe: tek orkestratör; aşamaları (alt paketler) kapılarından sırayla çağırır. Durumsuz: çağrının verisi alanda "
+                             f"saklanmaz.\n    Süreç ömürlü bağımlılıklar (LLM, saat, config) kurucudan, işe özgü port (ilerleme) metot argümanından gelir.\n    \"\"\"\n",
                 "ports.py": "from typing import Protocol\n\n# Yalnız çalışmanın ortasındaki dış iş için (LLM, arama, ilerleme, saat). Önceden yüklenebilen veri argümanla gelir.\n",
                 "config.py": f"from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass {C}Config:\n    pass\n",
                 "types.py": "from pydantic import BaseModel\n",
                 "testing.py": "# Port test çiftleri (FixedClock gibi). Yalnız testler kullanır: üretim kodu import etmez, __all__'da yer almaz (LK).\n",
             },
             ("lib", "pure"): {
-                "__init__.py": f'"""{PURPOSE} (saf kurallar, I/O yok)"""\n# Konu başına bir modül (refunds.py, windows.py…); ortak tipler types.py. Port, alt paket, saat, rastgelelik yok.\n__all__: list[str] = []\n',
+                "__init__.py": f'"""{PURPOSE} (saf kurallar, I/O yok)"""\n\n# Konu başına bir modül (refunds.py, windows.py…); ortak tipler types.py. Port, alt paket, saat, rastgelelik yok.\n__all__: list[str] = []\n',
                 "types.py": "from pydantic import BaseModel\n",
             },
             ("infra", "client"): {   # şekil core.yaml client_shape; --traits rol dosyalarını açar (issue #13)
-                "__init__.py": f'"""{PURPOSE}"""\nfrom .client import {C}Client\n\n__all__ = ["{C}Client"]\n',
-                "client.py": (f"class {C}Client:\n    \"\"\"İş kuralı yok: yalnız dış sisteme açılan istemci; sağlayıcı ucu başına bir metot.\n"
+                "__init__.py": f'"""{PURPOSE}"""\n\nfrom .client import {C}Client\n\n__all__ = ["{C}Client"]\n',
+                "client.py": (f"class {C}Client:\n    \"\"\"\n    İş kuralı yok: yalnız dış sisteme açılan istemci; sağlayıcı ucu başına bir metot.\n"
                               "    Hata: sağlayıcı yanıtı core.errors ailesine çevrilir (RateLimited, Unavailable, Rejected, Misconfigured);\n"
                               "    hız sınırında RateLimited(PROVIDER, retry_after=retry_after(başlık, clock.now())) (core.retry).\n"
                               "    SDK istemcisi kurucuda kurulur (SDK yalnız infra'da import edilir, B4); ayar ve saat kurucudan\n"
-                              "    gelir, bootstrap bu sınıfı bir kez kurar (C6).\"\"\"\n\n"
+                              "    gelir, bootstrap bu sınıfı bir kez kurar (C6).\n    \"\"\"\n\n"
                               f"    PROVIDER = \"{N}\"\n"),
                 **{f: f'"""{role[0].upper()}{role[1:]}."""\n' for f, role in client_roles(cfg).items()
                    if f[:-3] in traits},
             },
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
-                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\nfrom .engine import make_engine\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine", "rls_problems"]\n',
+                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\n\nfrom .engine import make_engine\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine", "rls_problems"]\n',
                 "rls.py": RLS_TEMPLATE,
                 "engine.py": ("from sqlalchemy import Engine, create_engine\n\n\ndef make_engine(url: str, **options) -> Engine:\n"
-                              "    \"\"\"Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\n"
+                              "    \"\"\"\n    Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\n"
                               "    hide_parameters: SQL parametreleri (e-posta gibi kişisel veri) hata metnine ve kayda yazılmaz.\n"
                               "    pool_pre_ping: kopmuş bağlantı havuzdan verilmeden önce yenilenir.\n"
-                              "    Sürücüye özgü bağlantı zaman aşımı options ile verilir (psycopg: connect_args={\"connect_timeout\": 5}).\"\"\"\n"
+                              "    Sürücüye özgü bağlantı zaman aşımı options ile verilir (psycopg: connect_args={\"connect_timeout\": 5}).\n    \"\"\"\n"
                               "    return create_engine(url, hide_parameters=True, pool_pre_ping=True, **options)\n"),
                 "uow.py": ("from typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
-                           "    \"\"\"Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
+                           "    \"\"\"\n    Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
                            "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\n"
                            "    Kiracı her transaction başında set_config(..., true) ile kurulur: transaction bitince düşer, havuzdaki\n"
-                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\"\"\"\n\n"
+                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\n    \"\"\"\n\n"
                            "    def __init__(self, session_factory, tenant_id: str | None = None) -> None:\n"
                            "        self._factory = session_factory\n        self._tenant = tenant_id\n\n"
                            "    def __enter__(self) -> Self:\n        self.session = self._factory()\n"
@@ -3051,11 +3098,11 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 "repos/__init__.py": "",
             },
             ("infra", "store"): {
-                "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
+                "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\n\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
                 "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
                 "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\"\"\"\n",
-                "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n\n'
+                "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n'
                                             "class Ref:\n    \"\"\"Başvuru işareti (çalışma anında etkisiz): "
                                             "student_id: Annotated[str, Ref(\"students\")]. Silinince davranışı uygulama kuralıdır.\"\"\"\n\n"
                                             "    def __init__(self, collection: str) -> None:\n        self.collection = collection\n\n\n"
