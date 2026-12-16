@@ -66,7 +66,7 @@ def scope_of(d: dict) -> str:
 
 
 def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None = None,
-             scopes: set[str] | None = None) -> tuple[list[str], list[str]]:
+             scopes: set[str] | None = None, contracts: set[str] | None = None) -> tuple[list[str], list[str]]:
     """(hatalar, uyarılar). Hata: kimlik biçimi bozuk ya da aynı kimlik iki kararda (başvurular belirsizleşir).
     Uyarı: superseded_by bilinmeyen karara gidiyor; resources kayıtta olmayan kaynağı anıyor (resources None: kayıt yok);
     requirements gereksinim dosyasında olmayan FR'yi anıyor (frs None: dosya yok); scope ne product/deploy ne de bilinen
@@ -94,6 +94,9 @@ def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None 
         for fr in as_list(d.get("requirements")):
             if frs is not None and fr not in frs:
                 warns.append(f"{label(d)}: requirements {fr} arch/requirements.yaml'da yok")
+        for rid in as_list(d.get("contract")):
+            if contracts is not None and rid not in contracts:
+                warns.append(f"{label(d)}: contract {rid} sözleşme kurallarında yok (arch/contracts/<ad>.yaml)")
         if "scope" in d:
             sc = d["scope"].strip() if isinstance(d["scope"], str) else ""
             if not sc:

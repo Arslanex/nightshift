@@ -1468,7 +1468,8 @@ def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
     data, qbad = requirements().read(project, NIGHTSHIFT.parse_yaml)
     frs = None if qbad or data is None else {str(r.get("id")) for r in requirements().rows(data)}
     scopes = set(app_scopes(project))   # uygulama klasörünün kendi dosyasında kapsam listesi bilinmez (apps kökte yazılı): yalnız biçim denetlenir
-    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res), frs, scopes or None)
+    ctr = contract_rules(project)[0]
+    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res), frs, scopes or None, set(ctr) or None)
     return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 
@@ -2278,6 +2279,110 @@ def except_warnings(files: dict[str, str]) -> list[Violation]:
     return out
 
 
+CONTRACT_DIR = "arch/contracts"
+CONTRACT_BIND = re.compile(r"(?:#|//)\s*contract:\s*([A-Za-z][\w-]*(?:\.[\w-]+)+)")   # kimlik en az bir noktalı: <ad>.<kural>
+_ASSIGN = re.compile(r"^\s*(?:export\s+)?(?:const\s+|let\s+|var\s+)?[A-Za-z_][\w.]*\s*(?::[^=]+)?=\s*(.+?)\s*;?\s*$")
+
+
+def git_toplevel(path: Path) -> Path | None:
+    """path'in git kökü; git yoksa ya da depo değilse None."""
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=path, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return None
+    return Path(top) if top else None
+
+
+def contract_rules(project: Path) -> tuple[dict[str, object], set[str], list[str]]:
+    """arch/contracts/<ad>.yaml -> ({<ad>.<kural>: değer}, uygulamanın kendi klasöründekilerin kimlikleri, hatalar).
+    Klasörler: projenin kendisi ve (uygulama klasöründeyse) depo kökü; aynı kimlik ikisinde varsa hata. Dosya `rules:
+    {<kural>: <değer>}` taşır; `contract:` adı isteğe bağlıdır, yazılmışsa dosya adıyla aynı olmalı."""
+    rules: dict[str, object] = {}
+    own: set[str] = set()
+    bad: list[str] = []
+    top = git_toplevel(project)
+    for d in dict.fromkeys([project, *([top] if top and top.resolve() != project.resolve() else [])]):
+        mine = d == project
+        for path in sorted((d / CONTRACT_DIR).glob("*.yaml")) if (d / CONTRACT_DIR).is_dir() else []:
+            where = path.relative_to(top or project).as_posix() if (top or project) in path.parents else path.name
+            try:
+                data = NIGHTSHIFT.parse_yaml(path.read_text(encoding="utf-8")) or {}
+            except (OSError, ValueError) as exc:
+                bad.append(f"{where}: okunamadı ({exc})")
+                continue
+            got = data.get("rules") if isinstance(data, dict) else None
+            if not isinstance(got, dict):
+                bad.append(f"{where}: rules bir eşleme olmalı (kural: değer)")
+            elif str(data.get("contract") or path.stem) != path.stem:
+                bad.append(f"{where}: contract adı dosya adıyla aynı olmalı ({path.stem})")
+            else:
+                for k, v in got.items():
+                    rid = f"{path.stem}.{k}"
+                    if rid in rules:
+                        bad.append(f"{where}: {rid} iki sözleşme dosyasında (uygulamada ve kökte): birini sil ya da kuralı yeniden adlandır")
+                    rules[rid] = v
+                    if mine:
+                        own.add(rid)
+    return rules, own, bad
+
+
+def _same_value(rule, code) -> bool:
+    """Sözleşme değeri (YAML) koddaki sabitle (Python/TS literal) aynı mı: sayılar sayı olarak (2000, 2_000, 2000.0), mantıksal
+    değerler true/True aynı, kalanı metin olarak."""
+    def number(v):
+        if isinstance(v, bool):
+            return None
+        try:
+            return float(str(v).replace("_", ""))
+        except ValueError:
+            return None
+    a, b = number(rule), number(code)
+    if a is not None and b is not None:
+        return a == b
+    if isinstance(rule, bool) or isinstance(code, bool):
+        return str(rule).lower() == str(code).lower()
+    return str(rule) == str(code)
+
+
+def _bound_code_value(prefix: str):
+    """Bağ yorumunun solundaki `NAME = <literal>` atamasının değeri; atama ya da literal okunamazsa None."""
+    m = _ASSIGN.match(prefix)
+    if not m:
+        return None
+    try:
+        return ast.literal_eval(m.group(1))
+    except (ValueError, SyntaxError):
+        return None
+
+
+def contract_binding_problems(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
+    """CT: koddaki `# contract: <ad>.<kural>` (TS'te `//`) bağı sözleşmedeki kuralla uyuşmalı. Hata: sözleşme dosyası bozuk ya da iki
+    yerde aynı kimlik, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı. Uyarı: uygulamanın kendi
+    sözleşmesindeki kuralın kodda bağı yok. Sözleşme yoksa denetim yoktur."""
+    rules, own, bad = contract_rules(cfg.project)
+    errors: list[Violation] = [("CT", CONTRACT_DIR, m) for m in bad]
+    if not rules:
+        return errors, []
+    bound: set[str] = set()
+    for rel, text in sorted(files.items()):
+        for no, line in enumerate(text.splitlines(), 1):
+            m = CONTRACT_BIND.search(line)
+            if not m:
+                continue
+            rid = m.group(1)
+            if rid not in rules:
+                errors.append(("CT", rel, f"satır {no}: sözleşme kuralı yok: {rid} ({CONTRACT_DIR}/<ad>.yaml `rules`)"))
+                continue
+            bound.add(rid)
+            code = _bound_code_value(line[:m.start()])
+            if code is not None and not _same_value(rules[rid], code):
+                errors.append(("CT", rel, f"satır {no}: {rid} kodda {code!r}, sözleşmede {rules[rid]!r}: sözleşmeyi (insan onayıyla) "
+                               "ya da kodu düzelt"))
+    warns = [("CT", CONTRACT_DIR, f"{rid}: sözleşme kuralının kodda bağı yok (sabitin satırına `# contract: {rid}` yaz) (uyarı)")
+             for rid in sorted(own - bound)]
+    return errors, warns
+
+
 SECRET_FIELD = re.compile(r"(_secret|_key|_keys|_token|_password)$")   # standards/backend/template config/checks.py ile aynı ad kuralı
 
 
@@ -2824,11 +2929,17 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         ui = ui_project(cfg)
         errors += ui.violations()
         warns = warns + ui.warnings()
+        te, tw = contract_binding_problems(cfg, files)
+        errors += te
+        warns = warns + tw
     else:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
         errors += [] if cfg.mapped else docstring_violations(cfg, files)
         ce, cw = contract_violations(cfg, files)
         errors += ce
+        te, tw = contract_binding_problems(cfg, files)
+        errors += te
+        cw = cw + tw
         ten, ten_bad = tenancy(cfg.project)
         me, mw = migration_warnings(files, outside_migrations(cfg), ten, deploymap().roles_defined(cfg.project))
         errors += me
@@ -3912,7 +4023,7 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = 
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="nightshift-base-"))
     root = cfg.project
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, capture_output=True, text=True).stdout.strip()
+    top = str(git_toplevel(root) or "")
     sub = root.resolve().relative_to(Path(top).resolve()) if top else Path(".")
     out: set[tuple[str, str, str]] = set()
     try:

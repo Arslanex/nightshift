@@ -1728,6 +1728,75 @@ class AppsJobGate(unittest.TestCase):
         self.assertIn("scope mobil bilinmiyor", res.stdout)
         self.assertIn("scope bir ad olmalı", res.stdout)
 
+    def write_contract(self, where="backend", rules="members.limit: 2000"):
+        """where: uygulama klasörü; None depo kökü (ürün düzeyi sözleşme)."""
+        d = self.root / (where or ".") / "arch" / "contracts"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "feed.yaml").write_text(f"contract: feed\nrules:\n  {rules}\n")
+
+    def bind(self, line):
+        f = self.root / "backend/src/app/config/limits.py"
+        f.write_text(f'"""Sınırlar."""\n{line}\n')
+
+    def test_contract_binding_matches_value_and_unknown_or_changed_values_fail(self):
+        self.write_contract()
+        self.bind("LIMIT = 2000  # contract: feed.members.limit")
+        out = self.ns("layout", "check", "--in", "backend").stdout
+        self.assertNotIn("[CT]", out, out)
+        self.bind("LIMIT = 500  # contract: feed.members.limit")
+        res = self.ns("layout", "check", "--in", "backend")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("feed.members.limit kodda 500, sözleşmede 2000", res.stdout)
+        self.bind("LIMIT = 2000  # contract: feed.nope")
+        self.assertIn("sözleşme kuralı yok: feed.nope", self.ns("layout", "check", "--in", "backend").stdout)
+
+    def test_unbound_contract_rule_warns_and_root_contract_ids_are_known_to_apps(self):
+        self.write_contract()
+        res = self.ns("layout", "check", "--in", "backend")
+        self.assertIn("feed.members.limit: sözleşme kuralının kodda bağı yok", res.stdout)
+        self.write_contract(None, "items.limit: 500")
+        (self.root / "backend/arch/contracts/feed.yaml").unlink()
+        self.bind("LIMIT = 500  # contract: feed.items.limit")
+        out = self.ns("layout", "check", "--in", "backend").stdout
+        self.assertNotIn("[CT]", out, out)
+
+    def test_contract_values_compare_as_numbers_and_urls_do_not_break_the_comment(self):
+        self.write_contract(rules="members.limit: 2000\n  url: https://x.test/a#b")
+        self.bind("LIMIT: int = 2_000.0  # contract: feed.members.limit")
+        self.assertNotIn("feed.members.limit kodda", self.ns("layout", "check", "--in", "backend").stdout)
+        self.bind('URL = "https://x.test/other#b"  # contract: feed.url')
+        self.assertIn("feed.url kodda", self.ns("layout", "check", "--in", "backend").stdout)
+        self.bind("# contract: C2 service")   # noktasız söz kimlik sayılmaz
+        self.assertNotIn("sözleşme kuralı yok", self.ns("layout", "check", "--in", "backend").stdout)
+
+    def test_same_contract_rule_in_the_app_and_the_root_is_an_error(self):
+        self.write_contract()
+        self.write_contract(None, "members.limit: 3000")
+        out = self.ns("layout", "check", "--in", "backend").stdout
+        self.assertIn("feed.members.limit iki sözleşme dosyasında", out)
+
+    def test_contract_change_asks_for_approval_and_stale_docs_are_listed(self):
+        self.write_contract()
+        (self.root / "docs").mkdir()
+        (self.root / "docs/kilavuz.md").write_text("source: feed\n\n# Kılavuz\n")
+        own = self.root / ".claude/ownership.yaml"
+        self.assertIn("paths: [backend/**]", own.read_text())
+        own.write_text(own.read_text().replace("paths: [backend/**]", "paths: [backend/**, docs/**]"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "sözleşme")
+        self.open_job("backend/arch/contracts/feed.yaml")
+        f = self.wt / "backend/arch/contracts/feed.yaml"
+        f.write_text(f.read_text().replace("2000", "3000"))
+        res = self.finish()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("backend/arch/contracts/feed.yaml değişti", res.stderr)
+        self.assertIn("insan onayı yok", res.stderr)
+        loader = importlib.machinery.SourceFileLoader("nightshift_cli", str(PKG / "bin" / "nightshift"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader("nightshift_cli", loader))
+        loader.exec_module(cli)
+        self.assertEqual(cli.docs_to_review(self.root, ["backend/arch/contracts/feed.yaml"]), ["docs/kilavuz.md (source: feed)"])
+        self.assertEqual(cli.docs_to_review(self.root, ["backend/arch/contracts/feed.yaml", "docs/kilavuz.md"]), [])
+
     def test_show_for_names_the_app_and_its_manifest(self):
         self.open_job("backend/src/app/")
         res = self.ns("show", "W-0001", "--for", "reviewer")

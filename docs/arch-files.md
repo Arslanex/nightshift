@@ -20,6 +20,8 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/runtime.yaml` | Süreçler, kuyruk, işler | `nightshift layout facts` | Hayır (türetilir) |
 | `arch/reviews.yaml` | Akış başına "doğru/yanlış" gözden geçirmesi | `nightshift layout review <akış>` | Hayır |
 | `arch/baseline.json` | Dondurulmuş eski ihlaller | `nightshift layout baseline` | Hayır (yalnız küçülür) |
+| `arch/contracts/<ad>.yaml` | Sistemler arası sözleşme: kimlikli kurallar (`rules`); koddaki sabitler `# contract: <ad>.<kural>` ile bağlanır | Ana oturum, insan onayıyla | Yalnız insan onayıyla |
+| `docs/**/*.md` | İnsan belgeleri (kılavuz, işletim); bağlayıcı değil, ajanların varsayılan okuması gerekmez | İnsan | Evet, insan onayıyla |
 | `arch/product.md` | Ürün tanımı ve özellik kartları | Ana oturum (`/nightshift:shape`), insan onayıyla | Evet, insan onayıyla |
 | `.claude/plan/` | Fazlar ve görevler | `nightshift plan …` komutları | Hayır |
 | `.claude/work/` | İş kayıtları, kilitler, olay günlüğü | `nightshift` komutları | Hayır |
@@ -491,6 +493,31 @@ arch/baseline.json: 1 ihlal (önce 0)
 ```
 
 Listeyi yazmadan görmek: `nightshift layout baseline --list` (kural ve pakete göre sayılar; `--details` her kaydı basar).
+
+---
+
+## arch/contracts/<ad>.yaml
+
+**Ne:** uygulamalar ya da dış sistemler arası sözleşmenin kuralları, her biri kararlı kimlikli ve makinece okunur. Düzyazı belgeyle kodun sessizce ayrışmasını önler (issue #5). Çok uygulamalı depoda ürün düzeyi sözleşme kökteki `arch/contracts/`'ta, uygulamaya özgü olan uygulamanın kendi `arch/contracts/`'ındadır.
+**Kim yazar:** ana oturum, kullanıcının onayıyla.
+**Elle düzenlenir mi:** Yalnız insan onayıyla. Dosyayı değiştiren iş `nightshift close`'da insan onayı ister; alt ajanlar Bash ile yazamaz.
+
+```yaml
+contract: feed            # isteğe bağlı; yazılmışsa dosya adıyla aynı (feed.yaml)
+source: spreadsheet       # isteğe bağlı açıklama
+rules:
+  members.limit: 2000     # kimlik: feed.members.limit
+  items.limit: 500        # kimlik: feed.items.limit
+  datetime.pattern: "DD.MM.YYYY HH:mm"
+```
+
+Kural kimliği `<dosya adı>.<kural anahtarı>`dır (en az bir nokta; aynı kimlik uygulamada ve kökte birden yazılırsa `CT` hatası). Sayılar sayı olarak karşılaştırılır (`2000`, `2_000`, `2000.0` aynı). Kod sabiti ona satır sonu yorumuyla bağlanır; `nightshift layout check` (`CT`) değeri karşılaştırır:
+
+```python
+LIMIT = 2000  # contract: feed.members.limit
+```
+
+Kararlar `contract: feed.members.limit` alanıyla kuralı anabilir (kayıtta yoksa `DC` uyarısı). Sözleşmeyi kaynak gösteren insan belgeleri bir `docs/` klasöründe, ilk 15 satırında `source: feed` yazar (`feed.yaml` ve yol biçimi de aynı sayılır); sözleşme değişince başarılı `nightshift close` o belgeleri "gözden geçirilmeli" notuyla listeler (bağlayıcı değil, kapanışı engellemez).
 
 ---
 

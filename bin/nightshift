@@ -1155,6 +1155,35 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
 
 
 PRODUCT_ARCH = ("arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml")   # değişikliği insan onayı ister
+def contract_changes(changed: list[str], label: str = "") -> list[str]:
+    """Değişen sözleşme dosyaları (`<label>arch/contracts/…`): değişikliği insan onayı ister."""
+    prefix = f"{label}{layout_module().CONTRACT_DIR}/"
+    return [f"{c} değişti" for c in changed if c.startswith(prefix)]
+
+
+def docs_to_review(wt: Path, changed: list[str]) -> list[str]:
+    """Değişen sözleşmeyi başlığında (ilk 15 satır) `source: <ad>` ile kaynak gösteren ama aynı işte değişmeyen insan belgeleri
+    (docs/ klasörlerindeki *.md): bağlayıcı değildir, gözden geçirilmesi önerilir. `source: feed`, `feed.yaml` ve yol biçimi aynı sayılır."""
+    cdir = layout_module().CONTRACT_DIR + "/"
+    names = {Path(c).stem for c in changed if cdir in c and c.endswith(".yaml")}
+    if not names:
+        return []
+    out = []
+    for root, dirs, files in os.walk(wt):
+        dirs[:] = [d for d in dirs if d not in {".git", ".venv", "venv", "node_modules", "__pycache__"}]
+        if "docs" not in Path(root).relative_to(wt).parts:
+            continue
+        for fn in sorted(f for f in files if f.endswith(".md")):
+            md = Path(root) / fn
+            try:
+                head = md.read_text(encoding="utf-8", errors="replace").splitlines()[:15]
+            except OSError:
+                continue
+            sources = {Path(x.strip()).stem for line in head if (m := re.match(r"\s*source:\s*(.+)$", line)) for x in m.group(1).split(",")}
+            rel = md.relative_to(wt).as_posix()
+            if sources & names and rel not in changed:
+                out.append(f"{rel} (source: {', '.join(sorted(sources & names))})")
+    return out
 
 
 def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_approval: bool = False) -> list[str]:
@@ -1222,6 +1251,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
         for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, *PRODUCT_ARCH):
             if f"{label}{name}" in changed:
                 reasons.append(f"{label}{name} değişti")
+        reasons += contract_changes(changed, label)
         try:
             flow_problems, contract = lay.job_gate(tree, rec.get("flows") or [], own, defer,
                                                    strict=bool(requires_for(project, rec.get("risk"))["approval"]),
@@ -1230,8 +1260,11 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
             reasons += [f"{app}: {x}" if app else x for x in contract]
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi{where}: {exc}")
+    if notes is not None and (stale := docs_to_review(wt, changed)):
+        notes["docs_review"] = stale
     if targets and wt not in targets:   # yalnız uygulamaların bildirimi var: kökteki ürün düzeyi kayıtlar da sözleşmedir
         reasons += [f"{name} değişti" for name in PRODUCT_ARCH if name in changed]
+        reasons += contract_changes(changed)
     if targets:
         proot = lay.plan_root(wt)
         try:
@@ -1313,6 +1346,8 @@ def cmd_close(project: Project, a) -> int:
         if a.remove_worktree and wt:
             git(["worktree", "remove", "--force", wt], project.root)
     print(f"{a.id} {final}; kilit bırakıldı" + (f" (onay: plan {notes['plan_approval']})" if notes.get("plan_approval") else ""))
+    if notes.get("docs_review"):
+        print("not: kaynak sözleşmesi değişen belgeler gözden geçirilmeli (bağlayıcı değil): " + "; ".join(notes["docs_review"]))
     carried = {f.split("#")[0] for f in rec.get("flows") or []}
     for key, owner in deferred.items():
         if key.startswith("giriş:") and key[6:] not in carried:   # işin borcu değil: girişin HTTP durumunu (F8) owner yazar

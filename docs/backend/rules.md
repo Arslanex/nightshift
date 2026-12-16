@@ -57,6 +57,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | uyarı | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
+| [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı |
 | [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
@@ -968,6 +969,18 @@ uyarı  [EX] src/app/features/admin/system/service.py: satır 62: geniş yakalam
 ```
 
 **Düzeltme.** Hatayı kaydedin (`logger.exception(...)`), yeniden fırlatın (`raise X from e`) ya da bilinçli yutuyorsanız: `except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil` (şablon `surfaces/http/server.py`).
+
+### CT: sözleşme bağı
+
+**Ne denetler.** `arch/contracts/<ad>.yaml` varsa (uygulamanın kendi `arch/contracts/` klasörü ve depo kökündeki ürün düzeyi olan): koddaki `# contract: <ad>.<kural>` (TypeScript'te `// contract: …`) bağları sözleşmenin `rules` satırlarıyla uyuşmalı. **Hata:** sözleşme dosyası okunamıyor ya da `rules` eşleme değil, dosyadaki `contract:` adı dosya adından farklı, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı (`LIMIT = 2000  # contract: feed.members.limit`). **Uyarı:** uygulamanın kendi sözleşmesindeki bir kuralın kodda bağı yok. Sözleşme yoksa denetim yoktur (bağlar yalnız `arch/contracts/` varken aranır). Kimlik en az bir noktalıdır (`<ad>.<kural>`), noktasız yorum (`# contract: C2 service`) bağ sayılmaz; kod değeri literal değilse (`Field(500)`, `None`) değer karşılaştırılmaz, kimlik yine denetlenir. Frontend (TypeScript) uygulamalarında da çalışır. Aynı kimlik uygulamanın ve kökün sözleşmesinde varsa hata.
+
+**Neden.** Dış bir sistemin kuralı (satır sınırı, durum sayısı, tarih biçimi) çoğu zaman düzyazı belgede, karar kaydında ve kodda ayrı ayrı yaşar ve sessizce ayrışır. Kural tek yerde (kimlikli, makinece okunur) durur; kod ona bağlanır; değişiklik insan onayı ister.
+
+```text
+hata  [CT] src/app/config/limits.py: satır 2: feed.members.limit kodda 500, sözleşmede 2000: sözleşmeyi (insan onayıyla) ya da kodu düzelt
+```
+
+**Düzeltme.** Kural gerçekten değiştiyse sözleşmeyi güncelleyin (`arch/contracts/` değişikliği `nightshift close`'da insan onayı ister); kod yanlışsa sabiti düzeltin; kimlik yanlışsa yazımı.
 
 ### DB: veritabanı motoru
 

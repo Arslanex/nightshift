@@ -132,6 +132,12 @@ WRAPPER_VALUE = {"nice": {"-n", "--adjustment"}, "stdbuf": {"-i", "-o", "-e", "-
                  "env": {"-u", "-C", "--unset", "--chdir"}}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 STATE = (".claude/work", ".claude/plan", ".claude/discover", ".claude/nightshift", ".claude/crew", "arch/decisions.yaml", "arch/product.md", "arch/baseline.json", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml")
+STATE_PATHS = (re.compile(r"(^|/)arch/contracts(/|$)"),)   # genel ad: alt dize değil yol sınırıyla (search/contracts.py yazılabilir)
+
+
+def state_hit(token: str) -> bool:
+    """Argüman iş kaydı, plan, karar ya da sözleşme dosyasına işaret ediyor mu (STATE alt dize; sözleşme klasörü yol sınırıyla)."""
+    return any(m in token for m in STATE) or any(rx.search(token) for rx in STATE_PATHS)
 
 
 # Argümanını komut olarak koşturmayan git alt komutları: içlerinde nightshift adı geçmesi serbest (git grep -n crew take)
@@ -1083,7 +1089,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
                 raise Deny("git branch ile dal açmak, silmek ya da adlandırmak yazara kapalı: dal kararı kullanıcının")
         if cmd == "gh":
             raise Deny("gh yazara kapalı (PR, sürüm, API dışa açık işlemdir)")
-        if cmd not in READONLY and cmd not in ("git", *NAMES) and any(m in t for t in tokens[1:] for m in STATE):
+        if cmd not in READONLY and cmd not in ("git", *NAMES) and any(state_hit(t) for t in tokens[1:]):
             raise Deny("iş kayıtları, plan, kararlar ve taban listesi yazara kapalı (nightshift komutları yazar)")
     if "=" in cmd and not cmd.startswith(("-", "=")):
         raise Deny(f"ortam değişkeni atamalı komut engelli: {cmd}")
@@ -1487,7 +1493,8 @@ def self_test() -> int:
         ("nightshift:writer", "env -u X nightshift close W-0001", False), ("nightshift:writer", "nice -n 5 pytest -q", True), ("nightshift:tester", "crew status", True), ("nightshift:tester", "crew open --title x", False),
         ("nightshift:writer", "rm -rf .claude/crew/issues", False), ("nightshift:deployer", "/tmp/x/crew status", False),
         ("nightshift:writer", "sed -i s/a/b/ .claude/work/events.jsonl", False), ("nightshift:writer", "rm -rf .claude/work/locks", False),
-        ("nightshift:writer", "cp x arch/decisions.yaml", False), ("nightshift:writer", "cat .claude/work/W-0001.yaml", True),
+        ("nightshift:writer", "cp x arch/decisions.yaml", False), ("nightshift:writer", "cp x backend/arch/contracts/feed.yaml", False),
+        ("nightshift:writer", "pytest tests/features/search/contracts_test.py", True),("nightshift:writer", "cat .claude/work/W-0001.yaml", True),
         ("nightshift:writer", "git push origin x", False), ("nightshift:writer", "git commit -m 'x'", True),
         ("nightshift:writer", "git -C /p/dl-wt/W-0001 tag v1", False), ("nightshift:writer", "git switch -c x", False),
         ("nightshift:writer", "git checkout -b x", False), ("nightshift:writer", "git -C /p/dl-wt/W-0001 checkout -- a.py", True),

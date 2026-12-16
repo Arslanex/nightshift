@@ -5,6 +5,11 @@
 **Sessiz geniş yakalama uyarısı (EX)**
 - `nightshift layout check`: `except Exception`, `except BaseException` ya da çıplak `except:` gövdesinde ne `raise` ne kayıt çağrısı varsa ve satırda `# noqa: BLE001 — <gerekçe>` yoksa `EX` uyarısı verir (hatayı sessizce yutmak). Dar yakalama denetlenmez. Ayrıntı: `docs/backend/rules.md` EX.
 
+**Sözleşmeler ve belgeler (issue #5, sekizinci ve dokuzuncu dilim)**
+- `arch/contracts/<ad>.yaml` (kimlikli `rules`; uygulamanın kendi klasöründe ya da kökte ürün düzeyinde). Koddaki sabit `# contract: <ad>.<kural>` ile bağlanır; yeni `CT` kuralı değeri karşılaştırır (hata: kimlik yok, değer farklı, dosya bozuk; uyarı: bağsız kural). Sözleşme değişikliği `close`'da insan onayı ister; guard alt ajanın `arch/contracts/` yoluna Bash ile yazmasını engeller (yol sınırıyla: `search/contracts.py` serbest). Kararda `contract: <kimlik>` alanı kuralı anar (`DC` uyarısı).
+- `docs/**/*.md` bağlayıcı olmayan insan belgeleridir; başlığında `source: <sözleşme>` yazan belge, o sözleşme değişince `nightshift close` çıktısında "gözden geçirilmeli" notuyla listelenir.
+- Yapılmayan: sözleşme kimliğine bağlı testin `layout verify`'da zorunluluğu; API sözleşmesinin OpenAPI çıktısından türetilmesi; faz kapanışında belge listesi (yalnız `close` notu).
+
 **Özellik görünümü (issue #5, yedinci dilim)**
 - Yeni `nightshift layout feature <özellik>`: özelliğin FR'leri ve karşılayan akışları, akışların girişleri, onları çağıran frontend widget'ları (`states.yaml` `calls.*.endpoint`), planın o özelliğe dokunan görevleri ve eksikler (karşılanmayan FR, hiçbir widget'ın çağırmadığı uç) tek ekranda. Bağlar mevcut alanlardan türetilir (FR `feature`, akış feature klasörü, uç eşleşmesi); yeni şema alanı yoktur. Salt okuma.
 
