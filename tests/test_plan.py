@@ -94,6 +94,138 @@ class Repo:
             self.out("plan", "add", "P1", *args)
 
 
+APP_OWNERSHIP = OWNERSHIP.replace('"src/**", "tests/**", "arch/**"', '"backend/src/**", "backend/tests/**", "backend/arch/**"')
+
+
+class AppRepo(Repo):
+    """issue #5: downloader örneği `backend/` uygulaması olarak (depo kökünde arch/ yok; .claude/ kökte)."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve() / "dl"
+        shutil.copytree(DOWNLOADER, self.root / "backend", ignore=shutil.ignore_patterns("__pycache__"))
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "ownership.yaml").write_text(APP_OWNERSHIP)
+        self.env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "PYTHONDONTWRITEBYTECODE": "1",
+                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        self.git("init", "-q", "-b", "main")
+        self.commit("init")
+
+
+class PlanInsideAnApp(unittest.TestCase):
+    def test_plan_tasks_carry_app_prefixed_files_and_close(self):
+        r = AppRepo()
+        r.phase()
+        self.assertIn("plan check: 0 hata", r.out("plan", "check", "P1"))
+        r.out("take", "P1-I01")
+        r.out("take", "P1-I02")
+        r.out("take", "P1-L01")
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("dosya   backend/src/app/interface/api/routes/library.py", card)
+        self.assertIn("dosya   backend/arch/flows/library/", card)
+        rec = next((r.root / ".claude" / "work").glob("W-0001-*.yaml")).read_text()
+        self.assertIn("backend/src/app/infra/store/", rec)
+        self.assertIn("backend/tests/unit/infra/store/", rec)
+        self.assertIn("backend/src/app/bootstrap.py", rec.split("shared:")[1])
+        self.assertNotIn(" src/app/infra/store/", rec)
+        r.append_line("W-0001", "backend/src/app/bootstrap.py", "        queue=queue,\n", "        # store hazır\n")
+        r.append_line("W-0002", "backend/src/app/bootstrap.py", "        queue=queue,\n", "        # fetcher hazır\n")
+        self.assertEqual(r.finish("W-0001").returncode, 0)
+        self.assertEqual(r.finish("W-0002").returncode, 0)
+        self.assertEqual(r.finish("W-0003").returncode, 0)
+        self.assertIn("birleştirilen bağımlılık dalı", r.out("take", "P1-F01"))
+        boot = (r.wt("W-0004") / "backend/src/app/bootstrap.py").read_text()
+        self.assertIn("# store hazır", boot)
+        self.assertIn("# fetcher hazır", boot)
+        self.assertIn("backend/src/app/bootstrap.py merge=union", (r.root / ".gitattributes").read_text())
+
+    def test_phase_closes_inside_an_app_through_its_own_gate(self):
+        r = AppRepo()
+        stub_tests(r, app="backend")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.library.browse", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("take", "P1-F01")
+        self.assertEqual(r.finish("W-0001", gates=("test", "flows")).returncode, 0)
+        self.assertIn("P1   done", r.out("plan"))
+        self.assertIn("arşivlenen faz: P1", r.out("archive"))
+
+    def test_app_decisions_and_drafts_gate_the_phase_approval(self):
+        r = AppRepo()
+        r.phase()
+        (r.root / "backend/arch/decisions.yaml").write_text(
+            "decisions:\n  - {subject: veritabani, choice: sqlite, reversible: no, status: open}\n")
+        r.commit("karar")
+        res = r.nightshift("plan", "approve", "P1", "--why", "deneme", ok=False)
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertIn("karar kullanıcı onayı bekliyor", res.stderr)
+        (r.root / "backend/arch/decisions.yaml").write_text("decisions: []\n")
+        r.commit("karar kapandı")
+        (r.root / "backend/arch/requirements.yaml").write_text("requirements: []\n")   # commit'lenmemiş uygulama dosyası
+        draft = r.nightshift("plan", "approve", "P1", "--why", "deneme", ok=False)
+        self.assertIn("commit'lenmemiş", draft.stderr + draft.stdout)
+
+    def test_app_flow_files_do_not_change_the_class_and_uncommitted_flows_stop_take(self):
+        r = AppRepo()
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(APP_OWNERSHIP.replace('    paths: ["backend/src/**", "backend/tests/**", "backend/arch/**"]', '    paths: ["backend/src/**", "backend/tests/**"]')
+                       .replace("risk:\n  C0:", "  mimari:\n    paths: [\"backend/arch/**\"]\n    rules: .claude/rules/backend.md\n    risk: C3\n    test: [\"true\"]\n  kodarch:\n    paths: [\"backend/src/arch/**\"]\n    rules: .claude/rules/backend.md\n    risk: C3\n    test: [\"true\"]\nrisk:\n  C3: {review: true, approval: true}\n  C0:"))
+        r.commit("alanlar")
+        out = r.out("open", "--title", "kütüphane", "--area", "backend", "--file", "backend/src/app/features/library/",
+                    "--file", "backend/arch/flows/library/")
+        self.assertIn("risk: C0", out)                     # akış klasörü sınıfı belirlemez (mimari alan C3, onay ister)
+        self.assertIn("onay: False", out)
+        code = r.out("open", "--title", "gizli", "--area", "backend", "--file", "backend/src/app/features/downloads/",
+                     "--file", "backend/src/arch/flows/models.py", "--new-dirs")                 # gerçek kod dosyası: akış sayılmaz
+        self.assertIn("risk: C3", code)
+        r.phase()
+        flow = r.root / "backend/arch/flows/library/library.yaml"
+        flow.write_text(flow.read_text() + "\n# taslak\n")
+        res = r.nightshift("take", "P1-F01", ok=False)
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("backend/arch/flows/library/library.yaml", res.stderr)
+        self.assertIn("git add backend/arch/flows/", res.stderr)
+
+    def test_test_app_resolves_the_app_command_and_app_colon_names_a_folder(self):
+        r = AppRepo()
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(APP_OWNERSHIP.replace('test: ["true"]', 'test: [app, "app:backend"]'))
+        r.commit("test: app")
+        r.phase()
+        out = r.out("take", "P1-I01")
+        line = next(x for x in out.splitlines() if "kapılar" in x)
+        self.assertIn("(cd backend && python3 tests/runner.py tests)", line, out)   # app ve app:backend tek komut, uygulama klasöründen koşar
+        self.assertEqual(line.count("cd backend"), 1, out)
+
+
+class PlanWithSeveralApps(unittest.TestCase):
+    def test_two_mapped_apps_stop_the_plan(self):
+        r = AppRepo()
+        shutil.copytree(r.root / "backend", r.root / "api", ignore=shutil.ignore_patterns("__pycache__"))
+        r.commit("ikinci uygulama")
+        r.out("plan", "init")
+        res = r.nightshift("plan", "check", ok=False)
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertIn("plan uygulamayı seçemiyor", res.stderr)
+        self.assertIn("backend", res.stderr)
+        self.assertIn("api", res.stderr)
+
+    def test_test_app_with_a_folder_name_selects_that_apps_command(self):
+        r = AppRepo()
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(APP_OWNERSHIP.replace('test: ["true"]', 'test: [app, "app:tools"]'))
+        (r.root / "tools" / "arch").mkdir(parents=True)
+        (r.root / "tools" / "arch" / "architecture.yaml").write_text(
+            "version: 1\nstandard: frontend\nroot: src\ntests:\n  run: \"npm test -- {ids}\"\n")
+        r.commit("tools")
+        r.phase()
+        out = r.out("take", "P1-I01")
+        line = next(x for x in out.splitlines() if "kapılar" in x)
+        self.assertIn("(cd backend && python3 tests/runner.py tests)", line, out)
+        self.assertIn("(cd tools && npm test -- src)", line, out)
+
+
 def ready(r: Repo) -> list[str]:
     rows, inside = [], False
     for line in r.out("next").splitlines():
@@ -1094,11 +1226,14 @@ risk:
   C3: {review: true, approval: true}""")
 
 
-def stub_tests(r: Repo, output: str = "ok   tests/unit/x.py::test_a\n", code: int = 0, run: str = "python3 tests/stub.py {ids}") -> None:
-    """Faz çıkış testlerini belirli bir çıktıyla koşan sahte koşucu (örneğin gerçek testleri ortama bağlı atlanır)."""
-    (r.root / "tests/stub_out.txt").write_text(output)
-    (r.root / "tests/stub.py").write_text(f"import sys; print(open('tests/stub_out.txt').read()); sys.exit({code})\n")
-    arch = r.root / "arch/architecture.yaml"
+def stub_tests(r: Repo, output: str = "ok   tests/unit/x.py::test_a\n", code: int = 0, run: str = "python3 tests/stub.py {ids}",
+               app: str = "") -> None:
+    """Faz çıkış testlerini belirli bir çıktıyla koşan sahte koşucu (örneğin gerçek testleri ortama bağlı atlanır).
+    `app`: uygulama klasörü (çok uygulamalı depoda bildirim ve testler orada)."""
+    base = r.root / app
+    (base / "tests/stub_out.txt").write_text(output)
+    (base / "tests/stub.py").write_text(f"import sys; print(open('tests/stub_out.txt').read()); sys.exit({code})\n")
+    arch = base / "arch/architecture.yaml"
     arch.write_text(re.sub(r'(?m)^  run: .*$', lambda _: f"  run: '{run}'", arch.read_text()))
 
 
@@ -2083,6 +2218,7 @@ class AutonomousPlan(unittest.TestCase):
                {"id": "FR-0005", "does": "e", "flows": [{"id": "f.gap", "branches": [{"name": "ok", "test": "eksik", "loc": None, "gap": "testi yazılmamış"}]}]}]
         pl = PLAN.Plan.__new__(PLAN.Plan)
         pl.project = types.SimpleNamespace(root=Path("."))
+        pl._prefix = ""                                                                             # kök proje: uygulama öneki yok
         pl.std = lambda: (types.SimpleNamespace(evidence=lambda root, pid, ops: {"frs": pl.frs}), types.SimpleNamespace(ts=False), None)
         pl.risky = lambda tid, t: "risk C3" if tid == "P1-F02" else None
         pl.risky = lambda tid, t: "risk C3" if tid in ("P1-F02", "P1-A01") else None

@@ -3621,6 +3621,31 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     return made
 
 
+def app_standard(app: Path) -> str:
+    """Uygulamanın bildirimindeki standart (backend, frontend); okunamıyorsa boş."""
+    try:
+        data = NIGHTSHIFT.parse_yaml(manifest_path(app).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("standard") or "") if isinstance(data, dict) else ""
+
+
+def mapped_apps(project: Path) -> list[Path]:
+    """Kaynak haritalı (frontend olmayan) uygulamalar: planın seçebileceği ya da seçemeyeceği uygulamalar."""
+    return [d for d in app_roots(project) if app_standard(d) != "frontend"]
+
+
+def plan_root(project: Path) -> Path:
+    """
+    Planın, görev dosyalarının ve `test: app` komutunun dayandığı mimari klasörü (issue #5): kökte bildirim varsa kök;
+    yoksa kaynak haritası olan (frontend olmayan) tek uygulama. Birden çok böyle uygulama varsa kök (plan onu seçemez).
+    """
+    if has_manifest(project):
+        return project
+    mapped = mapped_apps(project)
+    return mapped[0] if len(mapped) == 1 else project
+
+
 APP_SKIP = {"node_modules", "dist", "build", "venv", "__pycache__"}
 
 

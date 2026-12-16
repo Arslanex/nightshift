@@ -342,11 +342,38 @@ def require_test(areas: dict, names) -> None:
                      "tests.run'ı yaz ya da alanın test komutunu elle yaz (test kapısı koşulamaz)", 2)
 
 
-def app_test_command(root: Path) -> str | None:
-    """Kapının test komutu (tests.run, test kökünün tamamı için); tests.run yoksa ya da bildirim okunamıyorsa None."""
-    man = read_manifest(root)
+def in_app(prefix: str, command: str) -> str:
+    """
+    Uygulama bildiriminin komutu uygulama klasöründen koşar (issue #5): `(cd backend && komut)`; kökte ('' ya da '.')
+    olduğu gibi. Çok satırlı ya da # yorumlu komut satır sonlarıyla sarılır (kapanan parantez yoruma girmesin, cd
+    başarısızsa sonraki satırlar kökte koşmasın).
+    """
+    folder = prefix.strip("/")
+    if folder in ("", "."):
+        return command
+    if "\n" in command or "#" in command:
+        return f"(cd {shlex.quote(folder)} || exit 1\n{command}\n)"
+    return f"(cd {shlex.quote(folder)} && {command})"
+
+
+def app_of(entry) -> str | None:
+    """Ownership `test:` girdisi uygulama komutuysa uygulama klasörü ('' = planlama uygulaması), değilse None: `app`, `app:<klasör>`."""
+    text = str(entry)
+    return text.partition(":")[2] if text == APP_TEST or text.startswith(APP_TEST + ":") else None
+
+
+def app_test_command(root: Path, which: str | None = None) -> str | None:
+    """
+    Kapının test komutu (tests.run, test kökünün tamamı için); tests.run yoksa ya da bildirim okunamıyorsa None.
+    `which` bir uygulama klasörüdür (`test: app:frontend`); verilmezse planlama uygulaması (çok uygulamalı depoda
+    tek kaynak haritalı uygulama, yoksa kök). Uygulamada komut uygulama klasöründen koşar (in_app).
+    """
+    base = (root / which).resolve() if which else layout_module().plan_root(root)
+    man = read_manifest(base) if base == root or root in base.parents else None
     run = (man.get("tests") or {}).get("run") if man and isinstance(man.get("tests"), dict) else None
-    return gate_line(run, tests_root(man)) if run else None
+    if not run:
+        return None
+    return in_app(base.relative_to(root).as_posix(), gate_line(run, tests_root(man)))
 
 
 class Project:
@@ -367,10 +394,10 @@ class Project:
             test = row.get("test") if isinstance(row, dict) else None
             if isinstance(test, str):   # düz metin tek komuttur
                 test = row["test"] = [test]
-            if isinstance(test, list) and APP_TEST in test:
-                run = app_test_command(self.root)
-                row["test"] = [c for t in test for c in ([run] if t == APP_TEST else [t]) if c]
-                if not run:   # kapı sessizce düşmesin: iş açan ve yeniden kapsayan bunu görüp durur
+            if isinstance(test, list) and any(app_of(t) is not None for t in test):   # app | app:<uygulama klasörü>
+                runs = {t: app_test_command(self.root, app_of(t) or None) for t in test if app_of(t) is not None}
+                row["test"] = [c for t in test for c in ([runs[t]] if t in runs else [t]) if c]
+                if not all(runs.values()):   # kapı sessizce düşmesin: iş açan ve yeniden kapsayan bunu görüp durur
                     row["test_missing"] = True
         return own
 
@@ -594,15 +621,22 @@ def strictest(project: Project, risks: list) -> str | None:
     return max(risks, key=rank) if risks else None
 
 
-def is_flow_contract(f: str) -> bool:
-    """Akış sözleşmesi dosyası mı (layout FLOWS_DIR altı)."""
-    return f.startswith("arch/flows/")
+def app_prefix(project: Project) -> str:
+    """Planlama uygulamasının depo içindeki klasörü ('backend/') ya da kökteyse boş (issue #5)."""
+    app = layout_module().plan_root(project.root)
+    return "" if app == project.root else app.relative_to(project.root).as_posix() + "/"
 
 
-def class_paths(files: list[str]) -> list[str]:
+def is_flow_contract(f: str, prefix: str = "") -> bool:
+    """Akış sözleşmesi dosyası mı (layout FLOWS_DIR altı; uygulamada `prefix` + arch/flows/). Önek gerçek uygulama klasörüdür:
+    başka bir `arch/flows/` yolu (docs/arch/flows/...) kod sayılır."""
+    return f.startswith("arch/flows/") or bool(prefix) and f.startswith(prefix + "arch/flows/")
+
+
+def class_paths(files: list[str], prefix: str = "") -> list[str]:
     """Sınıfı belirleyen yollar: kodu yazan işte akış sözleşmesi (arch/flows/) sınıfa girmez; niyet değişikliği kapanışta
     sınıftan bağımsız onay ister (contract_changes). Yalnız akış dosyası taşıyan işte sınıf onlardan gelir."""
-    code = [f for f in files if not is_flow_contract(f)]
+    code = [f for f in files if not is_flow_contract(f, prefix)]
     return code or files
 
 
@@ -616,7 +650,7 @@ def file_risk(project: Project, files: list[str], area: str | None, asked: str |
     if not areas:
         return asked or named
     found, unknown = [], False
-    scored = set(class_paths(files))
+    scored = set(class_paths(files, app_prefix(project)))
     for f in files:
         probe = f.split("*")[0].rstrip("/") if "*" in f else f.rstrip("/")
         if any(glob_match(d, probe) or glob_match(d, f) for d in declared):
@@ -646,7 +680,7 @@ def path_areas(areas: dict, f: str) -> list[str]:
 def task_area(project: Project, paths: list[str]) -> str | None:
     """Plan görevinin alanı: eşleşen alanlardan en sıkı sınıflısı (kuralı ve kapıları ondan gelir); sahipsiz yol varsa yok."""
     areas = project.ownership().get("areas") or {}
-    hits = [path_areas(areas, f) for f in class_paths(paths)]
+    hits = [path_areas(areas, f) for f in class_paths(paths, app_prefix(project))]
     if not hits or any(not h for h in hits):
         return None
     matched = list(dict.fromkeys(n for h in hits for n in h))
@@ -695,7 +729,7 @@ def reviewer_model(rec: dict) -> str | None:
     req, files = rec.get("requires") or {}, rec.get("files") or []
     if not (req.get("review") or req.get("approval")):
         return None
-    risky = bool(req.get("approval")) or bool(rec.get("flows")) or any(f.startswith("arch/") for f in files)
+    risky = bool(req.get("approval")) or bool(rec.get("flows")) or any(f.startswith("arch/") or "/arch/" in f for f in files)
     return "opus" if risky else "sonnet"
 
 
@@ -1194,8 +1228,9 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi{where}: {exc}")
     if targets:
+        proot = lay.plan_root(wt)
         try:
-            problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt) + pl.missing_calls(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar ve çağrılar
+            problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, proot) + pl.missing_calls(tid, proot), [])   # aynı fazdaki kullananın isteyeceği adlar ve çağrılar
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi: {exc}")
     if reasons:
@@ -1297,10 +1332,10 @@ def migration_note(project: Project, rec: dict) -> str | None:
     if not rec.get("base") or not rec.get("branch"):
         return None
     try:
-        cfg = lay.load(project.root)
+        cfg = lay.load(lay.plan_root(project.root))
     except lay.LayoutError:
         return None
-    rc, out = git(["diff", "--name-only", f"{rec['base']}...{rec['branch']}"], project.root)
+    rc, out = git(["diff", "--name-only", "--relative", f"{rec['base']}...{rec['branch']}"], cfg.project)
     note = lay.migration_gap(cfg, out.split()) if rc == 0 else None
     m = plan_module().TASK.match(str(rec.get("task") or ""))
     if note and m:   # iş kapandı: göç ayrı düzeltme görevidir (aynı fazda, aynı paket)
@@ -1320,16 +1355,20 @@ def refresh_derived(project: Project, rec: dict) -> str | None:
     """Birleşmeden sonra türetilen harita dosyalarını (nightshift layout facts) yeniler ve değişeni ayrı commit'ler.
     Yazar bunlara dokunmaz; kapanışta yenilenmezse bir sonraki işin haritası bayat kalır. Kullanıcının o dosyalarda
     commit'lenmemiş değişikliği varsa dokunmaz, söyler."""
-    if not (project.root / "arch" / "architecture.yaml").exists():
+    lay = layout_module()
+    app = lay.plan_root(project.root)
+    if not (app / "arch" / "architecture.yaml").exists():
         return None
-    dirty = git(["status", "--porcelain", "--", *DERIVED], project.root)[1].strip()
+    pre = "" if app == project.root else app.relative_to(project.root).as_posix() + "/"
+    derived = [pre + d for d in DERIVED]   # git yolları depo köküne göre; `layout facts` uygulama klasöründe koşar
+    dirty = git(["status", "--porcelain", "--", *derived], project.root)[1].strip()
     if dirty:
         return "türetilen dosyalar yenilenmedi: ana dizinde commit'lenmemiş değişiklik var (nightshift layout facts elle)"
-    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "layout", "facts"], cwd=str(project.root),
+    proc = subprocess.run([sys.executable, str(Path(__file__).resolve()), "layout", "facts"], cwd=str(app),
                           capture_output=True, text=True)
     if proc.returncode != 0:
         return "türetilen dosyalar yenilenemedi: " + ((proc.stderr or proc.stdout).strip().splitlines() or ["?"])[-1][:200]
-    raw = subprocess.run(["git", "status", "--porcelain", "-z", "-uall", "--", *DERIVED], cwd=str(project.root),
+    raw = subprocess.run(["git", "status", "--porcelain", "-z", "-uall", "--", *derived], cwd=str(project.root),
                          capture_output=True, text=True).stdout
     changed = [e[3:] for e in raw.split("\0") if len(e) > 3]   # ham çıktı: "XY yol" (baştaki boşluk korunur)
     if not changed:
@@ -1465,7 +1504,8 @@ def drop_stale(project: Project) -> list[str]:
 
 
 def read_decisions(project: Project) -> tuple[list[dict], str | None]:
-    return read_decisions_file(project.root / "arch/decisions.yaml")
+    """Karar kaydı: planlama uygulamasının arch/'ında (kökte bildirim varsa kökte; issue #5)."""
+    return read_decisions_file(layout_module().plan_root(project.root) / "arch/decisions.yaml")
 
 
 def read_decisions_file(path: Path) -> tuple[list[dict], str | None]:
@@ -1496,7 +1536,7 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
     vias: dict[str, list[str]] = {}   # kaynak -> infra paketleri; paketi çıkmayan kaynak bağı kararı genel bırakır
     if any(d.get("resources") for d in rows):
         lay = layout_module()
-        res, rbad = lay.read_resources(project.root)
+        res, rbad = lay.read_resources(lay.plan_root(project.root))
         vias = {} if rbad else {n: [f"infra/{v}" for v in sorted(lay.resources().via_names(spec))]
                                 for n, spec in (res or {}).items() if isinstance(spec, dict)}
     if bad:
@@ -1582,7 +1622,9 @@ def show_for(project: Project, rec: dict, role: str) -> None:
     if role in ("writer", "reviewer"):
         lay = layout_module()
         try:
-            for line_ in lay.infra_brief(project.root, rec.get("files") or [], rec["id"]):
+            app = lay.plan_root(project.root)
+            pre = "" if app == project.root else app.relative_to(project.root).as_posix() + "/"   # dosyalar depo köküne göre, harita uygulamaya göre
+            for line_ in lay.infra_brief(app, [f[len(pre):] for f in rec.get("files") or [] if f.startswith(pre)], rec["id"]):
                 print(line_)
         except (lay.LayoutError, ValueError, OSError) as exc:   # bozuk bildirim ya da kayıt: rol görsün (stdout)
             print(f"  uyarı: dış kaynak dilimi okunamadı ({exc}); dış kaynak bağlamı eksik: tahmin etme")
@@ -1834,7 +1876,7 @@ def cmd_area(project: Project, a) -> int:
             matched.setdefault(name, []).append(path)
         if not hit:
             unowned.append(path)
-    scored = set(class_paths([p for ps in matched.values() for p in ps] + unowned))   # open ile aynı: kod işinde akış sınıfa girmez
+    scored = set(class_paths([p for ps in matched.values() for p in ps] + unowned, app_prefix(project)))   # open ile aynı: kod işinde akış sınıfa girmez
     graded = [n for n, ps in matched.items() if any(p in scored for p in ps)]   # sınıf için süzülmüş alanlar; areas çıktısı tam kalır
     risks = [areas[n].get("risk") for n in graded if areas[n].get("risk")]
     risk = strictest(project, risks)
@@ -1843,7 +1885,7 @@ def cmd_area(project: Project, a) -> int:
     # akış sözleşmesi (arch/flows/) kodu yazan işte kalır, bölme sayılmaz: ayrı akış işinin flows kapısı kod işinin
     # testleri olmadan geçemez, kod işi de akış dosyasına dokunamaz, iki iş birbirini bekler. Sınıfı kod alanları verir;
     # akış niyeti değişirse kapanış sınıftan bağımsız onay ister. Plan kipi akış klasörünü özellik görevinin dosyalarına koyar.
-    own_split = [n for n, ps in matched.items() if not all(is_flow_contract(p) for p in ps)]
+    own_split = [n for n, ps in matched.items() if not all(is_flow_contract(p, app_prefix(project)) for p in ps)]
     split = len(own_split if own_split else matched) > 1
     result = {
         "areas": {n: {"paths": ps, "rules": areas[n].get("rules"), "checks": areas[n].get("checks") or [], "risk": areas[n].get("risk")} for n, ps in matched.items()},
@@ -1955,8 +1997,10 @@ def plan_module():
 
 def arch_root(project: Project) -> Path:
     """İş worktree'sinden çağrıldıysa mimari orada okunur (yazarın değişiklikleri oradadır)."""
+    lay = layout_module()
     here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
-    return Path(here) if here and layout_module().has_manifest(Path(here)) else project.root
+    tree = Path(here) if here and (lay.has_manifest(Path(here)) or lay.app_roots(Path(here))) else project.root
+    return lay.plan_root(tree)
 
 
 def the_plan(project: Project):
@@ -2156,7 +2200,7 @@ def cmd_take(project: Project, a) -> int:
         dirty = uncommitted(project, sorted({f.split("#")[0] for f in t.get("flows") or []}))
         if dirty:   # worktree son commit'ten açılır: commit'lenmemiş akış işte görünmez, writer ve kapı onu bulamaz
             raise Refuse(f"{a.task}: akış dosyası commit'lenmemiş: {', '.join(dirty)} (iş son commit'ten açılır). Faz hazırlığını "
-                         f"commit'le: git add arch/flows/ && git commit -m \"plan({pid}): faz hazırlığı\"", 2)
+                         f"commit'le: git add {flows_dir(project)} && git commit -m \"plan({pid}): faz hazırlığı\"", 2)
         busy = pl.busy(pl.live())
         reasons = pl.blockers(ph, a.task, t, busy)
         if reasons:
@@ -2194,10 +2238,18 @@ def cmd_take(project: Project, a) -> int:
     return 0
 
 
+def flows_dir(project: Project) -> str:
+    """Akış sözleşmelerinin klasörü depo köküne göre (arch/flows/ ya da backend/arch/flows/)."""
+    app = layout_module().plan_root(project.root)
+    return ("" if app == project.root else app.relative_to(project.root).as_posix() + "/") + "arch/flows/"
+
+
 def uncommitted(project: Project, flows: list[str]) -> list[str]:
     """Akış kimliklerinin dosyalarından son commit'ten farklı ya da izlenmeyen olanlar."""
     lay = layout_module()
-    files = sorted({lay.archmap().flow_file_of(f) for f in flows})
+    app = lay.plan_root(project.root)
+    pre = "" if app == project.root else app.relative_to(project.root).as_posix() + "/"   # git yolları depo köküne göre
+    files = sorted({pre + lay.archmap().flow_file_of(f) for f in flows})
     if not files:
         return []
     out = git(["status", "--porcelain", "--", *files], project.root)[1]
@@ -2555,7 +2607,7 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
     frs = {r["id"]: r for r in rq.rows(data)}
     mine = pl.fr_cover(pid)[0]
     if mine:   # karşılanan gereksinimler, rol başına denenecek sırayla: FR, akışın girişi
-        entry = {f["id"]: (f.get("spec") or {}).get("entry") for f in lay.archmap().load_flows(project.root, parse_yaml)[0]}
+        entry = {f["id"]: (f.get("spec") or {}).get("entry") for f in lay.archmap().load_flows(lay.plan_root(project.root), parse_yaml)[0]}
         roles: dict[str, list[str]] = {}
         for fid in mine:
             r = frs[fid]

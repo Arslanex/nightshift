@@ -206,11 +206,24 @@ class Plan:
     def __init__(self, c, project, arch_root: Path | None = None):
         self.c, self.project = c, project
         self.dir = project.root / ".claude" / "plan"
-        self.arch_root = arch_root or project.root
+        self.arch_root = arch_root or c.layout_module().plan_root(project.root)
         self._std = None
         self._reqs = None
         self._done: dict[str, set[str]] = {}   # faz -> bitmiş görevlerinin akışları (save boşaltır)
         self._scope: dict = {}   # kapsam onayı: commit -> (FR'ler, satisfies), (commit, "drift"), (faz, görev) -> neden
+
+    @property
+    def prefix(self) -> str:
+        """Mimari klasörünün depo içindeki yolu ('backend/' ya da boş): görev dosyaları depo köküne göredir (issue #5)."""
+        if not hasattr(self, "_prefix"):
+            rc, out = self.c.git(["rev-parse", "--show-prefix"], self.arch_root)
+            self._prefix = out.strip() if rc == 0 else ""
+        return self._prefix
+
+    @property
+    def main_arch(self) -> Path:
+        """Ana kopyadaki mimari klasörü (plan ve kapı verisi oradan okunur; worktree'den çağrılsa da)."""
+        return self.project.root / self.prefix
 
     # ── dosyalar ──
     @property
@@ -223,6 +236,17 @@ class Plan:
     def require(self) -> None:
         if not self.ready():
             raise self.c.Refuse("plan yok: önce nightshift plan init")
+        if (why := self.ambiguous_apps()):
+            raise self.c.Refuse(why)
+
+    def ambiguous_apps(self) -> str | None:
+        """Kökte bildirim yok ve kaynak haritalı birden çok uygulama var: plan hangisini seçeceğini bilemez (issue #5)."""
+        lay = self.c.layout_module()
+        if lay.has_manifest(self.project.root):
+            return None
+        apps = [d.relative_to(self.project.root).as_posix() for d in lay.mapped_apps(self.project.root)]
+        return (f"plan uygulamayı seçemiyor: kaynak haritalı birden çok uygulama var ({', '.join(apps)}) ve kökte "
+                f"{lay.MANIFEST} yok; plan şimdilik tek kaynak haritalı uygulama ister") if len(apps) > 1 else None
 
     def index(self) -> dict:
         data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}
@@ -359,6 +383,8 @@ class Plan:
     def manifest_error(self) -> str | None:
         """Mimari bildirimi var ama okunamıyorsa nedeni (yoksa None: bildirimsiz proje de plan kurabilir)."""
         lay, cfg, _ = self.std()
+        if (why := self.ambiguous_apps()):
+            return why
         if cfg is not None or not (self.arch_root / lay.MANIFEST).exists():
             return None
         try:
@@ -478,9 +504,10 @@ class Plan:
         kind = t.get("kind")
         if cfg is None:
             return [f"{p}/" for p in t.get("touches") or []], []
-        root = cfg.src.relative_to(cfg.project).as_posix()
+        pre = self.prefix
+        root = pre + cfg.src.relative_to(cfg.project).as_posix()
         tests = cfg.manifest.get("tests") or {}
-        troot, groups = str(tests.get("root") or "tests"), list(tests.get("groups") or [])
+        troot, groups = pre + str(tests.get("root") or "tests"), list(tests.get("groups") or [])
         entry_later = bool(tid) and any(k.startswith("giriş:") for k in self.deferred(tid))
         for pkg in t.get("touches") or []:
             layer, _, name = pkg.partition("/")
@@ -497,14 +524,14 @@ class Plan:
             if kind != "test" and name:
                 files += self.migration_dirs(f"{root}/{pkg}/")
             if layer == "features" and name:
-                files.append(f"{lay.FLOWS_DIR}/{name}/")   # akış sözleşmesi (değişikliği insan onayı ister)
+                files.append(f"{pre}{lay.FLOWS_DIR}/{name}/")   # akış sözleşmesi (değişikliği insan onayı ister)
                 if kind != "test" and not entry_later:
                     for unit, u in (cfg.units or {}).items():
                         if u.get("handlers") and (cfg.src / unit).is_dir():
                             files.append(f"{root}/{unit}/{u['handlers']}/{name}.py")
             files += [f"{troot}/{g}/{pkg}/" for g in groups]
         if kind == "arch":
-            files += [lay.MANIFEST, "arch/decisions.yaml"]
+            files += [pre + lay.MANIFEST, pre + "arch/decisions.yaml"]
         if ".py" in cfg.exts:   # yeni paketin üst klasörlerindeki boş paket işaretleri (__init__.py): ortak, yalnız ekleme
             for f in files:
                 if not f.endswith("/") or not (f.startswith(root + "/") or f.startswith(troot + "/")):
@@ -602,7 +629,7 @@ class Plan:
         _, cfg, pc = self.std()
         if cfg is None:
             return []
-        root = cfg.src.relative_to(cfg.project).as_posix()
+        root = self.prefix + cfg.src.relative_to(cfg.project).as_posix()
         return [f"{root}/{p} merge=union" for p in pc.get("registries") or []]
 
     # ── değişiklikler ──
@@ -817,7 +844,7 @@ class Plan:
             h.update(rel.encode() + (root / rel).read_bytes() if (root / rel).is_file() else rel.encode())
         h.update(json.dumps([ph.get("exit"), {tid: [t.get("status"), t.get("work")] for tid, t in ph["tasks"].items()}],
                             sort_keys=True).encode())
-        for p in sorted((self.project.root / "arch").rglob("*.y*ml")):
+        for p in sorted((self.main_arch / "arch").rglob("*.y*ml")):
             h.update(p.relative_to(self.project.root).as_posix().encode() + p.read_bytes())
         return h.hexdigest()[:12]
 
@@ -962,7 +989,7 @@ class Plan:
         lay, cfg, _ = self.std()
         if cfg is None or cfg.ts:
             return []
-        frs = lay.evidence(self.project.root, pid, ops=False)["frs"]
+        frs = lay.evidence(self.main_arch, pid, ops=False)["frs"]
         risky = {flow_id(f) for tid, t in ph["tasks"].items()   # alanın risk sınıfı (mimari görev değil)
                  if t.get("status") != "dropped" and t.get("kind") != "arch" and self.risky(tid, t) for f in t.get("flows") or []}
         uses: dict[str, int] = {}
@@ -1019,7 +1046,7 @@ class Plan:
         if commit not in self._scope:
             lay = self.std()[0]
             with tempfile.TemporaryDirectory() as tmp:
-                arch = subprocess.run(["git", "archive", commit, "arch"], cwd=self.project.root, capture_output=True)
+                arch = subprocess.run(["git", "archive", commit, "arch"], cwd=self.main_arch, capture_output=True)
                 ok = arch.returncode == 0 and subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, capture_output=True).returncode == 0
                 data, bad = lay.requirements().read(Path(tmp), self.c.parse_yaml) if ok else (None, "okunamadı")
                 dm = lay.datamodel().read(Path(tmp), self.c.parse_yaml)[0] if ok else None
@@ -1057,8 +1084,8 @@ class Plan:
         if key not in self._scope:
             lay = self.std()[0]
             then, _, then_dm = self.scope_snapshot(commit)
-            req = lay.requirements().read(self.project.root, self.c.parse_yaml)[0]
-            dm = lay.datamodel().read(self.project.root, self.c.parse_yaml)[0]
+            req = lay.requirements().read(self.main_arch, self.c.parse_yaml)[0]
+            dm = lay.datamodel().read(self.main_arch, self.c.parse_yaml)[0]
             self._scope[key] = self.phase_view(then, then_dm, pid) != self.phase_view(req, dm, pid)
         return self._scope[key]
 
@@ -1095,7 +1122,7 @@ class Plan:
             return "mimari bildirimi yok: yeni paket denetlenemez"
         src = cfg.src.relative_to(cfg.project).as_posix()
         opened = [p.strip("/") for p in t.get("touches") or [] if self.layer_of(p) != SIDE   # side/<alan> paket değil sahiplik alanıdır
-                  and self.c.git(["cat-file", "-e", f"{commit}:{src}/{p.strip('/')}"], self.project.root)[0] != 0]
+                  and self.c.git(["cat-file", "-e", f"{commit}:./{src}/{p.strip('/')}"], self.main_arch)[0] != 0]
         new = [p for p in opened if p not in planned]
         if new:
             return f"onaylı commit'in mimari bildiriminde olmayan yeni paket açıyor: {', '.join(new)}"
@@ -1119,7 +1146,7 @@ class Plan:
             except self.c.Refuse as exc:
                 return f"alan hesaplanamadı: {exc}"
             areas, need = self.project.ownership().get("areas") or {}, self.approval_areas()
-            for f in dict.fromkeys(self.c.class_paths(files + shared)):   # sınıfla aynı: kod işinde akış yolu alan onayı istemez
+            for f in dict.fromkeys(self.c.class_paths(files + shared, self.prefix)):   # sınıfla aynı: kod işinde akış yolu alan onayı istemez
                 hits = self.c.path_areas(areas, f)
                 if not hits:
                     return f"alansız yol {f}: onay isteyen alan belirlenemedi"
@@ -1141,8 +1168,8 @@ class Plan:
             paths = [str(x) for x in (own.get(n) or {}).get("paths") or []]
             return ", ".join(paths[:3]) + (f" (+{len(paths) - 3})" if len(paths) > 3 else "") if paths else "yol yok"
         # özellik görevinin akış klasörü sınıfa girmez (class_paths): akış klasörünü kapsayan, kod yolu taşımayan alan için not
-        flow_areas = {n for n in self.c.path_areas(own, "arch/flows/")
-                      if all(str(x).startswith(("arch/", ".claude/")) for x in (own.get(n) or {}).get("paths") or [])}
+        flow_areas = {n for n in self.c.path_areas(own, self.prefix + "arch/flows/")
+                      if all(str(x).startswith((self.prefix + "arch/", ".claude/")) for x in (own.get(n) or {}).get("paths") or [])}
         note = " (özellik görevinin akış dosyası bunu istemez; mimari görev ya da başka arch/ dosyası içindir)"
         out += [f"  alan {n} ({risk}; {where(n)}): bu alana dokunan görev ancak --class {n} verilirse sormadan kapanır{note if n in flow_areas else ''}"
                 for n, risk in areas.items()]
@@ -1177,7 +1204,7 @@ class Plan:
         """Ortam kapısı gereken ama yazılmamış proje; kullanıcının sözüyle ortamsız çalışma kararı (decisions.yaml subject
         test-env:none, varsayım değil) muaf tutar."""
         std, cfg, _ = self.std()
-        if cfg is None or not gate_missing(cfg):
+        if cfg is None or not gate_missing(cfg, self.project.root):
             return False
         dec = std.decisions()
         return not any(str(d.get("subject") or "").strip() == ENV_EXEMPT and word(d.get("status")) not in ("superseded", "open")
@@ -1278,7 +1305,7 @@ class Plan:
 
     def scope_refusal(self, pid: str, classes: list[str]) -> None:
         """Kapsam onayının ön koşulları (önizleme de bunları ister)."""
-        if Path(self.arch_root).resolve() != Path(self.project.root).resolve():
+        if Path(self.arch_root).resolve() != self.main_arch.resolve():
             raise self.c.Refuse("kapsam onayı ana kopyada verilir (worktree'den değil)")
         bad = self.reqs()[2]
         if bad:
@@ -1290,7 +1317,7 @@ class Plan:
             raise self.c.Refuse(f"{pid} kapsamı onaylanamaz: {', '.join(drafts)} commit'lenmemiş; kapsam kaydı commit'i anar, önce commit'le")
         lay, cfg, _ = self.std()
         mine = set(self.fr_cover(pid)[0])
-        own = [m for ids, m in (lay.fr_errors(self.project.root, cfg) if cfg is not None and not cfg.ts else []) if ids & mine]
+        own = [m for ids, m in (lay.fr_errors(self.main_arch, cfg) if cfg is not None and not cfg.ts else []) if ids & mine]
         if own:   # kullanıcı hatalı FR'yi onaylamasın: hata yoksa faz kapısında yakalanırdı
             raise self.c.Refuse(f"{pid} kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası:\n  " + "\n  ".join(own)
                                 + "\n(nightshift layout check; düzeltip commit'le, sonra onayla)")
@@ -1500,9 +1527,9 @@ class Plan:
         """Commit'lenmemiş gereksinim ve veri modeli dosyaları: onaylı plan bunların commit'lenmiş hâline dayanır."""
         lay = self.std()[0]
         files = [lay.requirements().FILE, lay.datamodel().FILE]
-        out = self.c.git(["status", "--porcelain", "--", *files], self.project.root)[1]
-        dirty = {ln.split(None, 1)[-1] for ln in out.splitlines() if ln.strip()}   # git çıktısı baştan kırpılmış olabilir
-        return [f for f in files if f in dirty]
+        out = self.c.git(["status", "--porcelain", "--", *[self.prefix + f for f in files]], self.project.root)[1]
+        dirty = {ln.split(None, 1)[-1] for ln in out.splitlines() if ln.strip()}   # git çıktısı baştan kırpılmış olabilir; yollar depo köküne göre
+        return [f for f in files if self.prefix + f in dirty]
 
     def role_lines(self) -> list[str]:
         """digest: rol başına kullanıcının gözünden durum, faz sırasıyla; karşılanan FR ✓, öteki planlı fazıyla."""
@@ -1845,7 +1872,7 @@ class Plan:
         rq = lay.requirements()
         if not rbad and rdata is not None and cfg is not None and not cfg.ts:   # FR hatası iş kapanırken değil burada görünsün
             frs = {r["id"]: str(r.get("phase") or "") for r in rq.rows(rdata)}
-            for ids, m in lay.fr_errors(self.project.root, cfg):
+            for ids, m in lay.fr_errors(self.main_arch, cfg):
                 if not ids:
                     warnings.append(f"gereksinim: {m} (nightshift layout check)")
                 elif not only or any(frs.get(i) == only for i in ids):
@@ -2333,10 +2360,11 @@ GATE_FIX_HINT = ("önerilen: yazacak görevi ekle (nightshift plan add <faz> --k
                  f"(arch/decisions.yaml subject: {ENV_EXEMPT})")
 
 
-def gate_missing(cfg) -> bool:
+def gate_missing(cfg, root: Path | None = None) -> bool:
     """Servisleri olan (dağıtım betiği ya da veritabanı paketi) ama ortam kapısı tanımlamamış proje."""
-    return not (cfg.manifest.get("tests") or {}).get("env") and \
-        ((cfg.project / "deploy/scripts/dev/start-services.sh").exists() or (cfg.src / "infra/database").exists())
+    services = any((d / "deploy/scripts/dev/start-services.sh").exists() for d in {cfg.project, root or cfg.project}) \
+        or (cfg.src / "infra/database").exists()
+    return not (cfg.manifest.get("tests") or {}).get("env") and services
 
 
 def lock_missing(cfg) -> str | None:
@@ -2378,9 +2406,9 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
     tests = (cfg.manifest.get("tests") or {}) if cfg else {}
     if not tests.get("run"):
         return f"{label} koşulmadı: architecture.yaml tests.run tanımlı değil"
-    root = c.tests_root(cfg.manifest)   # kapıdaki gibi göreli
+    root = c.tests_root(cfg.manifest)   # kapıdaki gibi göreli (uygulamada uygulama klasörüne göre)
     env = tests.get("env") or {}
-    line = exit_command(c, str(env.get("run") or tests["run"]), str(root))
+    line = c.in_app(pl.prefix, exit_command(c, str(env.get("run") or tests["run"]), str(root)))
     limit = float(project.setting("gate_timeout_minutes"))
     if pl.env_gate_missing():   # onaydan sonra yazılan veritabanı paketi: koşu sürer, uyarı görünür
         print(f"uyarı: {GATE_MISSING}", flush=True)
@@ -2391,7 +2419,7 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
     try:
         for step in ("up", "migrate"):   # ortam kapısı: sistem gerçekten kalkar, göçler ileri ve geri koşar
             if env.get(step):
-                rc, tail = gate_step(c, project, step, env[step], limit * 60)
+                rc, tail = gate_step(c, project, step, c.in_app(pl.prefix, env[step]), limit * 60)
                 if rc != 0:
                     raise c.Refuse(f"ortam kapısı ({step}) " + ("süre sınırını aştı" if rc is None else f"başarısız (çıkış {rc})")
                                    + f"; {stake}:\n  {tail}", c.EXIT_LIMIT)
@@ -2400,7 +2428,7 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
     finally:
         try:
             if env.get("down"):   # her durumda: kapı ortamı açık bırakmaz
-                drc, dtail = gate_step(c, project, "down", env["down"], limit * 60)
+                drc, dtail = gate_step(c, project, "down", c.in_app(pl.prefix, env["down"]), limit * 60)
                 if drc != 0:
                     print("uyarı: ortam kapısı (down) " + ("süre sınırını aştı" if drc is None else f"başarısız (çıkış {drc})")
                           + "; servisler açık kalmış olabilir" + (f":\n  {dtail}" if dtail else ""), flush=True)
@@ -2464,10 +2492,10 @@ def gap_text(gaps: list) -> str:
     return "; ".join(map(str, gaps[:3])) + (f" (+{len(gaps) - 3})" if len(gaps) > 3 else "")
 
 
-def flow_gaps(c, project, flows: list[str]) -> list[str]:
-    """Akışların verify eksikleri (ana dalda, testler koşulmadan: testler faz çıkışında bütün takımla koştu)."""
+def flow_gaps(c, arch: Path, flows: list[str]) -> list[str]:
+    """Akışların verify eksikleri (ana dalda, testler koşulmadan: testler faz çıkışında bütün takımla koştu). `arch`: mimari klasörü."""
     proc = subprocess.run([sys.executable, str(Path(c.__file__).resolve()), "layout", "verify", *flows, "--json"],
-                          cwd=project.root, capture_output=True, text=True)
+                          cwd=arch, capture_output=True, text=True)
     try:
         report = json.loads(proc.stdout)
     except ValueError:
@@ -2546,7 +2574,7 @@ def phase_mutation(c, pl: Plan, project, pid: str, ph: dict) -> list[str]:
     lay, std, _ = pl.std()
     if limit <= 0 or std is None or std.ts or not (std.manifest.get("tests") or {}).get("run"):
         return []
-    cfg = lay.load(project.root)   # ana dal (advance iş worktree'sinden çağrılsa da)
+    cfg = lay.load(lay.plan_root(project.root))   # ana dal (advance iş worktree'sinden çağrılsa da)
     bases = [r["base"] for r in project.records() if r.get("task") in ph["tasks"] and r.get("base")]
     rc, start = c.git(["merge-base", "--octopus", *bases], cfg.project) if bases else (1, "")
     if rc != 0 or not start:
@@ -2560,7 +2588,7 @@ def phase_mutation(c, pl: Plan, project, pid: str, ph: dict) -> list[str]:
     if not files:
         return []
     minutes = min(10.0, float(project.setting("gate_timeout_minutes")))
-    return lay.mutate_lines(lay.mutate(project.root, files, since=start, limit=limit, minutes=minutes))
+    return lay.mutate_lines(lay.mutate(cfg.project, files, since=start, limit=limit, minutes=minutes))
 
 
 def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
@@ -2580,14 +2608,14 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
         if cfg is None or cfg.ts:
             data = ["veri kıyası koşmadı: " + ("frontend projesi" if cfg else "mimari bildirimi yok")]
         else:   # ana dalda (advance iş worktree'sinden çağrılsa da)
-            data = [ln.strip() for ln in lay.data_diff(project.root, pid)[0]]
+            data = [ln.strip() for ln in lay.data_diff(pl.main_arch, pid)[0]]
         gaps = [f"veri: {ln.removeprefix('hata: ')}" for ln in data if ln.startswith("hata:")]
-        gaps += [f"gereksinim: {m}" for _, _, m in lay.requirement_problems(project.root, cfg)[0]
+        gaps += [f"gereksinim: {m}" for _, _, m in lay.requirement_problems(pl.main_arch, cfg)[0]
                  if not pl.later_only(m, pid)] if cfg is not None and not cfg.ts else []
         bare = pl.fr_cover(pid)[2]   # faz bittikten sonra eklenen akışsız FR kapıdan geçmez
         gaps += [f"akış: akışı olmayan FR: {', '.join(bare)}"] if bare else []
         flows = pl.exits(pid, ph)   # FR'li fazda FR'leri karşılayan akışlar, FR'sizde elle yazılan çıkış
-        gaps += [f"akış: {g}" for g in flow_gaps(c, project, flows)] if flows else []
+        gaps += [f"akış: {g}" for g in flow_gaps(c, pl.main_arch, flows)] if flows else []
         frs = pl.fr_cover(pid)[0]
         if gaps:
             ph.update(status="active", gate={"at": c.stamp(), "open": gaps, "mark": pl.gate_mark(ph),

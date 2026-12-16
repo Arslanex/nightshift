@@ -659,7 +659,7 @@ risk:
 | `areas.<ad>.paths` / `exclude` | Alana giren yollar (glob) ve çıkarılanlar |
 | `areas.<ad>.risk` | Risk sınıfı; `risk:` tablosuna işaret eder |
 | `areas.<ad>.rules` | Alanın kural dosyası (`.claude/rules/…`) |
-| `areas.<ad>.lint` / `test` | Kapı komutları; bir işin dosyaları birden çok alana düşerse hepsinin komutu koşar. `test: app` test komutunu `architecture.yaml` `tests.run`'dan alır (`{ids}` test kökü olur): komut tek yerde durur, orada değişince kapı da değişir. Taslak bunu yazar; başka bir komut gerekiyorsa elle yazılır (düz metin tek komuttur, liste birden çok; listede `app` de geçebilir) |
+| `areas.<ad>.lint` / `test` | Kapı komutları; bir işin dosyaları birden çok alana düşerse hepsinin komutu koşar. `test: app` test komutunu `architecture.yaml` `tests.run`'dan alır (`{ids}` test kökü olur): komut tek yerde durur, orada değişince kapı da değişir. Çok uygulamalı depoda `test: app` planlama uygulamasının, `test: app:<klasör>` o klasördeki uygulamanın komutudur ve komut uygulama klasöründen koşar. Taslak bunu yazar; başka bir komut gerekiyorsa elle yazılır (düz metin tek komuttur, liste birden çok; listede `app` de geçebilir) |
 | `areas.<ad>.locks` | Aynı anda tek işin tutabileceği kaynak adları |
 | `unowned` | Hiçbir alana girmeyen ama bilerek serbest bırakılan yollar (`nightshift unowned` listeler) |
 | `risk.<sınıf>` | `review` ve `approval` bayrakları: inceleme ve insan onayı gerekir mi |

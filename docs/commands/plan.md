@@ -26,6 +26,8 @@ Faz durumları: `planned`, `active`, `done`. Aynı anda tek faz aktif olur. Faz,
 
 Katman sırası: bir fazda alt katman bitmeden üst katman görevi başlamaz (`core`/`config` < `lib`/`infra` < `features` < `interface`/`worker`/`bootstrap`). Yan uygulama görevleri (`side/...`) bu sıraya girmez; sırası yalnız `--after` ile verilir.
 
+**Çok uygulamalı depoda plan** (issue #5). Plan, `.claude/` ve iş kayıtları depo kökünde tek kalır. Kökte `arch/architecture.yaml` yoksa plan, kaynak haritası olan (frontend olmayan) **tek** uygulamanın `arch/`'ını kullanır (ör. `backend/`): katmanlar, FR'ler, akışlar ve veri modeli oradan okunur. Görev `touches` adları uygulamanın kaynak köküne göredir (`infra/store`), görevin dosyaları ise depo köküne göre yazılır (`backend/src/app/infra/store/`, `backend/arch/flows/<feature>/`). Frontend `side/frontend` görevi olarak kalır. Kaynak haritalı birden çok uygulama varsa plan hangisini seçeceğini bilemez ve `plan uygulamayı seçemiyor: kaynak haritalı birden çok uygulama var (backend, api) …` diyerek durur; bu henüz desteklenmez. Uygulama bildirimindeki komutlar (`tests.run`, `tests.env`) uygulama klasöründen koşar: kapı `(cd backend && …)` olarak çalışır. Sahiplikte `test: app` planlama uygulamasının, `test: app:frontend` adı verilen uygulamanın `tests.run` komutudur.
+
 Plan, guard'a göre writer, tester, reviewer ve deployer için yalnız okunur: `(boş)`, `tasks`, `show`, `check`. Yazan alt komutları ana oturum ya da insan çalıştırır.
 
 ### Hata biçimi
