@@ -1487,6 +1487,72 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(json.loads(p.cli("check", "--json").stdout)["errors"][0][0], "A1")
 
 
+class AppsOwnArch(unittest.TestCase):
+    """issue #5: bir depoda uygulama başına arch/; .claude depo kökünde tek."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.root, check=True)
+        (self.root / ".claude").mkdir()
+
+    def run_in(self, cwd, *args):
+        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), "layout", *args], cwd=self.root / cwd,
+                              env=self.env, capture_output=True, text=True)
+
+    def init_both(self):
+        self.assertEqual(self.run_in(".", "init", "backend", "--profile", "sql", "--root", "backend/src/app", "--in", "backend").returncode, 0)
+        self.assertEqual(self.run_in(".", "init", "frontend", "--root", "src", "--in", "frontend").returncode, 0)
+
+    def test_each_app_gets_its_own_arch_and_root_has_none(self):
+        self.init_both()
+        self.assertTrue((self.root / "backend/arch/architecture.yaml").is_file())
+        self.assertTrue((self.root / "frontend/arch/architecture.yaml").is_file())
+        self.assertFalse((self.root / "arch/architecture.yaml").exists())
+        self.assertEqual(self.run_in(".", "init", "backend", "--profile", "sql", "--in", "frontend").returncode, 2)   # zaten bağlı
+
+    def test_check_picks_the_app_from_cwd_or_in_and_aggregates_at_root(self):
+        self.init_both()
+        (self.root / "frontend/src/stray_dir").mkdir(parents=True)
+        (self.root / "frontend/src/stray_dir/x.ts").write_text("export const x = 1\n")
+        frontend = self.run_in("frontend", "check")                    # cwd uygulama klasörü: yalnız o uygulama
+        backend = self.run_in("backend", "check")
+        self.assertEqual(backend.returncode, 0, backend.stdout + backend.stderr)
+        self.assertNotIn("──", backend.stdout)
+        explicit = self.run_in(".", "check", "--in", "frontend")        # kökten --in
+        self.assertEqual(explicit.stdout, frontend.stdout)
+        agg = self.run_in(".", "check")                                # kök: ikisi birden, başlıklı
+        self.assertIn("── backend ──", agg.stdout)
+        self.assertIn("── frontend ──", agg.stdout)
+        self.assertEqual(agg.returncode, max(backend.returncode, frontend.returncode))
+        js = json.loads(self.run_in(".", "check", "--json").stdout)       # toplu --json tek geçerli belgedir
+        self.assertEqual(sorted(js), ["backend", "frontend"])
+
+    def test_since_matches_changed_files_inside_an_app(self):
+        self.init_both()
+        subprocess.run(["git", "add", "-A"], cwd=self.root, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-qm", "i"], cwd=self.root, env=self.env, check=True)
+        (self.root / "frontend/src/stray").mkdir(parents=True)
+        (self.root / "frontend/src/stray/x.ts").write_text("export const x = 1\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.root, env=self.env, check=True)    # izlenen değişiklik
+        (self.root / "frontend/src/stray2").mkdir()
+        (self.root / "frontend/src/stray2/z.ts").write_text("export const z = 1\n")     # izlenmeyen
+        res = self.run_in(".", "check", "--in", "frontend", "--since", "HEAD")
+        self.assertIn("değişen 2 dosyada", res.stdout, res.stdout)
+
+    def test_in_resolves_system_yaml_app_name_and_refuses_paths_outside_the_repo(self):
+        self.init_both()
+        (self.root / "arch").mkdir()
+        (self.root / "arch/system.yaml").write_text("apps:\n  web: {standard: frontend, dir: frontend}\n")
+        self.assertEqual(self.run_in(".", "check", "--in", "web").stdout, self.run_in("frontend", "check").stdout)
+        res = self.run_in(".", "check", "--in", "../elsewhere")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("dışında", res.stderr)
+
+
 class MigrationsBesideSrc(unittest.TestCase):
     """Göçler src ve tests ile aynı seviyede (migrations/); init alembic.ini yazar, eski yer uyarılır ve migrate taşır."""
 

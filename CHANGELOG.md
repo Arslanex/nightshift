@@ -2,6 +2,10 @@
 
 ## Yayımlanmadı
 
+**Uygulama başına arch/ (issue #5, ilk dilim)**
+- Her uygulama kendi `arch/architecture.yaml`'ıyla bağlanabilir (`backend/arch/`, `frontend/arch/`); `.claude/` ve ürün düzeyi `arch/` depo kökünde kalır. `nightshift layout` komutları `--in <uygulama>` ile ya da cwd uygulama klasörünün içindeyse o uygulamada koşar; kökte `check` bütün uygulamalara bakar; `init --in <klasör>` uygulamayı kurar.
+- Yapılmayan (sonraki dilimler): plan görevinin ve paket kilidinin uygulama kimliği, `ownership` alanından uygulamaya bağlantı ve `test: app`, iş worktree'sinde uygulamanın seçilmesi, `api.backend` yolunun worktree'de çözülmesi, uç akışında bağımlılığın hata kodları (`inherits`).
+
 **Düzeltme: close, hedef dalı birleştirmiş işi yanlış ölçüyordu (issue #17)**
 - `nightshift close` işin kendi değişikliğini kayıttaki `base` yerine, iş dalına hedef dal birleştiyse ortak atadan ölçer; kapsam dışı dosya listesi, onay gerekçesi, akış kapısı, türetilen dosya talimatı ve ortak kayıt denetimi aynı tabanı kullanır. Başka işin zaten birleşmiş ve onaylanmış değişikliği artık bu işin gerekçesine girmez. İş dalı hedefe elle birleştirilmişse eski taban kalır, kapılar boşa düşmez.
 

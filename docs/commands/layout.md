@@ -1292,7 +1292,27 @@ Eski kimliği başka dosyalarda (ör. `.claude/` altında) kullanan yer varsa he
 - `deploy-init` `backend/` ve `frontend/`'i uygulama alır (bkz. deploy-init).
 - `ownership` taslağı her uygulama klasörünün bağımlılık ve kilit dosyalarını (`backend/pyproject.toml`, `frontend/package.json` …) ayrıca `config` alanına koyar.
 
-Bir depoya tek standart bağlanır. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Kodu henüz olmayan frontend `arch/system.yaml` `apps`'e yazılır (`web: {standard: frontend, dir: frontend}`): `ownership` taslağı klasör yokken de ona alan açar (lint ve test komutu `package.json` gelince eklenir), `deploy-init` onu uygulama alır ve `Dockerfile` iskeleti klasörü açar. Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu frontend projesinin ana checkout'una göre yazılır; iş worktree'sinde tutmazsa oradan çözülür.
+**Uygulama başına arch/** (issue #5). Her uygulama kendi standardıyla, kendi `arch/` klasörüyle bağlanır; plan, iş kayıtları ve sahiplik (`.claude/`) depo kökünde tek kalır:
+
+```text
+<depo>/
+  .claude/                     tek: plan, iş kayıtları, sahiplik
+  arch/                        ürün düzeyi: system.yaml, requirements.yaml, decisions.yaml
+  backend/arch/architecture.yaml   backend mimarisi (standard: backend)
+  frontend/arch/architecture.yaml  frontend mimarisi (standard: frontend)
+```
+
+```bash
+nightshift layout init backend --profile sql --root backend/src/app --in backend
+nightshift layout init frontend --root src --in frontend
+nightshift layout check                  # kökte: kökün (varsa) ve bütün uygulamaların denetimi, her biri `── backend ──` başlığıyla
+nightshift layout check --in frontend    # yalnız frontend (`--in` bir klasör ya da arch/system.yaml apps adıdır)
+cd frontend && nightshift layout check   # cwd bir uygulama klasörünün içindeyse o uygulama seçilir
+```
+
+`--in` her `layout` komutunda geçer ve `--work W-xxxx` ile birlikte işin ağacındaki uygulamayı seçer. Kökteki `arch/architecture.yaml` isteğe bağlıdır: yalnız uygulamaların `arch/`'ı varsa kök ürün düzeyindedir. Plan, ownership ve iş kapılarının uygulama başına ayrımı henüz yoktur (bkz. CHANGELOG "Yapılmayan"); bu aşamada yalnız `layout` komutları uygulama başınadır.
+
+Bir depoya kökte tek standart bağlanabilir. Frontend haritaya girmez, `ownership`'te kendi alanıdır (komutlar `package.json`'dan). Kodu henüz olmayan frontend `arch/system.yaml` `apps`'e yazılır (`web: {standard: frontend, dir: frontend}`): `ownership` taslağı klasör yokken de ona alan açar (lint ve test komutu `package.json` gelince eklenir), `deploy-init` onu uygulama alır ve `Dockerfile` iskeleti klasörü açar. Frontend'i nightshift ile yönetmek için kendi `.claude` ve `arch/` klasörüyle ayrı bir proje gerekir (tek `.claude` ve uygulama başına `arch/` henüz yok). Frontend'in `api.backend` göreli yolu frontend projesinin ana checkout'una göre yazılır; iş worktree'sinde tutmazsa oradan çözülür.
 
 ```text
 <depo>/

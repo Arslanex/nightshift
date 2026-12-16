@@ -3621,6 +3621,42 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     return made
 
 
+APP_SKIP = {"node_modules", "dist", "build", "venv", "__pycache__"}
+
+
+def app_roots(project: Path) -> list[Path]:
+    """Kendi arch/architecture.yaml'ı olan uygulama klasörleri (issue #5): kökün altında en çok iki seviye
+    (frontend, services/api); kökün kendisi, gizli ve derleme klasörleri hariç."""
+    found: list[Path] = []
+    for pattern in ("*/arch/architecture.yaml", "*/*/arch/architecture.yaml"):
+        for manifest in sorted(project.glob(pattern)):
+            d = manifest.parent.parent
+            parts = d.relative_to(project).parts
+            if not any(x.startswith(".") or x in APP_SKIP for x in parts) and d not in found:
+                found.append(d)
+    return found
+
+
+def resolve_app(project: Path, cwd: Path, name: str | None = None, apps: list[Path] | None = None) -> Path:
+    """
+    Komutun çalışacağı proje klasörü. Ad (`--in`) verilmişse: system.yaml apps adı ya da kökten göreli klasör.
+    Verilmemişse: cwd, kendi arch/architecture.yaml'ı olan bir uygulama klasörünün içindeyse o klasör; değilse proje kökü.
+    """
+    root = project.resolve()
+    if name:
+        data, _ = system().read(project, NIGHTSHIFT.parse_yaml)
+        spec = system().section(data or {}, "apps").get(name)
+        rel = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) else ""
+        target = (root / (rel or name)).resolve()
+        if target != root and root not in target.parents:
+            raise LayoutError(f"--in proje klasörünün dışında: {name}")
+        return target
+    known = {d.resolve() for d in (app_roots(project) if apps is None else apps)}
+    here = cwd.resolve()
+    inside = [d for d in (here, *here.parents) if root in d.parents or d == root]   # cwd proje dışındaysa köke döner
+    return next((d for d in inside if d in known), root)
+
+
 def app_folder(root: str | None) -> str:
     """Kaynak kökünün uygulama klasörü: 'backend/src/app' -> 'backend', 'services/api/src/app' -> 'services/api';
     kök projenin kendisindeyse ('src/app', './src/app') boş."""
@@ -4575,7 +4611,7 @@ def main(argv: list[str], project: Path) -> int:
                 tail = f" · tabanda {base} eski hata (nightshift layout baseline --list)" if base else ""
                 print(f"layout: {len(errors)} hata, {len(warns)} uyarı{tail}")
                 if args.since:
-                    proc = subprocess.run(["git", "diff", "--name-only", "--no-renames", args.since], cwd=project, capture_output=True, text=True)
+                    proc = subprocess.run(["git", "diff", "--name-only", "--relative", "--no-renames", args.since], cwd=project, capture_output=True, text=True)
                     if proc.returncode != 0:
                         raise LayoutError(f"--since {args.since}: {proc.stderr.strip()[:200]}")
                     extra = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=project, capture_output=True, text=True).stdout

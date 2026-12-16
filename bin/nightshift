@@ -16,6 +16,7 @@ import fcntl
 import fnmatch
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -24,7 +25,7 @@ import re
 import shlex
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -1862,16 +1863,52 @@ def layout_module():
     return script_module("layout")
 
 def cmd_layout(project: Project, a) -> int:
-    """Kapalı yerleşim denetçisi (scripts/layout.py): check, scaffold, init."""
+    """
+    Kapalı yerleşim denetçisi (scripts/layout.py): check, scaffold, init. Çok uygulamalı depoda (issue #5) uygulamanın kendi
+    arch/'ı vardır: komut `--in <uygulama>` ile ya da cwd uygulama klasörünün içindeyse o uygulamada koşar; kökte `check`
+    köke ve bütün uygulamalara bakar. Plan, iş kayıtları ve sahiplik (.claude) depo kökünde tek kalır.
+    """
+    lay = layout_module()
+    rest, name = list(a.rest), None
+    if "--in" in rest:
+        i = rest.index("--in")
+        name = rest[i + 1] if i + 1 < len(rest) else None
+        if not name:
+            raise Refuse("--in bir uygulama adı ya da klasörü ister", 2)
+        del rest[i:i + 2]
     # İş worktree'sinden çağrıldıysa o ağacı denetle (yazarın değişiklikleri oradadır), değilse proje kökünü.
     here = git(["rev-parse", "--show-toplevel"], Path(os.getcwd()))[1].strip()
-    root = Path(here) if here and layout_module().has_manifest(Path(here)) else project.root
+    tree = Path(here) if here and (lay.has_manifest(Path(here)) or lay.app_roots(Path(here))) else project.root
     if a.work:   # cd'siz: ajan klasör değiştirmeden işin ağacını denetler (cd && ... izin istemi açar)
         wt = project.record(a.work).get("worktree")
         if not wt or not Path(wt).is_dir():
             raise Refuse(f"{a.work} worktree'si yok")
-        root = Path(wt)
-    return layout_module().main(a.rest, root)
+        tree = Path(wt)
+    apps = lay.app_roots(tree)
+    try:
+        target = lay.resolve_app(tree, Path(os.getcwd()), name, apps)
+    except lay.LayoutError as exc:
+        raise Refuse(str(exc), 2)
+    if rest[:1] == ["init"] and name:
+        target.mkdir(parents=True, exist_ok=True)
+    if rest[:1] == ["check"] and not name and target == tree.resolve() and apps:   # kökte toplu denetim
+        targets = [tree, *apps] if lay.has_manifest(tree) else apps
+        label = lambda d: d.relative_to(tree).as_posix() if d != tree else "."
+        if "--json" in rest:   # tek geçerli belge: {"backend": {...}, "frontend": {...}}
+            docs = {}
+            for d in targets:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = lay.main(rest, d)
+                docs[label(d)] = {"exit": code, "result": json.loads(buf.getvalue() or "null")}
+            print(json.dumps(docs, ensure_ascii=False, indent=2))
+            return max(v["exit"] for v in docs.values())
+        worst = 0
+        for d in targets:
+            print(f"── {label(d)} ──")
+            worst = max(worst, lay.main(rest, d))
+        return worst
+    return lay.main(rest, target)
 
 
 def cmd_discover(project: Project, a) -> int:
