@@ -4572,6 +4572,62 @@ def scenario_notes(project: Path, before, spec, planned: list[tuple[str, str]]) 
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────────────────────
+def feature_view(root: Path, name: str) -> list[str]:
+    """Bir özelliğin iki uygulamadaki görünümü (issue #5): backend'in FR'leri ve akışları, onları çağıran frontend widget'ları,
+    eksikler. Bağlar türetilir: FR'nin `feature` alanı, akışın feature klasörü, widget'ın `calls.*.endpoint`'i akışın girişi.
+    root: depo kökü (kökte bildirim yoksa planın uygulaması backend sayılır)."""
+    arch = plan_root(root)
+    parse = NIGHTSHIFT.parse_yaml
+    flows = [f for f in archmap().load_flows(arch, parse)[0] if f["feature"] == name and isinstance(f["spec"], dict)]
+    rq = requirements()
+    data, bad = rq.read(arch, parse)
+    if bad:
+        raise LayoutError(f"arch/requirements.yaml okunamadı: {bad}")
+    frs = [r for r in rq.rows(data) if str(r.get("feature")) == name]
+    if not flows and not frs:
+        known = sorted({f["feature"] for f in archmap().load_flows(arch, parse)[0]} | {str(r.get("feature")) for r in rq.rows(data) if r.get("feature")})
+        raise LayoutError(f"özellik yok: {name}" + (f" (bilinen: {', '.join(known)})" if known else " (akış ve gereksinim yok)"))
+    sat = satisfies_map(arch)
+    satisfied = {fr: f["id"] for f in flows for fr in sat.get(f["id"], [])}
+    um = uimap()
+    entries = {um.norm_ep(str(f["spec"].get("entry"))): f for f in flows if um.ENDPOINT.match(str(f["spec"].get("entry") or ""))}
+    out, gaps = [f"özellik {name}  (backend {arch.relative_to(root).as_posix() if arch != root else '.'})"], []
+    out.append("gereksinimler:" + ("" if frs else " yok (arch/requirements.yaml'da feature: " + name + " satırı yok)"))
+    for r in frs:
+        flow = satisfied.get(str(r.get("id")))
+        out.append(f"  {r.get('id')} [{r.get('phase') or '-'}] {r.get('does')}  — " + (f"akış {flow}" if flow else "karşılayan akış yok"))
+        if not flow:
+            gaps.append(f"{r.get('id')} henüz hiçbir akışça karşılanmıyor")
+    out.append("akışlar:" + ("" if flows else " yok"))
+    for f in flows:
+        out.append(f"  {f['id']}  giriş {f['spec'].get('entry') or '-'}")
+    out.append("frontend:")
+    seen_widget = set()
+    for d in [*app_roots(root), *([root] if has_manifest(root) else [])]:
+        if app_standard(d) != "frontend":
+            continue
+        rel = d.relative_to(root).as_posix() or "."
+        try:
+            ui = ui_project(load(d))
+        except LayoutError as exc:
+            out.append(f"  {rel}: okunamadı ({exc})")
+            continue
+        for w in ui.widgets:
+            calls = (ui.contract(w)[0] or {}).get("calls")
+            for n, c in (calls.items() if isinstance(calls, dict) else ()):
+                flow = entries.get(um.norm_ep(str(c.get("endpoint", "")))) if isinstance(c, dict) else None
+                if flow:
+                    out.append(f"  {rel}  widgets.{w}  {n}: {c.get('endpoint')} → {flow['id']}")
+                    seen_widget.add(flow["id"])
+    if not seen_widget:
+        out.append("  hiçbir widget bu özelliğin ucunu çağırmıyor")
+    gaps += [f"{f['id']} ({f['spec'].get('entry')}): hiçbir widget çağırmıyor (bilgi)" for f in flows
+             if um.ENDPOINT.match(str(f["spec"].get("entry") or "")) and f["id"] not in seen_widget]
+    out.append("eksikler:" + ("" if gaps else " yok"))
+    out += [f"  {g}" for g in gaps]
+    return out
+
+
 def main(argv: list[str], project: Path) -> int:
     p = argparse.ArgumentParser(prog="nightshift layout", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -4651,6 +4707,8 @@ def main(argv: list[str], project: Path) -> int:
     i.add_argument("--profile")
     i.add_argument("--root")
     i.add_argument("--discover", action="store_true", help="var olan projeden envanter, sıra, profil ve sahiplik çıkar")
+    ft = sub.add_parser("feature", help="özellik görünümü: FR'ler, akışlar, onları çağıran frontend widget'ları, eksikler (depo kökünden)")
+    ft.add_argument("name")
     for name, helptext in (("api", "paketin dışa açık yüzeyi imzalarıyla (dosya açmadan kullanmak için)"),
                            ("find", "bir ad nerede: sınıf, metot, uç, akış, hata kodu, kayıt anahtarı, test -> dosya:satır"),
                            ("errors", "feature'ın hata kodları: değer, HTTP durumu, atıldığı yer, akış dalı ve testi")):
@@ -4751,6 +4809,9 @@ def main(argv: list[str], project: Path) -> int:
                     print(f"not: dağıtım kuralları ({', '.join(dep)}) tabana girmez (deploy bloğu bir tercihtir). Düzeltmek: "
                           "nightshift layout deploy taşıma önerilerini ayrı bir dağıtım işinde uygula (nightshift:deployer)")
             return 1 if errors else 0
+        if args.cmd == "feature":
+            print("\n".join(feature_view(project, args.name)))
+            return 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors", "system"):
             return code_command(project, args)
         if args.cmd == "audit":

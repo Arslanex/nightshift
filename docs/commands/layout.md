@@ -679,6 +679,33 @@ nonexistent: bulunamadı
 
 **Çıkış kodları.** 0 (ad bulunamasa da) · 2 önyüzde çağrıldı.
 
+### nightshift layout feature
+
+**Ne yapar.** Bir özelliğin iki uygulamadaki görünümünü tek ekranda verir (issue #5): `arch/requirements.yaml`'daki o özelliğin FR'leri (hangi akış karşılıyor), özelliğin akışları ve girişleri, bu girişleri `states.yaml` `calls.*.endpoint` ile çağıran frontend widget'ları, planın o özelliğe dokunan görevleri ve eksikler (karşılanmayan FR; hiçbir widget'ın çağırmadığı uç, bilgi olarak). Bağlar türetilir, yeni alan yazılmaz: FR'nin `feature` alanı, akışın feature klasörü ve uç eşleşmesi. Salt okuma; depo kökünden çalışır (kökte bildirim yoksa planın uygulaması backend sayılır, bütün frontend uygulamaları gezilir). Bilinmeyen özellikte bilinenleri sayar ve 2 ile çıkar. Kökte frontend bildirimi varsa akışlar kökün `arch/`'ından okunur (altta ayrı bir backend uygulaması olsa bile); özellik görünümü için backend ya kökte ya da kök bildirimsiz tek planlı uygulama olmalıdır. `--in` bu komutta yok sayılır.
+
+**Kim çalıştırır.** Herkes.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout feature <özellik>
+```
+
+**Örnek.**
+
+```text
+$ nightshift layout feature library
+özellik library  (backend backend)
+gereksinimler: yok (arch/requirements.yaml'da feature: library satırı yok)
+akışlar:
+  library.library.browse  giriş GET /v1/library
+frontend:
+  frontend  widgets.library-list  list: GET /v1/library → library.library.browse
+eksikler: yok
+görevler (plan):
+  P1-F01 [open] Kütüphane
+```
+
 ### nightshift layout errors
 
 **Ne yapar.** Bir feature'ın tanımlı hata kodlarını ve bu kodları dönen akışları listeler.

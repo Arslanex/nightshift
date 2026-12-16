@@ -273,6 +273,24 @@ class PlanWithSeveralApps(unittest.TestCase):
         out = r.out("plan", "check", "P1")
         self.assertNotIn("bağlı paket hâlâ var", out)
 
+    def test_feature_view_joins_backend_flows_and_frontend_widgets(self):
+        r = AppRepo()
+        r.out("layout", "init", "frontend", "--in", "frontend")
+        widget = r.root / "frontend" / "src" / "widgets" / "library-list"
+        widget.mkdir(parents=True)
+        (widget / "states.yaml").write_text("calls:\n  list:\n    endpoint: GET /v1/library\nstates: {}\n")
+        r.commit("frontend widget")
+        out = r.out("layout", "feature", "library")
+        self.assertIn("özellik library", out)
+        self.assertIn("library.library.browse  giriş GET /v1/library", out)
+        self.assertIn("widgets.library-list  list: GET /v1/library → library.library.browse", out)
+        self.assertIn("POST /v1/downloads", r.out("layout", "feature", "downloads"))
+        self.assertIn("hiçbir widget çağırmıyor", r.out("layout", "feature", "downloads"))
+        r.phase()
+        self.assertIn("P1-F01 [", r.out("layout", "feature", "library"))
+        self.assertIn("P1-F02 [", r.out("layout", "feature", "downloads"))
+        self.assertIn("özellik yok: nope", r.nightshift("layout", "feature", "nope", ok=False).stderr)
+
     def test_refusal_names_the_plan_true_remedy(self):
         r = self.two_apps()
         r.out("plan", "init")

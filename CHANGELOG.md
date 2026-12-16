@@ -5,6 +5,9 @@
 **Sessiz geniş yakalama uyarısı (EX)**
 - `nightshift layout check`: `except Exception`, `except BaseException` ya da çıplak `except:` gövdesinde ne `raise` ne kayıt çağrısı varsa ve satırda `# noqa: BLE001 — <gerekçe>` yoksa `EX` uyarısı verir (hatayı sessizce yutmak). Dar yakalama denetlenmez. Ayrıntı: `docs/backend/rules.md` EX.
 
+**Özellik görünümü (issue #5, yedinci dilim)**
+- Yeni `nightshift layout feature <özellik>`: özelliğin FR'leri ve karşılayan akışları, akışların girişleri, onları çağıran frontend widget'ları (`states.yaml` `calls.*.endpoint`), planın o özelliğe dokunan görevleri ve eksikler (karşılanmayan FR, hiçbir widget'ın çağırmadığı uç) tek ekranda. Bağlar mevcut alanlardan türetilir (FR `feature`, akış feature klasörü, uç eşleşmesi); yeni şema alanı yoktur. Salt okuma.
+
 **Karar kapsamı (issue #5, altıncı dilim)**
 - Kararda isteğe bağlı `scope: product | deploy | <uygulama>` ve `feature: <özellik>`. Kök `arch/decisions.yaml` ile her uygulamanın `arch/decisions.yaml` dosyası görev kartında ve `nightshift decisions`'ta birlikte okunur; uygulamanın dosyasındaki karar yazılı `scope` yoksa o uygulamayı kapsam sayar. Plan kapısı (onaylanmamış varsayım, geri dönüşü zor karar) kökün ve planın uygulamasının dosyasını okur; yalnız uygulamaların bildirimi olan depoda kökteki ürün kararları artık kapıyı tutar.
 - Yeni `nightshift decisions [--scope S] [--feature F] [--all]` kararları kapsama göre okur; `product` her kapsamda görünür.

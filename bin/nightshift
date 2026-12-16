@@ -2016,6 +2016,26 @@ def cmd_layout(project: Project, a) -> int:
         target = lay.resolve_app(tree, Path(os.getcwd()), name, apps)
     except lay.LayoutError as exc:
         raise Refuse(str(exc), 2)
+    if rest[:1] == ["feature"]:   # özellik iki uygulamayı birden gezer: depo kökünden çalışır, görevler plandan eklenir
+        if len(rest) < 2:
+            raise Refuse("özellik adı ister: nightshift layout feature <özellik>", 2)
+        feature = rest[1]
+        try:
+            lines = lay.feature_view(tree, feature)
+        except lay.LayoutError as exc:
+            raise Refuse(str(exc), 2)
+        print("\n".join(lines))
+        rows: list[str] = []
+        if (project.root / ".claude" / "plan").is_dir():   # plan kurulmamışsa görev yok; bozuk plan hata verir
+            for _, ph in the_plan(project).live().items():
+                for tid, t in ph["tasks"].items():
+                    parts = [str(x).split("/") for x in t.get("touches") or []]
+                    if any(p[:2] == ["features", feature] or p[:1] == [feature] for p in parts) or any(str(f).split(".")[0] == feature for f in t.get("flows") or []):
+                        rows.append(f"  {tid} [{t.get('status')}] {t.get('title')}")
+        print("görevler (plan):" + ("" if rows else " yok"))
+        if rows:
+            print("\n".join(rows))
+        return 0
     if rest[:1] == ["init"] and name:
         given = next((rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "--root"), "")
         folder = target.relative_to(tree.resolve()).as_posix()
