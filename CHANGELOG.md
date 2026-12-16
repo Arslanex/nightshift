@@ -2,6 +2,9 @@
 
 ## Yayımlanmadı
 
+**Düzeltme: close, hedef dalı birleştirmiş işi yanlış ölçüyordu (issue #17)**
+- `nightshift close` işin kendi değişikliğini kayıttaki `base` yerine, iş dalına hedef dal birleştiyse ortak atadan ölçer; kapsam dışı dosya listesi, onay gerekçesi, akış kapısı, türetilen dosya talimatı ve ortak kayıt denetimi aynı tabanı kullanır. Başka işin zaten birleşmiş ve onaylanmış değişikliği artık bu işin gerekçesine girmez. İş dalı hedefe elle birleştirilmişse eski taban kalır, kapılar boşa düşmez.
+
 **Üretim açılış denetimi (PG)**
 - İskelet `config/checks.py` ve `Settings.app_env` ile gelir; `bootstrap.start()` `ensure_production` çağırır. `production`'da (ve bilinmeyen ortam adında) zayıf sırla süreç açılmaz, `staging` yalnız uyarır. İletiler yalnız ayar adını taşır. Ayrıntı: `docs/backend/rules.md` PG.
 - Yeni uyarı PG: `Settings`'te sır alanı (`*_secret`, `*_key(s)`, `*_token`, `*_password`) var ama `app_env`, `production_problems` ya da `ensure_production` çağrısı eksik.

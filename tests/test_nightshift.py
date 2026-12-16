@@ -979,6 +979,49 @@ class AuditFixes(Base):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("kirli ağaçta", res.stderr)
 
+    def test_approval_reason_ignores_a_change_that_came_in_by_merging_the_target(self):
+        """issue #17: iş dalına hedef dalın sonradan birleşen içeriği (başka işin onaylı değişikliği) bu işin gerekçesi sayılmaz."""
+        (self.r.root / "arch").mkdir()
+        (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "arch")
+        self.r.low()
+        self.r.nightshift("open", "--title", "x", "--area", "backend", "--file", "src/a.py")
+        (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n# başka iş\n")   # başka iş birleşti
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "başka iş")
+        wt = self.r.wt()
+        self.r.git("merge", "-q", "--no-edit", "main", cwd=wt)                                              # claim'in yaptığı gibi
+        self.r.commit_in_wt()
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        res = self.r.nightshift("close", "W-0001")
+        self.assertNotIn("architecture.yaml değişti", res.stderr)
+        self.assertNotIn("arch/architecture.yaml", res.stderr)                                              # kapsam dışı sayılmaz
+
+    def test_approval_reason_still_sees_the_jobs_own_manifest_change(self):
+        (self.r.root / "arch").mkdir()
+        (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "arch")
+        self.r.low()
+        self.r.nightshift("open", "--title", "x", "--area", "backend", "--file", "src/a.py", "--file", "arch/")
+        self.r.commit_in_wt(name="arch/architecture.yaml", text="standard: backend\nroot: src\n# benim\n")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.assertIn("architecture.yaml değişti", self.r.nightshift("close", "W-0001").stderr)
+
+    def test_approval_reason_survives_a_branch_merged_by_hand_before_close(self):
+        (self.r.root / "arch").mkdir()
+        (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-q", "-m", "arch")
+        self.r.low()
+        self.r.nightshift("open", "--title", "x", "--area", "backend", "--file", "src/a.py", "--file", "arch/")
+        wt = self.r.wt()
+        self.r.commit_in_wt(name="arch/architecture.yaml", text="standard: backend\nroot: src\n# benim\n")
+        self.r.nightshift("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
+        self.r.git("merge", "-q", "--no-edit", self.r.git("branch", "--show-current", cwd=wt))   # dal elle hedefe birleşti
+        self.assertIn("architecture.yaml değişti", self.r.nightshift("close", "W-0001").stderr)
+
     def test_deleting_the_manifest_does_not_skip_architecture_gates(self):
         (self.r.root / "arch").mkdir()
         (self.r.root / "arch" / "architecture.yaml").write_text("standard: backend\nroot: src\n")
