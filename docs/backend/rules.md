@@ -56,6 +56,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
+| [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | uyarı | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
@@ -927,6 +928,33 @@ def downgrade():
 ```
 
 Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir")` boş sayılmaz.
+
+### PG: üretim açılış denetimi
+
+**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında adı `_secret`, `_key`, `_keys`, `_token` ya da `_password` ile biten bir alan varsa üç şey birlikte olmalı: `Settings`'te `app_env` alanı, `config/checks.py` içinde `production_problems` işlevi ve `bootstrap.py` ya da `main.py`'de `ensure_production` çağrısı. Yalnız alan adları yazılır, değer yazılmaz. Yalnız `config/settings.py`'deki `Settings` izlenir (başka dosyada tanımlanıp oradan dışa aktarılan sınıf görülmez). Eşlemeli (`layout: mapped`) projede denetlenmez.
+
+**Neden.** Üretim, geliştirme varsayılanı (`"dev-secret"`), boş ya da kısa bir sırla sessizce açılabilir; oturum imzası ya da API anahtarı tahmin edilebilir olur. Kapı açılışta durdurur; hata metni yalnız ayar adını taşır.
+
+**Kapı ne yapar (şablon `config/checks.py`).** `app_env` küçük harfe çevrilip boşluğu atılarak okunur.
+
+| `app_env` | Davranış |
+|---|---|
+| `development` (varsayılan) | Hiçbir şey denetlenmez |
+| `staging` | Sorun varsa kayda uyarı yazılır, süreç açılır |
+| `production` | Sorun varsa `SettingsError`, süreç açılmaz |
+| başka (`prod`, yazım hatası) | `SettingsError`: bilinmeyen ortam |
+
+Sorunlar: sır boş (`None` dahil), geliştirme varsayılanı değişmemiş, 32 karakterden kısa, yer tutucu (`change-me`, `example`, `dev-...`, 6 ve üzeri art arda `x`), iki sır aynı değerde.
+
+```text
+uyarı  [PG] src/app/config/settings.py: sır alanları (session_secret) var ama üretim açılış denetimi eksik: Settings.app_env, config/checks.py production_problems ve bootstrap ya da main'de ensure_production çağrısı gerekir. Şablon: standards/backend/template/src/config/checks.py (uyarı)
+```
+
+```text
+SettingsError: production ayarları güvenli değil: SESSION_SECRET: geliştirme varsayılanı değişmemiş; API_KEY: boş
+```
+
+**Düzeltme.** Şablonu (`config/checks.py`) projeye alın, `Settings`'e `app_env: str = "development"` ekleyin ve `bootstrap.start()` içinde `settings` yüklendikten sonra `ensure_production(settings)` çağırın. Yeni projeler bunu iskeletle birlikte alır. Sır alanını `field(default=..., repr=False)` ile tanımlayın: dataclass `repr`'i aksi hâlde değeri yazar.
 
 ### DB: veritabanı motoru
 

@@ -2,6 +2,11 @@
 
 ## Yayımlanmadı
 
+**Üretim açılış denetimi (PG)**
+- İskelet `config/checks.py` ve `Settings.app_env` ile gelir; `bootstrap.start()` `ensure_production` çağırır. `production`'da (ve bilinmeyen ortam adında) zayıf sırla süreç açılmaz, `staging` yalnız uyarır. İletiler yalnız ayar adını taşır. Ayrıntı: `docs/backend/rules.md` PG.
+- Yeni uyarı PG: `Settings`'te sır alanı (`*_secret`, `*_key(s)`, `*_token`, `*_password`) var ama `app_env`, `production_problems` ya da `ensure_production` çağrısı eksik.
+- Yapılmayan: sır alanının hangi süreçte gerektiğine göre ayrı denetim (her süreç tüm sırları denetler); sır olmayan ayarlar (ör. `DEBUG`) için kural.
+
 **Docstring biçimi (D3)**
 - Yeni hata kodu D3: docstring `"""` ile yazılır; tek satırlık metin tek satırda, çok satırlı metinde açan ve kapayan `"""` kendi satırında; modül docstring'inden sonra tam bir boş satır (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Dosya başına her türün ilki bildirilir; eşlemeli (`layout: mapped`) projede denetlenmez. Eski projede çıkan ihlaller `layout baseline` ile tabana alınır.
 - Bütün iskelet şablonları, `standards/` ve `examples/` yeni biçime çevrildi; yazar ajan talimatına satır eklendi (`agents/writer.md`).

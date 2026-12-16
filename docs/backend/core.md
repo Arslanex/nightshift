@@ -101,7 +101,8 @@ Servisler ve depolar zamanı constructor'dan aldıkları `Clock`'tan alır (`sel
 ```text
 config/
 ├── __init__.py      "Ayarlar: ortamdan okunan değerler; yalnız core import eder."
-└── settings.py      Settings
+├── settings.py      Settings
+└── checks.py        production_problems, ensure_production (üretim açılış denetimi)
 ```
 
 Kurallar:
@@ -109,6 +110,7 @@ Kurallar:
 - `config` yalnız `core` import eder (B1).
 - Ortamdan okuma burada yapılır. Başka katman `os.environ` okumaz: `lib`'de bu L1 hatasıdır; feature, infra, interface ve worker'da CR uyarısıdır (`bootstrap.py` ve `main.py` hariç).
 - Değerler `.env`'den gelir; gizli değer koda yazılmaz (reviewer denetler).
+- Sır alanı `field(default=..., repr=False)` ile tanımlanır (ad `_secret`, `_key(s)`, `_token`, `_password` ile biter); üretim açılış denetimi iskelettedir, ayrıntı PG'de ([rules.md](rules.md#pg-üretim-açılış-denetimi)).
 - Bağlantı havuzu boyutu, sorgu zaman aşımı, `WORKER_CONCURRENCY`, model adları ve fiyatlar gibi çalışma ayarları buradadır; `infra` ve `worker` bunları okur.
 - `Settings` nesnesini `bootstrap.start()` ortamdan bir kez yükler ve `build(settings)`'e verir; katmanlar onu kurucudan alır. Testler `build(Settings(...))` ile ortamsız kurar.
 
@@ -174,5 +176,6 @@ price = quote(items, rate=self.settings.rate)    # lib'e değer argümanla gider
 | A2 | Yasak ad ve kategori adı |
 | L1 | `lib`'de ortam okunmaz |
 | CR | config dışında ortam okuma, core varken doğrudan saat ve `uuid4`, kayıt yapılandırması yok (uyarı) |
+| PG | sır alanı var, üretim açılış denetimi yok ya da çağrılmıyor (uyarı) |
 
 Hepsinin ayrıntısı [rules.md](rules.md)'de.

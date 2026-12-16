@@ -2248,6 +2248,30 @@ def core_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
+SECRET_FIELD = re.compile(r"(_secret|_key|_keys|_token|_password)$")   # standards/backend/template config/checks.py ile aynı ad kuralı
+
+
+def production_gate_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
+    """PG (uyarı): config/settings.py `Settings`'inde sır alanı (`*_secret`, `*_key(s)`, `*_token`, `*_password`) varken üretim
+    açılış denetimi eksik: Settings'te app_env, config/checks.py'de production_problems, bootstrap ya da main'de
+    ensure_production çağrısı. Yalnız bu dosyadaki Settings izlenir. İletide yalnız alan adları yazılır."""
+    try:
+        tree = ast.parse(files.get("config/settings.py", ""))
+    except SyntaxError:
+        return []   # D0 bildirir
+    cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Settings"), None)
+    fields = [n.target.id for n in (cls.body if cls else []) if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
+    secrets = [f for f in fields if SECRET_FIELD.search(f)]
+    boot = files.get("bootstrap.py", "") + files.get("main.py", "")
+    if not secrets or ("app_env" in fields and "def production_problems" in files.get("config/checks.py", "")
+                       and "ensure_production(" in boot):
+        return []
+    shown = ", ".join(secrets[:5]) + (f" (+{len(secrets) - 5})" if len(secrets) > 5 else "")
+    return [("PG", "config/settings.py", f"sır alanları ({shown}) var ama üretim açılış denetimi eksik: Settings.app_env, "
+             "config/checks.py production_problems ve bootstrap ya da main'de ensure_production çağrısı gerekir. "
+             "Şablon: standards/backend/template/src/config/checks.py (uyarı)")]
+
+
 PLAIN_ERRORS = {"Exception", "BaseException", "RuntimeError", "ValueError", "OSError", "IOError", "ConnectionError",
                 "TimeoutError", "PermissionError"}   # LookupError/KeyError değil: önbellek ıskası arıza sayılmaz
 # Veri paketi işareti (içerik): depo, göç ya da işlem birimi taşıyan infra paketinde istemci şekli ve boy bakılmaz, CR
@@ -2784,7 +2808,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         mroot = migration_root(cfg)
         if mroot and (cfg.project / mroot / "env.py").is_file():   # göçün motoru da (DB)
             mw = mw + engine_warnings({f"{mroot}/env.py": (cfg.project / mroot / "env.py").read_text(encoding="utf-8", errors="replace")}, any_path=True)
-        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
+        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + production_gate_warnings(cfg, files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)

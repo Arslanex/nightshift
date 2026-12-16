@@ -692,6 +692,78 @@ class ClientShape(unittest.TestCase):
         man.write_text(man.read_text() + 'layout: mapped\nmap:\n  - "clients/{name}.py infra/{name}/sender.py"\n')
         self.assertNotIn("D3", p.rules())
 
+    PROBE = (
+        "import json, sys\n"
+        "from dataclasses import replace\n"
+        "from app.config.checks import ensure_production, production_problems\n"
+        "from app.config.settings import Settings, SettingsError\n"
+        "out = {}\n"
+        "for name, values in json.loads(sys.argv[1]).items():\n"
+        "    s = replace(Settings(), **values)\n"
+        "    try:\n"
+        "        ensure_production(s)\n"
+        "        raised = ''\n"
+        "    except SettingsError as e:\n"
+        "        raised = str(e)\n"
+        "    out[name] = [production_problems(s), raised]\n"
+        "print(json.dumps(out))\n"
+    )
+
+    def test_production_gate_template_behaviour(self):
+        p = Proj(std="backend", profile="sql")
+        f = p.root / "src/app/config/settings.py"
+        f.write_text(f.read_text().replace(
+            '    log_level: str = "INFO"\n',
+            '    log_level: str = "INFO"\n    session_secret: str = field(default="dev-secret", repr=False)\n'
+            '    api_key: str = field(default="", repr=False)\n    signing_key: str | None = field(default=None, repr=False)\n'
+            '    hook_token: str = field(default="", repr=False)\n').replace("import MISSING, dataclass, fields", "import MISSING, dataclass, field, fields"))
+        good = "a1b2c3d4" * 8
+        ok = {"app_env": "production", "session_secret": good + "1", "api_key": "Zk9xxxQ" + "a" * 40, "signing_key": good + "3", "hook_token": good + "4"}
+        cases = {
+            "dev": {},
+            "ok": ok,
+            "bad": {**ok, "session_secret": "dev-secret", "api_key": "kisa", "signing_key": None, "hook_token": "change-me-" + good},
+            "same": {**ok, "api_key": good, "hook_token": good},
+            "staging": {**ok, "app_env": "staging", "session_secret": "dev-secret"},
+            "typo": {**ok, "app_env": "prod", "session_secret": "dev-secret"},
+            "cased": {**ok, "app_env": " Production ", "session_secret": "dev-secret"},
+        }
+        env = {**os.environ, "PYTHONPATH": str(p.root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        res = subprocess.run([sys.executable, "-c", self.PROBE, json.dumps(cases)], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        got = json.loads(res.stdout)
+        self.assertEqual(got["dev"], [[], ""])
+        self.assertEqual(got["ok"], [[], ""])                                # "xxx" içeren uzun rastgele sır yer tutucu sayılmaz
+        self.assertEqual(sorted(x.split(":")[0] for x in got["bad"][0]), ["API_KEY", "HOOK_TOKEN", "SESSION_SECRET", "SIGNING_KEY"])
+        self.assertIn("SIGNING_KEY: boş", got["bad"][0])                     # str | None: None sırsızdır
+        self.assertTrue(got["bad"][1].startswith("production ayarları güvenli değil"))
+        self.assertTrue(any("API_KEY, HOOK_TOKEN: aynı değer" in x for x in got["same"][0]))
+        self.assertTrue(got["staging"][0] and got["staging"][1] == "")       # staging yalnız uyarır
+        self.assertEqual(got["typo"][0], ["APP_ENV: bilinmeyen ortam, development/staging/production olmalı"])
+        self.assertTrue(got["typo"][1])                                      # bilinmeyen ortam açılmaz
+        self.assertTrue(got["cased"][1])                                     # büyük harf ve boşluk normalize edilir
+        for problems, raised in got.values():                                # değer hiçbir iletiye girmez
+            for text in [*problems, raised]:
+                self.assertNotIn(good, text)
+                self.assertNotIn("dev-secret", text)
+
+    def test_pg_warns_when_secret_fields_have_no_production_gate(self):
+        p = Proj(std="backend", profile="sql")
+        pg = lambda: [m for r, _, m in p.check()[1] if r == "PG"]
+        self.assertEqual(pg(), [])                                          # sır alanı yok
+        f = p.root / "src/app/config/settings.py"
+        f.write_text(f.read_text().replace('    log_level: str = "INFO"\n', '    log_level: str = "INFO"\n    session_secret: str = "x"\n'))
+        self.assertEqual(pg(), [])                                          # şablonun kapısı bağlı
+        b = p.root / "src/app/bootstrap.py"
+        b.write_text(b.read_text().replace("    ensure_production(settings)", "    pass"))
+        self.assertTrue(pg() and "session_secret" in pg()[0] and '"x"' not in pg()[0], pg())
+        b.write_text(b.read_text().replace("    pass", "    ensure_production(settings)"))
+        c = p.root / "src/app/config/checks.py"
+        c.write_text("def production_problems(:\n")                         # bozuk dosya çökertmez, D0 bildirir
+        self.assertEqual(pg(), [])
+        c.unlink()
+        self.assertTrue(pg(), pg())
+
     def test_retry_after_parser(self):
         ns: dict = {}
         exec((PKG / "standards/backend/template/src/core/retry.py").read_text(encoding="utf-8"), ns)   # şablon, paket değil

@@ -175,7 +175,7 @@ src/app/
 ├── bootstrap.py               bileşim kökü: Container
 ├── main.py                    süreç girişi
 ├── core/                      errors.py, actor.py, events.py
-├── config/                    settings.py
+├── config/                    settings.py, checks.py
 ├── infra/
 │   ├── database/              engine.py, uow.py, rls.py, base.py, models/, repos/   (göçler: kökte migrations/)
 │   └── llm/                   client.py

@@ -14,6 +14,7 @@ class SettingsError(Exception):
 
 @dataclass(frozen=True, kw_only=True)   # alan sırası serbest: zorunlu alan varsayılanlıdan sonra gelebilir
 class Settings:
+    app_env: str = "development"   # development | staging | production; sır denetimi config/checks.py
     log_level: str = "INFO"
 
     @classmethod

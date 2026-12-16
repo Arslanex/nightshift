@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
+from app.config.checks import ensure_production
 from app.config.settings import Settings
 from app.infra.telemetry import configure_logging
 
@@ -23,9 +24,10 @@ class Container:
 
 
 def start() -> Container:
-    """Süreç girişi (main): ayarları ortamdan bir kez yükler, kaydı yapılandırır, kapsayıcıyı kurar."""
+    """Süreç girişi (main): ayarları ortamdan bir kez yükler, kaydı yapılandırır, üretim denetimini koşar, kapsayıcıyı kurar."""
     settings = Settings.from_env()
     configure_logging(settings.log_level)
+    ensure_production(settings)   # production'da zayıf sır varsa süreç açılmaz
     return build(settings)
 
 
