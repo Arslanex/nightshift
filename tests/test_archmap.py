@@ -1909,7 +1909,7 @@ class Surfaces(unittest.TestCase):
             root = Path(tmp)
             lay.init(root, "backend", "nosql", None)
             self.assertTrue((root / "src/app/interface/http/server.py").exists())
-            self.assertTrue((root / "src/app/interface/api/app.py").exists())
+            self.assertTrue((root / "src/app/interface/http/api/app.py").exists())
             children = lay.read_yaml(lay.STANDARDS / "backend" / "core.yaml")["layers"]["interface"]["children"]
             for name in children:
                 if name not in ("http", "api"):
@@ -1938,7 +1938,7 @@ class Surfaces(unittest.TestCase):
         p = Downloader()
         self.surface(p, "webhooks")
         self.assertEqual(lay.check(p.root)[0], [])
-        p.edit("src/app/interface/webhooks/app.py", "from app.interface.http import Surface",
+        p.edit("src/app/interface/http/webhooks/app.py", "from app.interface.http import Surface",
                "from app.interface.http import Surface\nfrom app.interface.api import surface as api_surface")
         self.assertIn("B2", p.rules())
         p = Downloader()
@@ -1950,12 +1950,12 @@ class Surfaces(unittest.TestCase):
         dağıtıcısı (POST /{provider}) uç sayılmaz, girişleri sağlayıcı tablosundan (EVENTS) gelir."""
         p = Downloader()
         self.surface(p, "webhooks")
-        p.edit("src/app/interface/webhooks/app.py", "surface = Surface(",
+        p.edit("src/app/interface/http/webhooks/app.py", "surface = Surface(",
                '@router.post("/billing")\nasync def billing(request: Request):\n    return {"ok": True}\n\n\n'
                '@router.post("/{account}")\nasync def sync(account: str):\n    return {"ok": True}\n\n\nsurface = Surface(')
         p.cli("facts")
         entries = (p.root / "arch/entries.yaml").read_text()
-        self.assertIn('at: "POST /webhooks/billing", code: "src/app/interface/webhooks/app.py:', entries)
+        self.assertIn('at: "POST /webhooks/billing", code: "src/app/interface/http/webhooks/app.py:', entries)
         self.assertIn('at: "POST /webhooks/{account}"', entries)     # yol parametreli elle yazılmış uç da
         self.assertNotIn("{provider}", entries)                            # HANDLERS'tan seçen dağıtıcı değil
         self.assertIn("/webhooks/billing", (p.root / "arch/auth.yaml").read_text())   # kimlik denetimi de görür
@@ -1984,17 +1984,18 @@ class Surfaces(unittest.TestCase):
         p = Downloader()
         for name in ("webhooks", "realtime", "mcp", "events", "cli"):
             self.surface(p, name)
-        p.write("src/app/interface/webhooks/providers/stripe.py",
+        p.write("src/app/interface/http/webhooks/providers/stripe.py",
                 'def verify(body, headers): return True\n\n\ndef event_type(p): return p["type"]\n\n\n'
                 'EVENTS = {"paid": lambda c, p: c.downloads.request(p["url"])}\n')
-        p.write("src/app/interface/realtime/channels/downloads.py", 'CHANNELS = {"progress": lambda c, q: c.downloads.get(q["id"])}\n')
-        p.write("src/app/interface/mcp/handlers/downloads.py", 'TOOLS = {"fetch": lambda c, a: c.downloads.request(a["url"])}\n')
+        p.write("src/app/interface/http/realtime/channels/downloads.py", 'CHANNELS = {"progress": lambda c, q: c.downloads.get(q["id"])}\n')
+        p.write("src/app/interface/http/mcp/handlers/downloads.py", 'TOOLS = {"fetch": lambda c, a: c.downloads.request(a["url"])}\n')
         p.write("src/app/interface/events/topics/downloads.py", 'TOPICS = {"media.removed": lambda c, p: c.downloads.cancel(p["id"])}\n')
         p.write("src/app/interface/cli/commands/downloads.py", 'COMMANDS = {"downloads.get": lambda c, a: c.downloads.get(a["id"])}\n')
         p.write("src/app/worker/schedules.py", 'SCHEDULES = {"sweep": lambda c: c.downloads.cancel("old")}\n')
         for surface, folder, mod in [("webhooks", "providers", "stripe"), ("realtime", "channels", "downloads"), ("mcp", "handlers", "downloads"),
                                      ("events", "topics", "downloads"), ("cli", "commands", "downloads")]:
-            p.edit(f"src/app/interface/{surface}/app.py", "HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)\n",
+            home = "http/" if surface in ("webhooks", "realtime", "mcp") else ""
+            p.edit(f"src/app/interface/{home}{surface}/app.py", "HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)\n",
                    f"from .{folder} import {mod}\n\nHANDLERS: list = [\n    {mod},\n")
         for entry, service in [("webhook stripe paid", "DownloadsService.request"), ("ws progress", "DownloadsService.get"),
                                ("tool fetch", "DownloadsService.request"), ("event media.removed", "DownloadsService.cancel"),

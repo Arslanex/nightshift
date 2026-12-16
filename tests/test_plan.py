@@ -209,6 +209,7 @@ class PlanWithSeveralApps(unittest.TestCase):
         r.commit("frontend")
         r.phase()
         r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/frontend", "--after", "P1-F02")
+        r.out("plan", "edit", "P1-F02", "--after", "P1-L01")   # istek akışı lib/media_plan kullanır; karar bağı uyarıyı kapatır
         self.assertIn("plan check: 0 hata, 0 uyarı", r.out("plan", "check", "P1"))
         self.assertIn("P1-U01   after: P1-F02", r.out("next"))      # frontend görevi backend akışını bekler
         self.assertNotIn("P1-U01", ready(r))
@@ -378,7 +379,7 @@ class Plan(unittest.TestCase):
         self.assertTrue(any(line.startswith("kullanır ") and "infra/store (P1-I01 taken)" in line for line in card))
         test_card = r.out("plan", "show", "P1-F03")
         self.assertIn("dal     not_found: hata not_found, test test_get_unknown_id", test_card)
-        self.assertNotIn("kayıt", test_card)
+        self.assertFalse(any(line.startswith("kayıt ") for line in test_card.splitlines()))
         self.assertIn("dosya   arch/flows/downloads/\n", test_card)
 
     def test_registries_open_together_merge_by_union_and_only_grow(self):
@@ -725,6 +726,7 @@ class Plan(unittest.TestCase):
         r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/web", "--after", "P1-F02")
         r.out("plan", "add", "P1", "--title", "Dağıtım", "--touch", "side/deploy")
         r.out("plan", "add", "P1", "--kind", "test", "--title", "Uçtan uca", "--touch", "features/downloads", "--after", "P1-U02")
+        r.out("plan", "edit", "P1-F02", "--after", "P1-L01")   # istek akışı lib/media_plan kullanır; karar bağı uyarıyı kapatır
         self.assertIn("P1-U01", r.out("plan", "tasks"))
         check = r.out("plan", "check", "P1")
         self.assertIn("plan check: 0 hata, 0 uyarı", check)

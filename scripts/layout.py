@@ -3670,8 +3670,10 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\n\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
                 "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
-                "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\n"
-                              "    Sayfa core.pagination ile aynıdır: PageRequest alır, Page döner, ofset yok.\"\"\"\n",
+                "tenant.py": "class TenantRepo:\n    \"\"\"\n"
+                              "    Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\n"
+                              "    Sayfa core.pagination ile aynıdır: PageRequest alır, Page döner, ofset yok.\n"
+                              "    \"\"\"\n",
                 "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n'
                                             "class Ref:\n    \"\"\"Başvuru işareti (çalışma anında etkisiz): "
                                             "student_id: Annotated[str, Ref(\"students\")]. Silinince davranışı uygulama kuralıdır.\"\"\"\n\n"

@@ -1,5 +1,9 @@
 # Değişiklik günlüğü
 
+## 1.28.0
+
+- `TenantRepo` iskelet açıklaması D3 biçimindedir. `karar yok` uyarısı `test` ve `arch` görevine düşmez; kararı yazan `build` görevidir. `plan slice` komut başlığı belgededir.
+
 ## 1.27.0
 
 - `nightshift plan slice <faz> <feature>` FR'leri karşılayan akışlardan görev kurar. Depo ve lib `uses`'tan gelir. Tek `check` ve lib yoksa gerekçe `serviste: tek kontrol` olur. Aynı feature'ın akışları tek feature görevinde toplanır. HTTP girişi `interface/api` görevini açar. `job` ve `schedule` yüzey açmaz. Karşılanmayan FR görev olmaz. Tahta aktif fazda feature ve akışı gösterir. Güvenlik birikimi tek satırdır.

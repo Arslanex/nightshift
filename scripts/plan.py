@@ -2178,7 +2178,8 @@ class Plan:
                         errors.append(f"{tid}: {p} envanterde yok ve fazda onu açan arch görevi yok")
                 if len({self.layer_of(p) for p in t.get("touches") or []}) > 1:
                     warnings.append(f"{tid}: birden çok katmana dokunuyor; paralellik düşer, bölmeyi düşün")
-                if any(self.layer_of(p) == "features" for p in t.get("touches") or []) and not t.get("decision"):
+                if (t.get("kind") not in ("test", "arch") and any(self.layer_of(p) == "features" for p in t.get("touches") or [])
+                        and not t.get("decision")):
                     libs = [p for u in self._after_tasks(list(t.get("after") or [])) for p in u.get("touches") or [] if self.layer_of(p) == "lib"]
                     checked = []
                     for f in t.get("flows") or []:

@@ -926,8 +926,23 @@ class ClientShape(unittest.TestCase):
         self.assertEqual(ex("def f(:\n"), [])                                                   # bozuk dosya çökertmez
 
     def test_retry_after_parser(self):
+        import types
+        errors = types.ModuleType("app.core.errors")
+        for name in ("ProviderError", "RateLimited", "Unavailable"):
+            setattr(errors, name, type(name, (Exception,), {}))
+        saved = {k: sys.modules.get(k) for k in ("app", "app.core", "app.core.errors")}
+        sys.modules["app"] = types.ModuleType("app")
+        sys.modules["app.core"] = types.ModuleType("app.core")
+        sys.modules["app.core.errors"] = errors
         ns: dict = {}
-        exec((PKG / "standards/backend/template/src/core/retry.py").read_text(encoding="utf-8"), ns)   # şablon, paket değil
+        try:
+            exec((PKG / "standards/backend/template/src/core/retry.py").read_text(encoding="utf-8"), ns)   # şablon, paket değil
+        finally:
+            for key, mod in saved.items():
+                if mod is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = mod
         ra = ns["retry_after"]
         from datetime import datetime, timezone
         now = datetime(2026, 1, 1, tzinfo=timezone.utc)

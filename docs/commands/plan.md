@@ -36,7 +36,9 @@ Hatalar `nightshift: <mesaj>` biçiminde stderr'e yazılır. Çıkış kodları:
 
 ## Dilim
 
-`nightshift plan slice <faz> <feature>` o fazdaki feature'ın FR'lerini okur. Bir akış bu FR'lerden birini `satisfies` ediyorsa dilime girer. Karşılanmayan FR `karşılanmıyor:` satırı olur, görev açmaz.
+### nightshift plan slice
+
+**Ne yapar.** `nightshift plan slice <faz> <feature>` o fazdaki feature'ın FR'lerini okur. Bir akış bu FR'lerden birini `satisfies` ediyorsa dilime girer. Karşılanmayan FR `karşılanmıyor:` satırı olur, görev açmaz.
 
 Görevler akışa bakılarak açılır. `uses` içindeki her `infra/` ve `lib/` paketi birer görevdir. Aynı paket ikinci kez açılmaz. Dilimin akışları tek `features/<feature>` görevinde toplanır ve kayıt ile karar görevlerini `--after` ile bekler. `check` bir taneyse ve lib paketi yoksa feature görevine `serviste: tek kontrol` yazılır. `check` birden fazlaysa ve lib yoksa `decision` yazılmaz. `plan check` `karar yok` uyarır. Giriş `GET`/`POST`/`PUT`/`PATCH`/`DELETE` ise `interface/api` görevi feature'ı bekler. `job` ve `schedule` yüzey görevi açmaz, `worker:` satırı basar. Tanınmayan giriş `giriş tanınmadı` der.
 
