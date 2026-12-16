@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1650,6 +1651,37 @@ class AppsJobGate(unittest.TestCase):
         f.write_text(f.read_text() + "\n# x\n")
         ok = self.finish()
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_root_product_files_still_ask_for_approval_in_an_app_only_repo(self):
+        own = self.root / ".claude/ownership.yaml"
+        own.write_text(own.read_text().replace("paths: [backend/**]", "paths: [backend/**, arch/**]"))
+        (self.root / "arch").mkdir()
+        (self.root / "arch/system.yaml").write_text("apps:\n  api: {standard: backend, dir: backend}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "system")
+        self.open_job("arch/system.yaml")
+        f = self.wt / "arch/system.yaml"
+        f.write_text(f.read_text() + "# degisti\n")
+        res = self.finish()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("arch/system.yaml değişti", res.stderr)
+        self.assertIn("insan onayı yok", res.stderr)
+
+    def test_frontend_finds_the_backend_app_in_the_job_tree_and_in_the_main_copy(self):
+        self.ns("layout", "init", "frontend", "--in", "frontend")
+        fa = self.root / "frontend/arch/architecture.yaml"
+        fa.write_text(fa.read_text() + "\napi:\n  backend: ../backend\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "frontend")
+        added = self.git("worktree", "add", "-q", "-b", "nightshift/W-0009", str(self.root.parent / "proj-wt" / "W-0009"))
+        self.assertEqual(added.returncode, 0, added.stderr)
+        wt = self.root.parent / "proj-wt" / "W-0009"
+        um = lay.uimap()
+        inside = um.UiProject(lay, lay.load(wt / "frontend"))
+        self.assertEqual(inside.backend.path, (wt / "backend").resolve(), inside.backend_note)
+        shutil.rmtree(wt / "backend")                                     # işin ağacında backend yok: ana kopyaya düşer
+        fallback = um.UiProject(lay, lay.load(wt / "frontend"))
+        self.assertEqual(fallback.backend.path, (self.root / "backend").resolve(), fallback.backend_note)
 
     def test_layout_work_checks_the_app_inside_the_job_tree(self):
         self.open_job("backend/src/app/config/settings.py")

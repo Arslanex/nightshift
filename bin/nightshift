@@ -1154,6 +1154,9 @@ def plan_approval(project: Project, rec: dict, reasons: list[str]) -> str | None
     return pid
 
 
+PRODUCT_ARCH = ("arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml")   # değişikliği insan onayı ister
+
+
 def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_approval: bool = False) -> list[str]:
     problems: list[str] = []
     ident = rec["id"]
@@ -1216,7 +1219,7 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
                 problems.append(f"mimari{where}: {len(errors) - 10} ihlal daha")
         except lay.LayoutError as exc:
             problems.append(f"mimari bildirimi okunamadı{where}: {exc}")
-        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml"):
+        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, *PRODUCT_ARCH):
             if f"{label}{name}" in changed:
                 reasons.append(f"{label}{name} değişti")
         try:
@@ -1227,6 +1230,8 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
             reasons += [f"{app}: {x}" if app else x for x in contract]
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi{where}: {exc}")
+    if targets and wt not in targets:   # yalnız uygulamaların bildirimi var: kökteki ürün düzeyi kayıtlar da sözleşmedir
+        reasons += [f"{name} değişti" for name in PRODUCT_ARCH if name in changed]
     if targets:
         proot = lay.plan_root(wt)
         try:
