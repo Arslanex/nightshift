@@ -1504,14 +1504,22 @@ class AppsOwnArch(unittest.TestCase):
                               env=self.env, capture_output=True, text=True)
 
     def init_both(self):
-        self.assertEqual(self.run_in(".", "init", "backend", "--profile", "sql", "--root", "backend/src/app", "--in", "backend").returncode, 0)
-        self.assertEqual(self.run_in(".", "init", "frontend", "--root", "src", "--in", "frontend").returncode, 0)
+        self.assertEqual(self.run_in(".", "init", "backend", "--profile", "sql", "--root", "src/app", "--in", "backend").returncode, 0)
+        self.assertEqual(self.run_in(".", "init", "frontend", "--in", "frontend").returncode, 0)
 
     def test_each_app_gets_its_own_arch_and_root_has_none(self):
         self.init_both()
         self.assertTrue((self.root / "backend/arch/architecture.yaml").is_file())
         self.assertTrue((self.root / "frontend/arch/architecture.yaml").is_file())
         self.assertFalse((self.root / "arch/architecture.yaml").exists())
+        self.assertTrue((self.root / "backend/src/app").is_dir())
+        self.assertFalse((self.root / "backend/backend").exists())
+        res = self.run_in(".", "init", "backend", "--profile", "sql", "--root", "src/app", "--in", "services")
+        self.assertEqual(res.returncode, 0)
+        wrong = self.run_in(".", "init", "backend", "--profile", "sql", "--root", "api/src/app", "--in", "api")
+        self.assertEqual(wrong.returncode, 2)                               # --root uygulama klasörüne göredir
+        self.assertIn("uygulama klasörüne göre", wrong.stderr)
+        self.assertFalse((self.root / "api/api").exists())
         self.assertEqual(self.run_in(".", "init", "backend", "--profile", "sql", "--in", "frontend").returncode, 2)   # zaten bağlı
 
     def test_check_picks_the_app_from_cwd_or_in_and_aggregates_at_root(self):

@@ -1890,6 +1890,10 @@ def cmd_layout(project: Project, a) -> int:
     except lay.LayoutError as exc:
         raise Refuse(str(exc), 2)
     if rest[:1] == ["init"] and name:
+        given = next((rest[i + 1] for i, x in enumerate(rest[:-1]) if x == "--root"), "")
+        folder = target.relative_to(tree.resolve()).as_posix()
+        if folder != "." and given.strip("/").startswith(folder + "/"):
+            raise Refuse(f"--root uygulama klasörüne göredir: {given} yerine {given.strip('/')[len(folder) + 1:]} ({folder} zaten --in ile verildi)", 2)
         target.mkdir(parents=True, exist_ok=True)
     if rest[:1] == ["check"] and not name and target == tree.resolve() and apps:   # kökte toplu denetim
         targets = [tree, *apps] if lay.has_manifest(tree) else apps

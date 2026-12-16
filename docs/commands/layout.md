@@ -1303,8 +1303,8 @@ Eski kimliği başka dosyalarda (ör. `.claude/` altında) kullanan yer varsa he
 ```
 
 ```bash
-nightshift layout init backend --profile sql --root backend/src/app --in backend
-nightshift layout init frontend --root src --in frontend
+nightshift layout init backend --profile sql --root src/app --in backend   # --root uygulama klasörüne göredir
+nightshift layout init frontend --in frontend
 nightshift layout check                  # kökte: kökün (varsa) ve bütün uygulamaların denetimi, her biri `── backend ──` başlığıyla
 nightshift layout check --in frontend    # yalnız frontend (`--in` bir klasör ya da arch/system.yaml apps adıdır)
 cd frontend && nightshift layout check   # cwd bir uygulama klasörünün içindeyse o uygulama seçilir
