@@ -283,7 +283,7 @@ deploy:
   environments: [development, production]
 ```
 
-- `apps`: uygulama başına `standard` (backend | frontend), `dir` (depodaki klasör), isteğe bağlı `arch` ve `repo` (ayrı depo; klasör denetlenmez).
+- `apps`: uygulama başına `standard` (backend | frontend), `dir` (depodaki klasör), isteğe bağlı `arch`, `repo` (ayrı depo; klasör denetlenmez) ve `plan: true` (kaynak haritalı birden çok uygulama varken planın mimarisi olarak seçilen tek uygulama; yalnız `standard: backend`'de ve yalnız bir uygulamada yazılır).
 - `processes`: süreç başına `app` (çok uygulamalı depoda zorunlu), `runs` (çalıştırdığı kod: envanter ya da `planned` paketi `katman/paket`, ya da kaynak kökündeki bir klasör, `worker` gibi), `calls` (çağırdığı süreçler; süreçler arası tek niyet bağı). Süreçten kaynağa bağ yazılmaz: `runs` kodundan import zinciriyle kaynağın infra paketine ulaşılıyorsa `nightshift layout map` çizer. Bu yüzden HTTP süreci için yüzey paketini yaz (`interface/api`): taşıma çekirdeği (`interface/http`) feature'ları import etmez, bağlama `bootstrap`'ta olur. Süreç adı koddan türetilen adla (`arch/runtime.yaml`: FastAPI uygulaması `api`, `worker` girişi `worker`) aynı olmalı; değilse `check` iki yönde uyarır.
 - Kaynağı eklemek: `nightshift layout resource add <ad> --kind .. --via .. [--env ..] [--decision D-xxxx]` kaynak satırını, envanterde olmayan paket için `planned.infra`'yı ve kararın `resources` bağını birlikte yazar. `--kind` tek sözcüktür, `--env` büyük harf ortam anahtarıdır.
 - `via` tek ad ya da liste olabilir; envanterdeki ya da `planned` altındaki bir infra paketi olmalı; `infra/` öneki yazılabilir (`via: mailer` ile `via: [infra/mailer]` aynıdır). Bu iki yazım `arch/resources.yaml`'da da geçerlidir.

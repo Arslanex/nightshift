@@ -1667,6 +1667,12 @@ class AppsJobGate(unittest.TestCase):
         self.assertIn("arch/system.yaml değişti", res.stderr)
         self.assertIn("insan onayı yok", res.stderr)
 
+    def test_show_for_names_the_app_and_its_manifest(self):
+        self.open_job("backend/src/app/")
+        res = self.ns("show", "W-0001", "--for", "reviewer")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("uygulamalar: backend (mimari backend/arch/architecture.yaml, komutlar backend/ klasöründen)", res.stdout)
+
     def test_frontend_finds_the_backend_app_in_the_job_tree_and_in_the_main_copy(self):
         self.ns("layout", "init", "frontend", "--in", "frontend")
         fa = self.root / "frontend/arch/architecture.yaml"

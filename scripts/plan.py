@@ -244,9 +244,15 @@ class Plan:
         lay = self.c.layout_module()
         if lay.has_manifest(self.project.root):
             return None
+        problem = lay.plan_choice_problem(self.project.root)
+        if problem:
+            return f"plan uygulamayı seçemiyor: {problem}"
+        if lay.plan_root(self.project.root) != self.project.root:
+            return None
         apps = [d.relative_to(self.project.root).as_posix() for d in lay.mapped_apps(self.project.root)]
         return (f"plan uygulamayı seçemiyor: kaynak haritalı birden çok uygulama var ({', '.join(apps)}) ve kökte "
-                f"{lay.MANIFEST} yok; plan şimdilik tek kaynak haritalı uygulama ister") if len(apps) > 1 else None
+                f"{lay.MANIFEST} yok; arch/system.yaml'da planın uygulamasına `plan: true` yaz (öbürleri side/<uygulama> görevi olur)") \
+            if len(apps) > 1 else None
 
     def index(self) -> dict:
         data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}

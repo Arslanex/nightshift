@@ -3378,15 +3378,20 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
 def declared_apps(project: Path) -> list[str]:
     """arch/system.yaml apps'teki bu depodaki uygulama klasörleri (repo'lu satır hariç); klasör henüz olmayabilir
     (kodu ilk göreviyle gelecek frontend). Dosya yoksa ya da okunamazsa boş: hatasını nightshift layout check söyler."""
-    sy, ok = system(), deploymap().app_dir_ok
+    sy = system()
     data, _ = sy.read(project, NIGHTSHIFT.parse_yaml)
     out: list[str] = []
     for spec in sy.section(data or {}, "apps").values():
-        # boş ya da "." dir kök uygulamadır: ayrı alan ve Dockerfile klasörü olmaz
-        d = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) and not spec.get("repo") else ""
-        if d and ok(d) and d not in out:
+        d = local_app_dir(spec)
+        if d and d not in out:
             out.append(d)
     return out
+
+
+def local_app_dir(spec) -> str:
+    """apps satırının bu depodaki klasörü; repo'lu, geçersiz ya da kök (boş/".") satır için boş."""
+    d = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) and not spec.get("repo") else ""
+    return d if d and deploymap().app_dir_ok(d) else ""
 
 
 def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[str]:
@@ -3667,12 +3672,45 @@ def mapped_apps(project: Path) -> list[Path]:
 def plan_root(project: Path) -> Path:
     """
     Planın, görev dosyalarının ve `test: app` komutunun dayandığı mimari klasörü (issue #5): kökte bildirim varsa kök;
-    yoksa kaynak haritası olan (frontend olmayan) tek uygulama. Birden çok böyle uygulama varsa kök (plan onu seçemez).
+    yoksa arch/system.yaml'da `plan: true` yazılı uygulama, o da yoksa kaynak haritası olan (frontend olmayan) tek uygulama.
+    Seçim kullanılamıyorsa ya da birden çok kaynak haritalı uygulama seçimsizse kök döner (plan durur, nedeni plan_choice_problem söyler).
     """
     if has_manifest(project):
         return project
     mapped = mapped_apps(project)
+    chosen = plan_choice(project)
+    if chosen:
+        return project / chosen[0] if len(chosen) == 1 and project / chosen[0] in mapped else project
     return mapped[0] if len(mapped) == 1 else project
+
+
+def product_check(project: Path) -> tuple[list[str], list[str]]:
+    """Yalnız uygulamaların bildirimi olan depoda kök arch/system.yaml denetimi (hatalar, uyarılar); kökte bildirim varsa boş."""
+    if has_manifest(project):
+        return [], []
+    return system().product_problems(project, NIGHTSHIFT.parse_yaml, deploymap())
+
+
+def plan_choice(project: Path) -> list[str]:
+    """arch/system.yaml'da `plan: true` yazılı uygulama klasörleri (doğru yazılmışsa tek)."""
+    data, _ = system().read(project, NIGHTSHIFT.parse_yaml)
+    out: list[str] = []
+    for spec in system().section(data or {}, "apps").values():
+        d = local_app_dir(spec) if isinstance(spec, dict) and spec.get("plan") is True else ""
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def plan_choice_problem(project: Path) -> str | None:
+    """`plan: true` yazılı ama plan onu kullanamıyorsa nedeni: birden çok seçim ya da seçilen klasör kaynak haritalı uygulama değil."""
+    chosen = plan_choice(project)
+    if len(chosen) > 1:
+        return f"plan: true birden çok uygulamada ({', '.join(chosen)}); yalnız birinde olabilir"
+    if chosen and project / chosen[0] not in mapped_apps(project):
+        return (f"plan: true yazılı uygulama ({chosen[0]}) kaynak haritalı bir uygulama değil "
+                f"(klasörde {MANIFEST} yok ya da standardı frontend)")
+    return None
 
 
 APP_SKIP = {"node_modules", "dist", "build", "venv", "__pycache__"}

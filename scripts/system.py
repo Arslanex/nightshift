@@ -230,13 +230,22 @@ def _apps(project: Path, apps, errors: list, warns: list) -> dict:
         good[name] = spec
         if str(spec.get("standard") or "") not in STANDARDS:
             errors.append(f"apps.{name}: standard {spec.get('standard')!r} geçersiz ({', '.join(STANDARDS)})")
-        unknown = sorted(set(map(str, spec)) - {"standard", "dir", "arch", "repo"})
+        unknown = sorted(set(map(str, spec)) - {"standard", "dir", "arch", "repo", "plan"})
         if unknown:
-            errors.append(f"apps.{name}: bilinmeyen alan {', '.join(unknown)} (standard, dir, arch, repo)")
+            errors.append(f"apps.{name}: bilinmeyen alan {', '.join(unknown)} (standard, dir, arch, repo, plan)")
+        if "plan" in spec and spec["plan"] is not True:
+            errors.append(f"apps.{name}: plan yalnız true olabilir (planın mimarisi olarak seçilen tek uygulama)")
+        elif spec.get("plan") and spec.get("repo"):
+            errors.append(f"apps.{name}: plan: true ayrı depodaki (repo) uygulamada olmaz")
+        elif spec.get("plan") and str(spec.get("standard") or "") != "backend":
+            errors.append(f"apps.{name}: plan: true yalnız kaynak haritalı (backend) uygulamada olur")
         d = str(spec.get("dir") or ".")
         if not spec.get("repo") and not (project / d).is_dir():
             warns.append(f"apps.{name}: klasör yok: {d}")
     warns += [rooted_warning(n) for n in rooted(good)]
+    chosen = sorted(n for n, s in good.items() if s.get("plan") is True)
+    if len(chosen) > 1:
+        errors.append(f"apps: plan: true birden çok uygulamada ({', '.join(chosen)}); plan tek uygulamanın mimarisini kullanır")
     return good
 
 
@@ -299,6 +308,17 @@ def _evidence(procs: dict, apps: dict, multi: bool, runtime: set[str]) -> list[s
            "(giriş dosyası, sonra nightshift layout facts)" for n in sorted(mine - runtime)]
     out += [f"kodda süreç var ama processes'te yok: {n} (arch/runtime.yaml); processes'e ekle" for n in sorted(runtime - set(procs))]
     return out
+
+
+def product_problems(project: Path, parse, dm) -> tuple[list[str], list[str]]:
+    """Kök arch/system.yaml'ın tek başına denetimi (kökte mimari bildirimi yok, yalnız uygulamalarda var): (hatalar, uyarılar)."""
+    if not (project / FILE).is_file():
+        return [], []
+    errs, warns = [m for _, _, m in errors(project, parse, dm)], []
+    data, bad = read(project, parse)
+    if not bad and data:
+        _apps(project, data.get("apps"), errs, warns)
+    return errs, warns
 
 
 def map_problems(project: Path, src: Path, data: dict, packages: set[str], runtime: set[str] | None,

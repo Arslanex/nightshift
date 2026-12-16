@@ -365,8 +365,8 @@ def app_of(entry) -> str | None:
 def app_test_command(root: Path, which: str | None = None) -> str | None:
     """
     Kapının test komutu (tests.run, test kökünün tamamı için); tests.run yoksa ya da bildirim okunamıyorsa None.
-    `which` bir uygulama klasörüdür (`test: app:frontend`); verilmezse planlama uygulaması (çok uygulamalı depoda
-    tek kaynak haritalı uygulama, yoksa kök). Uygulamada komut uygulama klasöründen koşar (in_app).
+    `which` bir uygulama klasörüdür (`test: app:frontend`); verilmezse planlama uygulaması (`plan_root`: `plan: true` seçimi,
+    yoksa tek kaynak haritalı uygulama, yoksa kök). Uygulamada komut uygulama klasöründen koşar (in_app).
     """
     base = (root / which).resolve() if which else layout_module().plan_root(root)
     man = read_manifest(base) if base == root or root in base.parents else None
@@ -1577,6 +1577,15 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
     return hits, unlinked
 
 
+def job_apps(project: Project, rec: dict) -> list[str]:
+    """İşin dosyalarının dokunduğu uygulama klasörleri (kendi arch/architecture.yaml'ı olanlar)."""
+    lay = layout_module()
+    wt = Path(rec.get("worktree") or project.root)
+    tree = wt if wt.is_dir() else project.root
+    folders = [d.relative_to(tree).as_posix() for d in lay.app_roots(tree)]
+    return [a for a in folders if any(f == a or f.startswith(a + "/") for f in rec.get("files") or [])]
+
+
 def show_for(project: Project, rec: dict, role: str) -> None:
     """Rol başına görev bağlamı: ana oturum ajana yalnız iş kimliğini ve isteği verir, gerisi buradan gelir."""
     areas = project.ownership().get("areas") or {}
@@ -1592,6 +1601,10 @@ def show_for(project: Project, rec: dict, role: str) -> None:
     print(f"  worktree {rec.get('worktree')}  dal {rec.get('branch')}  base {rec.get('base')}")
     if rec.get("task"):
         print(f"  plan görevi {rec['task']}: nightshift plan show {rec['task']}")
+    touched = job_apps(project, rec)
+    if touched:
+        lay = layout_module()
+        print("  uygulamalar: " + "; ".join(f"{a} (mimari {a}/{lay.MANIFEST}, komutlar {a}/ klasöründen)" for a in touched))
     if role != "tester":
         print("  kural dosyaları: " + (", ".join(rules) or "yok"))
     if role == "reviewer":
@@ -1954,8 +1967,10 @@ def cmd_layout(project: Project, a) -> int:
     if rest[:1] == ["check"] and not name and target == tree.resolve() and apps:   # kökte toplu denetim
         targets = [tree, *apps] if lay.has_manifest(tree) else apps
         label = lambda d: d.relative_to(tree).as_posix() if d != tree else "."
+        errs, warns = lay.product_check(tree)   # kökte yalnız ürün düzeyi arch/system.yaml
         if "--json" in rest:   # tek geçerli belge: {"backend": {...}, "frontend": {...}}
-            docs = {}
+            docs = {"arch": {"exit": 1 if errs else 0, "result": {"errors": [["SY", "arch/system.yaml", m] for m in errs],
+                                                                 "warnings": [["SY", "arch/system.yaml", m] for m in warns]}}} if errs or warns else {}
             for d in targets:
                 buf = io.StringIO()
                 with redirect_stdout(buf):
@@ -1964,6 +1979,10 @@ def cmd_layout(project: Project, a) -> int:
             print(json.dumps(docs, ensure_ascii=False, indent=2))
             return max(v["exit"] for v in docs.values())
         worst = 0
+        if errs or warns:
+            print("── arch (ürün) ──")
+            print(*[f"hata: arch/system.yaml: {m}" for m in errs], *[f"uyarı: arch/system.yaml: {m}" for m in warns], sep="\n")
+            worst = 1 if errs else 0
         for d in targets:
             print(f"── {label(d)} ──")
             worst = max(worst, lay.main(rest, d))

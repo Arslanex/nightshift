@@ -200,6 +200,21 @@ class PlanInsideAnApp(unittest.TestCase):
 
 
 class PlanWithSeveralApps(unittest.TestCase):
+    def test_backend_task_and_frontend_task_share_one_plan_in_order(self):
+        r = AppRepo()
+        (r.root / "frontend" / "src").mkdir(parents=True)
+        (r.root / "frontend" / "src" / "a.ts").write_text("x\n")
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(own.read_text().replace("areas:\n", 'areas:\n  frontend:\n    paths: ["frontend/**"]\n    risk: C2\n    test: ["true"]\n', 1))
+        r.commit("frontend")
+        r.phase()
+        r.out("plan", "add", "P1", "--title", "Ekran", "--touch", "side/frontend", "--after", "P1-F02")
+        self.assertIn("plan check: 0 hata, 0 uyarı", r.out("plan", "check", "P1"))
+        self.assertIn("P1-U01   after: P1-F02", r.out("next"))      # frontend görevi backend akışını bekler
+        self.assertNotIn("P1-U01", ready(r))
+        shown = r.out("plan", "show", "P1-U01")
+        self.assertIn("frontend/", shown)
+
     def test_two_mapped_apps_stop_the_plan(self):
         r = AppRepo()
         shutil.copytree(r.root / "backend", r.root / "api", ignore=shutil.ignore_patterns("__pycache__"))
@@ -210,6 +225,46 @@ class PlanWithSeveralApps(unittest.TestCase):
         self.assertIn("plan uygulamayı seçemiyor", res.stderr)
         self.assertIn("backend", res.stderr)
         self.assertIn("api", res.stderr)
+
+    def two_apps(self, api="", backend=""):
+        """Kaynak haritalı iki uygulama (backend, api); api/backend: apps satırına eklenen alanlar (ör. ", plan: true")."""
+        r = AppRepo()
+        shutil.copytree(r.root / "backend", r.root / "api", ignore=shutil.ignore_patterns("__pycache__"))
+        (r.root / "arch").mkdir(exist_ok=True)
+        (r.root / "arch" / "system.yaml").write_text(
+            f"apps:\n  backend: {{standard: backend, dir: backend{backend}}}\n  api: {{standard: backend, dir: api{api}}}\n")
+        r.commit("ikinci uygulama ve system.yaml")
+        return r
+
+    def test_plan_true_picks_the_plans_app_among_several(self):
+        r = self.two_apps(api=", plan: true")
+        r.phase()
+        shown = r.out("plan", "show", "P1-I01")
+        self.assertIn("api/", shown)
+        self.assertNotIn("backend/src", shown)
+
+    def test_plan_true_on_two_apps_is_a_system_error_and_stops_the_plan(self):
+        r = self.two_apps(api=", plan: true", backend=", plan: true")
+        self.assertIn("plan: true birden çok uygulamada", r.nightshift("layout", "check", ok=False).stdout)
+        r.out("plan", "init")
+        self.assertIn("plan uygulamayı seçemiyor: plan: true birden çok", r.nightshift("plan", "check", ok=False).stderr)
+
+    def test_plan_true_on_an_unusable_app_does_not_fall_back_to_another(self):
+        r = self.two_apps(api=", plan: true")
+        (r.root / "api" / "arch" / "architecture.yaml").unlink()
+        r.commit("api bildirimi silindi")
+        r.out("plan", "init")
+        err = r.nightshift("plan", "check", ok=False).stderr
+        self.assertIn("plan uygulamayı seçemiyor: plan: true yazılı uygulama (api)", err)
+
+    def test_plan_true_on_a_repo_app_is_a_system_error(self):
+        r = self.two_apps(api=", repo: git@x:y/z.git, plan: true")
+        self.assertIn("plan: true ayrı depodaki (repo) uygulamada olmaz", r.nightshift("layout", "check", ok=False).stdout)
+
+    def test_refusal_names_the_plan_true_remedy(self):
+        r = self.two_apps()
+        r.out("plan", "init")
+        self.assertIn("plan: true", r.nightshift("plan", "check", ok=False).stderr)
 
     def test_test_app_with_a_folder_name_selects_that_apps_command(self):
         r = AppRepo()
