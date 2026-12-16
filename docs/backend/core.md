@@ -4,7 +4,7 @@ Bu belge backend standardının en alttaki iki katmanını anlatır: her katman�
 
 ## core: amaç
 
-`core/` projenin **küçük teknik standartlarının** yeridir: hatanın, aktörün, olayın ve istek bağlamının şekli; zamanın nasıl tutulup yazıldığı; kimliğin nasıl üretildiği. İş kavramı değildir. Giriş ölçütü (beş şart), ihtiyaç doğunca eklenen modüller ve core'a girmeyenlerin yeri: [standards/backend/README.md](../../standards/backend/README.md) "core: ne girer, ne girmez". Beş şartı sağlayan bir standart orada listelenmese de core'a girer. `core` hiçbir katmanı import etmez (B1); bütün katmanlar onu import edebilir.
+`core/` projenin **küçük teknik standartlarının** yeridir: hatanın, aktörün, olayın ve istek bağlamının şekli; zamanın nasıl tutulup yazıldığı; kimliğin nasıl üretildiği. İş kavramı değildir. Giriş ölçütü beş şarttır. Örnek modüller ve core'a girmeyenlerin yeri: [standards/backend/README.md](../../standards/backend/README.md) "core: ne girer, ne girmez". Beş şartı sağlayan bir standart orada listelenmese de core'a girer. `core` hiçbir katmanı import etmez (B1); bütün katmanlar onu import edebilir.
 
 ### İçine ne girer, ne girmez
 
@@ -18,7 +18,7 @@ Bu belge backend standardının en alttaki iki katmanını anlatır: her katman�
 | Kimlik üretimi (`new_id`, UUIDv7) | Gizli değer ve jeton üretimi (feature ya da infra) |
 | İstek ve iş bağlamı (`context`) | Kayıt yapılandırması (`infra/telemetry`) |
 
-Bir iş kavramı sırf iki feature kullanıyor diye `core`'a taşınmaz. İki ayrı alanın `lib` paketi aynı kavrama ihtiyaç duyuyorsa her paket kavramı kendi dilinde tanımlar ve feature çevirir; kavram gerçekten tek alanınsa iki paket birleşir. Hangisi olduğu kullanıcının verdiği mimari karardır (`arch/decisions.yaml`). Bu denetimi makine yapmaz; reviewer diff'te arar.
+Bir iş kavramı sırf iki feature kullanıyor diye `core`'a taşınmaz. İskelet dışı her dosya `arch/decisions.yaml` kaydı ister: `{subject: core:<modül>, choice: "..."}`. `nightshift layout check` kaydı arar, katman import'unu, giriş-çıkışı ve kaç katmanın kullandığını sayar (`CR`). İş kavramı mı ve seyrek mi değişir sorularının cevabı `choice` metnindedir. `choice` içinde `her projede` tek katman uyarısını susturur. Makine dosyayı taşımaz. Reviewer yeni `core/` dosyasında bu kaydı arar. İki ayrı alanın `lib` paketi aynı kavrama ihtiyaç duyuyorsa her paket kavramı kendi dilinde tanımlar ve feature çevirir; kavram gerçekten tek alanınsa iki paket birleşir.
 
 ## Dosya düzeni
 
@@ -32,7 +32,8 @@ core/
 ├── events.py        Event: feature'lar arası olay zarfı (id: new_id)
 ├── clock.py         zaman standardı: Clock, SystemClock, to_iso, from_iso
 ├── ids.py           new_id(): zaman sıralı UUIDv7
-├── retry.py         retry_after(): Retry-After başlığından bekleme süresi
+├── retry.py         retry_after(), attempt_budget(), run_attempts()
+├── pagination.py    PageRequest, Page, encode_cursor, decode_cursor; ofset yok
 └── context.py       Context, current(), bound(...): istek ve iş bağlamı
 ```
 
@@ -84,7 +85,7 @@ Servisler ve depolar zamanı constructor'dan aldıkları `Clock`'tan alır (`sel
 
 ### Retry-After (retry)
 
-`retry_after(değer, now, cap=None)` sağlayıcının `Retry-After` başlığını saniyeye çevirir (RFC 9110): sayı (`"120"`) ya da HTTP tarihi. Boş, okunamayan, negatif ya da ondalıklı değer `None`, geçmiş tarih `0` döner; `cap` üst sınırdır (yoksa 10⁹ saniye). `now` saat dilimsizse `ValueError`. Saf fonksiyondur, saat argümanla gelir. Bir infra istemcisi hız sınırında `RateLimited(provider, retry_after=retry_after(başlık, clock.now()))` yükseltir; ayrıştırıcı her istemcide yeniden yazılmaz ([infra.md](infra.md#client) "İstemci şekli"). Eski projede ilk istemci iskeleti (`layout scaffold infra <ad>`) dosyayı `core/`'a kopyalar.
+`retry_after(değer, now, cap=None)` sağlayıcının `Retry-After` başlığını saniyeye çevirir (RFC 9110): sayı (`"120"`) ya da HTTP tarihi. Boş, okunamayan, negatif ya da ondalıklı değer `None`, geçmiş tarih `0` döner; `cap` üst sınırdır (yoksa 10⁹ saniye). `now` saat dilimsizse `ValueError`. Saf fonksiyondur, saat argümanla gelir. Bir infra istemcisi hız sınırında `RateLimited(provider, retry_after=retry_after(başlık, clock.now()))` yükseltir; ayrıştırıcı her istemcide yeniden yazılmaz. Her dış çağrı `run_attempts(yer, op, translate)` içinden geçer: `attempt_budget` kilit altında 0, istekte 1, worker'da 2 yeniden deneme verir ([infra.md](infra.md#sınırın-dört-mekanizması)). Eski projede ilk istemci iskeleti (`layout scaffold infra <ad>`) dosyayı `core/`'a kopyalar.
 
 ### Bağlam (context)
 

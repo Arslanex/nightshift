@@ -236,6 +236,23 @@ class PlanWithSeveralApps(unittest.TestCase):
         r.commit("ikinci uygulama ve system.yaml")
         return r
 
+    def test_app_qualified_package_names_its_own_tree_and_the_same_path_clashes(self):
+        r = self.two_apps(api=", plan: true")
+        own = r.root / ".claude" / "ownership.yaml"
+        own.write_text(own.read_text().replace(
+            '"backend/src/**", "backend/tests/**", "backend/arch/**"',
+            '"backend/src/**", "backend/tests/**", "backend/arch/**", "api/src/**", "api/tests/**", "api/arch/**"'))
+        r.commit("alanlar")
+        r.phase()
+        r.out("plan", "add", "P1", "--title", "Öbür depo", "--touch", "backend:infra/store")
+        shown = r.out("plan", "show", "P1-I03")
+        self.assertIn("backend/src/app/infra/store/", shown)
+        self.assertNotIn("api/src/app/infra/store/", shown)
+        self.assertIn("plan check: 0 hata", r.out("plan", "check", "P1"))
+        r.out("plan", "add", "P1", "--title", "Aynı depo", "--touch", "api:infra/store")
+        out = r.nightshift("plan", "check", "P1", ok=False).stdout
+        self.assertIn("paket çakışması: infra/store ve api:infra/store aynı yol api/src/app/infra/store", out)
+
     def test_plan_true_picks_the_plans_app_among_several(self):
         r = self.two_apps(api=", plan: true")
         r.phase()
@@ -929,6 +946,25 @@ class Plan(unittest.TestCase):
         self.assertNotIn("library.missing", (r.root / ".claude/plan/P1.yaml").read_text())
         self.assertIn("katman yok", r.nightshift("plan", "add", "P1", "--title", "B", "--touch", "nolayer/x", ok=False).stderr)
 
+    def test_phase_docs_lists_an_unchanged_doc_for_a_changed_contract(self):
+        r = Repo()
+        (r.root / "arch/contracts").mkdir()
+        (r.root / "arch/contracts/feed.yaml").write_text("contract: feed\nrules:\n  members.limit: 2000\n")
+        (r.root / "docs").mkdir()
+        (r.root / "docs/kilavuz.md").write_text("source: feed\n\n# Kılavuz\n")
+        r.commit("sözleşme")
+        base = r.git("rev-parse", "HEAD").strip()
+        (r.root / ".claude/work").mkdir(exist_ok=True)
+        (r.root / ".claude/work/W-0001.yaml").write_text(f"id: W-0001\ntask: P1-I01\nbase: {base}\nstatus: done\n")
+        (r.root / "arch/contracts/feed.yaml").write_text("contract: feed\nrules:\n  members.limit: 3000\n")
+        r.commit("limit")
+        loader = importlib.machinery.SourceFileLoader("ns_docs", str(NIGHTSHIFT))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_docs", loader))
+        loader.exec_module(core)
+        project = core.Project(r.root)
+        docs = core.plan_module().phase_docs(core, project, {"tasks": {"P1-I01": {}}})
+        self.assertEqual(docs, ["docs/kilavuz.md (source: feed)"])
+
     def test_from_entry_branch_defers_to_the_entry_task_without_naming_the_branch(self):
         r = Repo()
         flow = r.root / "arch/flows/downloads/downloads.yaml"
@@ -1163,6 +1199,78 @@ class Plan(unittest.TestCase):
         res = r.nightshift("plan", "check", ok=False)
         self.assertNotIn("beklenmeyen hata", res.stdout + res.stderr)
         self.assertIn("plan check:", res.stdout)
+
+    def test_slice_builds_one_feature_task_from_flows(self):
+        r = Repo()
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: downloads, actor: user, does: \"indirir\", phase: P1}\n"
+            "  - {id: FR-0002, feature: downloads, actor: user, does: \"iptal eder\", phase: P1}\n"
+            "  - {id: FR-0003, feature: downloads, actor: user, does: \"saklar\", phase: P1}\n")
+        (r.root / "arch/flows/downloads/downloads.yaml").write_text(
+            "request:\n  satisfies: [FR-0001]\n  entry: POST /v1/downloads\n  service: DownloadsService.request\n"
+            "  steps:\n    - {call: \"DownloadsRepo.add\", uses: \"infra/store:downloads\"}\n"
+            "    - {check: \"row is None\", raises: \"missing\"}\n"
+            "  outcomes:\n    ok: {returns: None, test: test_ok}\n"
+            "cancel:\n  satisfies: [FR-0002]\n  entry: POST /v1/downloads/{id}/cancel\n  service: DownloadsService.cancel\n"
+            "  steps:\n    - {call: \"DownloadsRepo.get\", uses: \"infra/store:downloads\"}\n"
+            "  outcomes:\n    ok: {returns: None, test: test_cancel}\n"
+            "sweep:\n  satisfies: [FR-0001]\n  entry: job downloads.sweep\n  service: DownloadsService.sweep\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_sweep}\n")
+        r.commit("dilim")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "İndirme", "--activate")
+        out = r.out("plan", "slice", "P1", "downloads")
+        self.assertIn("açıldı", out)
+        self.assertIn("karşılanmıyor: FR-0003", out)
+        self.assertIn("worker: downloads.downloads.sweep", out)
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("bağ     karar serviste: tek kontrol", card)
+        self.assertIn("bağ     kayıt infra/store", card)
+        self.assertIn("downloads.downloads.request", card)
+        self.assertIn("downloads.downloads.cancel", card)
+        again = r.out("plan", "slice", "P1", "downloads")
+        self.assertNotIn("açıldı", again)
+        self.assertIn("duruyor", again)
+        board = r.out("plan")
+        self.assertIn("downloads", board)
+        self.assertIn("FR-0003 karşılanmıyor", board)
+        (r.root / "arch/flows/downloads/downloads.yaml").write_text(
+            "hold:\n  satisfies: [FR-0009]\n  entry: POST /v1/downloads/hold\n  service: DownloadsService.hold\n"
+            "  steps:\n    - {check: \"a\", raises: \"a\"}\n    - {check: \"b\", raises: \"b\"}\n"
+            "  outcomes:\n    ok: {returns: None, test: test_hold}\n")
+        r.commit("iki kontrol")
+        r.out("plan", "phase", "P2", "--title", "Tut")
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n  - {id: FR-0009, feature: downloads, actor: user, does: \"tutar\", reads: [media], phase: P2}\n")
+        r.commit("fr")
+        r.out("plan", "slice", "P2", "downloads")
+        self.assertIn("P2-F01: karar yok", r.out("plan", "check", "P2"))
+
+    def test_feature_card_names_decision_and_store(self):
+        r = Repo()
+        flows = r.root / "arch/flows/downloads/downloads.yaml"
+        flows.write_text(flows.read_text() + "\nkeep:\n  entry: POST /v1/downloads/{download_id}/keep\n  service: DownloadsService.keep\n"
+                         "  steps:\n    - {check: \"row.kept\", raises: \"kept\"}\n  outcomes:\n    ok: {returns: None, test: test_keep}\n")
+        r.commit("karar adımı")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Plan", "--touch", "lib/media_plan")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.keep",
+              "--after", "P1-L01", "--after", "P1-I01")
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("bağ     akış features/downloads", card)
+        self.assertIn("bağ     karar lib/media_plan", card)
+        self.assertIn("bağ     kayıt infra/store", card)
+        r.out("plan", "add", "P1", "--title", "Yalın", "--touch", "features/downloads", "--flow", "downloads.downloads.keep")
+        self.assertIn("P1-F02: karar yok", r.out("plan", "check", "P1"))
+        r.out("plan", "edit", "P1-F02", "--decision", "serviste: tek karşılaştırma")
+        card = r.out("plan", "show", "P1-F02")
+        self.assertIn("bağ     karar serviste: tek karşılaştırma", card)
+        self.assertNotIn("P1-F02: karar yok", r.out("plan", "check", "P1"))
 
     def test_task_without_the_flow_defers_nothing(self):
         """Akışı taşımayan görevin giriş ertelemesi teslim borcu değildir: uç görevi düşürülünce faz kilitlenmez."""

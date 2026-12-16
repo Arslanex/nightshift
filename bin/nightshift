@@ -2648,6 +2648,9 @@ def cmd_digest(project: Project, a) -> int:
             print("\n".join(f"  {x}" for x in closing["mutation"]))
             if any(x.startswith("  yaşadı  ") for x in closing["mutation"]):
                 asks.append(f"{pid} yaşayan mutasyon: testler bu değişiklikleri fark etmedi; hangisi için test eklensin (eşdeğer olanı geç)?")
+        if closing.get("docs") and fresh:
+            print(f"gözden geçirilecek belgeler ({pid}):")
+            print("\n".join(f"  {x}" for x in closing["docs"]))
     for pkg, card in pl.pending_cards() if pl.ready() else []:   # kapanmış fazın onaysız kartı: sınırı onaylanır (kullanıcının sözüyle)
         asks.append(card_ask(pkg, card))
     opened = pl.open_assumptions() if pl.ready() else []
@@ -2734,6 +2737,8 @@ def closing_section(project: Project, pl, pid: str, ph: dict, events: list[dict]
         out += ["", "### Kanıt örneklemi", ""] + [f"- {one(x)}" for x in closing["evidence"]]
     if closing.get("mutation"):   # etkinlik: testlerin fark etmediği değişiklik (faz kapanışını tutmaz)
         out += ["", "### Etkinlik (mutasyon)", ""] + [f"- {one(x)}" for x in closing["mutation"]]
+    if closing.get("docs"):   # sözleşme değişti, belge aynı işte değişmedi; bağlayıcı değil
+        out += ["", "### Gözden geçirilecek belgeler", ""] + [f"- {one(x)}" for x in closing["docs"]]
     if closing.get("cards"):   # faz kapanışını tutmaz: sınır onayı sabah raporunda istenir
         card_path = pl.std()[0].archfacts().card_path
         out += ["", "### Onay bekleyen paket kartı", ""]

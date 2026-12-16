@@ -1,13 +1,15 @@
 """
-Retry-After standardı: sağlayıcının "şu kadar sonra yeniden dene" başlığı tek yerde okunur (RFC 9110 10.2.3).
+Sağlayıcı çağrısının iki standardı: Retry-After başlığı ve deneme bütçesi.
 
-İstemci hız sınırında RateLimited(provider, retry_after=retry_after(başlık, clock.now())) yükseltir; feature tek kuralla
-karar verir. Saf: saat argümanla gelir, ağ yok.
+İstemci hız sınırında RateLimited(provider, retry_after=retry_after(başlık, clock.now())) yükseltir. Her dış çağrı
+run_attempts ile tek noktadan geçer. Saf: saat argümanla gelir, ağ yok.
 """
 
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+
+from app.core.errors import ProviderError, RateLimited, Unavailable
 
 LONGEST = 10.0**9   # saniye; daha uzun değer bu sayılır
 
@@ -35,3 +37,32 @@ def retry_after(value: str | None, now: datetime, cap: float | None = None) -> f
             when = when.replace(tzinfo=timezone.utc)
         seconds = max((when - now).total_seconds(), 0.0)
     return min(seconds, LONGEST if cap is None else max(float(cap), 0.0))
+
+
+# Yeniden deneme sayısı. İlk çağrı buna dahil değildir.
+ATTEMPT_BUDGET = {"lock": 0, "request": 1, "worker": 2}
+
+
+def attempt_budget(place: str) -> int:
+    """Çağrı yerinin yeniden deneme hakkı: kilit altında 0, istekte 1, worker'da 2."""
+    try:
+        return ATTEMPT_BUDGET[place]
+    except KeyError:
+        raise ValueError(f"deneme yeri yok: {place}") from None
+
+
+def run_attempts(place: str, op, translate):
+    """
+    Tek dış çağrı noktası. op sağlayıcıyı çağırır. translate istisnayı ProviderError ailesine çevirir.
+    Unavailable ve RateLimited bütçe bitene kadar yeniden denenir. Rejected ve Misconfigured ilk seferde çıkar.
+    Beklenen sağlayıcı sonucu (red, başarısız iade) op'un dönüş değeridir, istisna değildir.
+    """
+    retries = attempt_budget(place)
+    for i in range(retries + 1):
+        try:
+            return op()
+        except Exception as exc:
+            err = exc if isinstance(exc, ProviderError) else translate(exc)
+            if i == retries or not isinstance(err, (Unavailable, RateLimited)):
+                raise err
+    raise AssertionError("deneme döngüsü")

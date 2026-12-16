@@ -279,9 +279,12 @@ def _processes(src: Path, procs, apps: dict, raw_apps: dict, multi: bool, packag
             errors.append(f"processes.{name}: {{app, runs: [<katman/paket>], calls: [<süreç>]}} olmalı")
             continue
         good[name] = spec
-        unknown = sorted(set(map(str, spec)) - {"app", "runs", "calls"})
+        unknown = sorted(set(map(str, spec)) - {"app", "runs", "calls", "secrets"})
         if unknown:
-            errors.append(f"processes.{name}: bilinmeyen alan {', '.join(unknown)} (app, runs, calls)")
+            errors.append(f"processes.{name}: bilinmeyen alan {', '.join(unknown)} (app, runs, calls, secrets)")
+        got = spec.get("secrets")
+        if got is not None and not (isinstance(got, list) and all(isinstance(x, str) for x in got)):
+            errors.append(f"processes.{name}: secrets alan adlarının listesi olmalı")
         app = spec.get("app")
         if raw_apps and app is not None and str(app) not in raw_apps:
             errors.append(f"processes.{name}: app {app} apps'te yok")

@@ -72,6 +72,7 @@ Uçlar ve hata kodları backend'in akış dosyalarından (`arch/flows/`) gelir; 
 | U7 | `api.ts` uç çağırıyor ama `states.yaml` yok |
 | U8 | hata kodunun testi o kodu üretmiyor ya da metni denetlemiyor (sezgisel) |
 | U9, U10 | `emit`/`useEvent` ile `emits`/`listens` uyuşmuyor; hiçbir widget'ın yayınlamadığı olay dinleniyor |
+| D3 | satır başı `/** */` biçimi (tek satır, çok satır, modül açıklamasından sonra boş satır). `//` yorumu denetlenmez |
 
 ## Yeni widget açmak
 

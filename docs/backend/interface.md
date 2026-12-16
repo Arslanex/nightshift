@@ -9,12 +9,16 @@ Bu belge sistemin dış dünyaya açılan kapılarını anlatır: `interface/` (
 ```text
 interface/
 ├── http/       çekirdek: sunucu, hata tablosu (STATUS), security/. Rota yoktur; hiçbir özelliği bilmez.
-├── api/        yüzey: gerçek uçlar (routes/), oturum ve rol denetimi (deps.py)
-├── webhooks/   yüzey: sağlayıcıdan gelen çağrılar (providers/)
-└── cli/        yüzey: operatör komutları (HTTP kullanmaz)
+│   ├── api/        yüzey: gerçek uçlar (routes/), oturum ve rol denetimi (deps.py)
+│   ├── admin/      yüzey: iç ekip
+│   ├── webhooks/   yüzey: sağlayıcıdan gelen çağrılar (providers/)
+│   ├── realtime/   yüzey: açık bağlantı (channels/)
+│   └── mcp/        yüzey: ajan araçları (handlers/)
+├── cli/        çekirdek ve tek kapı: operatör komutları (commands/). HTTP kullanmaz.
+└── events/     çekirdek ve tek kapı: dış olay (topics/). HTTP kullanmaz.
 ```
 
-`http` bir kapı değil, HTTP kapılarının ortak makine dairesidir; `api`, `admin`, `webhooks`, `realtime` ve `mcp` onu kullanır. `cli` ve `events` HTTP kullanmaz. Yüzeyler `http`'nin içinde değil yanında durur, çünkü paket kimliği `katman/paket` (iki seviye) ve görev kilidi, paket kartı ve içe aktarma yönü bu birim üzerinden çalışır. Yüzeyleri `http/` altına almak ayrı ve büyük bir değişikliktir (yapılmadı; aşağıdaki karar tablosuna bak).
+`http` bir kapı değil, HTTP kapılarının ortak makine dairesidir. `api`, `admin`, `webhooks`, `realtime` ve `mcp` onun altındadır. Paket anahtarı iki seviyedir: `interface/api`. `cli` ve `events` tek kapıdır; işleyicileri çekirdeğin içindedir. İkinci bir kapı açılırsa `interface/cli/<kapı>/` olur ve anahtar `interface/<kapı>` kalır.
 
 ## Amaç
 
@@ -31,7 +35,7 @@ Aşağıdaki kararlar birbiriyle çelişmez; çelişki gibi görünen sorular bu
 | Soru | Karar | Neden |
 |---|---|---|
 | HTTP bir yüzey mi? | Hayır. `interface/http` **taşıma çekirdeğidir**: sunucu, ortak zincir, hata tablosu, `deps.py`, `security/`. Rota ve feature bilmez. | HTTP üstünden giren birden çok yüzey var (api, admin, webhooks, realtime, mcp); ortak olan tek yerde durur |
-| Yüzeyler `interface/http/<yüzey>/` altına girsin mi? | Şimdilik hayır (ertelendi, reddedilmedi). Klasör ağacı bağımlılığı daha doğru gösterirdi, ama paket kimliği iki seviyelidir (`katman/paket`); üçüncü seviye paket anahtarı, görev kilidi, paket kartı ve içe aktarma yönü denetimini değiştirir ve var olan projeler için taşıma ister | Ayrı bir sürümde, `layout migrate` taşıma adımıyla yapılacak iş |
+| Yüzeyler `interface/http/<yüzey>/` altına girsin mi? | HTTP kapıları girer: `api`, `admin`, `webhooks`, `realtime`, `mcp`. Paket anahtarı `interface/<kapı>` kalır. `cli` ve `events` tek kapıdır, `interface/<ad>` yerinde durur. | Klasör aileyi gösterir. Kilit, kart ve `--touch interface/api` iki seviye kalır. Eski yer `nightshift layout migrate` ile taşınır |
 | Webhook'lar api'nin içinde mi? | Hayır. `interface/webhooks` ayrı yüzey paketidir, api'nin yanında durur ve aynı çekirdeği kullanır | Kimlik doğrulaması (imza, oturum değil), zinciri (replay, dedupe), hata davranışı (hızlı 2xx) ve ölçeklenmesi farklı |
 | Ayrı paketse ayrı süreç mi? | Küçükken aynı süreç: `main.py` bütün HTTP yüzeylerini tek uygulamada önekleriyle bağlar. Büyüyünce ayrı süreç: `python -m app.main http webhooks`. Kod değişmez, yalnız dağıtım | Paket sınırı kodun sınırıdır, süreç sınırı dağıtımın; ikisi ayrı karar |
 | Yüzeyler birbirini kullanabilir mi? | Hayır (B2) | Bir yüzeyi ayrı sürece taşırken diğerlerini sürüklememek için |
@@ -58,7 +62,7 @@ Akış girişi örnekleri `arch/flows/<feature>/<kavram>.yaml` içindeki `entry:
 
 ### Her yüzey aynı şekildedir (A4)
 
-Başka dosya ya da klasör açılamaz:
+Başka dosya ya da klasör açılamaz. HTTP kapısında bu ağaç `interface/http/<yüzey>/` altındadır. `cli` ve `events` için `interface/<ad>/` altındadır.
 
 ```text
 interface/<yüzey>/
@@ -69,7 +73,7 @@ interface/<yüzey>/
 └── <işleyiciler>/<ad>.py   ince: girdi al, servisi çağır, dön
 ```
 
-`nightshift layout scaffold interface <yüzey>` yüzeyi `standards/backend/surfaces/<yüzey>/` şablonundan açar ve envantere yazar; yüzey adı kapalı listededir (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`, `http`). İlk kurulumda (`nightshift layout init`) yalnız `http` ve `api` açılır.
+`nightshift layout scaffold interface <yüzey>` yüzeyi `standards/backend/surfaces/<yüzey>/` şablonundan açar. HTTP kapısı `interface/http/<yüzey>/` altına, `cli` ve `events` `interface/<ad>/` altına yazılır. Yüzey adı kapalı listededir (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`, `http`). İlk kurulumda (`nightshift layout init`) yalnız `http` ve `api` açılır.
 
 ```bash
 nightshift layout scaffold interface webhooks

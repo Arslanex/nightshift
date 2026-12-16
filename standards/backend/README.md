@@ -46,16 +46,15 @@ bootstrap ─▶ infra, features                süreç ömürlü nesneleri bir 
 4. En az iki katman kullanır ya da standart onu her projede gerekli sayar.
 5. Seyrek değişir: herkes ona bağlı olduğu için değişikliği pahalıdır.
 
-**İskeletle gelenler:** `errors` (iş hatası tabanı `AppError` ve sağlayıcı hata ailesi `ProviderError`, `RateLimited`, `Unavailable`, `Rejected`, `Misconfigured`), `actor`, `events`, `clock` (zaman standardı: `Clock` protokolü, `SystemClock`, saat dilimi farkında UTC, ISO "Z" yazımı), `ids` (zaman sıralı UUIDv7: `new_id()`), `context` (istek ve iş bağlamı: istek kimliği, correlation, causation, aktör, kiracı; HTTP ara katmanı yazar, kayıt satırı ve olay zarfı okur), `retry` (`retry_after()`: Retry-After başlığından bekleme süresi; infra istemcileri kullanır).
+**İskeletle gelenler:** `errors` (iş hatası tabanı `AppError` ve sağlayıcı hata ailesi `ProviderError`, `RateLimited`, `Unavailable`, `Rejected`, `Misconfigured`), `actor`, `events`, `clock` (zaman standardı: `Clock` protokolü, `SystemClock`, saat dilimi farkında UTC, ISO "Z" yazımı), `ids` (zaman sıralı UUIDv7: `new_id()`), `context` (istek ve iş bağlamı: istek kimliği, correlation, causation, aktör, kiracı; HTTP ara katmanı yazar, kayıt satırı ve olay zarfı okur), `retry` (`retry_after()`, `attempt_budget()`, `run_attempts()`: başlık okuma ve taşıyıcının tek çağrı noktası), `pagination` (`PageRequest`, `Page`, `encode_cursor`, `decode_cursor`: ofset yok, imleç anahtar ve kimliktir).
 
-**İhtiyaç doğunca eklenenler** (iskelet getirmez; koşul oluşunca aynı şartlarla yazılır):
+**İskelet dışı modül** iskelet getirmez. Beş şart tutuyorsa girer. İzin listesi yoktur. İnsan `arch/decisions.yaml` kaydı yazar: `{subject: core:<modül>, choice: "<beş şartın kısa cevabı>"}`. `choice` içinde `her projede` yazılırsa dördüncü şart "standart her projede gerekli sayar" koluna düşer ve tek katman uyarısı susar. Kayıt yoksa, dosya katman import ediyorsa, ağ, dosya veya kayıt kurulumu yapıyorsa, ya da iki katmandan az kullanılıyorsa `CR` uyarır. İş kavramı ve seyrek değişme karar metnindedir. Aşağıdaki tablo örnektir, kapı değildir:
 
 | Modül | İçerik | Ne zaman |
 |---|---|---|
 | `backoff` | Üstel ve rastgele sapmalı bekleme süresi | ilk kendi kendine yeniden deneyen istemci |
 | `secret` | Yazdırılınca ve kayda düşünce değeri gizleyen tip; ayarlar sırları bununla taşır | ayarlarda ilk sır |
 | `redact` | E-posta, telefon, jeton maskeleme (saf) | kişisel veri işleyen ilk feature |
-| `pagination` | Sayfa tipi, imleç kodlama ve çözme | ikinci sayfalı liste ucu |
 | `values` | Teknik değer tipleri (normalize e-posta, https adresi, ülke kodu) | aynı değer iki katmanda doğrulanınca |
 | `health` | Hazırlık denetimi protokolü | birden çok dış bağımlılık hazırlığa girince |
 | `idempotency` | Girdiden kararlı idempotens anahtarı | webhook ve worker aynı anahtarı kullanınca |
@@ -144,7 +143,7 @@ SQL profilinde ek olarak: feature `session.add/execute/…` çağırmaz, veritab
 |---|---|
 | Girdi alıp karar veriyor, I/O yok mu? | Saf kural paketi: `nightshift layout scaffold lib <ad> --kind pure` |
 | Karar verirken çalışmanın ortasında dış iş gerekiyor mu (LLM çağrısı, arama, ilerleme bildirimi), ya da karar birden çok aşamadan geçiyor mu? | Motor: `--kind engine`; dış iş port ile, uygulaması feature'da. Portsuz motor olabilir (yalnız aşamalı saf hesap) |
-| Kriptografik sır, tuz, kimlik üretmek mi? | Üretim feature ya da infra'da; lib üretilmiş değeri argümanla alır (hesaplama ve doğrulama lib'de kalır) |
+| Kriptografik sır, tuz, kimlik üretmek mi? | Üretim feature ya da infra'da; lib üretilmiş değeri argümanla alır. Politika, özet doğrulama ve jeton imzası lib'dedir (`PasswordProblem`, `PasswordHasher`, `TokenSigner`). Ayrıntı [lib.md](../../docs/backend/lib.md) |
 | `async` mı? | Tür ölçütü değildir. Saf kural paketi varsayılan olarak senkrondur; tür I/O ihtiyacına göre seçilir |
 
 **Saf kural paketi (`pure`):** konu başına bir modül (`refunds.py`, `upgrades.py`), ortak tipler `types.py`'de. Modüller birbirini kullanabilir, döngü kurmaz. Port ve alt paket yoktur: port ya da aşama gerekiyorsa paket motordur; konular birbirinden bağımsız kaldıkça paket saf kalır, büyüyorsa ikiye ayrılır.
@@ -172,7 +171,12 @@ Terimler: **paket kökü** = `lib/<ad>/__init__.py`; **kök yardımcısı** = k�
 5. **Port yalnız çalışmanın ortasındaki dış iş içindir (inceleme).** Girdi önceden yüklenip argümanla verilebiliyorsa port açılmaz. Port tek gerçek uygulamalı olabilir: `testing.py`'deki test çifti ikinci uygulama sayılır. Saat bir porttur (`ports.py`'de `Clock`, kurucudan gelir, testte `FixedClock`); tek bir "şimdi" yetiyorsa argüman da olur. Rastgele değer argümanla gelir. Port çağrısı (LLM gibi) servisin transaction'ı dışında yapılır: kilit → yükle → motor → kaydet.
 6. **Motor durumsuzdur (inceleme).** Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir, onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
 
-7. **Port sözleşmesi (inceleme).** Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının (`adapters.py`, altındaki `infra` istemcisi) işidir; lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (ör. `LlmUnavailable`) fırlatır; motor bu istisnaya göre karar verir (aşamayı atla, sonuçta "eksik" işaretle). İptal: uzun port çağrısı `async` ise iptal (görev iptali) yukarı geçer, motor yakalamaz.
+7. **Port sözleşmesi (inceleme).** Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının (`adapters.py`, altındaki `infra` istemcisi) işidir; lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (ör. `LlmUnavailable`) fırlatır. İptal: uzun port çağrısı `async` ise iptal (görev iptali) yukarı geçer, motor yakalamaz.
+8. **Asıl çağrı ve yardımcı adım (inceleme).** Asıl çağrı düşünce istisna çağırana çıkar. Yardımcı adım turu bozmaz. Sonuçta `degraded` listesi durur. Tek "eksik" bayrağı yetmez.
+9. **İlerleme portu (inceleme).** `ProgressSink` hatası yutulur, kararı ve `degraded` listesini değiştirmez. Yutma dardır (`EX`).
+10. **Yan yana aşama (inceleme).** Birbirinin çıktısına bakmayan aşamaları cephe yan yana koşturabilir. Aşamalar birbirini import etmez. Sıra `engine.py`'dedir.
+
+Tek çağrı bozuksa lib istisna fırlatır. Bütün bir belge denetleniyorsa ihlal listesi döner. Boş liste serbest demektir. Aynı fonksiyon ikisini birden yapmaz. Ayrıntı [lib.md](../../docs/backend/lib.md).
 
 **`testing.py` (LK):** yalnız testler kullanır; üretim kodu import etmez, adları `__all__`'da yer almaz. Testler kaynak ağacının dışındadır, L3 onlara uygulanmaz: `from app.lib.<ad>.testing import FixedClock` ile alırlar.
 

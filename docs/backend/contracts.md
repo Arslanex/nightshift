@@ -299,7 +299,7 @@ Yüksek riskli iş sınıfında (onay isteyen alan) her akış dosyası değişi
 
 ## API sözleşmesi
 
-Dış sözleşme feature'ın `schema.py` dosyasındaki `*In` ve `*Out` sınıflarıdır. OpenAPI çatı tarafından bunlardan üretilir, elle yazılmaz. İstemciler (tarayıcı, mobil, başka servis) bu sınıflara göre yazılmıştır; bu yüzden değişiklik ikiye ayrılır: geriye uyumlu (serbest) ve kırıcı (onay).
+Dış sözleşme feature'ın `schema.py` dosyasındaki `*In` ve `*Out` sınıflarıdır. `nightshift layout openapi` bu sınıflardan OpenAPI 3 bileşenlerini üretir (`components.schemas`). Alan satırındaki `# contract: <ad>.<kural>` kimliği özelliğin `x-contract` alanına yazılır; bu, `CT` ile aynı kimliktir. `paths` boştur: uçları çatı üretir. Belge elle yazılmaz ve onayın kaynağı değildir. İstemciler (tarayıcı, mobil, başka servis) bu sınıflara göre yazılmıştır; kırıcı değişiklik hâlâ `schema_breaks` ile `*In`/`*Out` alanlarını karşılaştırır ve `nightshift close` insan onayı ister.
 
 ### Kırıcı değişiklik tespiti
 

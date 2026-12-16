@@ -1,5 +1,50 @@
 # Değişiklik günlüğü
 
+## 1.27.0
+
+- `nightshift plan slice <faz> <feature>` FR'leri karşılayan akışlardan görev kurar. Depo ve lib `uses`'tan gelir. Tek `check` ve lib yoksa gerekçe `serviste: tek kontrol` olur. Aynı feature'ın akışları tek feature görevinde toplanır. HTTP girişi `interface/api` görevini açar. `job` ve `schedule` yüzey açmaz. Karşılanmayan FR görev olmaz. Tahta aktif fazda feature ve akışı gösterir. Güvenlik birikimi tek satırdır.
+
+## 1.26.0
+
+- Feature görev kartı üç bağ basar. `akış` kendi paketi, `karar` bağlı lib paketi ya da `serviste` gerekçesi, `kayıt` bağlı infra paketi. Akışta `check` varken karar yoksa `plan check` uyarır. Writer hesabı ve SQL'i bu satırın dışına yazmaz.
+
+## 1.25.0
+
+- Writer ilk teslimde `layout check`, `verify` ve kapı hatalarını yerinde düzeltir. Düzeltmeden önce kökü yazar ve yalnız o satırı değiştirir. Komşu dosyayı ve testi deneme için değiştirmez. Aynı hata ikinci kez çıkarsa baştan yazmaz, durur. `max_rounds` bu ilk yazımı saymaz. O sınır tester ve reviewer raporundan sonraki turdur. O turda bulgular yine köküne inerek düzeltilir.
+
+## 1.24.0
+
+- Sayfalama iskelettedir: `core/pagination.py`. `PageRequest` ve `Page`. İmleç sıra anahtarı ile kimliği taşır. Ofset yoktur. Limit 20, tavan 100. Depo `PageRequest` alır, `limit + 1` okur, `Page` döner. `limit` ve `cursor` `*In` gövdesine yazılmaz. Karar kaydı istenmez.
+
+## 1.23.0
+
+- Lib'de üç yol tarif edildi. Tek bozuk çağrı istisnadır. Bütün bir belgenin denetimi ihlal listesidir. Boş liste serbest demektir. Motorun asıl çağrısı düşünce istisna çıkar. Yardımcı adım `degraded` listesine yazılır ve turu bozmaz. İlerleme portunun hatası yutulur. Birbirine bakmayan aşamalar cephede yan yana koşar. Parola politikası, özet doğrulama ve jeton imzası lib'dedir. Anahtar kurucudan gelir. Sır üretimi lib'de değildir. Yeni denetim kodu ve iskelet paketi yok.
+
+## 1.22.0
+
+- Infra sınırı dört mekanizmadır. Taşıyıcı bir sözleşme ve kip seçen kurucudur. Her dış çağrı `core.retry.run_attempts` içinden geçer: kilit altında yeniden deneme yok, istekte bir, worker'da iki. Yalnız `Unavailable` ve `RateLimited` yeniden denenir. Beklenen sağlayıcı sonucu dönüş tipinin durumudur. `UnitOfWork` salt okunur açılır ve `after_commit` sırasını commit'ten sonra koşar. Sayfa ofset değildir: anahtar ve kimlik, `limit + 1`. Sayfa tipi ikinci sayfalı listeye kadar çekirdeğe girmez.
+
+## 1.21.0
+
+- Çekirdeğe giren modül sabit listeden seçilmez. İskelet (`errors`, `actor`, `events`, `clock`, `ids`, `context`, `retry`) karar istemez. İskelet dışı `core/<modül>.py`, `arch/decisions.yaml` içinde `subject: core:<modül>` ister. `layout check` katman import'unu, ağ, dosya ve kayıt kurulumunu, tek katman kullanımını `CR` uyarısı olarak yazar. `choice` içinde "her projede" tek katman uyarısını susturur. Karar yoksa uyarı durur. Kod taşınmaz.
+
+## 1.20.0
+
+- HTTP kapıları (`api`, `admin`, `webhooks`, `realtime`, `mcp`) `interface/http/<kapı>/` altındadır. Paket anahtarı `interface/<kapı>` kalır. `cli` ve `events` tek kapıdır, yerinde durur. `layout migrate` eski klasörü taşır ve `app.interface.<kapı>` import'unu `app.interface.http.<kapı>` yapar. `--dry-run` yazmaz. Kapı iki yerde birden duruyorsa taşıma yazılmaz.
+
+## 1.19.0
+
+- `DG`: `Settings.debug` varken `production_problems` bu ada bakmıyorsa uyarı. `production` ve `staging`'te açık debug kabul edilmez. `development`'ta bakılmaz. Alan yoksa denetim yoktur. Eşlemeli yerleşimde bakılmaz. `PG` sır alanlarında kalır.
+
+## 1.18.0
+
+- `uygulama:katman/paket` adresi o uygulamanın paket klasörünü seçer (`backend:infra/store`). İki adres aynı klasöre inerse `plan check` durur ve iki adresi de yolu da yazar.
+- Faz kapanışı, değişen sözleşmenin `source:` belgelerini kapanış kaydına ve özete yazar. İş kapanışındaki not durur. Liste fazı tutmaz.
+- `arch/system.yaml` süreç kaydındaki `secrets` listesi, o sürecin denetleyeceği `Settings` sır alanlarını seçer. `ensure_production(settings, only)` ve `production_problems` yalnız o adlara bakar. Liste yoksa her süreç bütün sırları denetler (`PG` uyarısı). `debug` 1.19.0'da `DG`.
+- `nightshift layout openapi`, `features/**/schema.py` içindeki `*In`/`*Out` sınıflarından OpenAPI bileşenlerini üretir. `# contract:` kimliği `x-contract` olur. Kırıcı değişiklik onayı `schema_breaks` ile aynı kalır.
+- D3, `.ts` ve `.tsx` dosyalarında satır başındaki `/** */` açıklamasına da bakar. `//` yorumu docstring sayılmaz. Eşlemeli yerleşimde denetlenmez.
+- MN uyarısı: akışın karşıladığı FR'nin `does` cümlesindeki bir sözcük, bağlı testin adında ya da gövdesinde yoksa test gereksinimle örtüşmüyor sayılır. Testi bulunamayan dala bakmaz.
+
 ## 1.17.0
 
 **Kapanış kapıları**
@@ -13,7 +58,7 @@
 **Sözleşmeler ve belgeler (issue #5, sekizinci ve dokuzuncu dilim)**
 - `arch/contracts/<ad>.yaml` (kimlikli `rules`; uygulamanın kendi klasöründe ya da kökte ürün düzeyinde). Koddaki sabit `# contract: <ad>.<kural>` ile bağlanır; yeni `CT` kuralı değeri karşılaştırır (hata: kimlik yok, değer farklı, dosya bozuk; uyarı: bağsız kural). Sözleşme değişikliği `close`'da insan onayı ister; guard alt ajanın `arch/contracts/` yoluna Bash ile yazmasını engeller (yol sınırıyla: `search/contracts.py` serbest). Kararda `contract: <kimlik>` alanı kuralı anar (`DC` uyarısı).
 - `docs/**/*.md` bağlayıcı olmayan insan belgeleridir; başlığında `source: <sözleşme>` yazan belge, o sözleşme değişince `nightshift close` çıktısında "gözden geçirilmeli" notuyla listelenir.
-- Yapılmayan: API sözleşmesinin OpenAPI çıktısından türetilmesi; faz kapanışında belge listesi (yalnız `close` notu). Sözleşme kimliğine bağlı test `layout verify`'da artık zorunlu.
+- Yapılmayan: yok. Sözleşme kimliğine bağlı test `layout verify`'da zorunlu. OpenAPI bileşenleri 1.18.0'da `layout openapi` ile `*In`/`*Out` sınıflarından türer. Faz kapanışındaki belge listesi 1.18.0'da kapanış kaydına yazılır.
 
 **Özellik görünümü (issue #5, yedinci dilim)**
 - Yeni `nightshift layout feature <özellik>`: özelliğin FR'leri ve karşılayan akışları, akışların girişleri, onları çağıran frontend widget'ları (`states.yaml` `calls.*.endpoint`), planın o özelliğe dokunan görevleri ve eksikler (karşılanmayan FR, hiçbir widget'ın çağırmadığı uç) tek ekranda. Bağlar mevcut alanlardan türetilir (FR `feature`, akış feature klasörü, uç eşleşmesi); yeni şema alanı yoktur. Salt okuma.
@@ -33,7 +78,7 @@
 - Kökte bildirim yokken `layout check` kök `arch/system.yaml`'ı denetler (`── arch (ürün) ──`; `--json` çıktısında `arch` anahtarı).
 - `nightshift show W-xxxx --for <rol>` işin dokunduğu uygulamaları, bildirim dosyalarını ve komutların koşacağı klasörü söyler (`uygulamalar:` satırı).
 - `inherits` gerekmedi: uç akışında bağımlılığın hata kodları `from: entry` ile çözülür. Sözleşmeler, karar kapsamı ve `docs/` bu sürümde yazıldı.
-- Yapılmayan: `app:paket` adresiyle iki kaynak haritalı uygulamanın aynı planda paket çakışması.
+- `app:paket` çakışması 1.18.0'da: aynı klasöre inen iki adres `plan check`'i durdurur.
 
 **Düzeltme: close, hedef dalı birleştirmiş işi yanlış ölçüyordu (issue #17)**
 - `nightshift close` işin kendi değişikliğini kayıttaki `base` yerine, iş dalına hedef dal birleştiyse ortak atadan ölçer; kapsam dışı dosya listesi, onay gerekçesi, akış kapısı, türetilen dosya talimatı ve ortak kayıt denetimi aynı tabanı kullanır. Başka işin zaten birleşmiş ve onaylanmış değişikliği artık bu işin gerekçesine girmez. İş dalı hedefe elle birleştirilmişse eski taban kalır, kapılar boşa düşmez.
@@ -41,12 +86,12 @@
 **Üretim açılış denetimi (PG)**
 - İskelet `config/checks.py` ve `Settings.app_env` ile gelir; `bootstrap.start()` `ensure_production` çağırır. `production`'da (ve bilinmeyen ortam adında) zayıf sırla süreç açılmaz, `staging` yalnız uyarır. İletiler yalnız ayar adını taşır. Ayrıntı: `docs/backend/rules.md` PG.
 - Yeni uyarı PG: `Settings`'te sır alanı (`*_secret`, `*_key(s)`, `*_token`, `*_password`) var ama `app_env`, `production_problems` ya da `ensure_production` çağrısı eksik.
-- Yapılmayan: sır alanının hangi süreçte gerektiğine göre ayrı denetim (her süreç tüm sırları denetler); sır olmayan ayarlar (ör. `DEBUG`) için kural.
+- Yapılmayan: yok. Süreç başına sır listesi 1.18.0'da `processes.<ad>.secrets`. `debug` 1.19.0'da `DG`.
 
 **Docstring biçimi (D3)**
 - Yeni hata kodu D3: docstring `"""` ile yazılır; tek satırlık metin tek satırda, çok satırlı metinde açan ve kapayan `"""` kendi satırında; modül docstring'inden sonra tam bir boş satır (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Dosya başına her türün ilki bildirilir; eşlemeli (`layout: mapped`) projede denetlenmez. Eski projede çıkan ihlaller `layout baseline` ile tabana alınır.
 - Bütün iskelet şablonları, `standards/` ve `examples/` yeni biçime çevrildi; yazar ajan talimatına satır eklendi (`agents/writer.md`).
-- Yapılmayan: TypeScript (frontend) docstring biçimi; yüzeyleri `interface/http/` altına almak (ertelendi, `docs/backend/interface.md`).
+- Yapılmayan: `scaffold`'un `main.py` yüzey listesine satır eklemesi, realtime için şablon kimlik ara katmanı. Yüzeylerin `interface/http/<kapı>/` altına alınması 1.20.0'da. TypeScript docstring biçimi 1.18.0'da.
 
 ## 1.16.0
 
@@ -104,7 +149,7 @@ Plan onaylandıktan sonra fazlar sorusuz, tekrarsız ve çelişkisiz yürür. He
 
 **Yapılmayanlar**
 - Tek `.claude` ile uygulama başına `arch/` ([#5](https://github.com/Arslanex/nightshift/issues/5)'in özü): 1.17.0'da yapıldı.
-- Test ile gereksinim arasında anlam denetimi. Ölçümde doğrulanmış uyuşmazlık çıkmadı.
+- Test ile gereksinim arasında anlam denetimi: 1.18.0'da `MN` uyarısı. Ölçümde doğrulanmış uyuşmazlık çıkmamıştı; uyarı, bağlı test FR cümlesiyle örtüşmeyince söyler.
 - Giriş ucu sonraki görevdeyken `from: entry` dalının test bağının o göreve ertelenmesi: 1.17.0'da yapıldı.
 - Ortam kapılı takımda faz kapanışı mutasyonu: 1.17.0'da `down` adımından önce koşar.
 
@@ -151,7 +196,7 @@ HTTP çekirdeği feature bilmez: paylaşılan güvenlik yapı taşları çekirde
 - Websocket: `errors.close_code(kod)` = 4000 + HTTP durumu (5xx ya da tabloda yoksa 1011). realtime bağlantıyı önce kabul eder, iş hatasında bu kodla kapatır, istemci ayrılınca kanal akışını kapatır. Belge: çekirdek zinciri websocket'e dokunmaz; kimlik ve Origin denetimi realtime'ın kendi ara katmanında, el sıkışmada.
 - Belgeler: çekirdek ve yüzeylerin tek uygulama olduğu çizim, üç seviyeli ara katman, `caller` örnekleri yüzeyin `deps.py`'sinde ve `bearer` ile.
 - Var olan projede geçiş (elle): `standards/backend/surfaces/http/security/` klasörünü `interface/http/security/`'ye kopyala; `interface/api/deps.py` aç; `interface/http/deps.py`'deki `caller` ve feature import'larını oraya taşı, rotaların import'unu güncelle. B2 uyarısı kalmayınca tamam.
-- Yapılmayanlar: yüzeylerin `interface/http/<yüzey>/` altına taşınması ve geçiş komutu, `scaffold`'un `main.py` yüzey listesine satır eklemesi, realtime için şablon kimlik ara katmanı.
+- Yapılmayanlar: `scaffold`'un `main.py` yüzey listesine satır eklemesi, realtime için şablon kimlik ara katmanı. HTTP kapılarının `interface/http/<kapı>/` altına alınması 1.20.0'da.
 
 ## 1.11.0
 

@@ -550,6 +550,35 @@ class CoreStandards(unittest.TestCase):
         self.assertEqual(len([f for f, _ in cr if f.endswith("helpers.py")]), 2, cr)
         self.assertTrue(any(f.endswith("core/week.py") for f, _ in cr), cr)
 
+    def test_extra_core_module_needs_a_decision_and_two_layers(self):
+        p = Proj(std="backend", profile="sql")
+        p.write("src/app/core/jobs.py", "class Claimed:\n    pass\n")
+        cr = [m for _, f, m in p.check()[1] if "core/jobs.py" in f]
+        self.assertTrue(any("core:jobs" in m for m in cr), cr)
+        self.assertTrue(any("tek katman" in m for m in cr), cr)
+        p.scaffold("features", "orders", "flat")
+        p.write("src/app/features/orders/helpers.py", "from app.core.jobs import Claimed\n")
+        p.write("src/app/worker/kinds.py", "from app.core.jobs import Claimed\n")
+        cr = [m for _, f, m in p.check()[1] if "core/jobs.py" in f]
+        self.assertTrue(any("core:jobs" in m for m in cr), cr)
+        self.assertFalse(any("tek katman" in m for m in cr), cr)
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: core:jobs, choice: \"iki katman, giriş-çıkış yok\"}\n")
+        self.assertFalse([m for _, f, m in p.check()[1] if "core/jobs.py" in f])
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: core:jobs, choice: \"eski\", status: superseded}\n")
+        self.assertTrue(any("core:jobs" in m for _, f, m in p.check()[1] if "core/jobs.py" in f))
+
+    def test_core_io_layer_import_and_every_project(self):
+        p = Proj(std="backend", profile="sql")
+        p.scaffold("features", "orders", "flat")
+        p.write("src/app/core/money.py", "import socket\nfrom app.features.orders.schema import OrderIn\n")
+        p.write("arch/decisions.yaml", "decisions:\n  - {subject: core:money, choice: \"her projede gerekli\"}\n")
+        cr = [m for _, f, m in p.check()[1] if "core/money.py" in f]
+        self.assertTrue(any("ağ" in m for m in cr), cr)
+        self.assertTrue(any("uygulama katmanı" in m for m in cr), cr)
+        self.assertFalse(any("tek katman" in m or "kararı yok" in m for m in cr), cr)
+        p.write("src/app/core/money.py", "class Amount:\n    pass\n")
+        self.assertFalse([m for _, f, m in p.check()[1] if "core/money.py" in f])
+
     def test_telemetry_scaffold_brings_context_on_older_projects(self):
         p = Proj(std="backend", profile="sql")
         for f in ("core/context.py", "infra/telemetry/__init__.py", "infra/telemetry/logs.py"):
@@ -573,6 +602,57 @@ class CoreStandards(unittest.TestCase):
                 "print(e.correlation_id, e.causation_id)\n")
         out = subprocess.run([sys.executable, "-c", code], cwd=p.root / "src", capture_output=True, text=True)
         self.assertEqual(out.stdout.split("\n")[:2], ["eksik ortam değişkenleri: DATABASE_URL", "c1 r1"], out.stderr)
+
+    def test_attempt_budget_retries_only_unavailable(self):
+        p = Proj(std="backend", profile="sql")
+        code = (
+            "from app.core.errors import Rejected, Unavailable\n"
+            "from app.core.retry import attempt_budget, run_attempts\n"
+            "print(attempt_budget('lock'), attempt_budget('request'), attempt_budget('worker'))\n"
+            "n = {'c': 0}\n"
+            "def op():\n"
+            "    n['c'] += 1\n"
+            "    raise Unavailable('x')\n"
+            "try:\n"
+            "    run_attempts('request', op, lambda e: e)\n"
+            "except Unavailable:\n"
+            "    print(n['c'])\n"
+            "n['c'] = 0\n"
+            "try:\n"
+            "    run_attempts('lock', op, lambda e: e)\n"
+            "except Unavailable:\n"
+            "    print(n['c'])\n"
+            "def reject():\n"
+            "    raise Rejected('x')\n"
+            "try:\n"
+            "    run_attempts('worker', reject, lambda e: e)\n"
+            "except Rejected:\n"
+            "    print('rejected')\n"
+        )
+        out = subprocess.run([sys.executable, "-c", code], cwd=p.root / "src", capture_output=True, text=True)
+        self.assertEqual(out.stdout.split(), ["0", "1", "2", "2", "1", "rejected"], out.stderr)
+        text = (p.root / "src/app/infra/database/uow.py").read_text()
+        self.assertIn("after_commit", text)
+        self.assertIn("SET TRANSACTION READ ONLY", text)
+        self.assertIn("set_config('app.tenant_id', :t, true)", text)
+
+    def test_pagination_is_skeleton_and_cursor_roundtrips(self):
+        p = Proj(std="backend", profile="sql")
+        self.assertTrue((p.root / "src/app/core/pagination.py").is_file())
+        self.assertFalse([m for _, f, m in p.check()[1] if "pagination" in f and "kararı yok" in m])
+        code = (
+            "from app.core.pagination import PageRequest, decode_cursor, encode_cursor\n"
+            "token = encode_cursor('2026-01-01T00:00:00Z', 'id-1')\n"
+            "print(*decode_cursor(token))\n"
+            "print(PageRequest(limit=500).limit, PageRequest(limit=0).limit)\n"
+            "print(hasattr(PageRequest(), 'offset'))\n"
+            "try:\n"
+            "    decode_cursor('nope')\n"
+            "except ValueError:\n"
+            "    print('bozuk')\n"
+        )
+        out = subprocess.run([sys.executable, "-c", code], cwd=p.root / "src", capture_output=True, text=True)
+        self.assertEqual(out.stdout.split(), ["2026-01-01T00:00:00Z", "id-1", "100", "20", "False", "bozuk"], out.stderr)
 
 
 class ClientShape(unittest.TestCase):
@@ -765,6 +845,75 @@ class ClientShape(unittest.TestCase):
         c.unlink()
         self.assertTrue(pg(), pg())
 
+    def test_pg_binds_secret_fields_to_a_process(self):
+        p = Proj(std="backend", profile="sql")
+        f = p.root / "src/app/config/settings.py"
+        f.write_text(f.read_text().replace(
+            '    log_level: str = "INFO"\n',
+            '    log_level: str = "INFO"\n    session_secret: str = "x"\n    api_key: str = "y"\n'))
+        pg = lambda: [m for r, _, m in p.check()[1] if r == "PG"]
+        self.assertEqual(pg(), [])
+        sysf = p.root / "arch/system.yaml"
+        sysf.write_text("processes:\n  api: {runs: [interface/api]}\n  worker: {runs: [worker]}\n")
+        self.assertTrue(any("secrets listesi taşımıyor" in m and "session_secret" in m for m in pg()), pg())
+        sysf.write_text(
+            "processes:\n  api: {runs: [interface/api], secrets: [session_secret]}\n"
+            "  worker: {runs: [worker], secrets: [nope]}\n")
+        text = " ".join(pg())
+        self.assertIn("api_key", text)
+        self.assertIn("nope", text)
+        sysf.write_text("processes:\n  api: {runs: [interface/api], secrets: [session_secret, api_key]}\n")
+        self.assertEqual(pg(), [])
+        env = {**os.environ, "PYTHONPATH": str(p.root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        probe = (
+            "import json\nfrom dataclasses import replace\n"
+            "from app.config.checks import production_problems\n"
+            "from app.config.settings import Settings\n"
+            "s = replace(Settings(), app_env='production')\n"
+            "print(json.dumps(production_problems(s, {'api_key'})))\n"
+        )
+        res = subprocess.run([sys.executable, "-c", probe], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        got = json.loads(res.stdout)
+        self.assertTrue(any(x.startswith("API_KEY") for x in got), got)
+        self.assertFalse(any("SESSION" in x for x in got), got)
+
+    def test_dg_warns_only_when_debug_is_unchecked(self):
+        p = Proj(std="backend", profile="sql")
+        env = {**os.environ, "PYTHONPATH": str(p.root / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+        probe = (
+            "import json\nfrom dataclasses import replace\n"
+            "from app.config.checks import production_problems\n"
+            "from app.config.settings import Settings\n"
+            "base = dict(app_env='production')\n"
+            "out = {\n"
+            "  'on': production_problems(replace(Settings(), **base, debug=True), set()),\n"
+            "  'off': production_problems(replace(Settings(), **base, debug=False)),\n"
+            "  'dev': production_problems(replace(Settings(), debug=True)),\n"
+            "  'word': production_problems(replace(Settings(), **base, debug='true'), set()),\n"
+            "}\n"
+            "print(json.dumps(out))\n"
+        )
+        res = subprocess.run([sys.executable, "-c", probe], cwd=p.root, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        got = json.loads(res.stdout)
+        self.assertTrue(any(x.startswith("DEBUG") for x in got["on"]), got["on"])
+        self.assertFalse(any(x.startswith("DEBUG") for x in got["off"]), got["off"])
+        self.assertEqual(got["dev"], [])
+        self.assertTrue(any(x.startswith("DEBUG") for x in got["word"]), got["word"])
+        dg = lambda: [m for r, _, m in p.check()[1] if r == "DG"]
+        f = p.root / "src/app/config/settings.py"
+        f.write_text(f.read_text().replace("    debug: bool = False            # production'da True olamaz (DG); sır alanı değildir\n", ""))
+        self.assertEqual(dg(), [])
+        f.write_text(f.read_text().replace('    log_level: str = "INFO"\n', '    log_level: str = "INFO"\n    debug: bool = False\n'))
+        self.assertEqual(dg(), [])
+        c = p.root / "src/app/config/checks.py"
+        c.write_text(c.read_text().replace("debug", "trace"))
+        self.assertTrue(dg() and "Settings.debug" in dg()[0], dg())
+        man = p.root / "arch/architecture.yaml"
+        man.write_text(man.read_text() + 'layout: mapped\nmap:\n  - "clients/{name}.py infra/{name}/sender.py"\n')
+        self.assertEqual(dg(), [])
+
     def test_ex_warns_on_silent_broad_except(self):
         ex = lambda src: [m for r, _, m in sorted(lay.except_warnings({"infra/x/a.py": src})) if r == "EX"]
         self.assertEqual(len(ex("try:\n    f()\nexcept Exception:\n    pass\n")), 1)            # sessiz
@@ -801,12 +950,12 @@ class HttpKernel(unittest.TestCase):
         p = Proj(std="backend", profile="sql")
         for f in ("security/__init__.py", "security/bearer.py", "security/signature.py"):
             self.assertTrue((p.root / "src/app/interface/http" / f).is_file(), f)
-        self.assertTrue((p.root / "src/app/interface/api/deps.py").is_file())
+        self.assertTrue((p.root / "src/app/interface/http/api/deps.py").is_file())
         lay.scaffold(p.root, "interface", "admin", None, "first")
-        self.assertTrue((p.root / "src/app/interface/admin/deps.py").is_file())
+        self.assertTrue((p.root / "src/app/interface/http/admin/deps.py").is_file())
         p.scaffold("features", "identity", "flat")
         imp = "from app.features.identity import IdentityService\n"
-        p.write("src/app/interface/api/deps.py", imp)   # yüzey: serbest
+        p.write("src/app/interface/http/api/deps.py", imp)   # yüzey: serbest
         errors, warns = p.check()
         self.assertFalse([e for e in errors if e[0] in ("A4", "B2")], errors)
         self.assertFalse([w for w in warns if w[0] == "B2"], warns)
@@ -814,7 +963,27 @@ class HttpKernel(unittest.TestCase):
         p.write("src/app/interface/http/middleware/audit.py", imp)
         b2 = [w for w in p.check()[1] if w[0] == "B2"]
         self.assertEqual(sorted(w[1] for w in b2), ["interface/http/middleware/audit.py", "interface/http/security/bearer.py"], b2)
-        self.assertIn("interface/api/deps.py", b2[0][2])
+        self.assertIn("interface/http/api/deps.py", b2[0][2])
+
+    def test_http_door_keeps_its_package_name_and_migrate_dry_run_writes_nothing(self):
+        self.assertEqual(lay.pkg_of("interface/http/api/routes/x.py"), "api")
+        self.assertEqual(lay.pkg_of("interface/http/server.py"), "http")
+        self.assertEqual(lay.pkg_of("interface/cli/commands/x.py"), "cli")
+        self.assertEqual(lay.pkg_of("interface/events/topics/x.py"), "events")
+        p = Proj(std="backend", profile="sql")
+        old = p.root / "src/app/interface/admin"
+        old.mkdir()
+        (old / "__init__.py").write_text("from app.interface.admin import door\n")
+        (old / "app.py").write_text("HANDLERS = []\n")
+        notes = lay.migrate(p.root, True)
+        self.assertTrue(any("admin" in n for n in notes), notes)
+        self.assertTrue((old / "__init__.py").is_file())
+        self.assertFalse((p.root / "src/app/interface/http/admin").exists())
+        both = p.root / "src/app/interface/http/admin"
+        both.mkdir()
+        notes = lay.migrate(p.root, False)
+        self.assertTrue(any("hem eski yerde" in n for n in notes), notes)
+        self.assertTrue((old / "__init__.py").is_file())
 
     def test_security_and_close_code_templates(self):
         base = PKG / "standards/backend/surfaces/http"
@@ -1738,6 +1907,24 @@ class AppsJobGate(unittest.TestCase):
         f = self.root / "backend/src/app/config/limits.py"
         f.write_text(f'"""Sınırlar."""\n{line}\n')
 
+    def test_openapi_derives_in_out_and_keeps_the_contract_id(self):
+        doc = lay.derive_openapi({
+            "features/billing/schema.py":
+                "class PlanOut:\n"
+                "    price: int  # contract: billing.price\n"
+                "    note: str | None = None\n"
+                "class PlanIn:\n"
+                "    name: str\n"
+                "    seats: int = 1\n",
+        })
+        out = doc["components"]["schemas"]["PlanOut"]
+        inn = doc["components"]["schemas"]["PlanIn"]
+        self.assertEqual(out["properties"]["price"], {"type": "integer", "x-contract": "billing.price"})
+        self.assertEqual(out["required"], ["price"])
+        self.assertEqual(out["properties"]["note"]["nullable"], True)
+        self.assertEqual(inn["required"], ["name"])
+        self.assertEqual(doc["paths"], {})
+
     def test_contract_binding_matches_value_and_unknown_or_changed_values_fail(self):
         self.write_contract()
         self.bind("LIMIT = 2000  # contract: feed.members.limit")
@@ -2491,6 +2678,20 @@ class Requirements(unittest.TestCase):
                 "  steps: []\n  outcomes:\n    ok: {returns: ApplicationOut, test: test_submit}\n")
         self.assertIn("akış applications.applications.submit: satisfies FR-0099 requirements'ta yok", self.rq(p)[0])
 
+    def test_meaning_warns_when_the_linked_test_misses_the_requirement(self):
+        p = self.project(self.PLAN)
+        p.write("arch/requirements.yaml",
+                "actors: [student]\nrequirements:\n"
+                "  - {id: FR-0001, feature: applications, actor: student, does: \"başvuruyu gönderir\", phase: P1}\n")
+        p.write("arch/flows/applications/applications.yaml",
+                "submit:\n  entry: POST /v1/applications\n  service: ApplicationService.submit\n  satisfies: [FR-0001]\n"
+                "  steps: []\n  outcomes:\n    ok: {returns: ApplicationOut, test: test_submit}\n")
+        p.write("tests/test_submit.py", "def test_submit():\n    assert True\n")
+        mn = lambda: [m for r, _, m in p.check()[1] if r == "MN"]
+        self.assertTrue(any("FR-0001" in m and "gönderir" in m for m in mn()), mn())
+        p.write("tests/test_submit.py", "def test_submit():\n    assert 'gönderir' == 'gönderir'\n")
+        self.assertEqual(mn(), [])
+
     def test_reqs_summary_gives_the_approval_screen_facts(self):
         p = self.project(self.PLAN)
         p.write("arch/requirements.yaml", self.REQS + "  - {id: FR-0004, feature: applications, actor: admin, scope: all, "
@@ -2876,6 +3077,21 @@ class FrontendRules(unittest.TestCase):
         self.p = Proj(std="frontend")
         for layer, name in (("widgets", "chat-list"), ("widgets", "stats"), ("templates", "app-shell"), ("pages", "home")):
             self.p.scaffold(layer, name)
+
+    def test_ts_docstring_format_d3(self):
+        self.assertNotIn("D3", self.p.rules())
+        d3 = lambda src: [m for _, _, m in lay.ts_docstring_violations({"src/widgets/stats/api.ts": src})]
+        for text, want in (("/**\nTek.\n*/\n\nexport const load = () => 1\n", "tek satırlık"),
+                           ("/**Tek.*/\nexport const load = () => 1\n", "tam bir boş satır"),
+                           ("/* Tek. */\n\nexport function load() { return 1 }\n", "/** */"),
+                           ("/**\nBaşlık\nikinci*/\n\nexport const load = () => 1\n", "çok satırlı")):
+            with self.subTest(text):
+                self.assertTrue(any(want in m for m in d3(text)), d3(text))
+        ok = "/**\nBaşlık\nikinci\n*/\n\nexport const load = () => 1\n"
+        self.assertEqual(d3(ok), [])
+        self.assertEqual(d3("// bu bir yorum\nexport const load = () => 1\n"), [])
+        self.p.write("src/widgets/stats/api.ts", "/**\nTek.\n*/\n\nexport const load = () => 1\n")
+        self.assertIn("D3", self.p.rules())
 
     def test_widgets_are_isolated_and_pages_are_data(self):
         self.p.write("src/widgets/chat-list/View.tsx", "import S from '@/widgets/stats/View'\nexport default function A() { return null }\n")

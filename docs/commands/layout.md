@@ -651,6 +651,20 @@ features/nope: paket yok; liste: nightshift layout anchor
 
 **Çıkış kodları.** 0 (paket yoksa da: `paket yok; liste: nightshift layout anchor` yazar) · 2 önyüzde çağrıldı.
 
+### nightshift layout openapi
+
+**Ne yapar.** `features/**/schema.py` içindeki `*In` ve `*Out` sınıflarından OpenAPI 3 `components.schemas` basar. Alan satırındaki `# contract:` kimliği `x-contract` olur. `paths` boştur. Kırıcı değişiklik onayı bu çıktıdan değil, `*In`/`*Out` alan karşılaştırmasından gelir.
+
+**Kim çalıştırır.** Herkes.
+
+**Söz dizimi.**
+
+```bash
+nightshift layout openapi
+```
+
+**Çıkış kodları.** 0 · 2 önyüzde çağrıldı.
+
 ### nightshift layout find
 
 **Ne yapar.** Bir adın (sınıf, işlev, akış) nerede tanımlı olduğunu bulur.

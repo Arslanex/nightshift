@@ -66,8 +66,9 @@ files:
   interface:
     required: ["__init__.py"]
 # Giriş yüzeyleri: interface = DIŞARININ başlattığı girişler; worker = BİZİM kuyruğumuz ve saatimiz.
-# HTTP bir taşımadır, yüzey değildir: interface/http çekirdektir (rota taşımaz); api, admin, webhooks, realtime, mcp
-# onun YANINDA ayrı paketlerdir, onu kullanır. Küçükken main.py hepsini tek süreçte bağlar, büyüyünce ayrı süreçler.
+# HTTP bir taşımadır, yüzey değildir: interface/http çekirdektir (rota taşımaz). api, admin, webhooks,
+# realtime ve mcp diskte interface/http/<kapı>/ altındadır; paket anahtarı interface/<kapı> kalır.
+# cli ve events tek kapıdır, interface/<ad> yerinde durur.
 # Her birim: tek giriş dosyası (entry), sıralı zincir (chain: klasör + listede kayıt), işleyici klasörü (handlers: klasör +
 # HANDLERS listesinde kayıt; dosya adı = feature adı, webhooks'ta sağlayıcı adı), kayıt tablosu (table: anahtar -> servis).
 units:

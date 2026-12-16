@@ -93,8 +93,14 @@ class Cfg:
         self.data: dict | None = None             # arch/data.yaml (varsa; load okur)
 
     def real(self, rel: str) -> str:
-        """Mantıksal yol -> diskteki yol (standart yerleşimde aynı)."""
-        return self.view.real(rel)
+        """Mantıksal yol -> diskteki yol (standart yerleşimde aynı). HTTP kapısı interface/http/<kapı> altındaysa orasıdır."""
+        rel = self.view.real(rel)
+        parts = rel.split("/")
+        if (not self.mapped and len(parts) >= 2 and parts[0] == "interface" and parts[1] in HTTP_DOORS
+                and (self.src / "interface" / "http" / parts[1]).exists()
+                and not (self.src / "interface" / parts[1]).exists()):
+            return "/".join(["interface", "http", *parts[1:]])
+        return rel
 
     def show(self, text: str) -> str:
         """Çıktıdaki mantıksal dosya yollarını gerçek yollara çevirir (ajan doğru dosyayı açsın)."""
@@ -382,6 +388,67 @@ def requirement_problems(project: Path, cfg: "Cfg | None" = None) -> tuple[list[
     errs, warns = rq.problems(data, entities=None if ddata is None else dmod.entities(ddata), features=feats,
                               resources=None if rbad or res is None else set(res), retention=retention, satisfies=sat)
     return out + [("RQ", rq.FILE, m) for m in errs], [("RQ", rq.FILE, m + " (uyarı)") for m in warns]
+
+
+_MEANING_WORD = re.compile(r"[0-9A-Za-zÇĞİÖŞÜçğıöşü]{4,}")
+
+
+def _test_body(path: Path, line: int) -> str:
+    """Test fonksiyonunun gövdesi: verilen satırdan, aynı girintideki sonraki tanıma kadar."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    if line < 1 or line > len(lines):
+        return ""
+    indent = len(lines[line - 1]) - len(lines[line - 1].lstrip())
+    chunk = [lines[line - 1]]
+    for row in lines[line:]:
+        if row.strip() and (len(row) - len(row.lstrip())) <= indent and re.match(r"(async\s+)?(def|class)\s", row.lstrip()):
+            break
+        chunk.append(row)
+    return "\n".join(chunk)
+
+
+def meaning_warnings(cfg: Cfg) -> list[Violation]:
+    """MN (uyarı): akışın satisfies ettiği FR'nin `does` cümlesindeki bir sözcük, bağlı testin adında ya da gövdesinde geçmiyor.
+    Testi bulunamayan dal verify'a kalır. Sözcük en az dört harftir. RQ `does` cümlesinden çıkarım yapmaz; bu ayrı uyarıdır."""
+    rq = requirements()
+    data, bad = rq.read(cfg.project, NIGHTSHIFT.parse_yaml)
+    if bad or data is None:
+        return []
+    by_id = {r["id"]: r for r in rq.rows(data)}
+    am = archmap()
+    flows = [f for f in am.load_flows(cfg.project, NIGHTSHIFT.parse_yaml)[0] if isinstance(f.get("spec"), dict)]
+    if not flows:
+        return []
+    proj = am.Project(cfg, list_files(cfg))
+    out: list[Violation] = []
+    seen: set[tuple[str, str]] = set()
+    for flow in flows:
+        ids = flow["spec"].get("satisfies")
+        if not isinstance(ids, list):
+            continue
+        for name, oc in (flow["spec"].get("outcomes") or {}).items():
+            if not isinstance(oc, dict):
+                continue
+            test, hits, gap = proj.branch_test(flow, oc)
+            if gap or not hits:
+                continue
+            rel, _, line = hits[0]
+            body = _test_body(cfg.project / rel, line)
+            blob = f"{test}\n{body}".casefold()
+            for fid in (str(x) for x in ids):
+                fr = by_id.get(fid)
+                if not fr or (fid, test) in seen:
+                    continue
+                words = {w.casefold() for w in _MEANING_WORD.findall(str(fr.get("does") or ""))}
+                if not words or any(w in blob for w in words):
+                    continue
+                seen.add((fid, test))
+                shown = ", ".join(sorted(words)[:4])
+                out.append(("MN", rel, f"{fid} ({flow['id']} {name}): test {test} FR cümlesiyle örtüşmüyor ({shown}) (uyarı)"))
+    return out
 
 
 def _phase_key(ph) -> int:
@@ -967,14 +1034,51 @@ def migrate(project: Path, dry: bool) -> list[str]:
     if sy_text != base:
         writes[sy_path] = sy_text
     move, mnotes = migration_move(project, writes)
-    out += mnotes + owns_move(project, writes)
-    if not writes:
+    smove, snotes = surface_move(project, writes)
+    move = smove + move
+    out += snotes + mnotes + owns_move(project, writes)
+    if not writes and not move:
         return out or [f"taşınacak bir şey yok ({sy.OLD_RESOURCES}, {sy.MANIFEST} deploy bloğu, kimliksiz karar, kaynak satırında karar, paket içinde göç ya da data.yaml varken owns yok)"]
     if dry:
         return ["--dry-run: aşağıdakiler yapılacak, hiçbir şey yazılmadı"] + out
     apply_writes(writes, move)
     done = sorted(str(p.relative_to(project)) for p in writes) + [f"{a.relative_to(project).as_posix()} -> {b.relative_to(project).as_posix()}" for a, b in move]
     return out + ["yazıldı: " + ", ".join(done) + "; sonra nightshift layout check"]
+
+
+def surface_move(project: Path, writes: dict) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """layout migrate: HTTP kapılarını interface/<kapı> altından interface/http/<kapı> altına taşır.
+    cli, events ve http çekirdeği yerinde kalır. İki yerde birden duran kapı varsa hiçbir kapı taşınmaz."""
+    if not has_manifest(project):
+        return [], []
+    try:
+        cfg = load(project)
+    except LayoutError:
+        return [], []
+    if cfg.ts or not cfg.src.is_dir():
+        return [], []
+    both, moves = [], []
+    for name in sorted(HTTP_DOORS):
+        src, dst = cfg.src / "interface" / name, cfg.src / "interface" / "http" / name
+        if not src.is_dir():
+            continue
+        if dst.exists():
+            both.append(name)
+        else:
+            moves.append((src, dst))
+    if both:
+        return [], [f"elle: interface/{{{', '.join(both)}}} hem eski yerde hem interface/http altında; yüzey taşınmadı"]
+    if not moves:
+        return [], []
+    pat = re.compile(r"\bapp\.interface\.(%s)\b" % "|".join(src.name for src, _ in moves))
+    for path in sorted(cfg.src.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        old = path.read_text(encoding="utf-8")
+        new = pat.sub(r"app.interface.http.\1", old)
+        if new != old:
+            writes[path] = new
+    return moves, ["HTTP kapıları interface/http/<kapı> altına: " + ", ".join(src.name for src, _ in moves)]
 
 
 def owns_move(project: Path, writes: dict) -> list[str]:
@@ -1668,8 +1772,20 @@ def layer_of(cfg: Cfg, rel: str) -> str | None:
     return first if first in cfg.layers else None
 
 
-def pkg_of(rel: str) -> str | None:
+HTTP_DOORS = frozenset({"api", "admin", "webhooks", "realtime", "mcp"})
+
+
+def logical_rel(rel: str) -> str:
+    """HTTP kapısı diskte interface/http/<kapı>/ altındadır. Paket anahtarı interface/<kapı> kalır.
+    cli ve events tek kapıdır, yerinde durur. Çekirdek dosyalar interface/http paketidir."""
     parts = rel.split("/")
+    if len(parts) >= 3 and parts[0] == "interface" and parts[1] == "http" and strip_ext(parts[2]) in HTTP_DOORS:
+        return "/".join(["interface", *parts[2:]])
+    return rel
+
+
+def pkg_of(rel: str) -> str | None:
+    parts = logical_rel(rel).split("/")
     if len(parts) < 2:
         return None
     name = strip_ext(parts[1]) if len(parts) == 2 else parts[1]
@@ -1692,6 +1808,11 @@ def list_files(cfg: Cfg) -> list[str]:
             if not name.endswith(cfg.exts) or (cfg.ts and name.endswith(".d.ts")):
                 continue
             rel = Path(dirpath, name).relative_to(cfg.src).as_posix()
+            if not cfg.mapped:
+                alt = logical_rel(rel)
+                door = alt.split("/")[1] if alt != rel else ""
+                if door and not (cfg.src / "interface" / door).exists():
+                    rel = alt
             if not any(glob_match(g, rel) for g in cfg.core.get("ignore") or []):
                 out.append(rel)
     if cfg.mapped:  # araçlar mantıksal yollarla çalışır; okuma cfg.real ile gerçek dosyaya gider
@@ -1932,7 +2053,7 @@ def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation],
                     errors.append(("B1", rel, f"{s_layer} -> {t_layer} import edemez: {target}"))
                 elif t_layer == "features" and s_pkg and s_pkg == (core.get("kernel") or {}).get(s_layer):   # issue #11
                     warns.append(("B2", rel, f"çekirdek {s_layer}/{s_pkg} feature bilmez: {target}. Feature'a bağlı "
-                                             f"bağımlılığı (caller gibi) yüzeyin deps.py'sine taşı (ör. {s_layer}/api/deps.py); "
+                                             f"bağımlılığı (caller gibi) yüzeyin deps.py'sine taşı (ör. {s_layer}/http/api/deps.py); "
                                              f"teknik parça {s_layer}/{s_pkg}/security/'de (uyarı)"))
                 continue
             if t_pkg is None or t_pkg == s_pkg:
@@ -2204,6 +2325,8 @@ ENGINE_CALLS = ("create_engine", "create_async_engine", "engine_from_config", "a
 
 LOG_SETUP = {"basicConfig", "dictConfig", "fileConfig", "configure_logging"}
 CLOCK_CALLS, ID_CALLS = {"now", "utcnow", "today"}, {"uuid4", "uuid1"}
+CORE_BASELINE = frozenset({"errors", "actor", "events", "clock", "ids", "context", "retry", "pagination"})
+NET_MODULES = frozenset({"socket", "urllib", "http", "requests", "httpx", "aiohttp"})
 
 
 def _leaf(n) -> tuple[str, str]:
@@ -2214,10 +2337,60 @@ def _leaf(n) -> tuple[str, str]:
     return getattr(n, "id", ""), ""
 
 
+def _core_choices(cfg: Cfg) -> dict[str, dict] | None:
+    """core:<modül> kararları. Dosya okunamazsa None (üyelik o tur denetlenmez)."""
+    rows, bad = NIGHTSHIFT.read_decisions_file(cfg.project / decisions().FILE)
+    if bad:
+        return None
+    out: dict[str, dict] = {}
+    for d in decisions().valid(rows):
+        sub = str(d.get("subject") or "").strip()
+        if sub.startswith("core:"):
+            out[sub[len("core:"):]] = d
+    return out
+
+
+def _core_users(cfg: Cfg, files: dict[str, str]) -> dict[str, set[str]]:
+    """core/<modül> dosyasını import eden katmanlar. Çekirdeğin kendi import'u sayılmaz."""
+    users: dict[str, set[str]] = {}
+    for rel, text in files.items():
+        layer = layer_of(cfg, rel)
+        if layer in (None, "core") or cfg.ts:
+            continue
+        try:
+            found = py_imports(cfg, rel, text)
+        except SyntaxError:
+            continue
+        for kind, target in found:
+            parts = target.split("/")
+            if kind == "int" and parts[0] == "core" and len(parts) >= 2:
+                users.setdefault(strip_ext(parts[1]), set()).add(layer)
+    return users
+
+
+def _core_io(tree: ast.AST) -> str | None:
+    """Çekirdek dosyasında ağ, dosya ya da kayıt kurulumu. Ortam okuma ayrı CR satırındadır."""
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and _leaf(n.func)[0] == "open":
+            return "dosya"
+        if isinstance(n, ast.Call) and (_leaf(n.func)[0] in LOG_SETUP or _leaf(n.func) == ("configure", "structlog")):
+            return "kayıt kurulumu"
+        if isinstance(n, ast.Import):
+            roots = {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            roots = {(n.module or "").split(".")[0]}
+        else:
+            continue
+        if roots & NET_MODULES:
+            return "ağ"
+    return None
+
+
 def core_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     """CR (issue #14, uyarı): core'un küçük standartları atlanıyor. Ortam yalnız config'te (bootstrap ve main hariç)
     okunur; core/clock.py ya da core/ids.py varken başka yerde doğrudan saat ya da uuid4 çağrılmaz ve model varsayılanı
-    olarak verilmez; bir süreç girişi varken kayıt hiç yapılandırılmamışsa uyarır. lib L1'dir, burada sayılmaz."""
+    olarak verilmez; bir süreç girişi varken kayıt hiç yapılandırılmamışsa uyarır. İskelet dışı core/<modül>.py
+    core:<modül> kararı ister; katman import'u, giriş-çıkış ve tek katman kullanımı uyarır. lib L1'dir, burada sayılmaz."""
     out: list[Violation] = []
     has_clock, has_ids = "core/clock.py" in files, "core/ids.py" in files
     env_reads = deploymap().env_reads
@@ -2247,6 +2420,38 @@ def core_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     if entry and not logged:
         out.append(("CR", entry, "kayıt hiç yapılandırılmıyor (düzey ve bağlam yok); bootstrap süreç başında bir kez "
                     "configure_logging çağırır. Paket yoksa: nightshift layout scaffold infra telemetry --kind telemetry (uyarı)"))
+    choices = _core_choices(cfg)
+    if choices is None:
+        out.append(("CR", decisions().FILE, "arch/decisions.yaml okunamadı; çekirdek üyeliği bu tur denetlenmedi (uyarı)"))
+        return out
+    users = _core_users(cfg, files)
+    for rel, text in sorted(files.items()):
+        parts = rel.split("/")
+        if len(parts) != 2 or parts[0] != "core" or not rel.endswith(".py"):
+            continue
+        name = strip_ext(parts[1])
+        if name in CORE_BASELINE or name == "__init__":
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        got = py_imports(cfg, rel, text)
+        layer_hit = next((t for k, t in got if k == "int" and layer_of(cfg, t) not in (None, "core")), None)
+        if layer_hit:
+            out.append(("CR", rel, f"çekirdek uygulama katmanı import ediyor: {layer_hit} (uyarı)"))
+        io = _core_io(tree)
+        if io:
+            out.append(("CR", rel, f"çekirdek giriş-çıkış yapıyor: {io} (uyarı)"))
+        choice = choices.get(name)
+        if choice is None:
+            out.append(("CR", rel, f"çekirdekte ama core:{name} kararı yok: arch/decisions.yaml'a "
+                        f"{{subject: core:{name}, choice: ...}} yaz (uyarı)"))
+        layers = users.get(name, set())
+        if len(layers) < 2 and not (choice and "her projede" in str(choice.get("choice") or "").lower()):
+            who = ", ".join(sorted(layers)) if layers else "kimse"
+            out.append(("CR", rel, f"tek katman kullanıyor ({who}); yer feature ya da lib, "
+                        "ya da choice içine 'her projede' yaz (uyarı)"))
     return out
 
 
@@ -2383,6 +2588,71 @@ def contract_binding_problems(cfg: Cfg, files: dict[str, str]) -> tuple[list[Vio
     return errors, warns
 
 
+_OAS_TYPE = {"str": "string", "int": "integer", "float": "number", "bool": "boolean"}
+
+
+def _oas_prop(members: list[str]) -> dict:
+    """Python tip üyelerini OpenAPI 3 özelliğine çevirir. Onay hâlâ *In/*Out alan karşılaştırmasındadır."""
+    nullable = "None" in members
+    rest = [m for m in members if m != "None"]
+    if len(rest) == 1 and rest[0].startswith("list[") and rest[0].endswith("]"):
+        prop = {"type": "array", "items": _oas_prop([rest[0][5:-1]])}
+    elif len(rest) == 1 and rest[0] in _OAS_TYPE:
+        prop = {"type": _OAS_TYPE[rest[0]]}
+    elif len(rest) == 1:
+        prop = {"$ref": f"#/components/schemas/{rest[0]}"}
+    elif len(rest) > 1:
+        prop = {"oneOf": [_oas_prop([m]) for m in rest]}
+    else:
+        prop = {}
+    if nullable:
+        prop["nullable"] = True
+    return prop
+
+
+def derive_openapi(files: dict[str, str]) -> dict:
+    """features/**/schema.py içindeki *In/*Out sınıflarından OpenAPI bileşenleri. Alan satırındaki `# contract:` kimliği
+    `x-contract` olur (CT ile aynı kimlik). paths boştur: uçlar çatının işidir. Kırıcı değişiklik `schema_breaks` ile onaylanır."""
+    am = archmap()
+    schemas: dict[str, dict] = {}
+    for rel, text in sorted(files.items()):
+        if not rel.endswith("schema.py") or "/features/" not in f"/{rel}":
+            continue
+        fields = am._schema_fields(text)
+        lines = text.splitlines()
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef) or node.name not in fields:
+                continue
+            props: dict[str, dict] = {}
+            required: list[str] = []
+            side = "Out" if node.name.endswith("Out") else "In"
+            for st in node.body:
+                if not (isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name)):
+                    continue
+                wire = am._wire_name(st, side)
+                if wire not in fields[node.name]:
+                    continue
+                members, has_default = fields[node.name][wire]
+                prop = _oas_prop(members)
+                line = lines[st.lineno - 1] if 0 < st.lineno <= len(lines) else ""
+                bound = CONTRACT_BIND.search(line)
+                if bound:
+                    prop["x-contract"] = bound.group(1)
+                props[wire] = prop
+                if not has_default:
+                    required.append(wire)
+            schema = {"type": "object", "properties": props}
+            if required:
+                schema["required"] = required
+            schemas[node.name] = schema
+    return {"openapi": "3.0.3", "info": {"title": "api", "version": "0"}, "paths": {},
+            "components": {"schemas": schemas}}
+
+
 SECRET_FIELD = re.compile(r"(_secret|_key|_keys|_token|_password)$")   # standards/backend/template config/checks.py ile aynı ad kuralı
 
 
@@ -2397,14 +2667,73 @@ def production_gate_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Settings"), None)
     fields = [n.target.id for n in (cls.body if cls else []) if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
     secrets = [f for f in fields if SECRET_FIELD.search(f)]
-    boot = files.get("bootstrap.py", "") + files.get("main.py", "")
-    if not secrets or ("app_env" in fields and "def production_problems" in files.get("config/checks.py", "")
-                       and "ensure_production(" in boot):
+    if not secrets:
         return []
+    extra = process_secret_warnings(cfg, secrets)
+    boot = files.get("bootstrap.py", "") + files.get("main.py", "")
+    if "app_env" in fields and "def production_problems" in files.get("config/checks.py", "") and "ensure_production(" in boot:
+        return extra
     shown = ", ".join(secrets[:5]) + (f" (+{len(secrets) - 5})" if len(secrets) > 5 else "")
     return [("PG", "config/settings.py", f"sır alanları ({shown}) var ama üretim açılış denetimi eksik: Settings.app_env, "
              "config/checks.py production_problems ve bootstrap ya da main'de ensure_production çağrısı gerekir. "
+             "Şablon: standards/backend/template/src/config/checks.py (uyarı)")] + extra
+
+
+def debug_gate_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
+    """DG (uyarı): Settings.debug varken production_problems bu ada bakmıyor. Alan yoksa denetim yoktur.
+    Eşlemeli yerleşimde bakılmaz. PG sır alanlarında kalır."""
+    if cfg.mapped:
+        return []
+    try:
+        tree = ast.parse(files.get("config/settings.py", ""))
+    except SyntaxError:
+        return []
+    cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Settings"), None)
+    names = [n.target.id for n in (cls.body if cls else []) if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
+    if "debug" not in names:
+        return []
+    try:
+        checks = ast.parse(files.get("config/checks.py", ""))
+    except SyntaxError:
+        checks = None
+    fn = next((n for n in (checks.body if checks else []) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "production_problems"), None)
+    body = ast.get_source_segment(files.get("config/checks.py", ""), fn) if fn else ""
+    if body and re.search(r"\bdebug\b", body):
+        return []
+    return [("DG", "config/settings.py", "Settings.debug var ama config/checks.py production_problems bu ada bakmıyor. "
              "Şablon: standards/backend/template/src/config/checks.py (uyarı)")]
+
+
+def process_secret_warnings(cfg: Cfg, secrets: list[str]) -> list[Violation]:
+    """PG: arch/system.yaml süreçleri sır alanını `secrets` ile seçer. Liste yoksa her süreç bütün sırlara bakar.
+    DEBUG gibi sır olmayan ayar denetlenmez."""
+    if not secrets:
+        return []
+    sy = system()
+    data, _ = sy.read(cfg.project, NIGHTSHIFT.parse_yaml)
+    procs = sy.section(data or {}, "processes")
+    if not procs:
+        return []
+    out: list[Violation] = []
+    covered: set[str] = set()
+    any_list = False
+    for name, spec in procs.items():
+        got = spec.get("secrets") if isinstance(spec, dict) else None
+        if not isinstance(got, list):
+            continue
+        any_list = True
+        bad = [str(x) for x in got if str(x) not in secrets]
+        if bad:
+            out.append(("PG", sy.FILE, f"süreç {name}: secrets Settings sır alanı değil: {', '.join(bad)} (uyarı)"))
+        covered.update(str(x) for x in got if str(x) in secrets)
+    if not any_list:
+        shown = ", ".join(secrets[:5]) + (f" (+{len(secrets) - 5})" if len(secrets) > 5 else "")
+        return [("PG", sy.FILE, f"süreçler ({', '.join(procs)}) secrets listesi taşımıyor; her süreç bütün sırları denetler "
+                 f"({shown}). processes.<ad>.secrets ile bu sürecin sırlarını yaz (uyarı)")]
+    missing = [s for s in secrets if s not in covered]
+    if missing:
+        out.append(("PG", sy.FILE, f"sır alanları hiçbir süreçte yok: {', '.join(missing)}. processes.<ad>.secrets listesine ekle (uyarı)"))
+    return out
 
 
 PLAIN_ERRORS = {"Exception", "BaseException", "RuntimeError", "ValueError", "OSError", "IOError", "ConnectionError",
@@ -2905,6 +3234,66 @@ def docstring_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
+def _ts_doc_blocks(text: str):
+    """Satır başındaki /* */ blokları: (başlangıç, bitiş, metin). Satırın ortasındaki blok yorum sayılmaz."""
+    i = 0
+    while True:
+        j = text.find("/*", i)
+        if j < 0:
+            return
+        line_start = text.rfind("\n", 0, j) + 1
+        if text[line_start:j].strip():
+            i = j + 2
+            continue
+        k = text.find("*/", j + 2)
+        if k < 0:
+            return
+        end = k + 2
+        yield j, end, text[j:end]
+        i = end
+
+
+TS_DOC_MESSAGES = {
+    "tirnak": "docstring /** */ ile yazılır (/** metin */)",
+    "tek": "tek satırlık metnin docstring'i tek satırda yazılır: /** metin */",
+    "cok": "çok satırlı docstring'te açan /** ve kapayan */ kendi satırında olur, metin aralarındaki satırlardadır",
+    "bosluk": "modül docstring'i ile ilk ifade arasında tam bir boş satır olur (fonksiyon ya da sınıf başlıyorsa bir ya da iki)",
+}
+_TS_DECL = re.compile(r"^(export\s+)?(default\s+)?(async\s+)?(function|class)\b")
+
+
+def ts_docstring_violations(files: dict[str, str]) -> list[Violation]:
+    """D3, TypeScript: /** */ biçimi Python docstring kurallarıyla aynıdır. // yorumu docstring değildir.
+    Dosya başına her tür ihlalin ilki bildirilir. Eşlemeli yerleşim bu denetimi çağırmaz."""
+    out: list[Violation] = []
+    for rel, text in files.items():
+        if not rel.endswith((".ts", ".tsx")) or rel.endswith(".d.ts"):
+            continue
+        lines, first = text.splitlines(), {}
+        for start, end, seg in _ts_doc_blocks(text):
+            line = text.count("\n", 0, start) + 1
+            inner = seg[3:-2] if seg.startswith("/**") else seg[2:-2]
+            kinds = []
+            if not seg.startswith("/**"):
+                kinds.append("tirnak")
+            elif "\n" not in inner.strip():
+                if "\n" in seg:
+                    kinds.append("tek")
+            elif not seg.startswith("/**\n") or seg.rsplit("\n", 1)[-1].strip() != "*/":
+                kinds.append("cok")
+            if not text[:start].strip():
+                after = lines[text.count("\n", 0, end) + 1:]
+                blanks = next((i for i, row in enumerate(after) if row.strip()), 0)
+                nxt = next((row.strip() for row in after if row.strip()), "")
+                allowed = (1, 2) if _TS_DECL.match(nxt) else (1,)
+                if blanks not in allowed and (text[end:].strip() or blanks):
+                    kinds.append("bosluk")
+            for kind in kinds:
+                first.setdefault(kind, line)
+        out += [("D3", rel, f"satır {line}: {TS_DOC_MESSAGES[kind]}") for kind, line in first.items()]
+    return out
+
+
 # ── Denetim ──────────────────────────────────────────────────────────────────────────────────
 def norm(v: Violation) -> Violation:
     """Taban listesi anahtarı (archmap.baseline_key: kapanıştaki büyüme denetimi de aynı anahtarı kullanır)."""
@@ -2931,10 +3320,12 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         warns = warns + ui.warnings()
         te, tw = contract_binding_problems(cfg, files)
         errors += te
+        errors += [] if cfg.mapped else ts_docstring_violations(files)
         warns = warns + tw
     else:
         errors += package_violations(cfg, files) + unit_violations(cfg, files)
         errors += [] if cfg.mapped else docstring_violations(cfg, files)
+        w2 = w2 + meaning_warnings(cfg)
         ce, cw = contract_violations(cfg, files)
         errors += ce
         te, tw = contract_binding_problems(cfg, files)
@@ -2949,7 +3340,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         mroot = migration_root(cfg)
         if mroot and (cfg.project / mroot / "env.py").is_file():   # göçün motoru da (DB)
             mw = mw + engine_warnings({f"{mroot}/env.py": (cfg.project / mroot / "env.py").read_text(encoding="utf-8", errors="replace")}, any_path=True)
-        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + production_gate_warnings(cfg, files) + except_warnings(files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
+        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + production_gate_warnings(cfg, files) + debug_gate_warnings(cfg, files) + except_warnings(files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)
@@ -3224,11 +3615,14 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
             },
             ("infra", "client"): {   # şekil core.yaml client_shape; --traits rol dosyalarını açar (issue #13)
                 "__init__.py": f'"""{PURPOSE}"""\n\nfrom .client import {C}Client\n\n__all__ = ["{C}Client"]\n',
-                "client.py": (f"class {C}Client:\n    \"\"\"\n    İş kuralı yok: yalnız dış sisteme açılan istemci; sağlayıcı ucu başına bir metot.\n"
-                              "    Hata: sağlayıcı yanıtı core.errors ailesine çevrilir (RateLimited, Unavailable, Rejected, Misconfigured);\n"
-                              "    hız sınırında RateLimited(PROVIDER, retry_after=retry_after(başlık, clock.now())) (core.retry).\n"
-                              "    SDK istemcisi kurucuda kurulur (SDK yalnız infra'da import edilir, B4); ayar ve saat kurucudan\n"
-                              "    gelir, bootstrap bu sınıfı bir kez kurar (C6).\n    \"\"\"\n\n"
+                "client.py": (f"class {C}Client:\n    \"\"\"\n    Taşıyıcı: dış sistemin tek sözleşmesi. Sağlayıcı ucu başına bir metot. İş kuralı yok.\n"
+                              "    Sınır bir sözleşme (Protocol) ve dönüş tipidir. SDK nesnesi metottan çıkmaz.\n"
+                              "    Kurucuyu bootstrap bir kez çağırır; kip (gerçek ya da aynı sözleşmenin sahtesi) orada seçilir (C6).\n"
+                              "    Her dış çağrı core.retry.run_attempts(yer, op, translate) içinden geçer.\n"
+                              "    Yer lock, request ya da worker'dır. Ağ, zaman aşımı ve yanlış anahtar core.errors ailesine çevrilir.\n"
+                              "    Sağlayıcının beklenen sonucu (red, başarısız iade) istisna değil, dönüş tipinin durum alanıdır.\n"
+                              "    Hız sınırında RateLimited(PROVIDER, retry_after=retry_after(başlık, clock.now())).\n"
+                              "    \"\"\"\n\n"
                               f"    PROVIDER = \"{N}\"\n"),
                 **{f: f'"""{role[0].upper()}{role[1:]}."""\n' for f, role in client_roles(cfg).items()
                    if f[:-3] in traits},
@@ -3242,31 +3636,42 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                               "    pool_pre_ping: kopmuş bağlantı havuzdan verilmeden önce yenilenir.\n"
                               "    Sürücüye özgü bağlantı zaman aşımı options ile verilir (psycopg: connect_args={\"connect_timeout\": 5}).\n    \"\"\"\n"
                               "    return create_engine(url, hide_parameters=True, pool_pre_ping=True, **options)\n"),
-                "uow.py": ("from typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
-                           "    \"\"\"\n    Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada.\n"
+                "uow.py": ("from collections.abc import Callable\nfrom typing import Self\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
+                           "    \"\"\"\n    Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada. Depo commit etmez.\n"
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
                            "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\n"
                            "    Kiracı her transaction başında set_config(..., true) ile kurulur: transaction bitince düşer, havuzdaki\n"
-                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\n    \"\"\"\n\n"
-                           "    def __init__(self, session_factory, tenant_id: str | None = None) -> None:\n"
-                           "        self._factory = session_factory\n        self._tenant = tenant_id\n\n"
+                           "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\n"
+                           "    read_only=True okuma isteğinde SET TRANSACTION READ ONLY açar.\n"
+                           "    after_commit, commit başarılı olunca koşacak işi sıraya alır (kuyruk, önbellek). Rollback'te koşmaz.\n"
+                           "    Yavaş dış çağrı bu sınıfın içinde yapılmaz.\n    \"\"\"\n\n"
+                           "    def __init__(self, session_factory, tenant_id: str | None = None, *, read_only: bool = False) -> None:\n"
+                           "        self._factory = session_factory\n        self._tenant = tenant_id\n"
+                           "        self._read_only = read_only\n        self._after: list[Callable[[], None]] = []\n\n"
                            "    def __enter__(self) -> Self:\n        self.session = self._factory()\n"
                            "        event.listen(self.session, \"after_begin\", self._scope)\n"
                            "        # self.users: UsersRepo = UsersRepo(self.session)\n        return self\n\n"
                            "    def _scope(self, session, transaction, connection) -> None:\n"
+                           "        if self._read_only:\n"
+                           "            connection.execute(text(\"SET TRANSACTION READ ONLY\"))\n"
                            "        connection.execute(text(\"select set_config('app.tenant_id', :t, true)\"), {\"t\": self._tenant or \"\"})\n\n"
+                           "    def after_commit(self, fn: Callable[[], None]) -> None:\n        self._after.append(fn)\n\n"
                            "    def __exit__(self, *exc) -> None:\n        if exc[0] is not None:\n            self.session.rollback()\n"
-                           "        self.session.close()\n\n"
-                           "    def commit(self) -> None:\n        self.session.commit()\n"),
+                           "        self._after.clear()\n        self.session.close()\n\n"
+                           "    def commit(self) -> None:\n        self.session.commit()\n"
+                           "        pending, self._after = self._after, []\n        for fn in pending:\n            fn()\n"),
                 "base.py": "# Tablo tabanı (declarative base) ve ortak sütunlar\n",
                 "models/__init__.py": "",
-                "repos/__init__.py": "",
+                "repos/__init__.py": ("\"\"\"\nDepo sayfası tek biçimdedir. Ofset yok.\n"
+                                       "Sıra bir anahtar ve kimliktir. Sorgu limit+1 satır okur. Fazla satır sonraki imleci taşır.\n"
+                                       "Sayfa tipi core.pagination içindedir. Depo PageRequest alır, Page döner. Sorgu bu pakette kalır.\n\"\"\"\n"),
             },
             ("infra", "store"): {
                 "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\n\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
                 "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
                 "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
-                "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\"\"\"\n",
+                "tenant.py": "class TenantRepo:\n    \"\"\"Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\n"
+                              "    Sayfa core.pagination ile aynıdır: PageRequest alır, Page döner, ofset yok.\"\"\"\n",
                 "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n'
                                             "class Ref:\n    \"\"\"Başvuru işareti (çalışma anında etkisiz): "
                                             "student_id: Annotated[str, Ref(\"students\")]. Silinince davranışı uygulama kuralıdır.\"\"\"\n\n"
@@ -3596,6 +4001,13 @@ def write_ownership(project: Path) -> list[str]:
     return made + [f"hassas (inceleme + onay): {', '.join(why) or 'yok: elle işaretle'}"]
 
 
+def surface_home(cfg: Cfg, layer: str, name: str) -> Path:
+    """HTTP kapısı çekirdeğin altında açılır. cli, events ve çekirdeğin kendisi interface/<ad> kalır."""
+    if layer == "interface" and name in HTTP_DOORS:
+        return cfg.src / "interface" / "http" / name
+    return cfg.src / layer / name
+
+
 def scaffold(project: Path, layer: str, name: str, kind: str, position: str, purpose: str | None = None,
              traits: tuple[str, ...] = ()) -> list[str]:
     cfg = load(project)
@@ -3621,7 +4033,7 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str, pur
         where = sorted({r.split()[0] for r in cfg.manifest.get("map") or [] if f"{layer}/{{name}}" in str(r)})
         return [f"{MANIFEST} (envanter: {layer}/{name}; yapısal değişiklik, insan onayı ister)",
                 "eşlemeli yerleşim: dosyaları projenin düzeninde aç" + (f" ({', '.join(w.replace('{name}', name) for w in where)})" if where else "")]
-    target = cfg.src / layer / name
+    target = surface_home(cfg, layer, name)
     if target.exists():
         raise LayoutError(f"zaten var: {target.relative_to(project)}")
     files = templates(cfg, layer, kind, name, traits)
@@ -3721,7 +4133,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                     ("infra", "telemetry"): "telemetry"}
         for layer, names in cfg.inventory.items():
             for name in names:
-                target = cfg.src / layer / name
+                target = surface_home(cfg, layer, name)
                 if target.exists():
                     continue
                 kinds = {k for (la, k) in TEMPLATE_KINDS.get(cfg.std, ()) if la == layer}
@@ -3760,7 +4172,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
         made += arch_skeleton(project, cfg)
         for layer, names in cfg.inventory.items():
             for name in names:
-                if not (cfg.src / layer / name).exists():
+                if not surface_home(cfg, layer, name).exists():
                     made.append(f"not: {layer}/{name} envanterde, klasörü yok (şablonu yok; ilk veri görevi açar, o zamana dek check uyarır)")
     if std == "backend":
         home = project / (app_folder(root) or ".")
@@ -4818,6 +5230,7 @@ def main(argv: list[str], project: Path) -> int:
     i.add_argument("--profile")
     i.add_argument("--root")
     i.add_argument("--discover", action="store_true", help="var olan projeden envanter, sıra, profil ve sahiplik çıkar")
+    sub.add_parser("openapi", help="*In/*Out sınıflarından OpenAPI bileşenleri (x-contract CT kimliği; paths boş, onay schema karşılaştırmasında)")
     ft = sub.add_parser("feature", help="özellik görünümü: FR'ler, akışlar, onları çağıran frontend widget'ları, eksikler (depo kökünden)")
     ft.add_argument("name")
     for name, helptext in (("api", "paketin dışa açık yüzeyi imzalarıyla (dosya açmadan kullanmak için)"),
@@ -4922,6 +5335,13 @@ def main(argv: list[str], project: Path) -> int:
             return 1 if errors else 0
         if args.cmd == "feature":
             print("\n".join(feature_view(project, args.name)))
+            return 0
+        if args.cmd == "openapi":
+            cfg = load(project)
+            if cfg.ts:
+                raise LayoutError("openapi frontend için yok; sözleşme backend schema.py sınıflarındadır")
+            files = {r: (cfg.src / cfg.real(r)).read_text(encoding="utf-8", errors="replace") for r in list_files(cfg)}
+            print(json.dumps(derive_openapi(files), ensure_ascii=False, indent=2))
             return 0
         if args.cmd in ("anchor", "flow", "verify", "plan", "impact", "api", "find", "errors", "system"):
             return code_command(project, args)

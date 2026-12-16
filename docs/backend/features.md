@@ -96,7 +96,7 @@ class OrderOut(BaseModel):
 
 Servisin açık (alt çizgiyle başlamayan) metodu:
 
-- **Girdi:** `*In`, düz değer (`str`, `int`, `UUID`, `datetime`… ya da bir `Enum`), kap (`list[str]`, `Optional[...]`) ve bağlam tipi alır. Bağlam tipleri: `*Actor`, `*Context`, `*Page`, `PageRequest`; SQL profilinde `UnitOfWork`; projenin `architecture.yaml` `context: [Tip]` ile eklediği tipler.
+- **Girdi:** `*In`, düz değer (`str`, `int`, `UUID`, `datetime`… ya da bir `Enum`), kap (`list[str]`, `Optional[...]`) ve bağlam tipi alır. Bağlam tipleri: `*Actor`, `*Context`, `*Page`, `PageRequest`; SQL profilinde `UnitOfWork`; projenin `architecture.yaml` `context: [Tip]` ile eklediği tipler. `limit` ve `cursor` `*In` gövdesine yazılmaz. Yüzey sorgu değerlerini `PageRequest` yapar. Servis `Page[XOut]` döner.
 - **En çok 3 düz değer.** Fazlası bir `*In` nesnesinde toplanır.
 - **Dönüş:** `*Out`, düz değer, `None` ya da bunların kabı (`list[...]`, `Page[...]`, `Optional`, `dict[str, int]`). Model ve ham `dict` sızmaz.
 - Bütün parametre ve dönüş tipleri yazılıdır; `*args`/`**kwargs` yoktur.

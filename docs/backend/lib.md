@@ -17,6 +17,8 @@ lib yalnız `core` import eder (B1). Başka bir lib paketini import edemez (B2);
 | Kendi istisna sınıfları ve sonuç tipleri | ORM modeli, oturum, istemci (lib'e model girmez) |
 | Port arayüzleri (`Protocol`) ve test çiftleri | Kriptografik sır, tuz, kimlik **üretmek**: üretim feature ya da infra'dadır, lib üretilmiş değeri argümanla alır (hesaplama ve doğrulama lib'de kalır) |
 
+Parola ve jeton bu satıra uyar. Politika saf fonksiyondur: girdi paroladır, dönüş bir neden enum'udur (`PasswordProblem`). HTTP kodu yoktur. `PasswordHasher` ve `TokenSigner` kurucudan parametre ve anahtar alır. Saat gerekiyorsa argümandır. Ortam okunmaz. Özet algoritması `architecture.yaml` içinde `lib.external` kaydıdır (`argon2` gibi). Sızmış parola sorgusu ağdır, `infra` paketindedir. Feature, politika sonucundan sonra onu çağırır. Kurtarma kodu, TOTP sırrı ve tuz lib'de üretilmez. `secrets` import'u L1'de yasak kalır. CPU'yu iş parçacığına almak feature'dadır. Hasher çağrısı transaction içinde yapılmaz.
+
 ## İki tür paket
 
 | Soru | Tür |
@@ -62,7 +64,10 @@ Terimler: **paket kökü** `lib/<ad>/__init__.py`'dir; **kök yardımcısı** k�
 4. **Döngü yok** (LY uyarısı). İki aşama birbirine ihtiyaç duyuyorsa ortak kısım köke iner. Yalnız bir aşamanın kullandığı kök yardımcısı o aşamanın içine taşınır.
 5. **Port yalnız çalışmanın ortasındaki dış iş içindir** (inceleme). Girdi önceden yüklenip argümanla verilebiliyorsa port açılmaz. Saat bir porttur (`ports.py`'de `Clock`, kurucudan gelir, testte `FixedClock`); tek bir "şimdi" yetiyorsa argüman da olur. Rastgele değer argümanla gelir. Port çağrısı (LLM gibi) servisin transaction'ı dışında yapılır: kilit → yükle → motor → kaydet.
 6. **Motor durumsuzdur** (inceleme). Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir ve onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
-7. **Port sözleşmesi** (inceleme). Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının işidir (`adapters.py` ve altındaki `infra` istemcisi); lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (örneğin `LlmUnavailable`) fırlatır; motor bu istisnaya göre karar verir (aşamayı atla, sonuçta "eksik" işaretle). Uzun port çağrısı `async` ise görev iptali yukarı geçer, motor yakalamaz.
+7. **Port sözleşmesi** (inceleme). Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının işidir (`adapters.py` ve altındaki `infra` istemcisi); lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (örneğin `LlmUnavailable`) fırlatır. Uzun port çağrısı `async` ise görev iptali yukarı geçer, motor yakalamaz.
+8. **Asıl çağrı ve yardımcı adım** (inceleme). Kararı üreten çağrı asıldır. O düşünce istisna çağırana çıkar. Özet, olgu, ikinci bir açıklama gibi yardımcı adım düşünce tur bozulmaz. Sonuç tipinde `degraded` listesi durur. Her öğe adımın adını ve port istisnasını taşır. Liste boşsa tur tamdır. Tek "eksik" bayrağı yetmez.
+9. **İlerleme portu** (inceleme). `ProgressSink` kararı değiştirmez. Hatası yutulur ve `degraded` listesine yazılmaz. Yutma dardır. Geniş `except Exception` ile bütün portlar yutulmaz. Satırda gerekçe yazılır (`EX`).
+10. **Yan yana aşama** (inceleme). Birbirinin çıktısına bakmayan aşamaları cephe yan yana koşturabilir. Aşamalar birbirini import etmez. Ortak veri argümanla girer. Sırayı yine yalnız `engine.py` bilir. L4 durur.
 
 Örnek: saat portu, test çifti ve motor.
 
@@ -157,7 +162,13 @@ lib'in iş tipi lib'in paket kökünden alınır. Feature onu kendi yüzeyinden 
 
 ### Hata
 
-lib kararı sonuç tipinde döner. Geçersiz girdi ya da port hatası için kendi istisna sınıflarını fırlatır (`types.py` ya da `errors.py`). Hata koduna ve HTTP durumuna çeviri feature'dadır. lib model, oturum ya da istemci almaz (lib `infra`'yı import edemez, B1; argümanla geçen modeli inceleyici arar); çeviri servis metodunda ya da aynı `service.py`'deki `_özel` fonksiyondadır, ayrı eşleyici dosyası açılmaz.
+lib kararı sonuç tipinde döner. Yol baştan seçilir. Aynı fonksiyon hem istisna fırlatıp hem liste doldurmaz.
+
+Tek çağrı bozuksa lib kendi istisnasını fırlatır (`types.py` ya da `errors.py`). Örnek: boş kimlik, aralık dışı tek sayı. Hata koduna ve HTTP durumuna çeviri feature'dadır. lib model, oturum ya da istemci almaz (lib `infra`'yı import edemez, B1; argümanla geçen modeli inceleyici arar); çeviri servis metodunda ya da aynı `service.py`'deki `_özel` fonksiyondadır, ayrı eşleyici dosyası açılmaz.
+
+Bir belgenin, katalogun ya da paketin bütünü denetleniyorsa lib ihlal listesi döner. İlk hatada durmaz. Boş liste serbest demektir. İhlal tipi `types.py` içindedir. Alanları sabittir: kural kimliği, yer (alan ya da satır), kısa neden. `dict` ve `Any` dönmez (C2L). Feature listeyi kendi hata koduna çevirir.
+
+Reviewer motor diff'inde üç şeye bakar: asıl çağrının istisnası yutulmuş mu, yardımcı adım sonucu bozmadan `degraded` yazıyor mu, ilerleme hatası kararı değiştirmiş mi. Makine bu yolları koddan seçmez.
 
 ## Feature ile birlikte kullanım
 
@@ -203,6 +214,40 @@ from datetime import datetime, timedelta
 
 def refundable(paid_at: datetime, now: datetime, days: int) -> bool:
     return now - paid_at <= timedelta(days=days)
+```
+
+✓ Bütün bir belge denetlenir, ilk hatada durulmaz:
+
+```python
+# lib/catalog/types.py
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Violation:
+    rule: str
+    where: str
+    reason: str
+
+# lib/catalog/validate.py
+def validate(snapshot: CatalogSnapshot) -> tuple[Violation, ...]:
+    """Boş tuple serbest demektir."""
+```
+
+✓ Parola politikası ve özet lib'dedir. Sır üretilmez. Anahtar kurucudan gelir:
+
+```python
+# lib/passwords/policy.py
+from enum import Enum
+
+class PasswordProblem(str, Enum):
+    too_short = "too_short"
+
+def check(password: str) -> PasswordProblem | None: ...
+
+# lib/passwords/hasher.py
+class PasswordHasher:
+    def __init__(self, time_cost: int, memory_cost: int) -> None: ...
+    def verify(self, password: str, digest: str) -> bool: ...
 ```
 
 ✗ Başka bir feature'ın lib'e dışarıdan erişmesi:

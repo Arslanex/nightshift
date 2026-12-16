@@ -24,7 +24,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [C4](#c4-depo-sözleşmesi) | depo sözleşmesi | hata | Depo model alır, model döner |
 | [C5](#c5-feature-içinde-port-yok) | feature içinde port yok | hata | Feature'da `Protocol` yok |
 | [C6](#c6-modül-düzeyinde-istemci-yok) | modül düzeyinde istemci yok | hata | İstemci, `global`, singleton |
-| [CR](#cr-core-standartları) | core standartları | uyarı | config dışında ortam okuma, doğrudan saat ve `uuid4`, kayıt yapılandırması yok |
+| [CR](#cr-core-standartları) | core standartları | uyarı | config dışında ortam okuma, doğrudan saat ve `uuid4`, kayıt yapılandırması yok, iskelet dışı modülde karar, katman import'u, giriş-çıkış, tek katman |
 | [D0](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket sözdizimi | hata | Paket `__init__.py` ayrıştırılamıyor |
 | [D1](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket amacı | hata | `__init__.py`'de amaç docstring'i yok |
 | [D2](#d0-d1-d2-paket-amacı-ve-yüzeyi) | paket yüzeyi | hata | `__init__.py`'de `__all__` yok |
@@ -52,11 +52,13 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [SY](#sy-kök-mimari) | kök mimari | hata / uyarı | `arch/system.yaml` okunamıyor, bir bilgi iki yerde duruyor, apps/processes başvurusu ya da veritabanı türü yanlış (hata); süreç kod kanıtıyla uyuşmuyor (uyarı) |
 | [DC](#dc-karar-kimliği) | karar kaydı | hata / uyarı | karar kimliği bozuk ya da iki kararda (hata); `superseded_by` ya da `resources` bilinmeyen yeri anıyor (uyarı) |
 | [RQ](#rq-gereksinimler) | gereksinimler | hata / uyarı | `arch/requirements.yaml` biçimi, başvuruları ve data.yaml ile veri kuralları |
+| [MN](#mn-test-ile-gereksinim) | test ile gereksinim | uyarı | bağlı test, FR'nin `does` cümlesiyle örtüşmüyor |
 | [DM](#dm-planlı-veri-modeli) | veri modeli | hata / uyarı | `arch/data.yaml` biçimi bozuk, sahiplik iki yerde, kodda olup planda olmayan tablo ya da alan, planla koddaki tip, null, unique, ref, on_delete ya da enum farkı (hata); planlı ama kodda olmayan ya da okunamayan (uyarı) |
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | uyarı | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
+| [DG](#dg-debug) | debug | uyarı | `Settings.debug` var ama `production_problems` bu ada bakmıyor |
 | [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı |
 | [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
@@ -228,7 +230,7 @@ exceptions:
 ```text
 HATA   [B2] src/app/lib/pricing/engine.py: lib paketleri birbirini import etmez: pricing -> refunds
 HATA   [B2] src/app/interface/webhooks/providers/stripe.py: interface paketleri birbirini import etmez: webhooks -> admin
-uyarı  [B2] src/app/interface/http/deps.py: çekirdek interface/http feature bilmez: features/identity. Feature'a bağlı bağımlılığı (caller gibi) yüzeyin deps.py'sine taşı (ör. interface/api/deps.py); teknik parça interface/http/security/'de (uyarı)
+uyarı  [B2] src/app/interface/http/deps.py: çekirdek interface/http feature bilmez: features/identity. Feature'a bağlı bağımlılığı (caller gibi) yüzeyin deps.py'sine taşı (ör. interface/http/api/deps.py); teknik parça interface/http/security/'de (uyarı)
 ```
 
 ✓ Ortak kavramı her lib paketi kendi dilinde tanımlar, feature çevirir; kavram tek alanınsa iki paket birleşir (karar `arch/decisions.yaml`). Yüzeyler arası ortaklık `interface/http` çekirdeğine ya da servise iner.
@@ -342,7 +344,7 @@ conn.execute(text("select set_config('app.tenant_id', :t, true)"), {"t": tenant_
 
 ### C2: servis girdi ve çıktı
 
-**Ne denetler.** `features/**/service.py` içindeki açık (alt çizgisiz) sınıf metotları ve modül fonksiyonları: parametre ve dönüş tipleri yazılı olmalı; girdi `*In`, düz değer, kap ya da bağlam tipi (`*Actor`, `*Context`, `*Page`, `PageRequest`, SQL'de `UnitOfWork`, `architecture.yaml` `context:`); en çok 3 düz değer; `*args`/`**kwargs` yok; dönüş `*Out`, düz değer, `None` ya da bunların kabı (`list[...]`, `Page[...]`, `Optional`, `dict[str, int]`).
+**Ne denetler.** `features/**/service.py` içindeki açık (alt çizgisiz) sınıf metotları ve modül fonksiyonları: parametre ve dönüş tipleri yazılı olmalı; girdi `*In`, düz değer, kap ya da bağlam tipi (`*Actor`, `*Context`, `*Page`, `PageRequest` `core.pagination`'dan, SQL'de `UnitOfWork`, `architecture.yaml` `context:`); en çok 3 düz değer; `*args`/`**kwargs` yok; dönüş `*Out`, düz değer, `None` ya da bunların kabı (`list[...]`, `Page[...]`, `Optional`, `dict[str, int]`). Ofset alanı yoktur. Depo sorgusundaki `OFFSET` inceleyici notudur.
 
 **Neden.** Dış sözleşme `*In`/`*Out`'tur; modeller ve sözlükler yüzeye sızarsa sütun eklemek API'yi kendiliğinden değiştirir.
 
@@ -435,13 +437,16 @@ HATA   [C6] src/app/features/orders/service.py: satır 16: global durum; nesneyi
 
 ### CR: core standartları
 
-**Ne denetler.** Altı uyarı:
+**Ne denetler.** Uyarılar:
 - Ortam değişkeni `config` dışında okunuyor (`os.environ`, `os.getenv`); `bootstrap.py` ve `main.py` sayılmaz, `lib` L1'dir. core da sayılır (giriş ölçütü: core ortam okumaz).
 - `core/clock.py` varken başka bir dosyada (`core/clock.py` dışında) `datetime.now()`, `datetime.utcnow()` ya da `date.today()`; `core/ids.py` varken `uuid4()` ya da `uuid1()`. Model varsayılanı olarak verilmesi de sayılır (`default_factory=uuid4`, `default=datetime.utcnow`). `time.time()` sayılmaz (süre ölçümünde meşru). Dosya başına ilk satır bildirilir.
 - `bootstrap.py` ya da `main.py` var ama hiçbir yerde kayıt yapılandırma **çağrısı** yok (`basicConfig`, `dictConfig`, `fileConfig`, `configure_logging`, `structlog.configure`; tanım ve import sayılmaz).
 - İstemci paketinde `Exception`, `RuntimeError`, `ConnectionError` gibi yerleşik hatadan doğrudan türeyen açık sınıf (`verify.py` hariç: imza hatası gelen isteğindir): sağlayıcı hatası `core.errors` ailesinden türer.
 - infra dosyasında `"Retry-After"` dizgesi geçiyor ama paketin hiçbir dosyası `core.retry` import etmiyor: başlık elle ayrıştırılıyor.
 - İki ya da daha çok infra paketinde aynı gövdeli (en az üç deyim) özel yardımcı (`_ad`, modül fonksiyonu ya da metot). Parametre ve yerel değişken adları farklı olsa da aynı sayılır; `self` alanı kullanan metot (ağ yapar, core'a taşınamaz) ve yapısı farklı bağımsız yazım sayılmaz.
+- İskelet dışı `core/<modül>.py` (`errors`, `actor`, `events`, `clock`, `ids`, `context`, `retry` dışında) için `arch/decisions.yaml` kaydı `subject: core:<modül>`. Kayıt yoksa uyarı. Açık ve yerine geçmiş kayıt sayılmaz.
+- Aynı dosya `core` dışında bir katman import ediyorsa uyarı. Ağ (`socket`, `urllib`, `http`, `requests`, `httpx`, `aiohttp`), `open` ya da kayıt kurulumu da uyarı. Ortam okuma yukarıdaki satırdadır.
+- Dosyayı kullanan katman sayısı ikiden azsa ve `choice` içinde `her projede` yoksa uyarı. Çekirdeğin kendi import'u sayılmaz.
 
 **Neden.** Ayar tek yerde ve açılışta doğrulanmazsa eksik değişken ya beklenmedik yerde çöker ya hiç görünmez. Saat ve kimlik tek yerden gelmezse zaman testte sabitlenemez, kimlikler sırasız kalır. Kayıt yapılandırılmazsa satırlar WARNING düzeyinde düz metindir ve istek kimliği taşımaz. Her istemci kendi hata ağacını ve yardımcısını yazarsa feature her sağlayıcıyı ayrı yakalar, bir kopyada düzeltilen hata ötekilerde kalır. Var olan projeleri kırmamak için uyarıdır.
 
@@ -487,7 +492,7 @@ __all__ = ["LlmClient"]
 
 ### D3: docstring biçimi
 
-**Ne denetler.** Kaynak kökündeki her `.py` dosyasında modül, sınıf ve fonksiyon docstring'lerinin biçimi: üç çift tırnak (`"""`) kullanılır; metin tek satırsa docstring tek satırda yazılır; metin birden çok satırsa açan ve kapayan `"""` kendi satırında durur; modül docstring'i ile ilk ifade (import) arasında tam bir boş satır olur (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Dosya başına her ihlal türünün ilki bildirilir. Eşlemeli (`layout: mapped`) projede denetlenmez; projenin kendi biçimi korunur.
+**Ne denetler.** Kaynak kökündeki her `.py` dosyasında modül, sınıf ve fonksiyon docstring'lerinin biçimi: üç çift tırnak (`"""`) kullanılır; metin tek satırsa docstring tek satırda yazılır; metin birden çok satırsa açan ve kapayan `"""` kendi satırında durur; modül docstring'i ile ilk ifade (import) arasında tam bir boş satır olur (ilk ifade sınıf ya da fonksiyonsa bir ya da iki). Frontend'de aynı biçim `.ts` ve `.tsx` dosyalarındaki satır başı `/** */` açıklamasına uygulanır (`//` yorumu sayılmaz); tek satır `/** metin */`, çok satırda açan `/**` ve kapayan `*/` kendi satırındadır. Dosya başına her ihlal türünün ilki bildirilir. Eşlemeli (`layout: mapped`) projede denetlenmez; projenin kendi biçimi korunur. Frontend'de eşlemeli yerleşim yoktur.
 
 **Neden.** Aynı bilgi aynı biçimde okunur; yazar ajan ve inceleyici biçim tartışmasına girmez, fark küçük ve temiz çıkar.
 
@@ -531,6 +536,8 @@ def f():
 ---
 
 ## L: lib
+
+İhlal listesi, motorun `degraded` sonucu ve parola ile jeton tarifi denetim kodu değildir. Yerleri [lib.md](lib.md). L1, L2, L3, L4, LY, LT, LK ve C2L aşağıda kalır.
 
 ### L1: lib saflığı
 
@@ -956,7 +963,21 @@ uyarı  [PG] src/app/config/settings.py: sır alanları (session_secret) var ama
 SettingsError: production ayarları güvenli değil: SESSION_SECRET: geliştirme varsayılanı değişmemiş; API_KEY: boş
 ```
 
-**Düzeltme.** Şablonu (`config/checks.py`) projeye alın, `Settings`'e `app_env: str = "development"` ekleyin ve `bootstrap.start()` içinde `settings` yüklendikten sonra `ensure_production(settings)` çağırın. Yeni projeler bunu iskeletle birlikte alır. Sır alanını `field(default=..., repr=False)` ile tanımlayın: dataclass `repr`'i aksi hâlde değeri yazar.
+**Düzeltme.** Şablonu (`config/checks.py`) projeye alın, `Settings`'e `app_env: str = "development"` ekleyin ve `bootstrap.start()` içinde `settings` yüklendikten sonra `ensure_production(settings)` çağırın. Yeni projeler bunu iskeletle birlikte alır. Sır alanını `field(default=..., repr=False)` ile tanımlayın: dataclass `repr`'i aksi hâlde değeri yazar. `arch/system.yaml` süreç kaydında `secrets: [session_secret]` varsa `ensure_production(settings, {"session_secret"})` yalnız o alanları denetler; `production_problems` de aynı `only` kümesini alır. Liste yoksa bütün sır alanları denetlenir. `debug` sır değildir; ona `DG` bakar.
+
+### DG: debug
+
+**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında `debug` alanı varsa `config/checks.py` içindeki `production_problems` gövdesi `debug` adını anmalı. Alan yoksa `DG` yoktur. Eşlemeli (`layout: mapped`) projede denetlenmez. `verbose` ve `reload` bu kurala girmez.
+
+**Neden.** Üretimde açık debug yığını ve iç durumu dışarı yazar. Sır kapısı bu alana bakmaz.
+
+**Kapı ne yapar.** `development`'ta bakılmaz. `staging`'te `debug` açıksa kayda uyarı yazılır, süreç açılır. `production`'da `SettingsError`. Açık sayılanlar: `True` ve `"1"`, `"true"`, `"yes"`, `"on"`. İleti `DEBUG: production'da kapalı olmalı`. `only` sır listesi bu bakışı atlamaz.
+
+```text
+uyarı  [DG] src/app/config/settings.py: Settings.debug var ama config/checks.py production_problems bu ada bakmıyor. Şablon: standards/backend/template/src/config/checks.py (uyarı)
+```
+
+**Düzeltme.** Şablondaki `production_problems` gövdesini alın ya da aynı bakışı yazın. Alanı kullanmıyorsanız `Settings`'ten silin.
 
 ### EX: sessiz geniş yakalama
 
@@ -1053,6 +1074,16 @@ uyarı  [RQ] arch/requirements.yaml: application.status: hiçbir FR'nin ulaşmad
 ```
 
 ✓ FR'yi, varlığı ya da kararı düzelt (insan onayıyla).
+
+### MN: test ile gereksinim
+
+**Ne denetler.** Akış `satisfies` ile bir FR'ye bağlıysa ve dalın testi dosyada bulunuyorsa, FR'nin `does` cümlesindeki en az dört harfli bir sözcük testin adında ya da gövdesinde geçmeli. Geçmiyorsa uyarıdır. Testi yazılmamış dal bu kurala girmez (`verify` söyler). RQ `does` cümlesinden çıkarım yapmaz.
+
+```text
+uyarı  [MN] tests/test_submit.py: FR-0001 (applications.applications.submit ok): test test_submit FR cümlesiyle örtüşmüyor (başvuruyu, gönderir) (uyarı)
+```
+
+**Düzeltme.** Testin adını ya da bir iddiayı FR'nin fiiliyle örtüştür. FR cümlesi yanlışsa onu düzelt (insan onayıyla).
 
 ### DM: planlı veri modeli
 

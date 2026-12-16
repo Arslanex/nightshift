@@ -20,6 +20,18 @@ Bu belge `infra/` katmanını anlatır: veritabanı, nesne deposu, önbellek, e-
 | Zaman aşımı, yeniden deneme, hız sınırı, token ve maliyet kaydı | Kiracının planı yetiyor mu kararı (feature'ın işi; `infra/llm` plan bilmez) |
 | Sağlayıcı hatasını kendi istisnasına çevirmek | Hata kodunu HTTP durumuna çevirmek (`interface/http/errors.py`) |
 
+## Sınırın dört mekanizması
+
+Dosya adı bu katmanın kapısı değildir. Dışarı çıkan her paket aşağıdaki dört mekanizmaya uyar.
+
+**Taşıyıcı sözleşmesi.** Dış sistem bir metot sözleşmesidir (`Protocol` ve dönüş tipi). SDK nesnesi sözleşmenin dışına çıkmaz. `bootstrap` kurucuyu bir kez çağırır ve kipi seçer: gerçek istemci ya da aynı sözleşmenin sahtesi. Sahte sınıf testte durur.
+
+**Tek çağrı noktası.** Her dış çağrı `core.retry.run_attempts(yer, op, translate)` içinden geçer. `yer` `lock` (yeniden deneme 0), `request` (1) ya da `worker` (2) olur. `translate` ağ, zaman aşımı ve yanlış anahtarı `Unavailable`, `RateLimited`, `Rejected` ya da `Misconfigured` yapar. Yalnız `Unavailable` ve `RateLimited` bütçe bitene kadar yeniden denenir. Sağlayıcının beklenen sonucu istisna değildir: reddedilen kart, başarısız iade, kapalı depo dönüş tipinin durum alanıdır. `Retry-After` başlığı `retry_after` ile okunur.
+
+**İş biriminin yan etkisi.** `UnitOfWork` transaction'ı ve kiracı kapsamını tutar. Depo commit etmez. `read_only=True` okuma isteğinde transaction'ı salt okunur açar. `after_commit(fn)` işi commit başarılı olunca koşturur. Rollback sırayı siler. Yavaş dış çağrı transaction açıkken yapılmaz. Ürünün izin listesi bu sınıfa yazılmaz.
+
+**Tek sayfa biçimi.** Sayfalı okuma ofset kullanmaz. Sıra bir anahtar ve kimliktir. Depo `PageRequest` alır, `limit + 1` satır okur ve `Page` döner. Fazla satır `encode_cursor` ile sonraki imleci taşır. Tip `core/pagination` içindedir. Sorgu depoda kalır.
+
 ## Paket türleri
 
 `nightshift layout scaffold infra <ad> --kind ...` ile açılır. Tür verilmezse `store`, `database`, `db` ve `storage` adları profile göre veri iskeletini (SQL'de `database`, NoSQL'de `store`), başka adlar `client` iskeletini alır. `--kind telemetry` kayıt yapılandırması paketidir (yeni projede `infra/telemetry` olarak gelir; bkz. [core.md](core.md) "Kayıt").
