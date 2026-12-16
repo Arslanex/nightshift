@@ -261,6 +261,18 @@ class PlanWithSeveralApps(unittest.TestCase):
         r = self.two_apps(api=", repo: git@x:y/z.git, plan: true")
         self.assertIn("plan: true ayrı depodaki (repo) uygulamada olmaz", r.nightshift("layout", "check", ok=False).stdout)
 
+    def test_root_decision_scoped_to_another_app_does_not_reach_the_plan_gate(self):
+        r = AppRepo()
+        (r.root / "arch").mkdir()
+        (r.root / "arch" / "system.yaml").write_text("apps:\n  backend: {standard: backend, dir: backend}\n  web: {standard: frontend, dir: web}\n")
+        (r.root / "arch" / "decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, scope: web, subject: eski-ui, choice: x, status: superseded, superseded_by: D-0002, packages: ["infra/objects"]}\n'
+            '  - {id: D-0002, scope: web, subject: yeni-ui, choice: y}\n')
+        r.commit("kök kararlar")
+        r.phase()
+        out = r.out("plan", "check", "P1")
+        self.assertNotIn("bağlı paket hâlâ var", out)
+
     def test_refusal_names_the_plan_true_remedy(self):
         r = self.two_apps()
         r.out("plan", "init")

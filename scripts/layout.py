@@ -1467,7 +1467,8 @@ def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
     res, rbad = read_resources(project)
     data, qbad = requirements().read(project, NIGHTSHIFT.parse_yaml)
     frs = None if qbad or data is None else {str(r.get("id")) for r in requirements().rows(data)}
-    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res), frs)
+    scopes = set(app_scopes(project))   # uygulama klasörünün kendi dosyasında kapsam listesi bilinmez (apps kökte yazılı): yalnız biçim denetlenir
+    errs, warns = decisions().problems(rows, None if rbad or res is None else set(res), frs, scopes or None)
     return [("DC", decisions().FILE, m) for m in errs], [("DC", decisions().FILE, m + " (uyarı)") for m in warns]
 
 
@@ -3388,6 +3389,20 @@ def declared_apps(project: Path) -> list[str]:
     return out
 
 
+def app_scopes(project: Path) -> dict[str, str]:
+    """Karar kapsamı olarak yazılabilen uygulama adları ve klasörleri -> klasör (arch/system.yaml apps ve kendi bildirimi olan klasörler)."""
+    out: dict[str, str] = {}
+    data, _ = system().read(project, NIGHTSHIFT.parse_yaml)
+    for name, spec in system().section(data or {}, "apps").items():
+        d = local_app_dir(spec)
+        if d:
+            out[str(name)] = out[d] = d
+    for d in app_roots(project):
+        rel = d.relative_to(project).as_posix()
+        out.setdefault(rel, rel)
+    return out
+
+
 def local_app_dir(spec) -> str:
     """apps satırının bu depodaki klasörü; repo'lu, geçersiz ya da kök (boş/".") satır için boş."""
     d = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) and not spec.get("repo") else ""
@@ -3684,11 +3699,19 @@ def plan_root(project: Path) -> Path:
     return mapped[0] if len(mapped) == 1 else project
 
 
-def product_check(project: Path) -> tuple[list[str], list[str]]:
-    """Yalnız uygulamaların bildirimi olan depoda kök arch/system.yaml denetimi (hatalar, uyarılar); kökte bildirim varsa boş."""
+def product_check(project: Path) -> tuple[list[Violation], list[Violation]]:
+    """Yalnız uygulamaların bildirimi olan depoda kökteki ürün düzeyi kayıtların denetimi: arch/system.yaml (SY) ve
+    arch/decisions.yaml (DC). (hatalar, uyarılar) (kod, dosya, ileti); kökte bildirim varsa boş."""
     if has_manifest(project):
         return [], []
-    return system().product_problems(project, NIGHTSHIFT.parse_yaml, deploymap())
+    sy_errs, sy_warns = system().product_problems(project, NIGHTSHIFT.parse_yaml, deploymap())
+    errs = [("SY", system().FILE, m) for m in sy_errs]
+    warns = [("SY", system().FILE, m) for m in sy_warns]
+    if (project / decisions().FILE).is_file():
+        dc_errs, dc_warns = decision_problems(project)
+        errs += dc_errs
+        warns += [(c, f, m.removesuffix(" (uyarı)")) for c, f, m in dc_warns]
+    return errs, warns
 
 
 def plan_choice(project: Path) -> list[str]:

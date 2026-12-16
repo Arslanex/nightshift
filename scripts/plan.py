@@ -1726,12 +1726,13 @@ class Plan:
         tools = ([f"imza nightshift layout api {' '.join(deps[:3])}"] if deps else []) + \
                 [f"hata kodları nightshift layout errors {x}" for x in feats[:1]] + ["yer nightshift layout find <ad>"]
         lines.append("araç    " + "; ".join(tools))
-        linked, general = self.c.related_decisions(self.project, {"files": t.get("touches") or [], "flows": t.get("flows") or []})
+        files, shared = self.task_files(t, tid)
+        linked, general = self.c.related_decisions(self.project, {"files": t.get("touches") or [], "flows": t.get("flows") or [],
+                                                                   "scope_files": files})
         lines += [f"karar   {d.get('subject')}: {d.get('choice')}" + ("  [varsayım]" if d.get("assumption") is True else "")
                   + "  (arch/decisions.yaml, olduğu gibi)" for d in linked]
         if general:
             lines.append(f"karar   genel {len(general)} karar: nightshift show {t.get('work') or '<W-xxxx>'} --for writer")
-        files, shared = self.task_files(t, tid)
         lines += [f"dosya   {f}" for f in files]
         markers = [f for f in shared if f.endswith("/__init__.py")]
         lines += [f"kayıt   {f}  (yalnız satır ekle)" for f in shared if f not in markers]

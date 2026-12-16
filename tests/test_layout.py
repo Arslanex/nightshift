@@ -1667,6 +1667,67 @@ class AppsJobGate(unittest.TestCase):
         self.assertIn("arch/system.yaml değişti", res.stderr)
         self.assertIn("insan onayı yok", res.stderr)
 
+    def write_decisions(self):
+        self.ns("layout", "init", "frontend", "--in", "frontend")
+        (self.root / "arch").mkdir(exist_ok=True)
+        (self.root / "arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, scope: product, subject: dil, choice: tr, why: ürün dili}\n')
+        (self.root / "backend/arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, subject: sayfalama, choice: imleç, why: büyük listeler}\n')
+        (self.root / "frontend/arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, subject: tema, choice: koyu, why: göz yorgunluğu}\n')
+        self.git("add", "-A")
+        self.git("commit", "-qm", "kararlar")
+
+    def test_decisions_command_reads_by_scope_and_product_shows_everywhere(self):
+        self.write_decisions()
+        out = self.ns("decisions", "--scope", "backend").stdout
+        self.assertIn("dil: tr", out)
+        self.assertIn("sayfalama: imleç", out)
+        self.assertNotIn("tema", out)
+        every = self.ns("decisions").stdout
+        self.assertIn("tema: koyu", every)
+        self.assertIn("[frontend]", every)
+
+    def test_scoped_general_decisions_reach_only_the_jobs_in_their_scope(self):
+        self.write_decisions()
+        self.open_job("frontend/src/")
+        out = self.ns("show", "W-0001", "--for", "writer").stdout
+        self.assertIn("tema: koyu", out)
+        self.assertIn("dil: tr", out)
+        self.assertNotIn("sayfalama", out)
+
+    def test_linked_decision_of_another_app_does_not_reach_the_job_and_unscoped_root_one_does(self):
+        self.write_decisions()
+        (self.root / "frontend/arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, subject: ui-paket, choice: x, packages: ["app/x"]}\n')
+        (self.root / "arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, subject: kok-kural, choice: y}\n')
+        self.git("add", "-A")
+        self.git("commit", "-qm", "kararlar")
+        self.open_job("backend/src/app/x/")
+        out = self.ns("show", "W-0001", "--for", "writer").stdout
+        self.assertNotIn("ui-paket", out)
+        self.assertIn("kok-kural: y", out)
+        self.assertIn("kok-kural", self.ns("decisions", "--scope", "backend").stdout)
+
+    def test_root_decision_errors_carry_the_decisions_file_and_dc_code(self):
+        self.write_decisions()
+        (self.root / "arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, subject: a, choice: b}\n  - {id: D-0001, subject: c, choice: d}\n')
+        res = self.ns("layout", "check", "--json")
+        doc = json.loads(res.stdout)
+        self.assertEqual(doc["arch"]["result"]["errors"][0][:2], ["DC", "arch/decisions.yaml"])
+
+    def test_unknown_decision_scope_warns_and_a_bad_one_is_an_error(self):
+        self.write_decisions()
+        (self.root / "arch/decisions.yaml").write_text(
+            'decisions:\n  - {id: D-0001, scope: mobil, subject: dil, choice: tr}\n  - {id: D-0002, scope: 3, subject: b, choice: c}\n')
+        res = self.ns("layout", "check")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("scope mobil bilinmiyor", res.stdout)
+        self.assertIn("scope bir ad olmalı", res.stdout)
+
     def test_show_for_names_the_app_and_its_manifest(self):
         self.open_job("backend/src/app/")
         res = self.ns("show", "W-0001", "--for", "reviewer")

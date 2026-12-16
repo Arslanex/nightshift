@@ -939,6 +939,27 @@ engel sayıları: bagimlilik-bekliyor=1
 
 **İlgili.** [/nightshift:work](slash.md#nightshiftwork), [nightshift show](#nightshift-show), [nightshift digest](#nightshift-digest).
 
+### nightshift decisions
+
+**Ne yapar.** Karar kaydını kapsama ve özelliğe göre okur; hiçbir şeyi değiştirmez. Kök `arch/decisions.yaml` ile her uygulamanın `arch/decisions.yaml` dosyası birlikte okunur. Kararın `scope` alanı `product`, `deploy` ya da bir uygulama adıdır (arch/system.yaml `apps`); yazılmamışsa kararın durduğu uygulamanın klasörü kapsam sayılır, kökteki kapsamsız karar `kapsamsız` görünür. `--scope backend` o uygulamanın, `product` ve kökteki kapsamsız kararları verir; yerine geçilmiş (`superseded`) ve açık (`open`) kararlar `--all` ile gelir.
+
+**Kim çalıştırır.** Herkes (okuma). İşe bağlı kararlar zaten `nightshift show <W-xxxx> --for <rol>` çıktısındadır; bu komut "bu konuda karar var mı" araması içindir.
+
+**Söz dizimi.**
+
+```bash
+nightshift decisions [--scope product|deploy|<uygulama>] [--feature <özellik>] [--all]
+```
+
+**Örnek.**
+
+```text
+$ nightshift decisions --scope backend
+D-0001  [product] dil: tr  (neden: ürün dili)
+D-0001  [backend] sayfalama: imleç  (neden: büyük listeler)
+D-0002  [kapsamsız] ürün adı: Pano
+```
+
 ### nightshift show
 
 **Ne yapar.** Tek işin özetini verir: durum, risk, tur, taban commit'i, dal, worktree, dosyalar, akışlar, kapı komutları, açık engel ve her rolün son raporu. Hiçbir şeyi değiştirmez; arşivdeki işi arşiv satırından kısaca gösterir (`(arşivde)`: durum, commit, risk, hüküm, inceleme sayısı, onay nedeni, base, dal, akışlar).

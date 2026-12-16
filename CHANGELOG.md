@@ -5,6 +5,12 @@
 **Sessiz geniş yakalama uyarısı (EX)**
 - `nightshift layout check`: `except Exception`, `except BaseException` ya da çıplak `except:` gövdesinde ne `raise` ne kayıt çağrısı varsa ve satırda `# noqa: BLE001 — <gerekçe>` yoksa `EX` uyarısı verir (hatayı sessizce yutmak). Dar yakalama denetlenmez. Ayrıntı: `docs/backend/rules.md` EX.
 
+**Karar kapsamı (issue #5, altıncı dilim)**
+- Kararda isteğe bağlı `scope: product | deploy | <uygulama>` ve `feature: <özellik>`. Kök `arch/decisions.yaml` ile her uygulamanın `arch/decisions.yaml` dosyası görev kartında ve `nightshift decisions`'ta birlikte okunur; uygulamanın dosyasındaki karar yazılı `scope` yoksa o uygulamayı kapsam sayar. Plan kapısı (onaylanmamış varsayım, geri dönüşü zor karar) kökün ve planın uygulamasının dosyasını okur; yalnız uygulamaların bildirimi olan depoda kökteki ürün kararları artık kapıyı tutar.
+- Yeni `nightshift decisions [--scope S] [--feature F] [--all]` kararları kapsama göre okur; `product` her kapsamda görünür.
+- `nightshift show W-xxxx --for <rol>` ve plan görev kartı: kapsamlı karar (bağı olsa da) yalnız kapsamındaki işe düşer; `product`, kökteki kapsamsız ve tanınmayan kapsamlı karar her işe düşer. `deploy` kapsamı dağıtım dosyalarına (`deploy/`, `.github/workflows/`, `Dockerfile`, `.dockerignore`, `.env.example`) dokunan işe uyar. Kökteki başka uygulamaya kapsamlı satır plan kapısında planın uygulamasına sayılmaz.
+- `DC`: bilinmeyen `scope` uyarı, ad olmayan `scope` hata. Yalnız uygulamaların bildirimi olan depoda `layout check` kökteki `arch/decisions.yaml`'ı da denetler (`── arch (ürün) ──`).
+
 **Uygulama başına arch/ (issue #5, ilk beş dilim)**
 - Her uygulama kendi `arch/architecture.yaml`'ıyla bağlanabilir (`backend/arch/`, `frontend/arch/`); `.claude/` ve ürün düzeyi `arch/` depo kökünde kalır. `nightshift layout` komutları `--in <uygulama>` ile ya da cwd uygulama klasörünün içindeyse o uygulamada koşar; kökte `check` bütün uygulamalara bakar; `init --in <klasör>` uygulamayı kurar.
 - `close` kapısı kökün ve her uygulamanın `arch/`'ını denetler (yerleşim hataları, akış tamlığı, sözleşme değişikliğinde onay gerekçesi; bulgular uygulama adıyla işaretlenir). `base`'de olup ağaçta olmayan bir bildirim (`backend/arch/architecture.yaml` ve kökteki eski `architecture.yaml` dahil; en çok iki klasör derinliği) kapanışı engeller. `layout --work W-xxxx check [--in <uygulama>]` işin ağacındaki uygulamaları denetler. `archmap` git komutları proje klasörüne göredir (uygulama alt klasöründe doğru dosyaya bakar).

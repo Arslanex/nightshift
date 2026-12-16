@@ -1508,9 +1508,38 @@ def drop_stale(project: Project) -> list[str]:
     return dropped
 
 
-def read_decisions(project: Project) -> tuple[list[dict], str | None]:
-    """Karar kaydı: planlama uygulamasının arch/'ında (kökte bildirim varsa kökte; issue #5)."""
-    return read_decisions_file(layout_module().plan_root(project.root) / "arch/decisions.yaml")
+def read_decisions(project: Project, everything: bool = False) -> tuple[list[dict], str | None]:
+    """Karar kaydı (issue #5): kökün ve planlama uygulamasının arch/decisions.yaml dosyaları (plan kapısı bunları okur);
+    everything=True öbür uygulamaların dosyalarını da katar (görev kartı ve `nightshift decisions`). Uygulama dosyasındaki karar
+    `_scope` olarak uygulamanın klasörünü taşır (decisions.scope_of: yazılı `scope` bunu geçer); kökteki satırda `_scope` boştur."""
+    lay, root = layout_module(), project.root
+    rows: list[dict] = []
+    bad: list[str] = []
+    for tree in dict.fromkeys([root, lay.plan_root(root), *(lay.app_roots(root) if everything else [])]):
+        where = tree.relative_to(root).as_posix() if tree != root else ""
+        got, why = read_decisions_file(tree / "arch/decisions.yaml")
+        if why:
+            bad.append(f"{where + '/' if where else ''}arch/decisions.yaml: {why}")
+        rows += [{**d, "_scope": where} for d in got]
+    if not everything:   # plan kapısı: kökte başka uygulamaya kapsamlı satır planın uygulamasının kararı değildir
+        scopes, mine = lay.app_scopes(root), lay.plan_root(root).relative_to(root).as_posix()
+        rows = [d for d in rows if scopes.get(lay.decisions().scope_of(d)) in (None, mine, ".")]
+    return rows, "; ".join(bad) or None
+
+
+def decision_applies(project: Project, job: dict, decision: dict, scopes: dict[str, str]) -> bool:
+    """Kapsamı olan karar yalnız kapsamındaki işe uyar: product her işe, deploy dağıtım dosyalarına (deploymap.is_deploy_file),
+    uygulama kapsamı o klasördeki dosyalara. Kökteki kapsamsız ya da tanınmayan kapsamlı karar gizlenmez; uygulama dosyasındaki
+    kapsamsız karar kendi uygulamasını kapsam sayar. İşin dosyaları `scope_files`, yoksa `files`."""
+    scope = layout_module().decisions().scope_of(decision)
+    files = [f.strip("/") for f in job.get("scope_files") or job.get("files") or []]
+    if not scope or scope == "product":
+        return True
+    if scope == "deploy":
+        dm = layout_module().deploymap()
+        return any(f in ("deploy", ".github") or dm.is_deploy_file(f) for f in files)
+    folder = scopes.get(scope)
+    return folder is None or any(f == folder or f.startswith(folder + "/") for f in files)
 
 
 def read_decisions_file(path: Path) -> tuple[list[dict], str | None]:
@@ -1537,7 +1566,8 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
     (satisfies), packages'ı işin bir dosyasının yolunda geçer, flows'u işin akışıdır (feature ya da feature.kavram öneki
     de olur) ya da resources'ındaki kaynağın infra paketine iş dokunur. Bağı olmayan kararlar ayrıca döner (her işe uyabilir);
     yalnız FR'ye bağlı karar da akışı olmayan işe ve FR'lerinden biri henüz hiçbir akışça karşılanmıyorken genel döner."""
-    rows, bad = read_decisions(project)
+    rows, bad = read_decisions(project, everything=True)
+    scopes = layout_module().app_scopes(project.root)
     vias: dict[str, list[str]] = {}   # kaynak -> infra paketleri; paketi çıkmayan kaynak bağı kararı genel bırakır
     if any(d.get("resources") for d in rows):
         lay = layout_module()
@@ -1561,6 +1591,8 @@ def related_decisions(project: Project, rec: dict) -> tuple[list[dict], list[dic
     hits, unlinked = [], []
     for d in rows:
         if not isinstance(d, dict) or str(d.get("status") or "").strip().lower() == "superseded":   # yerine geçen karar uygulanmaz
+            continue
+        if not decision_applies(project, rec, d, scopes):   # başka uygulamanın ya da alanın kararı bu işe sızmaz (bağlı olsa da)
             continue
         pkgs = [str(x).strip("/") for x in as_list(d.get("packages")) if str(x).strip("/")]
         dflows = [str(x) for x in as_list(d.get("flows")) if x]
@@ -1666,6 +1698,32 @@ def show_for(project: Project, rec: dict, role: str) -> None:
             print("  genel kararlar (işe bağı yok; işine dokunanı uygula):")
             for d in unlinked:
                 print(line(d))
+
+
+def cmd_decisions(project: Project, a) -> int:
+    """Karar kaydını kapsama göre okur (salt okuma): --scope product|deploy|<uygulama>, --feature <özellik>. Kapsamı yazılmamış karar
+    uygulamanın klasörüne göre sayılır; kökteki kapsamsız ve product kapsamlı kararlar her kapsamda görünür
+    (görev kartıyla aynı kural; tek fark: tanınmayan bir kapsam adı burada süzülür)."""
+    lay = layout_module()
+    rows, bad = read_decisions(project, everything=True)
+    if bad:
+        print(f"uyarı: {bad}", file=sys.stderr)
+    dec, scopes = lay.decisions(), lay.app_scopes(project.root)
+    want = scopes.get(a.scope.strip("/"), a.scope.strip("/")) if a.scope else ""
+    shown = 0
+    for d in rows:
+        status = dec.status(d)
+        if (status in ("superseded", "open") and not a.all) or (a.feature and str(d.get("feature") or "") != a.feature):
+            continue
+        scope = dec.scope_of(d)
+        if want and scope not in ("", "product") and scopes.get(scope, scope) != want:   # kapsamsız ve product her kapsamda
+            continue
+        tag = f"[{scope or 'kapsamsız'}]" + (f" ({d['feature']})" if d.get("feature") else "") + (f" <{status}>" if status else "")
+        print(f"{d.get('id') or '-':7} {tag} {d.get('subject')}: {d.get('choice')}" + (f"  (neden: {d['why']})" if d.get("why") else ""))
+        shown += 1
+    if not shown:
+        print("karar yok" + (f" (kapsam {a.scope})" if a.scope else "") + (f" (özellik {a.feature})" if a.feature else ""))
+    return 0
 
 
 def cmd_show(project: Project, a) -> int:
@@ -1969,8 +2027,8 @@ def cmd_layout(project: Project, a) -> int:
         label = lambda d: d.relative_to(tree).as_posix() if d != tree else "."
         errs, warns = lay.product_check(tree)   # kökte yalnız ürün düzeyi arch/system.yaml
         if "--json" in rest:   # tek geçerli belge: {"backend": {...}, "frontend": {...}}
-            docs = {"arch": {"exit": 1 if errs else 0, "result": {"errors": [["SY", "arch/system.yaml", m] for m in errs],
-                                                                 "warnings": [["SY", "arch/system.yaml", m] for m in warns]}}} if errs or warns else {}
+            docs = {"arch": {"exit": 1 if errs else 0, "result": {"errors": [list(v) for v in errs],
+                                                                 "warnings": [list(v) for v in warns]}}} if errs or warns else {}
             for d in targets:
                 buf = io.StringIO()
                 with redirect_stdout(buf):
@@ -1981,7 +2039,7 @@ def cmd_layout(project: Project, a) -> int:
         worst = 0
         if errs or warns:
             print("── arch (ürün) ──")
-            print(*[f"hata: arch/system.yaml: {m}" for m in errs], *[f"uyarı: arch/system.yaml: {m}" for m in warns], sep="\n")
+            print(*[f"hata: {f}: {m}" for _, f, m in errs], *[f"uyarı: {f}: {m}" for _, f, m in warns], sep="\n")
             worst = 1 if errs else 0
         for d in targets:
             print(f"── {label(d)} ──")
@@ -2864,6 +2922,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("show", cmd_show, help="tek işin özeti: risk, base, dosyalar, akışlar, kapı komutları, son raporlar (salt okuma)")
     s.add_argument("--for", dest="role", choices=["writer", "tester", "reviewer", "deployer"],
                    help="o rolün görev bağlamı: kök, worktree, kural ve kontrol dosyaları, kapılar, raporlar, ilgili kararlar")
+    s = add("decisions", cmd_decisions, ident=False, help="karar kaydını kapsama ve özelliğe göre oku (salt okuma)")
+    s.add_argument("--scope", help="product | deploy | uygulama adı ya da klasörü; product kararları her kapsamda görünür")
+    s.add_argument("--feature", help="kararın feature alanı")
+    s.add_argument("--all", action="store_true", help="yerine geçilmiş ve açık kararlar da")
     s = add("gate", cmd_gate, help="iş kaydındaki kapı komutunu worktree'de süre sınırıyla koş (tester)")
     s.add_argument("gate", help="kapı adı: lint | test")
     s.add_argument("args", nargs=argparse.REMAINDER, help="komutun sonuna eklenecek argümanlar (-- ile)")

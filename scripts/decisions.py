@@ -7,6 +7,7 @@ import re
 
 FILE = "arch/decisions.yaml"
 ID = re.compile(r"D-\d{4}")
+FIXED_SCOPES = ("product", "deploy")   # öbür kapsamlar uygulama adı ya da klasörüdür (arch/system.yaml apps)
 
 
 def word(v) -> str:
@@ -58,11 +59,20 @@ def next_id(rows: list[dict], skip: int = 0) -> str:
     return f"D-{n:04d}"
 
 
-def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None = None) -> tuple[list[str], list[str]]:
+def scope_of(d: dict) -> str:
+    """Kararın kapsamı: yazılmış `scope`, yoksa kararın durduğu uygulamanın klasörü (nightshift read_decisions `_scope` yazar);
+    ikisi de yoksa boş (kökteki kapsamsız karar)."""
+    return str(d.get("scope") or d.get("_scope") or "").strip()
+
+
+def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None = None,
+             scopes: set[str] | None = None) -> tuple[list[str], list[str]]:
     """(hatalar, uyarılar). Hata: kimlik biçimi bozuk ya da aynı kimlik iki kararda (başvurular belirsizleşir).
     Uyarı: superseded_by bilinmeyen karara gidiyor; resources kayıtta olmayan kaynağı anıyor (resources None: kayıt yok);
-    requirements gereksinim dosyasında olmayan FR'yi anıyor (frs None: dosya yok)."""
+    requirements gereksinim dosyasında olmayan FR'yi anıyor (frs None: dosya yok); scope ne product/deploy ne de bilinen
+    bir uygulama (scopes None: uygulama listesi bilinmiyor, yalnız biçim denetlenir)."""
     errors, warns = [], []
+    known_scopes = set(FIXED_SCOPES) | (scopes or set())
     seen: dict[str, str] = {}
     for d in rows:
         if "id" not in d:
@@ -84,6 +94,12 @@ def problems(rows: list[dict], resources: set[str] | None, frs: set[str] | None 
         for fr in as_list(d.get("requirements")):
             if frs is not None and fr not in frs:
                 warns.append(f"{label(d)}: requirements {fr} arch/requirements.yaml'da yok")
+        if "scope" in d:
+            sc = d["scope"].strip() if isinstance(d["scope"], str) else ""
+            if not sc:
+                errors.append(f"{label(d)}: scope bir ad olmalı ({', '.join(FIXED_SCOPES)} ya da uygulama adı)")
+            elif scopes is not None and sc not in known_scopes:
+                warns.append(f"{label(d)}: scope {sc} bilinmiyor ({', '.join(FIXED_SCOPES)} ya da bir uygulama: {', '.join(sorted(scopes)) or 'uygulama yok'})")
     return errors, warns
 
 
