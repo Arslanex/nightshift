@@ -1561,6 +1561,96 @@ class AppsOwnArch(unittest.TestCase):
         self.assertIn("dışında", res.stderr)
 
 
+class AppsJobGate(unittest.TestCase):
+    """issue #5, ikinci dilim: iş kapanışı uygulamanın kendi arch/'ına göre denetler."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve() / "proj"
+        self.root.mkdir()
+        self.env = {**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        self.git("init", "-q", "-b", "main")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/ownership.yaml").write_text(
+            "version: 1\nmax_rounds: 2\nareas:\n  backend:\n    paths: [backend/**]\n    risk: C0\n"
+            "    test: [\"true\"]\n    lint: [\"true\"]\nrisk:\n  C0: {review: false, approval: false}\n")
+        self.ns("layout", "init", "backend", "--profile", "sql", "--root", "src/app", "--in", "backend")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "i")
+        self.wt = self.root.parent / "proj-wt" / "W-0001"
+
+    def git(self, *a, cwd=None):
+        return subprocess.run(["git", *a], cwd=cwd or self.root, env=self.env, capture_output=True, text=True)
+
+    def ns(self, *a):
+        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), *a], cwd=self.root, env=self.env,
+                              capture_output=True, text=True)
+
+    def open_job(self, *files):
+        args = ["open", "--title", "x", "--area", "backend"] + [x for f in files for x in ("--file", f)]
+        self.assertEqual(self.ns(*args).returncode, 0)
+
+    def finish(self):
+        self.git("add", "-A", cwd=self.wt)
+        self.git("commit", "-qm", "w", cwd=self.wt)
+        self.assertEqual(self.ns("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass").returncode, 0)
+        return self.ns("close", "W-0001")
+
+    def test_close_refuses_a_layout_violation_inside_an_app_and_passes_when_clean(self):
+        self.open_job("backend/src/app/stray_pkg/__init__.py", "backend/src/app/config/settings.py")
+        (self.wt / "backend/src/app/stray_pkg").mkdir()
+        (self.wt / "backend/src/app/stray_pkg/__init__.py").write_text("")
+        bad = self.finish()
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("[A1] backend/", bad.stderr)
+        self.assertNotIn("[A1] stray_pkg", bad.stderr)
+        self.git("rm", "-rq", "backend/src/app/stray_pkg", cwd=self.wt)
+        (self.wt / "backend/src/app/config/settings.py").write_text((self.wt / "backend/src/app/config/settings.py").read_text() + "\n# not\n")
+        good = self.finish()
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+
+    def test_close_refuses_when_an_app_manifest_is_deleted(self):
+        self.open_job("backend/arch/architecture.yaml")
+        self.git("rm", "-q", "backend/arch/architecture.yaml", cwd=self.wt)
+        res = self.finish()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("backend/arch/architecture.yaml silinmiş", res.stderr)
+
+    def test_close_refuses_deleting_the_old_root_manifest(self):
+        (self.root / "architecture.yaml").write_text("version: 1\nstandard: backend\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "legacy")
+        self.open_job("architecture.yaml")
+        self.git("rm", "-q", "architecture.yaml", cwd=self.wt)
+        res = self.finish()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("architecture.yaml silinmiş", res.stderr)
+
+    def test_a_spaced_app_folder_is_not_reported_as_deleted(self):
+        self.git("mv", "backend", "my app")
+        own = self.root / ".claude/ownership.yaml"
+        own.write_text(own.read_text().replace("backend/**", "my app/**"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "rename")
+        self.open_job("my app/src/app/config/settings.py")
+        f = self.wt / "my app/src/app/config/settings.py"
+        f.write_text(f.read_text() + "\n# x\n")
+        ok = self.finish()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_layout_work_checks_the_app_inside_the_job_tree(self):
+        self.open_job("backend/src/app/config/settings.py")
+        (self.wt / "backend/src/app/stray_pkg").mkdir()
+        (self.wt / "backend/src/app/stray_pkg/__init__.py").write_text("")
+        res = self.ns("layout", "--work", "W-0001", "check", "--in", "backend")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("stray_pkg", res.stdout)
+        agg = self.ns("layout", "--work", "W-0001", "check")
+        self.assertIn("── backend ──", agg.stdout)
+
+
 class MigrationsBesideSrc(unittest.TestCase):
     """Göçler src ve tests ile aynı seviyede (migrations/); init alembic.ini yazar, eski yer uyarılır ve migrate taşır."""
 

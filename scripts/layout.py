@@ -3936,13 +3936,13 @@ def untested_surface(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[st
     pkgs = sorted(k for k in am.src_pkgs(cfg, [f for f in files if f.endswith(".py")]) if k.split("/")[0] in ("lib", "infra"))
     added: dict[str, set[int] | None] = {}
     run = lambda *a: subprocess.run(["git", *a], cwd=cfg.project, capture_output=True, text=True)
-    moved = {p[2]: p[1] for p in (ln.split("\t") for ln in run("diff", "--name-status", "-M", base).stdout.splitlines())
+    moved = {p[2]: p[1] for p in (ln.split("\t") for ln in run("diff", "--name-status", "--relative", "-M", base).stdout.splitlines())
              if len(p) == 3 and p[0].startswith("R")}   # yeni yol -> tabandaki yol: taşınan dosya yeni değildir
 
     def lines(path: str) -> set[int] | None:   # tabanda olmayan dosya: hepsi yeni (None)
         if path not in added:
             old = moved.get(path, path)
-            if run("cat-file", "-e", f"{base}:{old}").returncode:
+            if run("cat-file", "-e", f"{base}:./{old}").returncode:
                 added[path] = None
             else:
                 got: set[int] = set()
@@ -4222,7 +4222,7 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
     if base.startswith("-") or not re.fullmatch(r"[\w./@^~{}-]+", base):
         raise LayoutError(f"--base bir git ref'i olmalı (ör. HEAD, main, HEAD~1): {base!r}")
     try:
-        names = subprocess.run(["git", "-C", str(project), "diff", "--name-only", base, "--", "arch/flows"],
+        names = subprocess.run(["git", "-C", str(project), "diff", "--name-only", "--relative", base, "--", "arch/flows"],
                                capture_output=True, text=True, check=True).stdout.split()
         names += subprocess.run(["git", "-C", str(project), "ls-files", "-o", "--exclude-standard", "--", "arch/flows"],
                                 capture_output=True, text=True, check=True).stdout.split()
@@ -4231,7 +4231,7 @@ def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
     lines, changed, synced = [], False, False
     for rel in sorted(set(n for n in names if n.endswith(".yaml"))):
         try:
-            old_text = subprocess.run(["git", "-C", str(project), "show", f"{base}:{rel}"], capture_output=True, text=True,
+            old_text = subprocess.run(["git", "-C", str(project), "show", f"{base}:./{rel}"], capture_output=True, text=True,
                                       check=True).stdout
             old = NIGHTSHIFT.parse_yaml(old_text) or {}
         except subprocess.CalledProcessError:

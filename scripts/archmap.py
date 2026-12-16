@@ -2860,7 +2860,7 @@ def plan(p: Project, target: str | None) -> list[tuple[int, str, str, str]]:
 
 
 def changed_files(cfg, base: str) -> list[str]:
-    res = subprocess.run(["git", "diff", "--name-only", "--no-renames", base], cwd=cfg.project, capture_output=True, text=True)
+    res = subprocess.run(["git", "diff", "--name-only", "--relative", "--no-renames", base], cwd=cfg.project, capture_output=True, text=True)
     if res.returncode != 0:
         raise ValueError(f"git diff başarısız: {res.stderr.strip()}")
     extra = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=cfg.project, capture_output=True, text=True).stdout
@@ -2925,7 +2925,7 @@ def base_reader(cfg, base: str):
     prefix = cfg.src.relative_to(cfg.project).as_posix()
 
     def read(rel: str) -> str:
-        res = subprocess.run(["git", "show", f"{base}:{prefix}/{_real(cfg, rel)}"], cwd=cfg.project, capture_output=True, text=True)
+        res = subprocess.run(["git", "show", f"{base}:./{prefix}/{_real(cfg, rel)}"], cwd=cfg.project, capture_output=True, text=True)
         if res.returncode != 0:
             raise OSError(rel)
         return res.stdout
@@ -3189,7 +3189,7 @@ def flow_changes(cfg, base: str, files: list[str]) -> list[tuple[str, str, str]]
     for f in files:
         if not (f.startswith(FLOWS_DIR + "/") and f.endswith(".yaml")):
             continue
-        old_text = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+        old_text = subprocess.run(["git", "show", f"{base}:./{f}"], cwd=cfg.project, capture_output=True, text=True)
         path = cfg.project / f
         try:
             old = (cfg.parse_yaml(old_text.stdout) or {}) if old_text.returncode == 0 else {}
@@ -3269,12 +3269,12 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
                 out.append(rebind(f, key))
     for f in files:   # dış sözleşme: *Out'tan alan çıkmaz/tip değişmez, *In'e zorunlu alan eklenmez (istemci kırılır)
         if f.startswith(src_prefix + "features/") and f.endswith("/schema.py"):
-            old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+            old = subprocess.run(["git", "show", f"{base}:./{f}"], cwd=cfg.project, capture_output=True, text=True)
             now = cfg.project / f
             breaks = schema_breaks(old.stdout if old.returncode == 0 else "", now.read_text(encoding="utf-8") if now.exists() else "")
             out += [f"API sözleşmesi kırıldı: {f} {x}" for x in breaks if published(cfg, base, f, re.split(r"[ .]", x, 1)[0])]
     if BASELINE in files:
-        old = subprocess.run(["git", "show", f"{base}:{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
+        old = subprocess.run(["git", "show", f"{base}:./{BASELINE}"], cwd=cfg.project, capture_output=True, text=True)
         key = baseline_key
         before = {key(x) for x in json.loads(old.stdout)} if old.returncode == 0 and old.stdout.strip() else set()
         grown = {key(x) for x in load_baseline(cfg)} - before
@@ -3286,7 +3286,7 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
     for path in subprocess.run(["git", "ls-tree", "-r", "--name-only", base, flows_at], cwd=cfg.project,
                                capture_output=True, text=True).stdout.split():
         if path.endswith(".yaml"):
-            text = subprocess.run(["git", "show", f"{base}:{path}"], cwd=cfg.project, capture_output=True, text=True).stdout
+            text = subprocess.run(["git", "show", f"{base}:./{path}"], cwd=cfg.project, capture_output=True, text=True).stdout
             try:
                 data = cfg.parse_yaml(text) or {}
             except ValueError:
@@ -3304,7 +3304,7 @@ def contract_changes(cfg, p: Project, base: str, strict: bool = False) -> list[s
     troot = tests_root(cfg).relative_to(cfg.project).as_posix() + "/"
     changed_tests = [f for f in files if f.startswith(troot) and f.endswith(".py")]
     for f in changed_tests:
-        old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+        old = subprocess.run(["git", "show", f"{base}:./{f}"], cwd=cfg.project, capture_output=True, text=True)
         if old.returncode != 0:
             continue
         before = _test_bodies(old.stdout)
@@ -3556,7 +3556,7 @@ def test_changes(cfg, base: str, files: list[str]) -> tuple[list[str], list[str]
     before: dict[str, tuple[int, str]] = {}
     after: dict[str, tuple[int, str]] = {}
     for f in tests:
-        old = subprocess.run(["git", "show", f"{base}:{f}"], cwd=cfg.project, capture_output=True, text=True)
+        old = subprocess.run(["git", "show", f"{base}:./{f}"], cwd=cfg.project, capture_output=True, text=True)
         if old.returncode == 0:
             before |= {f"{f}::{n}": v for n, v in _test_claims(old.stdout, shared).items()}
         if (cfg.project / f).exists():

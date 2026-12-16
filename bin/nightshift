@@ -1161,37 +1161,46 @@ def close_problems(project: Project, rec: dict, notes: dict | None = None, skip_
     approval_why: list[str] = []
     defer = plan_deferred(project, rec)
     lay = layout_module()
-    had = bool(rec.get("base")) and any(git(["cat-file", "-e", f"{rec['base']}:{name}"], wt)[0] == 0
-                                        for name in (lay.MANIFEST, lay.LEGACY_MANIFEST))
-    if had and not lay.has_manifest(wt):
-        problems.append(f"{lay.MANIFEST} silinmiş: mimari bildirimi iş içinde kaldırılamaz (kapılar onunla çalışır)")
-    if lay.has_manifest(wt):
+    # Mimari bildirimleri: kökteki ve her uygulamanın kendi arch/'ı (issue #5). base'de olup ağaçta artık olmayan bildirim hata.
+    base_names = git(["ls-tree", "-r", "-z", "--name-only", rec["base"]], wt)[1].split("\0") if rec.get("base") else []
+    for name in base_names:
+        hit = re.fullmatch(r"((?:[^/]+/){0,2})arch/architecture\.yaml|architecture\.yaml", name)   # uygulama bildirimi; kökte eski konum da
+        if hit and not lay.has_manifest(wt / (hit.group(1) or "")):
+            problems.append(f"{name} silinmiş: mimari bildirimi iş içinde kaldırılamaz (kapılar onunla çalışır)")
+    targets = ([wt] if lay.has_manifest(wt) else []) + lay.app_roots(wt)
+    own = own_base(project, rec, wt) if targets else None
+    changed = git(["diff", "--name-only", "--no-renames", own, "HEAD"], wt)[1].splitlines() if own else []
+    reasons: list[str] = []
+    for tree in targets:
+        app = "" if tree == wt else tree.relative_to(wt).as_posix()
+        label, where = (app + "/", f" ({app})") if app else ("", "")
         try:
-            errors, _ = lay.check(wt)
+            errors, _ = lay.check(tree)
             errors = [e for e in errors if not (e[0] == "F8" and lay.deferred_flow(e[1], defer))]
-            problems += [f"mimari [{r}] {path}: {msg}" for r, path, msg in errors[:10]]
+            problems += [f"mimari [{r}] {label}{path}: {msg}" for r, path, msg in errors[:10]]
             if len(errors) > 10:
-                problems.append(f"mimari: {len(errors) - 10} ihlal daha")
+                problems.append(f"mimari{where}: {len(errors) - 10} ihlal daha")
         except lay.LayoutError as exc:
-            problems.append(f"mimari bildirimi okunamadı: {exc}")
-        reasons = []
-        own = own_base(project, rec, wt)
-        changed = git(["diff", "--name-only", "--no-renames", own, "HEAD"], wt)[1].splitlines() if own else []
+            problems.append(f"mimari bildirimi okunamadı{where}: {exc}")
         for name in (lay.MANIFEST, lay.LEGACY_MANIFEST, "arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml"):
-            if name in changed:
-                reasons.append(f"{name} değişti")
+            if f"{label}{name}" in changed:
+                reasons.append(f"{label}{name} değişti")
         try:
-            flow_problems, contract = lay.job_gate(wt, rec.get("flows") or [], own, defer,
+            flow_problems, contract = lay.job_gate(tree, rec.get("flows") or [], own, defer,
                                                    strict=bool(requires_for(project, rec.get("risk"))["approval"]),
                                                    need=need_of(project, rec))   # onaylı sınıfta her akış değişikliği gerekçede görünür
-            problems += flow_problems
-            reasons += contract
+            problems += [f"{app}: {x}" if app else x for x in flow_problems]
+            reasons += [f"{app}: {x}" if app else x for x in contract]
+        except lay.LayoutError as exc:
+            problems.append(f"akış denetimi{where}: {exc}")
+    if targets:
+        try:
             problems += plan_task(project, rec, lambda pl, tid: pl.missing_exports(tid, wt) + pl.missing_calls(tid, wt), [])   # aynı fazdaki kullananın isteyeceği adlar ve çağrılar
         except lay.LayoutError as exc:
             problems.append(f"akış denetimi: {exc}")
-        if reasons:
-            rec = {**rec, "requires": {**(rec.get("requires") or requires_for(project, rec.get("risk"))), "approval": True}}
-            approval_why = reasons
+    if reasons:
+        rec = {**rec, "requires": {**(rec.get("requires") or requires_for(project, rec.get("risk"))), "approval": True}}
+        approval_why = reasons
     tester = latest_report(events, "tester")
     if not tester:
         problems.append("tester raporu yok")
