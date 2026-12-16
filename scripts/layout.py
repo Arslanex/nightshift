@@ -2248,6 +2248,35 @@ def core_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
     return out
 
 
+BROAD_EXCEPT = {"Exception", "BaseException"}
+LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
+
+
+def except_warnings(files: dict[str, str]) -> list[Violation]:
+    """EX (uyarı): geniş yakalama (`except Exception`, `BaseException`, çıplak `except:`) hatayı yutuyor: gövdede ne `raise`
+    ne kayıt çağrısı var ve satırda `# noqa: BLE001 — gerekçe` yok. Yeniden fırlatan, kaydeden ya da gerekçesini yazan geçer."""
+    out: list[Violation] = []
+    for rel, text in sorted(files.items()):
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue   # D0 bildirir
+        lines = text.splitlines()
+        for h in (n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)):
+            names = {getattr(e, "id", "") for e in (h.type.elts if isinstance(h.type, ast.Tuple) else [h.type])} if h.type else {""}
+            if not names & (BROAD_EXCEPT | {""}):
+                continue
+            body = [n for s in h.body for n in ast.walk(s)]
+            if any(isinstance(n, ast.Raise) for n in body) or any(
+                    isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in LOG_METHODS for n in body):
+                continue
+            if "noqa: BLE001" in (lines[h.lineno - 1] if h.lineno <= len(lines) else ""):
+                continue
+            out.append(("EX", rel, f"satır {h.lineno}: geniş yakalama hatayı yutuyor; kaydet, yeniden fırlat ya da satıra "
+                        "`# noqa: BLE001 — <gerekçe>` yaz (uyarı)"))
+    return out
+
+
 SECRET_FIELD = re.compile(r"(_secret|_key|_keys|_token|_password)$")   # standards/backend/template config/checks.py ile aynı ad kuralı
 
 
@@ -2808,7 +2837,7 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         mroot = migration_root(cfg)
         if mroot and (cfg.project / mroot / "env.py").is_file():   # göçün motoru da (DB)
             mw = mw + engine_warnings({f"{mroot}/env.py": (cfg.project / mroot / "env.py").read_text(encoding="utf-8", errors="replace")}, any_path=True)
-        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + production_gate_warnings(cfg, files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
+        w2 = w2 + cw + mw + engine_warnings(files) + core_warnings(cfg, files) + production_gate_warnings(cfg, files) + except_warnings(files) + client_warnings(cfg, files) + resource_warnings(cfg, files) + ([("MG", "arch/decisions.yaml", f"{ten_bad} (uyarı)")] if ten_bad else [])
         am = archmap()
         proj = am.Project(cfg, rels)
         errors += proj.contradictions() + am.owns_violations(cfg, proj.idx)

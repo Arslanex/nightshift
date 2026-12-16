@@ -57,6 +57,7 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | uyarı | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
+| [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
@@ -955,6 +956,18 @@ SettingsError: production ayarları güvenli değil: SESSION_SECRET: geliştirme
 ```
 
 **Düzeltme.** Şablonu (`config/checks.py`) projeye alın, `Settings`'e `app_env: str = "development"` ekleyin ve `bootstrap.start()` içinde `settings` yüklendikten sonra `ensure_production(settings)` çağırın. Yeni projeler bunu iskeletle birlikte alır. Sır alanını `field(default=..., repr=False)` ile tanımlayın: dataclass `repr`'i aksi hâlde değeri yazar.
+
+### EX: sessiz geniş yakalama
+
+**Ne denetler.** Kaynak ağacında `except Exception`, `except BaseException` (demet içinde olsa da) ya da çıplak `except:` varken gövdede (1) `raise` ve (2) `.debug/.info/.warning/.error/.exception/.critical/.log` çağrısı yok ve (3) `except` satırında `# noqa: BLE001` yok. Üçünden biri varsa uyarı çıkmaz. Dar yakalama (`except OSError`) denetlenmez.
+
+**Neden.** Geniş yakalama hatayı sessizce yutarsa arıza görünmez olur: sağlık ucu "hazır" der, iş başarılı sayılır. Bilinçli yutmak serbesttir ama nedeni satırda yazılır; okuyan ve inceleyen niyeti görür.
+
+```text
+uyarı  [EX] src/app/features/admin/system/service.py: satır 62: geniş yakalama hatayı yutuyor; kaydet, yeniden fırlat ya da satıra `# noqa: BLE001 — <gerekçe>` yaz (uyarı)
+```
+
+**Düzeltme.** Hatayı kaydedin (`logger.exception(...)`), yeniden fırlatın (`raise X from e`) ya da bilinçli yutuyorsanız: `except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil` (şablon `surfaces/http/server.py`).
 
 ### DB: veritabanı motoru
 

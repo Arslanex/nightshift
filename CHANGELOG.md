@@ -2,6 +2,9 @@
 
 ## Yayımlanmadı
 
+**Sessiz geniş yakalama uyarısı (EX)**
+- `nightshift layout check`: `except Exception`, `except BaseException` ya da çıplak `except:` gövdesinde ne `raise` ne kayıt çağrısı varsa ve satırda `# noqa: BLE001 — <gerekçe>` yoksa `EX` uyarısı verir (hatayı sessizce yutmak). Dar yakalama denetlenmez. Ayrıntı: `docs/backend/rules.md` EX.
+
 **Uygulama başına arch/ (issue #5, ilk üç dilim)**
 - Her uygulama kendi `arch/architecture.yaml`'ıyla bağlanabilir (`backend/arch/`, `frontend/arch/`); `.claude/` ve ürün düzeyi `arch/` depo kökünde kalır. `nightshift layout` komutları `--in <uygulama>` ile ya da cwd uygulama klasörünün içindeyse o uygulamada koşar; kökte `check` bütün uygulamalara bakar; `init --in <klasör>` uygulamayı kurar.
 - `close` kapısı kökün ve her uygulamanın `arch/`'ını denetler (yerleşim hataları, akış tamlığı, sözleşme değişikliğinde onay gerekçesi; bulgular uygulama adıyla işaretlenir). `base`'de olup ağaçta olmayan bir bildirim (`backend/arch/architecture.yaml` ve kökteki eski `architecture.yaml` dahil; en çok iki klasör derinliği) kapanışı engeller. `layout --work W-xxxx check [--in <uygulama>]` işin ağacındaki uygulamaları denetler. `archmap` git komutları proje klasörüne göredir (uygulama alt klasöründe doğru dosyaya bakar).

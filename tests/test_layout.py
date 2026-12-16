@@ -764,6 +764,17 @@ class ClientShape(unittest.TestCase):
         c.unlink()
         self.assertTrue(pg(), pg())
 
+    def test_ex_warns_on_silent_broad_except(self):
+        ex = lambda src: [m for r, _, m in sorted(lay.except_warnings({"infra/x/a.py": src})) if r == "EX"]
+        self.assertEqual(len(ex("try:\n    f()\nexcept Exception:\n    pass\n")), 1)            # sessiz
+        self.assertEqual(len(ex("try:\n    f()\nexcept:\n    x = 1\n")), 1)                     # çıplak
+        self.assertEqual(len(ex("try:\n    f()\nexcept (OSError, Exception):\n    pass\n")), 1)
+        self.assertEqual(ex("try:\n    f()\nexcept Exception:\n    log.exception('x')\n"), [])  # kaydediyor
+        self.assertEqual(ex("try:\n    f()\nexcept Exception as e:\n    raise Boom() from e\n"), [])
+        self.assertEqual(ex("try:\n    f()\nexcept Exception:   # noqa: BLE001 — hazır değil\n    return False\n"), [])
+        self.assertEqual(ex("try:\n    f()\nexcept OSError:\n    pass\n"), [])                  # dar yakalama serbest
+        self.assertEqual(ex("def f(:\n"), [])                                                   # bozuk dosya çökertmez
+
     def test_retry_after_parser(self):
         ns: dict = {}
         exec((PKG / "standards/backend/template/src/core/retry.py").read_text(encoding="utf-8"), ns)   # şablon, paket değil
