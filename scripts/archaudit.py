@@ -222,7 +222,7 @@ def audit(p, am, af, check_result, target: str | None = None, files: list[str] |
                 st["linked"] += 1
                 if len({h[0] for h in hits}) > 1:   # en yakın sırada bile birden çok dosya: verify hepsini koşar, ama bağ belirsiz
                     res["dup_names"].append((f["id"], name, test, len(hits)))
-                elif not b.mentions(test, hits[0][0], meth, path):
+                elif oc.get("from") != "entry" and not b.mentions(test, hits[0][0], meth, path):
                     res["suspect"].append((f["id"], name, test, f"{hits[0][0]}:{hits[0][2]}"))
                 continue
             cands = candidates(b, f, name, values, service_file)

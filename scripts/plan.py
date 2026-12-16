@@ -410,10 +410,31 @@ class Plan:
             return max([int(v) for v in (pc.get("tiers") or {}).values()] or [0]) + 1
         return int((pc.get("tiers") or {}).get(self.layer_of(pkg), UNKNOWN_TIER))
 
+    def entry_branches(self, fid: str) -> list[str]:
+        """Akıştaki from: entry dal adları. Dosya yoksa ya da okunamazsa boş."""
+        if not hasattr(self, "_entry_branches"):
+            lay, cfg, _ = self.std()
+            specs: dict[str, dict] = {}
+            if cfg is not None:
+                try:
+                    flows, _ = lay.archmap().load_flows(self.arch_root, self.c.parse_yaml)
+                except Exception:  # noqa: BLE001 — akış okunamazsa erteleme eski haline döner
+                    flows = []
+                for f in flows:
+                    spec = f.get("spec")
+                    if isinstance(spec, dict):
+                        specs[f["id"]] = spec
+            self._entry_branches = specs
+        spec = self._entry_branches.get(fid) or {}
+        outcomes = spec.get("outcomes") if isinstance(spec, dict) else None
+        if not isinstance(outcomes, dict):
+            return []
+        return [str(name) for name, oc in outcomes.items() if isinstance(oc, dict) and oc.get("from") == "entry"]
+
     def deferred(self, tid: str) -> dict[str, str]:
         """Bu görevin kapanışında ertelenebilecek eksikler -> onları teslim edecek açık görev.
         "giriş:<akış>": aynı akışı üst katmanda taşıyan açık görev girişi ve HTTP durumunu yazar.
-        "dal:<akış>#<dal>": o dalı adıyla taşıyan başka açık görev testini yazar.
+        "dal:<akış>#<dal>": o dalı adıyla taşıyan başka açık görev testini yazar. from: entry dalı, dal adı yazılmamış olsa bile girişi yazan üst göreve ertelenir.
         O görevlerin kapanışı akışı tam ister; faz da onlar bitmeden bitmez, yani hiçbir şey kaybolmaz."""
         pid, ph, t = self.find(tid)
         top = self.tiers(t)[1]
@@ -427,6 +448,8 @@ class Plan:
                     out.setdefault(f"dal:{fid}#{branch}", oid)
                 elif self.tiers(o)[1] > top:   # akışı taşımayan alt görevde de: F8 (HTTP durumu) bütün projeye bakar
                     out.setdefault(f"giriş:{fid}", oid)
+                    for name in self.entry_branches(fid):
+                        out.setdefault(f"dal:{fid}#{name}", oid)   # from: entry testi girişi yazan görevde
         return out
 
     def tiers(self, t: dict) -> tuple[int, int]:
@@ -2401,7 +2424,20 @@ def gate_step(c, project, name: str, line: str, seconds: float) -> tuple[int | N
     return rc, tail
 
 
-def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, str] | str:
+def env_down(c, pl: Plan, project) -> None:
+    """tests.env down adımı. Kapı ortamı açık bırakmaz; başarısız kapanış uyarıdır."""
+    _, cfg, _ = pl.std()
+    env = ((cfg.manifest.get("tests") or {}).get("env") if cfg else None) or {}
+    if not env.get("down"):
+        return
+    limit = float(project.setting("gate_timeout_minutes"))
+    drc, dtail = gate_step(c, project, "down", c.in_app(pl.prefix, env["down"]), limit * 60)
+    if drc != 0:
+        print("uyarı: ortam kapısı (down) " + ("süre sınırını aştı" if drc is None else f"başarısız (çıkış {drc})")
+              + "; servisler açık kalmış olabilir" + (f":\n  {dtail}" if dtail else ""), flush=True)
+
+
+def run_suite(c, pl: Plan, project, label: str, stake: str, shutdown: bool = True) -> tuple[int, str, str] | str:
     """Bütün test takımını ana dalda bir kez koşar: (çıkış, çıktı, sınır) ya da tests.run yoksa açıklama. tests.env varsa
     önce ortamı kaldırır ve göçleri koşar, testleri env.run ile (servis adresleriyle) koşar, en sonda her durumda ortamı
     kapatır. Bildirim, ortam ya da süre sorunu ret olur (label: koşunun adı, stake: reddin sonu); kalan testler çıkış kodudur."""
@@ -2434,11 +2470,8 @@ def run_suite(c, pl: Plan, project, label: str, stake: str) -> tuple[int, str, s
         rc, out = c.run_limited(line, project.root, limit * 60, capture=True)
     finally:
         try:
-            if env.get("down"):   # her durumda: kapı ortamı açık bırakmaz
-                drc, dtail = gate_step(c, project, "down", c.in_app(pl.prefix, env["down"]), limit * 60)
-                if drc != 0:
-                    print("uyarı: ortam kapısı (down) " + ("süre sınırını aştı" if drc is None else f"başarısız (çıkış {drc})")
-                          + "; servisler açık kalmış olabilir" + (f":\n  {dtail}" if dtail else ""), flush=True)
+            if shutdown and env.get("down"):   # mutasyon önce koşacaksa çağıran kapatır
+                env_down(c, pl, project)
         finally:
             for s, h in old.items():
                 signal.signal(s, h)
@@ -2468,10 +2501,21 @@ def check_env(c, pl: Plan, project) -> int:
     return 0
 
 
-def exit_tests(c, pl: Plan, project, exiting: list[str]) -> str | None:
+def mutation_lines(c, pl: Plan, project, pid: str, ph: dict, hold: bool) -> list[str]:
+    """Faz kapanışının mutasyon satırları. Ortam hâlâ ayaktayken (hold) koşu düşerse faz kapanmaz."""
+    try:
+        return phase_mutation(c, pl, project, pid, ph)
+    except Exception as exc:  # noqa: BLE001 — mutasyon aracı düşerse fazın kapanışı buna bağlıdır
+        text = " ".join(str(exc).split())[:200]
+        if hold:
+            raise c.Refuse(f"faz kapanışında mutasyon koşmadı; faz arşivlenmedi: {text}", c.EXIT_LIMIT)
+        return [f"mutasyon koşmadı: {text}"]
+
+
+def exit_tests(c, pl: Plan, project, exiting: list[str], shutdown: bool = True) -> str | None:
     """Faz çıkışı: bütün test takımı ana dalda bir kez. Kalan test ya da kabul edilmemiş atlanan test hatadır (atlanan
     test, ortamı olmadığı için hiç koşmamış testtir). tests.run yoksa koşmaz."""
-    res = run_suite(c, pl, project, "faz çıkış testleri", "faz arşivlenmedi")
+    res = run_suite(c, pl, project, "faz çıkış testleri", "faz arşivlenmedi", shutdown=shutdown)
     if isinstance(res, str):
         return res
     rc, out, _ = res
@@ -2605,11 +2649,21 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
     kapanış kaydını (closing) alır. Testler burada bütün takımla koşar: FR akışlarının testleri oradadır."""
     dirty = [ln for ln in c.git(["status", "--porcelain", "--", ".", ":!.claude"], project.root)[1].splitlines()
              if ln.strip()]   # testlerden önce: testlerin bıraktığı dosyalar sayılmaz; kapı bu hâli sınar
-    tests = exit_tests(c, pl, project, exiting)
-    if tests:
-        print(tests, flush=True)
     lay, cfg, _ = pl.std()
-    index, failed = pl.index(), []
+    env = ((cfg.manifest.get("tests") or {}).get("env") if cfg else None) or {}
+    hold = bool(env.get("down"))
+    try:
+        tests = exit_tests(c, pl, project, exiting, shutdown=not hold)
+        if tests:
+            print(tests, flush=True)
+        index, failed = pl.index(), []
+        _mark_phases(c, pl, project, exiting, who, lay, cfg, dirty, hold, tests, index, failed)
+    finally:
+        if hold:
+            env_down(c, pl, project)
+
+
+def _mark_phases(c, pl, project, exiting, who, lay, cfg, dirty, hold, tests, index, failed) -> None:
     for pid in exiting:
         ph = pl.load(pid)
         if cfg is None or cfg.ts:
@@ -2636,10 +2690,7 @@ def close_gate(c, pl: Plan, project, exiting: list[str], who: str) -> None:
                 sample = pl.evidence_sample(pid, ph)
             except Exception as exc:   # noqa: BLE001
                 sample = [f"örneklem çıkarılamadı: {' '.join(str(exc).split())[:200]}"]
-            try:   # etkinlik bilgidir, kapıyı tutmaz
-                mutation = phase_mutation(c, pl, project, pid, ph)
-            except Exception as exc:   # noqa: BLE001
-                mutation = [f"mutasyon koşmadı: {' '.join(str(exc).split())[:200]}"]
+            mutation = mutation_lines(c, pl, project, pid, ph, hold)
             head = c.git(["rev-parse", "HEAD"], project.root)[1].strip()
             ph.update(status="done", closing={"at": c.stamp(), "data": data, "tests": tests or "-", **({"moved": moved} if moved else {}),
                                               **({"cards": cards} if cards else {}), **({"evidence": sample} if sample else {}),

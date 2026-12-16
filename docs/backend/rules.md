@@ -980,7 +980,7 @@ uyarı  [EX] src/app/features/admin/system/service.py: satır 62: geniş yakalam
 hata  [CT] src/app/config/limits.py: satır 2: feed.members.limit kodda 500, sözleşmede 2000: sözleşmeyi (insan onayıyla) ya da kodu düzelt
 ```
 
-**Düzeltme.** Kural gerçekten değiştiyse sözleşmeyi güncelleyin (`arch/contracts/` değişikliği `nightshift close`'da insan onayı ister); kod yanlışsa sabiti düzeltin; kimlik yanlışsa yazımı.
+**Düzeltme.** Kural gerçekten değiştiyse sözleşmeyi güncelleyin (`arch/contracts/` değişikliği `nightshift close`'da insan onayı ister); kod yanlışsa sabiti düzeltin; kimlik yanlışsa yazımı. `nightshift layout verify`, bu bağı feature'dan ulaşılabilen bir modülde görürse kimliği anan bir test ister (`sözleşme` satırı).
 
 ### DB: veritabanı motoru
 

@@ -15,6 +15,7 @@ METHODS = ("get", "post", "put", "patch", "delete")
 DATA_DIRS = ("repos", "models", "collections")
 ENTRY = re.compile(r"^(GET|POST|PUT|PATCH|DELETE) (/\S*)$|^cli \S+( \S+)*$|^(job|schedule|ws|tool|event) \S+$|^webhook \S+ \S+$|^call$")
 USES = re.compile(r"^(infra|lib|features)/([a-z][a-z0-9_]*)(?::([a-z][a-z0-9_]*))?$")
+CONTRACT_REF = re.compile(r"(?:#|//)\s*contract:\s*([A-Za-z][\w-]*(?:\.[A-Za-z][\w-]*)+)")
 BASELINE = "arch/baseline.json"
 FLOWS_DIR = "arch/flows"      # akışlar: <proje>/arch/flows/<feature>/<kavram yolu>.yaml; kimlik = yol + anahtar
 FLOW_FILE_CAP = 12            # bir akış dosyasında bundan çok akış: kavramı böl (uyarı)
@@ -1188,6 +1189,37 @@ class Project:
         hits = self.test_hits(flow, name)
         return hits[0] if hits else None
 
+    def contract_rule_ids(self, feature: str) -> list[str]:
+        """Akışın feature'ından ulaşılabilen modüllerdeki `# contract: <ad>.<kural>` kimlikleri."""
+        seen: set[str] = set()
+        found: list[str] = []
+        stack = [m for m in self.idx.mods.values()
+                 if m.path == f"features/{feature}" or m.path.startswith(f"features/{feature}/")]
+        while stack:
+            mod = stack.pop()
+            if mod.path in seen:
+                continue
+            seen.add(mod.path)
+            found += CONTRACT_REF.findall(mod.text)
+            for tpath, tname in mod.imports.values():
+                path, _ = self.idx.resolve(tpath, tname)
+                other = self.idx.by_path.get(path)
+                if other is not None and other.path not in seen:
+                    stack.append(other)
+        return list(dict.fromkeys(found))
+
+    def test_sources(self) -> str:
+        if getattr(self, "_test_blob", None) is None:
+            root = tests_root(self.cfg)
+            parts = []
+            if root.is_dir():
+                for path in sorted(root.rglob("test_*.py")):
+                    if "__pycache__" in path.parts:
+                        continue
+                    parts.append(path.read_text(encoding="utf-8", errors="replace"))
+            self._test_blob = "\n".join(parts)
+        return self._test_blob
+
     def flow(self, ident: str) -> dict | None:
         return next((f for f in self.flows if f["id"] == ident), None)
 
@@ -1279,6 +1311,11 @@ class Project:
                 rows.append((f"dal {name}", ok, f"{test}  {loc}  {said}"))
             else:
                 rows.append((f"dal {name}", True, f"{test}  {loc}"))
+        ids = self.contract_rule_ids(flow["feature"])
+        if ids:
+            blob = self.test_sources()
+            missing = [i for i in ids if i not in blob]
+            rows.append(("sözleşme", not missing, "test yok: " + ", ".join(missing) if missing else ", ".join(ids)))
         return rows
 
     def order_status(self, flow: dict) -> tuple[bool, str]:

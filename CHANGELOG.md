@@ -1,6 +1,11 @@
 # Değişiklik günlüğü
 
-## Yayımlanmadı
+## 1.17.0
+
+**Kapanış kapıları**
+- `layout verify`, feature'dan ulaşılabilen `# contract: <ad>.<kural>` bağı için o kimliği anan bir test ister (`sözleşme` satırı). Sözleşme dosyası ve `CT` değer karşılaştırması aynı kalır.
+- `from: entry` dalının test eksiği, dal adı görevde yazılmamış olsa bile girişi yazan üst göreve ertelenir. `layout audit` bu dalı şüpheli bağ saymaz.
+- `tests.env` varken faz kapanışı mutasyonu `down` adımından önce koşar. Ortam ayaktayken mutasyon düşerse faz `done` olmaz. `mutation_limit: 0` ve ortam kapısı olmayan takım eskisi gibi kalır.
 
 **Sessiz geniş yakalama uyarısı (EX)**
 - `nightshift layout check`: `except Exception`, `except BaseException` ya da çıplak `except:` gövdesinde ne `raise` ne kayıt çağrısı varsa ve satırda `# noqa: BLE001 — <gerekçe>` yoksa `EX` uyarısı verir (hatayı sessizce yutmak). Dar yakalama denetlenmez. Ayrıntı: `docs/backend/rules.md` EX.
@@ -8,7 +13,7 @@
 **Sözleşmeler ve belgeler (issue #5, sekizinci ve dokuzuncu dilim)**
 - `arch/contracts/<ad>.yaml` (kimlikli `rules`; uygulamanın kendi klasöründe ya da kökte ürün düzeyinde). Koddaki sabit `# contract: <ad>.<kural>` ile bağlanır; yeni `CT` kuralı değeri karşılaştırır (hata: kimlik yok, değer farklı, dosya bozuk; uyarı: bağsız kural). Sözleşme değişikliği `close`'da insan onayı ister; guard alt ajanın `arch/contracts/` yoluna Bash ile yazmasını engeller (yol sınırıyla: `search/contracts.py` serbest). Kararda `contract: <kimlik>` alanı kuralı anar (`DC` uyarısı).
 - `docs/**/*.md` bağlayıcı olmayan insan belgeleridir; başlığında `source: <sözleşme>` yazan belge, o sözleşme değişince `nightshift close` çıktısında "gözden geçirilmeli" notuyla listelenir.
-- Yapılmayan: sözleşme kimliğine bağlı testin `layout verify`'da zorunluluğu; API sözleşmesinin OpenAPI çıktısından türetilmesi; faz kapanışında belge listesi (yalnız `close` notu).
+- Yapılmayan: API sözleşmesinin OpenAPI çıktısından türetilmesi; faz kapanışında belge listesi (yalnız `close` notu). Sözleşme kimliğine bağlı test `layout verify`'da artık zorunlu.
 
 **Özellik görünümü (issue #5, yedinci dilim)**
 - Yeni `nightshift layout feature <özellik>`: özelliğin FR'leri ve karşılayan akışları, akışların girişleri, onları çağıran frontend widget'ları (`states.yaml` `calls.*.endpoint`), planın o özelliğe dokunan görevleri ve eksikler (karşılanmayan FR, hiçbir widget'ın çağırmadığı uç) tek ekranda. Bağlar mevcut alanlardan türetilir (FR `feature`, akış feature klasörü, uç eşleşmesi); yeni şema alanı yoktur. Salt okuma.
@@ -27,7 +32,8 @@
 - Kaynak haritalı birden çok uygulamalı depoda planın uygulaması `arch/system.yaml`'da `apps.<ad>.plan: true` ile seçilir (en çok bir uygulama; hata `SY`). Öbür uygulamalar `side/<alan>` görevi olarak aynı planda `--after` ile sıralanır; backend ve frontend görevlerinin tek planda sıralanması testle sabitlendi.
 - Kökte bildirim yokken `layout check` kök `arch/system.yaml`'ı denetler (`── arch (ürün) ──`; `--json` çıktısında `arch` anahtarı).
 - `nightshift show W-xxxx --for <rol>` işin dokunduğu uygulamaları, bildirim dosyalarını ve komutların koşacağı klasörü söyler (`uygulamalar:` satırı).
-- Yapılmayan: `app:paket` adresiyle iki kaynak haritalı uygulamanın aynı planda paket çakışması; `inherits` gerekmedi (uç akışında bağımlılığın hata kodları `from: entry` ile çözülü); yorumdaki özellik kimlikleri, `contracts/`, karar kapsamı ve `docs/` önerileri ayrı işler.
+- `inherits` gerekmedi: uç akışında bağımlılığın hata kodları `from: entry` ile çözülür. Sözleşmeler, karar kapsamı ve `docs/` bu sürümde yazıldı.
+- Yapılmayan: `app:paket` adresiyle iki kaynak haritalı uygulamanın aynı planda paket çakışması.
 
 **Düzeltme: close, hedef dalı birleştirmiş işi yanlış ölçüyordu (issue #17)**
 - `nightshift close` işin kendi değişikliğini kayıttaki `base` yerine, iş dalına hedef dal birleştiyse ortak atadan ölçer; kapsam dışı dosya listesi, onay gerekçesi, akış kapısı, türetilen dosya talimatı ve ortak kayıt denetimi aynı tabanı kullanır. Başka işin zaten birleşmiş ve onaylanmış değişikliği artık bu işin gerekçesine girmez. İş dalı hedefe elle birleştirilmişse eski taban kalır, kapılar boşa düşmez.
@@ -97,10 +103,10 @@ Plan onaylandıktan sonra fazlar sorusuz, tekrarsız ve çelişkisiz yürür. He
   - `test-env:none` kararını kaydetmek.
 
 **Yapılmayanlar**
-- Tek `.claude` ile uygulama başına `arch/` ([#5](https://github.com/Arslanex/nightshift/issues/5)'in özü).
+- Tek `.claude` ile uygulama başına `arch/` ([#5](https://github.com/Arslanex/nightshift/issues/5)'in özü): 1.17.0'da yapıldı.
 - Test ile gereksinim arasında anlam denetimi. Ölçümde doğrulanmış uyuşmazlık çıkmadı.
-- Giriş ucu sonraki görevdeyken `from: entry` dalının test bağının o göreve ertelenmesi. `audit` bu bağı "şüpheli bağ" olarak gösterir.
-- Ortam kapılı takımda faz kapanışı mutasyonu ("mutasyon koşmadı" yazar).
+- Giriş ucu sonraki görevdeyken `from: entry` dalının test bağının o göreve ertelenmesi: 1.17.0'da yapıldı.
+- Ortam kapılı takımda faz kapanışı mutasyonu: 1.17.0'da `down` adımından önce koşar.
 
 ## 1.15.0
 

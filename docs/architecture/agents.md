@@ -11,7 +11,7 @@ Ekip tek bir ajan değil, parametredir: projedeki `.claude/ownership.yaml` yola 
 | writer | sonnet | Read, Grep, Glob, Bash, Edit, Write, Context7 | Kod yazar, commit'ler, raporu bağlar |
 | deployer | sonnet | Read, Grep, Glob, Bash, Edit, Write, Context7 | Yalnız dağıtım dosyalarını yazar ve statik doğrular |
 | tester | haiku | Read, Grep, Glob, Bash | Kapıları koşar, rapor yazar; dosya değiştirmez |
-| reviewer | opus | Read, Grep, Glob, Bash | Diff'i inceler, hüküm verir; dosya değiştirmez |
+| reviewer | opus ya da sonnet | Read, Grep, Glob, Bash | Diff'i inceler, hüküm verir; dosya değiştirmez. Onay, akış ya da `arch/` dosyası olan işte Opus; inceleme isteyen öbür işte Sonnet (`nightshift open` çıktısındaki `inceleyici:` satırı). Ajan dosyasının modeli Opus kalır; Sonnet çağrıda verilir |
 | outsider | sonnet | Read | Verilen belgeleri (en çok üç) bağlamsız okur, boşlukları listeler |
 | scout | sonnet | WebSearch, WebFetch | Şekillendirmede üç benzer ürünü ve yasal kaynakları bağlantı ve alıntıyla listeler |
 | ana oturum | (senin oturumun) | hepsi | Akışı yürütür, sana sorar |

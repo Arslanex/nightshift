@@ -929,6 +929,57 @@ class Plan(unittest.TestCase):
         self.assertNotIn("library.missing", (r.root / ".claude/plan/P1.yaml").read_text())
         self.assertIn("katman yok", r.nightshift("plan", "add", "P1", "--title", "B", "--touch", "nolayer/x", ok=False).stderr)
 
+    def test_from_entry_branch_defers_to_the_entry_task_without_naming_the_branch(self):
+        r = Repo()
+        flow = r.root / "arch/flows/downloads/downloads.yaml"
+        flow.write_text(flow.read_text().replace(
+            "bad_url:   {error: invalid_url, test: test_request_rejects_non_youtube_url}",
+            "bad_url:   {error: invalid_url, from: entry, test: test_request_rejects_non_youtube_url}"))
+        r.commit("from entry")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "İstek", "--activate")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.request")
+        r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--flow", "downloads.downloads.request")
+        card = r.out("plan", "show", "P1-F01")
+        self.assertIn("ertelenen: P1-E01 dal/giriş", card)
+
+    def test_mutation_failure_blocks_only_while_the_env_is_up(self):
+        orig = PLAN.phase_mutation
+        def boom(*_a, **_k):
+            raise RuntimeError("db down")
+        PLAN.phase_mutation = boom
+        try:
+            class C:
+                EXIT_LIMIT = 3
+                class Refuse(Exception):
+                    def __init__(self, msg, code=0):
+                        super().__init__(msg)
+            with self.assertRaises(C.Refuse) as caught:
+                PLAN.mutation_lines(C(), None, None, "P1", {}, True)
+            self.assertIn("faz arşivlenmedi", str(caught.exception))
+            self.assertEqual(PLAN.mutation_lines(C(), None, None, "P1", {}, False), ["mutasyon koşmadı: db down"])
+        finally:
+            PLAN.phase_mutation = orig
+
+    def test_run_suite_can_leave_the_env_up_until_down_is_called(self):
+        r = Repo()
+        arch = r.root / "arch/architecture.yaml"
+        arch.write_text(arch.read_text().replace(
+            'run: "python3 tests/runner.py {ids}"',
+            'run: "python3 -c \'print(1)\' {ids}"\n  env:\n    up: "touch .nightshift-env-up"\n    down: "rm -f .nightshift-env-up"'))
+        r.commit("env")
+        loader = importlib.machinery.SourceFileLoader("ns_env", str(NIGHTSHIFT))
+        core = importlib.util.module_from_spec(importlib.util.spec_from_loader("ns_env", loader))
+        loader.exec_module(core)
+        project = core.Project(r.root)
+        pl = core.plan_module().Plan(core, project)
+        res = core.plan_module().run_suite(core, pl, project, "deneme", "dur", shutdown=False)
+        self.assertEqual(res[0], 0, res)
+        self.assertTrue((r.root / ".nightshift-env-up").is_file())
+        core.plan_module().env_down(core, pl, project)
+        self.assertFalse((r.root / ".nightshift-env-up").exists())
+
     def test_lower_tier_task_defers_entry_and_branch_to_planned_tasks(self):
         """Gerçek senaryo: iptal sökülür; servis (F), worker dalı testi (F, test) ve uç (E) ayrı görevlerdir.
         Feature görevi girişi ve başkasının dal testini yazmaz; kapanış bunları teslim edecek görevlere erteler."""

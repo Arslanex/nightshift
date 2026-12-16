@@ -511,7 +511,7 @@ rules:
   datetime.pattern: "DD.MM.YYYY HH:mm"
 ```
 
-Kural kimliği `<dosya adı>.<kural anahtarı>`dır (en az bir nokta; aynı kimlik uygulamada ve kökte birden yazılırsa `CT` hatası). Sayılar sayı olarak karşılaştırılır (`2000`, `2_000`, `2000.0` aynı). Kod sabiti ona satır sonu yorumuyla bağlanır; `nightshift layout check` (`CT`) değeri karşılaştırır:
+Kural kimliği `<dosya adı>.<kural anahtarı>`dır (en az bir nokta; aynı kimlik uygulamada ve kökte birden yazılırsa `CT` hatası). Sayılar sayı olarak karşılaştırılır (`2000`, `2_000`, `2000.0` aynı). Kod sabiti ona satır sonu yorumuyla bağlanır; `nightshift layout check` (`CT`) değeri karşılaştırır. `nightshift layout verify`, bağı feature'dan ulaşılabilen modülde görürse kimliği anan bir test ister:
 
 ```python
 LIMIT = 2000  # contract: feed.members.limit

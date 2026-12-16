@@ -214,6 +214,16 @@ class Contradictions(unittest.TestCase):
         self.assertFalse(row[0])
         self.assertIn("kodda yok: lib/passwords", row[1])
 
+    def test_contract_rule_needs_a_test_that_names_it(self):
+        p = Identity()
+        p.edit(SERVICE, "class IdentityService:", "SESSION_TTL = 30  # contract: identity.session.ttl\n\nclass IdentityService:")
+        row = p.verify("identity.identity.login")["sözleşme"]
+        self.assertFalse(row[0], row)
+        self.assertIn("identity.session.ttl", row[1])
+        test = p.root / TEST
+        test.write_text(test.read_text() + "\n\ndef test_session_ttl_matches_contract():\n    assert 'identity.session.ttl'\n")
+        self.assertTrue(p.verify("identity.identity.login")["sözleşme"][0])
+
     def test_missing_branch_test_fails_verify_but_not_check(self):
         p = Identity()
         p.edit(TEST, "def test_logout_ok", "def test_logout_works")
