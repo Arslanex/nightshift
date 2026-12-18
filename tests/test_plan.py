@@ -1261,6 +1261,40 @@ class Plan(unittest.TestCase):
         self.assertIn("bağ     karar serviste: birden çok kontrol", hold)
         self.assertNotIn("P2-F01: karar yok", r.out("plan", "check", "P2"))
 
+    def test_slice_opens_the_surface_task_for_each_entry_kind(self):
+        r = Repo()
+        man = r.root / "arch/architecture.yaml"
+        man.write_text(man.read_text().replace("interface: [http, api]",
+                                               "interface: [http, api, admin, webhooks, realtime, mcp, events, cli]"))
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: downloads, actor: user, does: \"yönetir\", phase: P1}\n")
+        (r.root / "arch/flows/downloads/downloads.yaml").write_text(
+            "panel:\n  satisfies: [FR-0001]\n  entry: GET /admin/downloads\n  service: DownloadsService.panel\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_panel}\n"
+            "hook:\n  satisfies: [FR-0001]\n  entry: webhook stripe paid\n  service: DownloadsService.hook\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_hook}\n"
+            "live:\n  satisfies: [FR-0001]\n  entry: ws progress\n  service: DownloadsService.live\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_live}\n"
+            "tool:\n  satisfies: [FR-0001]\n  entry: tool fetch\n  service: DownloadsService.tool\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_tool}\n"
+            "gone:\n  satisfies: [FR-0001]\n  entry: event media.removed\n  service: DownloadsService.gone\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_gone}\n"
+            "cmd:\n  satisfies: [FR-0001]\n  entry: cli downloads.get\n  service: DownloadsService.cmd\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_cmd}\n")
+        r.commit("yüzeyler")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Yüzey", "--activate")
+        out = r.out("plan", "slice", "P1", "downloads")
+        self.assertNotIn("giriş tanınmadı", out)
+        for pkg in ("interface/admin", "interface/webhooks", "interface/realtime", "interface/mcp",
+                    "interface/events", "interface/cli"):
+            self.assertIn(pkg, out)
+        board = r.out("plan", "tasks", "P1")
+        for pkg in ("interface/admin", "interface/cli"):
+            self.assertIn(pkg, board)
+
     def test_feature_card_names_decision_and_store(self):
         r = Repo()
         flows = r.root / "arch/flows/downloads/downloads.yaml"
@@ -1505,7 +1539,7 @@ def change(r: Repo, work: str, rel: str) -> str:
 
 class OutputBudget(unittest.TestCase):
     """Ajana giden çıktıların karakter bütçesi (proje kökü kısaltılmış): ölçülen değerin yaklaşık %20 üstü; aşılırsa gerekçesiyle yükseltilir."""
-    BUDGET = {"next": 440, "plan show": 1370, "show --for writer": 1530, "show --for tester": 1320, "show --for reviewer": 1680}
+    BUDGET = {"next": 530, "plan show": 1370, "show --for writer": 1530, "show --for tester": 1320, "show --for reviewer": 1680}
 
     def test_agent_facing_outputs_stay_within_budget(self):
         r = Repo()
@@ -1518,6 +1552,7 @@ class OutputBudget(unittest.TestCase):
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api", "--flow", "library.library.browse", "--after", "P1-F01")
         (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n")
         r.commit("veri")
         r.out("plan", "approve", "P1", "--why", "evet")
@@ -1709,6 +1744,7 @@ class AutonomousPlan(unittest.TestCase):
         req = r.root / "arch/requirements.yaml"
         r.commit("plan")
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api", "--flow", "library.library.browse", "--after", "P1-F01")
         r.commit("görev")
         r.out("plan", "approve", "P1", "--why", "evet")
         req.write_text(req.read_text() + "  - {id: FR-0003, feature: library, actor: user, does: \"kitaplığı süzer\", reads: [media], phase: P1}\n")
@@ -1718,6 +1754,10 @@ class AutonomousPlan(unittest.TestCase):
         path = r.wt("W-0001") / "src/app/features/library/__init__.py"
         path.write_text(path.read_text() + "\n# W-0001\n")
         r.finish("W-0001", gates=("test", "flows"))
+        r.out("take", "P1-E01")
+        path = r.wt("W-0002") / "src/app/interface/http/api/routes/library.py"
+        path.write_text(path.read_text() + "\n# W-0002\n")
+        r.finish("W-0002", gates=("test", "flows"))
         self.assertIn("P1 kapanmıyor: akışı olmayan FR: FR-0003", r.out("next"))  # döngü açıklamasız durmaz
         req.write_text(req.read_text().replace('"kitaplığı süzer", reads: [media], phase: P1}', '"kitaplığı süzer", reads: [media], phase: P2}'))
         r.commit("FR-0003 P2'ye")
@@ -1768,6 +1808,7 @@ class AutonomousPlan(unittest.TestCase):
     def test_phase_approval_needs_committed_requirements(self):
         r = self.scoped_repo()                                                          # requirements/data commit'lenmemiş
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api", "--flow", "library.library.browse", "--after", "P1-F01")
         self.assertIn("önce commit'le, sonra onayla", r.out("plan"))
         self.assertIn("commit'lenmemiş; önce commit'le, sonra onayla",
                       r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False).stderr)   # görev onayı da kapsam onayı gibi
@@ -1840,6 +1881,7 @@ class AutonomousPlan(unittest.TestCase):
         res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
         self.assertIn("FR-0001 hiçbir akışın satisfies'ında yok", res.stderr)
         flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api", "--flow", "library.library.browse", "--after", "P1-F01")
         r.commit("plan tamam")
         r.out("plan", "approve", "P1", "--why", "evet")
 
@@ -1861,16 +1903,64 @@ class AutonomousPlan(unittest.TestCase):
         preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
         self.assertIn("karar yok", preview)
         self.assertIn("worker: downloads.downloads.run yüzey görevi yok", preview)
+        self.assertIn("interface/api: library.library.browse yüzey görevi yok", preview)
         self.assertIn("onay: durur", preview)
         res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
         self.assertIn("plan bitmedi", res.stderr)
         self.assertIn("karar yok", res.stderr)
         self.assertIn("worker: downloads.downloads.run yüzey görevi yok", res.stderr)
+        self.assertIn("interface/api: library.library.browse yüzey görevi yok", res.stderr)
         r.out("plan", "edit", "P1-F02", "--decision", "serviste: birden çok kontrol")
         r.out("plan", "add", "P1", "--title", "Yüzey worker", "--touch", "worker",
               "--flow", "downloads.downloads.run", "--after", "P1-F02")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api",
+              "--flow", "library.library.browse", "--flow", "downloads.downloads.request", "--after", "P1-F01", "--after", "P1-F02")
         r.commit("karar ve worker")
         self.assertIn("onay: hazır", r.out("plan", "preview", "P1"))
+        r.out("plan", "approve", "P1", "--why", "evet")
+
+    def test_phase_approval_refuses_missing_inventory_and_unknown_entry(self):
+        r = self.scoped_repo()
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("entry: GET /v1/library\n", "entry: GET /admin/library\n", 1))
+        r.commit("admin giriş")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("yüzey envanterde yok: interface/admin", preview)
+        self.assertIn("onay: durur", preview)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("yüzey envanterde yok: interface/admin", res.stderr)
+        man = r.root / "arch/architecture.yaml"
+        man.write_text(man.read_text().replace("interface: [http, api]", "interface: [http, api, admin]"))
+        r.out("plan", "add", "P1", "--kind", "arch", "--title", "Admin yüzeyi", "--touch", "interface/admin")
+        r.out("plan", "add", "P1", "--title", "Yüzey admin", "--touch", "interface/admin",
+              "--flow", "library.library.browse", "--after", "P1-F01")
+        r.commit("admin envanter")
+        self.assertIn("onay: hazır", r.out("plan", "preview", "P1"))
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r = self.scoped_repo()
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("entry: GET /v1/library\n", "entry: mqtt browse\n", 1))
+        r.commit("tanınmayan giriş")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("giriş tanınmadı: library.library.browse mqtt browse", preview)
+        self.assertIn("onay: durur", preview)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("giriş tanınmadı: library.library.browse mqtt browse", res.stderr)
+
+    def test_frless_preview_ready_without_surface_task(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.library.browse", "--activate")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertNotIn("yüzey görevi yok", preview)
+        self.assertIn("onay: hazır", preview)
         r.out("plan", "approve", "P1", "--why", "evet")
 
     def test_frless_phase_approval_refuses_missing_decision(self):
@@ -2519,6 +2609,7 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api", "--flow", "library.library.browse", "--after", "P1-F01")
         (r.root / "arch/data.yaml").write_text("entities: {}\n")
         r.out("layout", "migrate")
         r.commit("veri")
@@ -2527,6 +2618,10 @@ class AutonomousPlan(unittest.TestCase):
         path = r.wt("W-0001") / "src/app/features/library/__init__.py"
         path.write_text(path.read_text() + "\n# W-0001\n")
         self.assertEqual(r.finish("W-0001", gates=("test", "flows")).returncode, 0)
+        r.out("take", "P1-E01")
+        path = r.wt("W-0002") / "src/app/interface/http/api/routes/library.py"
+        path.write_text(path.read_text() + "\n# W-0002\n")
+        self.assertEqual(r.finish("W-0002", gates=("test", "flows")).returncode, 0)
         # kapanıştan sonra owns geri yazıldı: iki kaynak
         man = r.root / "arch/architecture.yaml"
         man.write_text(man.read_text() + "owns:\n  downloads: [downloads]\n  library: [media]\n")

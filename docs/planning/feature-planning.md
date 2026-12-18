@@ -78,7 +78,7 @@ Akış dosyasının biçimi: [../arch-files.md](../arch-files.md).
 
 Akışlar yazıldıktan sonra plan onaydan önce biter. Sıra şudur: görevler, denetim, önizleme, senin onayın, sonra yazım.
 
-FR'li özellikte görevler `nightshift plan slice P<n> <feature>` ile akışlardan kurulur. Aynı özelliğin akışları tek feature görevinde toplanır. Akışın andığı depo ve kütüphane ayrı görev olur. HTTP girişi `interface/api` görevini açar. `job` ve `schedule` girişi `worker` görevini açar. `nightshift plan add` dilimin açmadığı iş içindir: FR'siz iskelet, ekran, düzeltme, bakım şeridi.
+FR'li özellikte görevler `nightshift plan slice P<n> <feature>` ile akışlardan kurulur. Aynı özelliğin akışları tek feature görevinde toplanır. Akışın andığı depo ve kütüphane ayrı görev olur. HTTP girişi `interface/api` ya da `/admin` yolunda `interface/admin` görevini açar. `job` ve `schedule` girişi `worker` görevini açar. `cli`, `event`, `webhook`, `ws` ve `tool` kendi yüzey görevini açar. `nightshift plan add` dilimin açmadığı iş içindir: FR'siz iskelet, ekran, düzeltme, bakım şeridi.
 
 - Her görev tek bir pakete dokunur.
 - Sıra alttan üste: önce altyapı ve kütüphane, sonra özellik, sonra API, worker ya da ekran.
@@ -86,7 +86,7 @@ FR'li özellikte görevler `nightshift plan slice P<n> <feature>` ile akışlard
 - Kaynak kökü dışındaki işler (frontend, dağıtım) `side/<alan>` görevleridir ve sırası `--after` ile verilir.
 - Planlı veri modeli varsa önce veri görevi gelir: eksikleri `nightshift layout data-diff --phase P<n>` verir. Gereksinim listesi varsa `nightshift plan check` fazın her gereksiniminin bir görevde karşılandığını denetler.
 
-Plan, onaydan önce `nightshift plan preview P<n>` ile gösterilir: iş, kararlar, akışlar, veri, modüller, duraklar. İnceleme derinliğini `nightshift plan review` tutar; yazılmadıysa `önemli`. Plan bitmeden, `karar yok` dururken, worker yüzeyi açılmadan ve geri alınmaz karar açıkken onay verilmez. Onay senin sözünledir: `nightshift plan approve P<n> --why "..."`.
+Plan, onaydan önce `nightshift plan preview P<n>` ile gösterilir: iş, kararlar, akışlar, veri, modüller, duraklar. İnceleme derinliğini `nightshift plan review` tutar; yazılmadıysa `önemli`. Plan bitmeden, `karar yok` dururken, yüzey görevi açılmadan, yüzey envanterde yokken, giriş tanınmadığında ve geri alınmaz karar açıkken onay verilmez. Onay senin sözünledir: `nightshift plan approve P<n> --why "..."`.
 
 Görev kartı `nightshift plan show P1-F01` yazarın okuyacağı çıktıdır.
 

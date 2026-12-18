@@ -1,5 +1,9 @@
 # Değişiklik günlüğü
 
+## 1.30.0
+
+- `plan slice` her giriş türünün yüzey görevini açar: `/admin` yolu `interface/admin`, `webhook`/`ws`/`tool`/`event`/`cli` kendi yüzeyi. Yüzey envanterde yoksa not düşer. FR'li fazın onayı açılmayan yüzeyde, envanterde olmayan yüzeyde ve tanınmayan girişte durur; `interface/api` de bu kapıdadır. FR'siz fazın önizlemesi yüzey durağında durmaz.
+
 ## 1.29.0
 
 - FR'li fazın onayı plan bitmeden verilmez: her FR'nin akışı, o akışı taşıyan görev ve FR'nin andığı varlık `arch/data.yaml`'da durur. `plan approve --scope` görevi olmayan fazı onaylamaz.

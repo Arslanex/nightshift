@@ -203,6 +203,30 @@ def call_names(call: str, found: dict) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+KIND_SURFACE = {
+    "webhook": "interface/webhooks",
+    "ws": "interface/realtime",
+    "tool": "interface/mcp",
+    "event": "interface/events",
+    "cli": "interface/cli",
+    "job": "worker",
+    "schedule": "worker",
+}
+HTTP_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
+def flow_surface(entry: str) -> str | None:
+    """Akış girişinin yüzey paketi. `call` yüzey açmaz. Tanınmayan giriş None döner."""
+    entry = str(entry or "").strip()
+    if not entry or entry == "call" or entry.startswith("call "):
+        return None
+    kind, _, rest = entry.partition(" ")
+    if kind in HTTP_METHODS:
+        path = rest.split("?", 1)[0]
+        return "interface/admin" if path == "/admin" or path.startswith("/admin/") else "interface/api"
+    return KIND_SURFACE.get(kind)
+
+
 def entry_packages(ap, entry: str) -> list[str]:
     """Akış girişinin yazıldığı, projede var olan paketler (interface/api, worker ...); call girişi paket dışına çıkmaz."""
     kind = ap.entry_kind(str(entry))
@@ -1288,27 +1312,47 @@ class Plan:
     def decisions(self) -> list[dict]:
         return self.c.read_decisions(self.project)[0]
 
+    def interface_inventory(self) -> list[str]:
+        _, cfg, _ = self.std()
+        return list((cfg.inventory.get("interface") if cfg is not None else None) or [])
+
+    def entry_gaps(self, fids: list[str], have: set[str]) -> list[str]:
+        """FR akışının girişi: tanınmayan giriş, envanterde olmayan yüzey, açılmayan yüzey görevi."""
+        specs = self._flow_specs()
+        inv = self.interface_inventory()
+        out = []
+        for fid in fids:
+            entry = str((specs.get(fid) or {}).get("entry") or "").strip()
+            call = entry == "call" or entry.startswith("call ")
+            pkg = flow_surface(entry)
+            if not call and pkg is None:
+                out.append(f"giriş tanınmadı: {fid} {entry or 'giriş yok'}")
+                continue
+            if not pkg:
+                continue
+            if pkg.startswith("interface/") and pkg.partition("/")[2] not in inv:
+                out.append(f"yüzey envanterde yok: {pkg}")
+                continue
+            if pkg not in have:
+                out.append(f"{pkg}: {fid} yüzey görevi yok")
+        return list(dict.fromkeys(out))
+
     def surface_gaps(self, pid: str) -> list[str]:
-        """FR'li fazda job/schedule akışı worker görevi ister; check adımı karar ister. FR'siz faz bu kapıya girmez."""
+        """FR'li fazda yüzey girişi kendi görevini ister; check adımı karar ister. FR'siz faz bu kapıya girmez."""
         frs, derived, _ = self.fr_cover(pid)
         if not frs:
             return []
         live = [t for t in self.load(pid)["tasks"].values() if t.get("status") != "dropped"]
         if not live:
             return []
-        out = []
-        specs = self._flow_specs()
-        if not any("worker" in (t.get("touches") or []) for t in live):
-            for fid in derived:
-                entry = str((specs.get(fid) or {}).get("entry") or "")
-                if entry.startswith("job") or entry.startswith("schedule"):
-                    out.append(f"worker: {fid} yüzey görevi yok")
+        have = {p for t in live for p in t.get("touches") or []}
+        out = self.entry_gaps(derived, have)
         _, warnings = self.check(pid)
         out += [w for w in warnings if "karar yok" in w]
         return out
 
     def unplanned(self, pid: str) -> list[str]:
-        """FR'li fazın onayı plan bitmeden verilmez: akış, veri tasarımı, görev, worker yüzeyi, karar. FR'siz faz bu kapıya girmez."""
+        """FR'li fazın onayı plan bitmeden verilmez: akış, veri tasarımı, görev, yüzey görevi, karar. FR'siz faz bu kapıya girmez."""
         frs, derived, bare = self.fr_cover(pid)
         if not frs:
             return []
@@ -1955,11 +1999,9 @@ class Plan:
         errors, warnings = self.check(pid)
         stops += errors
         stops += [w for w in warnings if "karar yok" in w or "karar onay bekliyor" in w]
-        for fid in flows:
-            entry = str((specs.get(fid) or {}).get("entry") or "")
-            if (entry.startswith("job") or entry.startswith("schedule")) and not any(
-                    "worker" in (t.get("touches") or []) for _, t in live):
-                stops.append(f"worker: {fid} yüzey görevi yok")
+        have = {p for _, t in live for p in t.get("touches") or []}
+        if self.fr_cover(pid)[0]:
+            stops += self.entry_gaps(flows, have)
         if drafts := self.drafts():
             stops.append("commit'lenmemiş: " + ", ".join(drafts))
         if stop := re.search(r"\(durak:[^)]*\)", str(ph.get("goal") or "")):
@@ -1969,7 +2011,8 @@ class Plan:
         else:
             out += [f"  {s}" for s in dict.fromkeys(stops)]
         ready = (bool(live) and not self.unplanned(pid) and not errors and not self.unsettled() and not self.drafts()
-                 and not any("karar yok" in s or s.startswith("worker:") for s in stops))
+                 and not any("karar yok" in s or s.endswith("yüzey görevi yok")
+                             or s.startswith("yüzey envanterde yok") or s.startswith("giriş tanınmadı") for s in stops))
         out.append("onay: hazır" if ready else "onay: durur")
         return self._preview_depth(out, depth)
 
@@ -2023,7 +2066,8 @@ class Plan:
         bare = [f for f in frs if f not in {x for ids in sat.values() for x in ids}]
         specs = self._flow_specs()
         infra, libs, checks = [], [], 0
-        http, jobs, unknown = [], [], []
+        surfaces: dict[str, list[str]] = {}
+        unknown = []
         for fid in flows:
             spec = specs.get(fid) or {}
             for step in spec.get("steps") or []:
@@ -2037,13 +2081,10 @@ class Plan:
                 elif used.startswith("lib/"):
                     libs.append(used)
             entry = str(spec.get("entry") or "").strip()
-            if re.match(r"(GET|POST|PUT|PATCH|DELETE)\b", entry):
-                http.append(fid)
-            elif entry.startswith("job") or entry.startswith("schedule"):
-                jobs.append(fid)
-            elif entry == "call" or entry.startswith("call "):
-                pass   # başka feature çağırır; yüzey görevi yok, akış feature görevinde kalır
-            else:
+            pkg = flow_surface(entry)
+            if pkg:
+                surfaces.setdefault(pkg, []).append(fid)
+            elif not (entry == "call" or entry.startswith("call ")):
                 unknown.append(f"{fid} {entry or 'giriş yok'}")
         notes = [f"karşılanmıyor: {f}" for f in bare]
         made = []
@@ -2076,10 +2117,13 @@ class Plan:
         else:
             fid = self.add(pid, "build", feature, [feat], flows, infra_ids + lib_ids, extra={"decision": decision} if decision else None)
             made.append(f"açıldı {fid} {feat}")
-        if http:
-            ensure("interface/api", "Yüzey api", http, [fid])
-        if jobs:
-            ensure("worker", "Yüzey worker", jobs, [fid])
+        inv = self.interface_inventory()
+        for pkg, fids in surfaces.items():
+            name = pkg.partition("/")[2] if pkg.startswith("interface/") else pkg
+            if pkg.startswith("interface/") and name not in inv:
+                notes.append(f"yüzey envanterde yok: {pkg}")
+                continue
+            ensure(pkg, f"Yüzey {name}", fids, [fid])
         notes += [f"giriş tanınmadı: {u}" for u in unknown]
         return made + notes
 
