@@ -2293,8 +2293,8 @@ def cmd_next(project: Project, a) -> int:
                     print(f"{pid} kapsam onayı düştü (fazın FR satırları ya da kullandığı varlıklar değişti): hazırlıktan önce "
                           f"kullanıcı yeniden onaylar ({pl.reapprove_hint(pid, plan_module().approval(ph).get('scope'))})")
                     continue
-                print(f"{pid} kapsam onaylı ama görevi yok: fazın hazırlığı (/nightshift:shape faz hazırlığı; görevleri "
-                      f"nightshift plan add {pid} ... ile yaz; kapsam içi görev yeniden onay istemez, nightshift plan check {pid})")
+                print(f"{pid} kapsam onaylı ama görevi yok: fazın hazırlığı (/nightshift:shape faz hazırlığı; FR'li feature için "
+                      f"nightshift plan slice {pid} <feature>; dilimin açmadığı iş nightshift plan add {pid} ...; kapsam içi görev yeniden onay istemez, nightshift plan check {pid})")
     if not phase_work:
         index = pl.index()
         for line in pl.gate_lines():   # kapıdan dönen faz: döngü açıklamasız durmaz
@@ -2314,6 +2314,10 @@ def cmd_next(project: Project, a) -> int:
         manual = manual_merges(project, pl)
         if manual and not active:   # döngü onaysız fazın dallarını kendiliğinden birleştirmez
             print(manual + "; dur, nightshift digest ile rapor ver")
+        elif stop == "taslak" and not active and ended:
+            print(f"faz geçişi: nightshift plan advance (biten: {', '.join(ended)}; sıradaki: dur, nightshift digest ile rapor ver)")
+        elif stop == "taslak" and not active and nxt:
+            print("durma biçimi taslak: dur, nightshift digest ile rapor ver")
         elif not active and (ended or ready_next):
             state = ((" onaylı, kapsamı düştü: geçişten sonra dur, kullanıcı yeniden onaylar" if pl.scope_dropped(nxt, nph) else " onaylı")
                      if ready_next else None)
@@ -2659,6 +2663,9 @@ def cmd_digest(project: Project, a) -> int:
         for pid, i, x in opened:
             print(f"  {pid} {i}. {x.get('text')} → {', '.join(x.get('on') or []) or '-'}")
             asks.append(f"{pid} {i}. varsayım: {x.get('text')} — uygunsa nightshift plan assume {pid} --settle {i} --why \"<sözün>\"")
+    if pl.ready() and (report := pl.taslak_report()):
+        print("\n".join(report))
+        asks.append("taslak rapor: bunlardan değiştirmek istediğin var mı?")
     print("senden beklenen:" if asks else "senden beklenen: yok")
     for i, q in enumerate(asks, 1):
         print(f"  {i}. {q}")

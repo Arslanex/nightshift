@@ -12,7 +12,7 @@ Bu belge planı onaylayıp bilgisayarı başında olmadan işin yürümesini anl
 
 ## Plan onayı
 
-Plan gösterilirken onay isteyen görevler (mimari, ödeme, kimlik, yetki, şema) ayrıca listelenir:
+Plan, onaydan önce yazılır: akışlar, `nightshift plan slice` ile görevler, `nightshift plan preview` ile tek ekran. Onay isteyen görevler (mimari, ödeme, kimlik, yetki, şema) ayrıca listelenir:
 
 ```text
 onay   P0-F01: risk C3 (sensitive) — onay bekliyor: nightshift plan approve P0 (onaysız kapanışta kullanıcıya sorulur)
@@ -44,8 +44,8 @@ Ana oturum şu döngüyü sormadan yürütür:
 1. `nightshift next`: başlatılabilir görevleri verir; her biri için `nightshift take`, devam ettirilebilir işler için `nightshift claim`.
 2. Writer yazar, tester koşar, gerekirse reviewer inceler; kırmızıysa düzeltme turu açılır.
 3. `nightshift close <iş> --merge --remove-worktree`: iş kapanır, dalı yerelde seçtiğin dala birleşir.
-4. Faz bitince `nightshift plan advance`: biten fazın dallarını birleştirir, bütün testleri ana dalda koşar (atlanan test kullanıcı kabul etmedikçe geçişi durdurur), faz kapısını koşar (veri kıyası ve FR akışları; açık farkta faz `active`'e döner, çıkış 3, sabah raporunun "senden beklenen" listesine girer; `nightshift next` "dur, kullanıcıya sor" diyorsa döngü durur), fazı arşivler, sıradaki **onaylı** fazı etkinleştirir.
-5. Yapacak bir şey kalmayınca durur ve `nightshift digest` raporunu verir.
+4. Faz bitince `nightshift plan advance`: biten fazın dallarını birleştirir, bütün testleri ana dalda koşar (atlanan test kullanıcı kabul etmedikçe geçişi durdurur), faz kapısını koşar (veri kıyası ve FR akışları; açık farkta faz `active`'e döner, çıkış 3, sabah raporunun "senden beklenen" listesine girer; `nightshift next` "dur, kullanıcıya sor" diyorsa döngü durur), fazı arşivler, sıradaki **onaylı** fazı etkinleştirir. Durma biçimi `taslak` ise faz arşivlenince durur; sıradaki faz kendiliğinden başlamaz.
+5. Yapacak bir şey kalmayınca durur ve `nightshift digest` raporunu verir. `taslak` iken rapor yazılan akışları, notları ve "bunlardan değiştirmek istediğin var mı?" sorusunu da taşır.
 
 ## Ajanın kendi yaptıkları ve sabaha bıraktıkları
 

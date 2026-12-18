@@ -28,7 +28,7 @@ Katman sırası: bir fazda alt katman bitmeden üst katman görevi başlamaz (`c
 
 **Çok uygulamalı depoda plan** (issue #5). Plan, `.claude/` ve iş kayıtları depo kökünde tek kalır. Kökte `arch/architecture.yaml` yoksa plan, kaynak haritası olan (frontend olmayan) **tek** uygulamanın `arch/`'ını kullanır (ör. `backend/`): katmanlar, FR'ler, akışlar ve veri modeli oradan okunur. Görev `touches` adları uygulamanın kaynak köküne göredir (`infra/store`), görevin dosyaları ise depo köküne göre yazılır (`backend/src/app/infra/store/`, `backend/arch/flows/<feature>/`). Frontend `side/frontend` görevi olarak kalır. Başka bir kaynak haritalı uygulamanın paketi `uygulama:katman/paket` ile anılır (`backend:infra/store`). Bu adres ile bare ad aynı klasöre inerse `plan check` `paket çakışması` der ve iki adresi de yolu da yazar. Kaynak haritalı birden çok uygulama varsa planın hangisini kullanacağı `arch/system.yaml`'da `apps.<ad>.plan: true` ile seçilir (yalnız biri; öbürleri `side/<alan>` görevi olur ve `--after` ile sıralanır). Seçim yoksa plan `plan uygulamayı seçemiyor: kaynak haritalı birden çok uygulama var (backend, api) …` diyerek durur. Backend ve frontend aynı planda tek sırada yürür: frontend görevi `--after` ile backend akış görevini bekler. Uygulama bildirimindeki komutlar (`tests.run`, `tests.env`) uygulama klasöründen koşar: kapı `(cd backend && …)` olarak çalışır. Sahiplikte `test: app` planlama uygulamasının, `test: app:frontend` adı verilen uygulamanın `tests.run` komutudur.
 
-Plan, guard'a göre writer, tester, reviewer ve deployer için yalnız okunur: `(boş)`, `tasks`, `show`, `check`. Yazan alt komutları ana oturum ya da insan çalıştırır.
+Plan, guard'a göre writer, tester, reviewer ve deployer için yalnız okunur: `(boş)`, `tasks`, `show`, `preview`, `check`. Yazan alt komutları ana oturum ya da insan çalıştırır.
 
 ### Hata biçimi
 
@@ -40,7 +40,7 @@ Hatalar `nightshift: <mesaj>` biçiminde stderr'e yazılır. Çıkış kodları:
 
 **Ne yapar.** `nightshift plan slice <faz> <feature>` o fazdaki feature'ın FR'lerini okur. Bir akış bu FR'lerden birini `satisfies` ediyorsa dilime girer. Karşılanmayan FR `karşılanmıyor:` satırı olur, görev açmaz.
 
-Görevler akışa bakılarak açılır. `uses` içindeki her `infra/` ve `lib/` paketi birer görevdir. Aynı paket ikinci kez açılmaz. Dilimin akışları tek `features/<feature>` görevinde toplanır ve kayıt ile karar görevlerini `--after` ile bekler. `check` bir taneyse ve lib paketi yoksa feature görevine `serviste: tek kontrol` yazılır. `check` birden fazlaysa ve lib yoksa `decision` yazılmaz. `plan check` `karar yok` uyarır. Giriş `GET`/`POST`/`PUT`/`PATCH`/`DELETE` ise `interface/api` görevi feature'ı bekler. `job` ve `schedule` yüzey görevi açmaz, `worker:` satırı basar. Tanınmayan giriş `giriş tanınmadı` der.
+Görevler akışa bakılarak açılır. `uses` içindeki her `infra/` ve `lib/` paketi birer görevdir. Aynı paket ikinci kez açılmaz. Dilimin akışları tek `features/<feature>` görevinde toplanır ve kayıt ile karar görevlerini `--after` ile bekler. Lib paketi yoksa ve `check` bir taneyse feature görevine `serviste: tek kontrol` yazılır; `check` birden fazlaysa `serviste: birden çok kontrol` yazılır. Giriş `GET`/`POST`/`PUT`/`PATCH`/`DELETE` ise `interface/api` görevi feature'ı bekler. Giriş `job` ya da `schedule` ise `worker` görevi feature'ı bekler. Giriş `call` ise yüzey görevi açılmaz; akış feature görevinde kalır. Tanınmayan giriş `giriş tanınmadı` der.
 
 Tahta (`nightshift plan`) aktif fazda feature, FR ve akışı gösterir. Ayrıntı `nightshift plan tasks` ve `nightshift plan trace` komutlarındadır. Güvenlik ya da veri birikimi tek satırdır: `birikim: security 1`.
 
@@ -122,6 +122,43 @@ kararlar (FR'ye bağlı):
 ```
 
 **Çıkış kodları.** 0 (`arch/requirements.yaml` yoksa "gereksinim listesi kapalı") · 1 plan yok, faz yok ya da `arch/requirements.yaml` okunamadı. **İlgili.** [nightshift plan tasks](#nightshift-plan-tasks) (`--reqs`: düz FR listesi).
+
+### nightshift plan preview
+
+**Ne yapar.** Onaydan önce fazın planını tek ekranda basar, kayıt yazmaz: iş ve FR'ler, kararlar (onaylı, varsayım, açık), akışlar (giriş, dallar, görev), veri (fazın andığı varlık), modüller (paket, katman sırası, görev) ve duraklar (eksik akış, görev yok, `karar yok`, açılmayan worker, geri alınmaz karar, commit'lenmemiş taslak). Sonda `onay: hazır` ya da `onay: durur` der. Faz verilmezse etkin faz. Plan eksik olsa da çıkar. FR'li fazda `karar yok` ve açılmayan worker `plan approve` kapısında da durur. Gösterilen bölüm `nightshift plan review` derinliğine uyar; `--depth` yalnız bu görünümü değiştirir. Varsayılan derinlik `önemli`.
+
+**Kim çalıştırır.** Herkes (okuma).
+
+**Söz dizimi.**
+
+```bash
+nightshift plan preview [<faz>] [--depth hepsi|akış|önemli|doğrudan]
+```
+
+**Örnek.**
+
+```text
+$ nightshift plan preview P1 --depth hepsi
+P1  Kütüphane
+inceleme: hepsi
+iş
+  library
+    FR-0001 user: kitaplığı görür
+kararlar
+  yok
+akışlar
+  library.library.browse  GET /v1/library  dallar: ok  P1-F01 todo
+veri
+  media: alan planlanmadı (yalnız sahiplik)
+modüller
+  P1-I01  infra/store
+  P1-F01  features/library  after P1-I01  library.library.browse
+durak
+  yok
+onay: hazır
+```
+
+**Çıkış kodları.** 0 · 1 plan yok, faz yok ya da etkin faz yok. **İlgili.** [nightshift plan review](#nightshift-plan-review), [nightshift plan approve](#nightshift-plan-approve), [nightshift plan check](#nightshift-plan-check).
 
 ### nightshift plan show
 
@@ -307,8 +344,8 @@ nightshift: görev kendini bekleyemez
 
 **Ne yapar.** İki biçimi var:
 
-- **Faz onayı** (`P1`): planı denetler (hata varsa reddeder), geri dönüşü zor ama kullanıcının onaylamadığı karar varsa reddeder (çıkış 3; `arch/decisions.yaml`'da `reversible: false` ile `assumption: true` ya da `status: open`; `no`/`yes`, büyük harf de tanınır; kayıt okunamıyorsa da reddeder: plan bu kararların üstüne kurulur), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `nightshift approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
-- **Kapsam onayı** (`P1 --scope`): fazı FR kapsamıyla bir kerede onaylar; görevi olmayan faz da onaylanır. Önce `--scope --preview` kullanıcıya gösterilecekleri basar, kayıt yazmaz: fazın FR'leri cümleleriyle, onay isteyen her alan kapsadığı yollarla ayrı satırda ve gece hazırlığının takası. Faz denetimi ve karar denetimi faz onayındaki gibidir; ayrıca ana kopyada çağrılır, fazın FR'si olmalı, `arch/requirements.yaml` okunabilmeli ve o dosyayla `arch/data.yaml` commit'lenmiş olmalı. Kayıt bugünkü onay alanlarına ek olarak `scope: {commit, classes}` taşır: onaylanan commit (fazın FR listesi ve planlı paketler oradan okunur, kopyalanmaz) ve kullanıcının `--class <alan>` ile açıkça onayladığı onay isteyen alanlar (sahiplik tablosundaki adıyla; türetilmez). Onaydan sonra eklenen görev şu koşulların hepsinde yeniden onay istemez: fazın kapsam dilimi onaylı commit'ten beri değişmedi: fazın FR satırları, andıkları kurallar ve okuyup yazdıkları varlıkların ve onların ref hedeflerinin `data.yaml` planı (commit'lenmemiş değişiklik de sayılır; başka fazın satırı sayılmaz); görevin akışları (hazırlıkta yazılan güncel akışlar) `satisfies` ile fazın onaylı FR'lerinden birini karşılıyor (akışsız görevi kapsam içi açık bir görev `after` ile bekliyor; akışsız `side/<alan>` görevi, ör. aynı depodaki ön yüz ekranı, kapsam içi akışlı bir görevden sonra geliyor: `--after <API görevi>`); açtığı paket onaylı commit'te ya var ya mimari bildirimde (`inventory` ya da `planned:`) (`side/<alan>` paket değil sahiplik alanıdır, bu koşula girmez); mimari görev yalnız bildirimdeki paketi açar; dokunduğu her yolun onay isteyen her alanı `--class` ile onaylandı (alansız yol kapsam dışıdır). Kapsam onayı var olan görevleri onay listesine almaz: her görev bu koşullarla değerlendirilir, kapsam dışı olan çıktıda `uyarı … kapsam dışı, onaylanmadı` diye yazılır ve yine onay ister. Görevleriyle onaylanmış fazı sonradan `--scope` ile yeniden onaylamak eski görev onaylarını kaldırır: kapsam dışı kalan eski görev (ör. akışsız düzeltme) yine onay ister. Kapsamsız `plan approve P<n>` kapsam kaydını kaldırır ve bunu söyler; ipuçları kapsamı koruyan komutu (`--scope --class …`) verir. Bu görev `take` ile başlar (mimari görev `proposed` dursa da), `advance` sıradaki fazı onun için tutmaz, kapanışta plan onayıyla kapanır (inceleme yine şart); `plan check` onu `kapsam onayı` diye, kapsam dışını nedeniyle gösterir.
+- **Faz onayı** (`P1`): planı denetler (hata varsa reddeder). FR'li fazda akış, veri ve görevler yazılmadan reddeder: her FR'yi karşılayan akış, o akışı taşıyan görev, FR'nin okuduğu ya da yazdığı varlığın `arch/data.yaml`'da durması, `job`/`schedule` akışı için `worker` görevi, `check` adımı varken karar. FR'siz fazda da `check` adımı varken `karar yok` ise reddeder. Geri dönüşü zor ama kullanıcının onaylamadığı karar varsa reddeder (çıkış 3; `arch/decisions.yaml`'da `reversible: false` ile `assumption: true` ya da `status: open`; `no`/`yes`, büyük harf de tanınır; kayıt okunamıyorsa da reddeder: plan bu kararların üstüne kurulur), `proposed` görevleri `todo` yapar, onay kaydı yazar: kullanıcının sözü, onaylanan görevler, riskli görevler ve ana dal. Riskli görev, kapanışta insan onayı isteyecek olandır (`arch` türü ya da onay isteyen risk sınıfı); komut bunları tek tek yazar. Onaylı görev, kapanışta ayrıca `nightshift approve` istemez ("plan onayı"); **inceleme yine şart**. Onaydan sonra eklenen görev onay kapsamında değildir.
+- **Kapsam onayı** (`P1 --scope`): fazı FR kapsamıyla bir kerede onaylar. Akışlar, veri ve görevler onaydan önce yazılmış olmalı; görevi olmayan faz onaylanmaz. Önce `--scope --preview` kullanıcıya gösterilecekleri basar, kayıt yazmaz: fazın FR'leri cümleleriyle, onay isteyen her alan kapsadığı yollarla ayrı satırda ve gece hazırlığının takası. Faz denetimi ve karar denetimi faz onayındaki gibidir; ayrıca ana kopyada çağrılır, fazın FR'si olmalı, `arch/requirements.yaml` okunabilmeli ve o dosyayla `arch/data.yaml` commit'lenmiş olmalı. Kayıt bugünkü onay alanlarına ek olarak `scope: {commit, classes}` taşır: onaylanan commit (fazın FR listesi ve planlı paketler oradan okunur, kopyalanmaz) ve kullanıcının `--class <alan>` ile açıkça onayladığı onay isteyen alanlar (sahiplik tablosundaki adıyla; türetilmez). Onaydan sonra eklenen görev şu koşulların hepsinde yeniden onay istemez: fazın kapsam dilimi onaylı commit'ten beri değişmedi: fazın FR satırları, andıkları kurallar ve okuyup yazdıkları varlıkların ve onların ref hedeflerinin `data.yaml` planı (commit'lenmemiş değişiklik de sayılır; başka fazın satırı sayılmaz); görevin akışları (hazırlıkta yazılan güncel akışlar) `satisfies` ile fazın onaylı FR'lerinden birini karşılıyor (akışsız görevi kapsam içi açık bir görev `after` ile bekliyor; akışsız `side/<alan>` görevi, ör. aynı depodaki ön yüz ekranı, kapsam içi akışlı bir görevden sonra geliyor: `--after <API görevi>`); açtığı paket onaylı commit'te ya var ya mimari bildirimde (`inventory` ya da `planned:`) (`side/<alan>` paket değil sahiplik alanıdır, bu koşula girmez); mimari görev yalnız bildirimdeki paketi açar; dokunduğu her yolun onay isteyen her alanı `--class` ile onaylandı (alansız yol kapsam dışıdır). Kapsam onayı var olan görevleri onay listesine almaz: her görev bu koşullarla değerlendirilir, kapsam dışı olan çıktıda `uyarı … kapsam dışı, onaylanmadı` diye yazılır ve yine onay ister. Görevleriyle onaylanmış fazı sonradan `--scope` ile yeniden onaylamak eski görev onaylarını kaldırır: kapsam dışı kalan eski görev (ör. akışsız düzeltme) yine onay ister. Kapsamsız `plan approve P<n>` kapsam kaydını kaldırır ve bunu söyler; ipuçları kapsamı koruyan komutu (`--scope --class …`) verir. Bu görev `take` ile başlar (mimari görev `proposed` dursa da), `advance` sıradaki fazı onun için tutmaz, kapanışta plan onayıyla kapanır (inceleme yine şart); `plan check` onu `kapsam onayı` diye, kapsam dışını nedeniyle gösterir.
 - **Görev onayı** (`P1-I01`): `proposed` görevi `todo` yapar; bu onay yalnız görevi başlatır. Görev riskliyse (`arch` türü ya da onay isteyen risk sınıfı) kapanışta insan onayı yine istenir; riskli değilse sınıfı onay istemez (akış niyeti, API sözleşmesi gibi değişiklikler yine insana gider).
 
 Onay kullanıcının sözüdür: `--why` o sözdür. Ana oturum kullanıcıdan bu söz gelmeden onaylamaz.
@@ -362,7 +399,9 @@ Komutlar projenindir; nightshift kendi başına konteyner kaldırmaz. Kapı kend
 
 **Kart onayı.** Fazda ilk kez görünen lib ve infra paketlerinden kartı onaysız olanlar kapanış kaydına yazılır; özetin kapanış bölümü ve `nightshift digest` "senden beklenen" listesi onları sınırıyla (amaç, işlemler, bağımlılık, kullanan) gösterir. Faz kapanışını tutmaz; onay `nightshift layout review <paket>` ile, kullanıcının sözüyle.
 
-**Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3).
+**Kararlar.** Sıradaki fazı etkinleştirmeden önce geri dönüşü zor onaysız karara bakar ([plan approve](#nightshift-plan-approve)); onaydan sonra yazılmış olsa da faz etkinleşmez (çıkış 3). Durma biçimi `taslak` iken bu ret kalkar: not rapora kalır, faz yine arşivlenir.
+
+**Taslak.** Durma biçimi `taslak` iken faz arşivlenince sıradaki faz etkinleşmez (çıkış 3). Kullanıcı `nightshift digest` raporunu görür; sürdürmek onun sözüdür.
 
 **Faz kapısı.** Testler geçince, birleştirmeden sonra ana dalda, her biten faz için: gereksinimlerde hata yok ([RQ](../backend/rules.md#rq-gereksinimler)), veri kıyasında açık fark yok (`nightshift layout data-diff --phase P<n>`: fazın ya da önceki fazların FR'lerinin yazdığı varlık ve alanın kodda olmaması da hatadır) ve fazın FR'lerini `satisfies` eden akışlar `nightshift layout verify`'da tam. Biri düşerse faz arşivlenmez, `active`'e döner, açık farklar faz dosyasının `gate` alanına yazılır (çıkış 3); `nightshift next` bunu "faz kapısında açık fark" diye söyler. Düzeltme: farkın satırındaki çare (ör. `nightshift layout migrate`), fazın düzeltme görevi (`nightshift plan add P<n> --kind fix …`) ya da plan değişikliği (FR'nin `phase`'i sonraki faza, `data.yaml` kararla koda eşit). Kapı ana daldaki kod (`.claude/` dışı), `arch/` ya da fazın kaydı (görevleri, durumları, çıkışı) değişmeden yeniden koşmaz: `advance` o zaman testleri koşmadan açık farkları söyler (çıkış 3), `nightshift next` "dur, kullanıcıya sor" der, `nightshift archive` farkları söyler (çıkış 3). Kapıdan sonra başka faza taşınan FR kapanış bölümünde görünür. `nightshift archive` aynı kapıyı koşar. Kapı geçince özetin kapanış bölümü yazılır ([archive](nightshift.md#nightshift-archive)).
 
@@ -397,7 +436,7 @@ $ nightshift plan advance
 nightshift: P1 sürüyor; faz bitmeden geçilmez (nightshift next)
 ```
 
-**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, ortam kapısı kalkmadı ya da göçler başarısız, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor), durma biçimi `faz` (sıradaki faz etkinleşti, döngü durur) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
+**Çıkış kodları.** 0 · 1 faz bitmedi · 3 birikimde karar bekleyen güvenlik ya da veri maddesi var, ortam kapısı kalkmadı ya da göçler başarısız, testler kalıyor, kabul edilmemiş atlanan test var, sıradaki faz onaylı değil ya da planda hata var (kullanıcıya sor), durma biçimi `faz` (sıradaki faz etkinleşti, döngü durur), durma biçimi `taslak` (faz arşivlendi, sıradaki faz açılmadı, döngü durur) · 5 birleştirme çakışması. **İlgili.** [nightshift next](nightshift.md#nightshift-next), [nightshift archive](nightshift.md#nightshift-archive).
 
 ### nightshift plan backlog
 
@@ -488,16 +527,30 @@ nightshift plan assume <P1> --settle <sıra> --why "<kullanıcının sözü>"
 
 **Çıkış kodları.** 0 · 1 faz yok · 2 `--settle` sırası yok ya da `--why` eksik.
 
-### nightshift plan mode
+### nightshift plan review
 
-**Ne yapar.** Döngünün durma biçimini plan kaydına (`index.yaml` `stop`) yazar ya da gösterir; `nightshift next` kuralı her çağrıda basar. Biçimler: `faz` (her faz geçişinden sonra durur: `plan advance` sıradaki fazı etkinleştirip çıkış 3 verir), `değişiklik` (varsayılan: büyük değişiklikte ya da geri alınmaz soruda durur), `kesintisiz` (sorun çıkan işi kenara alır, bağımsız işlerle sürer). Kuralın tam metni komutun çıktısındadır.
+**Ne yapar.** Onaydan önceki inceleme derinliğini plan kaydına (`index.yaml` `review`) yazar ya da gösterir. Derinlikler: `hepsi` (planın tamamı, davranış ve önemli sorular), `akış` (yalnız akışlar), `önemli` (varsayılan: geri alınmaz karar, durak ve onay), `doğrudan` (plan bitmişse soru sorulmadan onay istenir). `plan preview` bu derinliğe uyar. Onay kapısı değişmez: plan bitmeden ve geri alınmaz karar açıkken onay verilmez.
 
-**Kim çalıştırır.** Ana oturum, kullanıcının sözüyle ("her fazda dur", "hiç durma"). Alt ajanlar çalıştıramaz.
+**Kim çalıştırır.** Ana oturum, kullanıcının sözüyle. Alt ajanlar çalıştıramaz.
 
 **Söz dizimi.**
 
 ```bash
-nightshift plan mode [faz|değişiklik|kesintisiz]
+nightshift plan review [hepsi|akış|önemli|doğrudan]
+```
+
+**Çıkış kodları.** 0 · 2 bilinmeyen derinlik.
+
+### nightshift plan mode
+
+**Ne yapar.** Döngünün durma biçimini plan kaydına (`index.yaml` `stop`) yazar ya da gösterir; `nightshift next` kuralı her çağrıda basar. Biçimler: `faz` (her faz geçişinden sonra durur: `plan advance` sıradaki fazı etkinleştirip çıkış 3 verir), `değişiklik` (varsayılan: büyük değişiklikte ya da geri alınmaz soruda durur), `kesintisiz` (sorun çıkan işi kenara alır, bağımsız işlerle sürer), `taslak` (onaydan sonra faz bitene kadar soru sorulmaz; çıkan soruda önerilen seçenek uygulanır ve `plan assume` ile not düşülür; faz bitince `plan advance` fazı arşivler, sıradaki fazı açmaz, çıkış 3 verir; `digest` yazılan akışları, notları ve "bunlardan değiştirmek istediğin var mı?" sorusunu basar). Onay kapısı değişmez: plan bitmeden ve geri alınmaz karar açıkken onay verilmez. Kuralın tam metni komutun çıktısındadır.
+
+**Kim çalıştırır.** Ana oturum, kullanıcının sözüyle ("her fazda dur", "hiç durma", "soru sorma, önerinle yürü"). Alt ajanlar çalıştıramaz.
+
+**Söz dizimi.**
+
+```bash
+nightshift plan mode [faz|değişiklik|kesintisiz|taslak]
 ```
 
 **Çıkış kodları.** 0 · 2 bilinmeyen biçim.

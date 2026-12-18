@@ -89,7 +89,8 @@ class Repo:
                      ["--title", "Depo", "--touch", "infra/store"],
                      ["--title", "Çekici", "--touch", "infra/fetcher"],
                      ["--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse"],
-                     ["--title", "İndirme isteği", "--touch", "features/downloads", "--flow", "downloads.downloads.request", "--after", "P1-F01"],
+                     ["--title", "İndirme isteği", "--touch", "features/downloads", "--flow", "downloads.downloads.request",
+                      "--after", "P1-L01", "--after", "P1-F01"],
                      ["--kind", "test", "--title", "Bilinmeyen indirme", "--touch", "features/downloads", "--flow", "downloads.downloads.status#not_found"]):
             self.out("plan", "add", "P1", *args)
 
@@ -1106,7 +1107,8 @@ class Plan(unittest.TestCase):
         r.out("plan", "init")
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "İptal", "--activate")
-        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel")
+        r.out("plan", "add", "P1", "--title", "Servis", "--touch", "features/downloads", "--flow", "downloads.downloads.cancel",
+              "--decision", "serviste: birden çok kontrol")
         r.out("plan", "add", "P1", "--title", "Uç", "--touch", "interface/api", "--after", "P1-F01")
         r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")       # girişin paketine dokunmayan görev susar
         r.out("plan", "add", "P1", "--title", "Kitaplık", "--touch", "features/library", "--flow", "library.library.browse")  # girişi kodda
@@ -1218,7 +1220,9 @@ class Plan(unittest.TestCase):
             "  steps:\n    - {call: \"DownloadsRepo.get\", uses: \"infra/store:downloads\"}\n"
             "  outcomes:\n    ok: {returns: None, test: test_cancel}\n"
             "sweep:\n  satisfies: [FR-0001]\n  entry: job downloads.sweep\n  service: DownloadsService.sweep\n"
-            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_sweep}\n")
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_sweep}\n"
+            "keep:\n  satisfies: [FR-0001]\n  entry: call\n  service: DownloadsService.keep\n"
+            "  steps: []\n  outcomes:\n    ok: {returns: None, test: test_keep}\n")
         r.commit("dilim")
         r.out("plan", "init")
         r.commit("plan")
@@ -1226,12 +1230,17 @@ class Plan(unittest.TestCase):
         out = r.out("plan", "slice", "P1", "downloads")
         self.assertIn("açıldı", out)
         self.assertIn("karşılanmıyor: FR-0003", out)
-        self.assertIn("worker: downloads.downloads.sweep", out)
+        self.assertIn("açıldı P1-W01 worker", out)
         card = r.out("plan", "show", "P1-F01")
         self.assertIn("bağ     karar serviste: tek kontrol", card)
         self.assertIn("bağ     kayıt infra/store", card)
         self.assertIn("downloads.downloads.request", card)
         self.assertIn("downloads.downloads.cancel", card)
+        self.assertIn("downloads.downloads.keep", card)
+        self.assertNotIn("giriş tanınmadı", out)
+        worker = r.out("plan", "show", "P1-W01")
+        self.assertIn("downloads.downloads.sweep", worker)
+        self.assertIn("P1-F01", worker)
         again = r.out("plan", "slice", "P1", "downloads")
         self.assertNotIn("açıldı", again)
         self.assertIn("duruyor", again)
@@ -1248,7 +1257,9 @@ class Plan(unittest.TestCase):
             "actors: [user]\nrequirements:\n  - {id: FR-0009, feature: downloads, actor: user, does: \"tutar\", reads: [media], phase: P2}\n")
         r.commit("fr")
         r.out("plan", "slice", "P2", "downloads")
-        self.assertIn("P2-F01: karar yok", r.out("plan", "check", "P2"))
+        hold = r.out("plan", "show", "P2-F01")
+        self.assertIn("bağ     karar serviste: birden çok kontrol", hold)
+        self.assertNotIn("P2-F01: karar yok", r.out("plan", "check", "P2"))
 
     def test_feature_card_names_decision_and_store(self):
         r = Repo()
@@ -1507,6 +1518,8 @@ class OutputBudget(unittest.TestCase):
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n")
+        r.commit("veri")
         r.out("plan", "approve", "P1", "--why", "evet")
         outs = {"next": r.out("next"), "plan show": r.out("plan", "show", "P1-F01")}
         r.out("take", "P1-F01")
@@ -1606,12 +1619,20 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "phase", "P2", "--title", "İndirme")
         return r
 
+    def plan_ready(self, r, pid, feature):
+        """Fazın akış görevlerini yazar: onay plan bitmeden verilmez."""
+        r.out("plan", "slice", pid, feature)
+        r.commit(f"{pid} {feature}")
+
     def test_scope_approval_covers_tasks_added_inside_the_approved_scope(self):
         r = self.scoped_repo()
         self.assertIn("commit'lenmemiş", r.nightshift("plan", "approve", "P1", "--scope", "--why", "evet", ok=False).stderr)
         man = r.root / "arch/architecture.yaml"
         man.write_text(man.read_text() + "planned:\n  features: [zzz]\n")                   # şekillendirmede planlı paket
         r.commit("plan")
+        self.assertIn("plan bitmedi", r.nightshift("plan", "approve", "P1", "--scope", "--why", "evet", ok=False).stderr)
+        self.assertIn("görev yok", r.nightshift("plan", "approve", "P1", "--scope", "--preview", ok=False).stderr)
+        self.plan_ready(r, "P1", "library")
         self.assertIn("bilinmeyen alan: auth", r.nightshift("plan", "approve", "P1", "--scope", "--class", "auth", "--why", "evet", ok=False).stderr)
         self.assertIn("yalnız --scope ile", r.nightshift("plan", "approve", "P1", "--class", "store", "--why", "evet", ok=False).stderr)
         preview = r.out("plan", "approve", "P1", "--scope", "--preview")              # onaydan önce: kullanıcı neyi onaylıyor
@@ -1619,24 +1640,25 @@ class AutonomousPlan(unittest.TestCase):
             self.assertIn(want, preview)
         self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())
         out = r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, kapsamı ve depo alanını onaylıyorum")
-        for want in ("P1 kapsamı onaylandı: 1 FR (FR-0001)", "0 açık görev", "alan store (C3): onaylandı"):
+        for want in ("P1 kapsamı onaylandı: 1 FR (FR-0001)", "alan store (C3): onaylandı"):
             self.assertIn(want, out)
+        self.assertNotIn("0 açık görev", out)
         self.assertIn("P1   active   Kütüphane (kapsam onaylı)", r.out("plan"))
-        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))
         add = lambda *x: re.search(r"P1-\w+", r.out("plan", "add", "P1", *x)).group(0)
-        f01 = add("--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
-        i01 = add("--title", "Depo", "--touch", "infra/store")
+        tasks = r.out("plan", "tasks", "P1")
+        f01 = re.search(r"(P1-F\d+)", tasks).group(1)
+        i01 = re.search(r"(P1-I\d+)", tasks).group(1)
         check = r.out("plan", "check", "P1")
-        self.assertIn(f"onay   P1: kapsam onayı: {f01}", check)                     # FR'si kapsamda: yeniden onay yok
-        self.assertIn(f"{i01}: kapsam dışı: akışı yok ve kapsam içi açık bir görev onu beklemiyor", check)
-        r.out("plan", "edit", f01, "--after", i01)
-        check = r.out("plan", "check", "P1")
+        self.assertIn(f"onay   P1: kapsam onayı: ", check)                          # FR'si kapsamda: yeniden onay yok
+        self.assertIn(f01, re.search(r"kapsam onayı: (.*) \(onaydan sonra", check).group(1))
         self.assertIn(f"onay   {i01}: risk C3 (store) — kapsam onayı: sormadan kapanır", check)
         self.assertNotIn("onaysız", check)
         lib = r.root / "arch/flows/library/library.yaml"                             # hazırlık: akış onaydan sonra yazılır
         lib.write_text(lib.read_text().replace("link:\n", "link:\n  satisfies: [FR-0001]\n", 1))
-        f04 = add("--title", "Bağlantı", "--touch", "features/library", "--flow", "library.library.link")
-        f02 = add("--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request")
+        f04 = add("--title", "Bağlantı", "--touch", "features/library", "--flow", "library.library.link",
+                  "--decision", "serviste: tek kontrol")
+        f02 = add("--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request",
+                  "--decision", "serviste: birden çok kontrol")
         f03 = add("--title", "Yeni", "--touch", "features/yyy", "--flow", "library.library.browse")
         a01 = re.search(r"P1-\w+", r.out("plan", "add", "P1", "--kind", "arch", "--title", "Planlı paket", "--touch", "features/zzz")).group(0)
         check = r.nightshift("plan", "check", "P1", ok=False).stdout                    # features/yyy ayrıca plan hatası
@@ -1685,13 +1707,13 @@ class AutonomousPlan(unittest.TestCase):
         r = self.scoped_repo()
         stub_tests(r)
         req = r.root / "arch/requirements.yaml"
-        req.write_text(req.read_text() + "  - {id: FR-0003, feature: library, actor: user, does: \"kitaplığı süzer\", reads: [media], phase: P1}\n")
         r.commit("plan")
-        r.out("plan", "approve", "P1", "--scope", "--why", "evet")
-        r.out("plan", "add", "M", "--kind", "fix", "--title", "Kayıt düzeltmesi", "--touch", "features/downloads")   # bekleyen öneri
-        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))           # şerit önerisi hazırlık ipucunu gizlemez
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
         r.commit("görev")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        req.write_text(req.read_text() + "  - {id: FR-0003, feature: library, actor: user, does: \"kitaplığı süzer\", reads: [media], phase: P1}\n")
+        r.commit("FR-0003")
+        r.out("plan", "add", "M", "--kind", "fix", "--title", "Kayıt düzeltmesi", "--touch", "features/downloads")   # bekleyen öneri
         r.out("take", "P1-F01")
         path = r.wt("W-0001") / "src/app/features/library/__init__.py"
         path.write_text(path.read_text() + "\n# W-0001\n")
@@ -1707,6 +1729,7 @@ class AutonomousPlan(unittest.TestCase):
         good = req.read_text()
         req.write_text(good.replace('actor: user, does: "indirme ister"', 'actor: ghost, does: "indirme ister"'))   # P2'nin FR'si
         r.commit("plan")
+        self.plan_ready(r, "P1", "library")
         self.assertIn("P1 kapsamı onaylandı", r.out("plan", "approve", "P1", "--scope", "--why", "evet"))   # başka fazın hatası tutmaz
         res = r.nightshift("plan", "approve", "P2", "--scope", "--why", "evet", ok=False)
         self.assertIn("P2 onaylanamaz", res.stderr)
@@ -1726,18 +1749,18 @@ class AutonomousPlan(unittest.TestCase):
         self.assertNotIn("approved:", (r.root / ".claude/plan/P2.yaml").read_text())
         r.out("plan", "phase", "P2", "--goal", "indirme açılır")                    # kullanıcı adıyla önceden onayladı: etiket silinir
         r.commit("durak kalktı")
+        self.plan_ready(r, "P2", "downloads")
         self.assertIn("P2 kapsamı onaylandı", r.out("plan", "approve", "P2", "--scope", "--why", "P2'yi de onaylıyorum"))
 
     def test_dropped_scope_is_said_before_preparing_the_phase(self):
         r = self.scoped_repo()
         r.commit("plan")
+        self.plan_ready(r, "P1", "library")
         r.out("plan", "approve", "P1", "--scope", "--why", "evet")
-        self.assertIn("P1 kapsam onaylı ama görevi yok", r.out("next"))
         req = r.root / "arch/requirements.yaml"
-        req.write_text(req.read_text().replace("kitaplığı görür", "kitaplığı süzer"))   # görevsiz fazda da düşer
+        req.write_text(req.read_text().replace("kitaplığı görür", "kitaplığı süzer"))
         out = r.out("next")
-        self.assertIn("P1 kapsam onayı düştü", out)
-        self.assertNotIn("kapsam onaylı ama görevi yok", out)                         # gece hazırlığa girmez
+        self.assertIn("kapsam onayından", out)
         self.assertIn("P1: kapsam onayı düştü", r.out("plan", "check", "P1"))
         self.assertIn("P1 kapsam onayı düştü (fazın FR satırları ya da kullandığı varlıklar değişti): nightshift plan approve P1 --scope",
                       r.out("digest"))                                                 # sabah raporu kullanıcıdan ister
@@ -1751,11 +1774,125 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("plan")
         r.out("plan", "approve", "P1", "--why", "evet")
 
+    def test_preview_shows_the_phase_plan_before_approval(self):
+        r = self.scoped_repo()
+        r.commit("plan")
+        out = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        for want in ("iş", "FR-0001 user: kitaplığı görür", "akışlar", "library.library.browse",
+                     "GET /v1/library", "görev yok", "veri", "media:", "modüller", "durak", "onay: durur"):
+            self.assertIn(want, out)
+        self.plan_ready(r, "P1", "library")
+        out = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("features/library", out)
+        self.assertIn("infra/store", out)
+        self.assertIn("interface/api", out)
+        self.assertIn("onay: hazır", out)
+        self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())   # önizleme kayıt yazmaz
+        self.assertIn("faz yok: P9", r.nightshift("plan", "preview", "P9", ok=False).stderr)
+
+    def test_review_depth_changes_what_preview_shows(self):
+        r = self.scoped_repo()
+        r.commit("plan")
+        self.plan_ready(r, "P1", "library")
+        self.assertIn("inceleme: önemli", r.out("plan", "review"))
+        shown = r.out("plan", "preview", "P1")
+        self.assertIn("inceleme: önemli", shown)
+        self.assertNotIn("\niş\n", shown)
+        self.assertNotIn("modüller", shown)
+        self.assertIn("durak", shown)
+        r.out("plan", "review", "akış")
+        flows = r.out("plan", "preview", "P1")
+        self.assertIn("library.library.browse", flows)
+        self.assertNotIn("modüller", flows)
+        self.assertNotIn("\nkararlar\n", flows)
+        r.out("plan", "review", "doğrudan")
+        direct = r.out("plan", "preview", "P1")
+        self.assertIn("onay: hazır", direct)
+        self.assertNotIn("library.library.browse", direct)
+        self.assertNotIn("approved:", (r.root / ".claude/plan/P1.yaml").read_text())   # doğrudan onay yazmaz
+        self.assertIn("invalid choice", r.nightshift("plan", "preview", "P1", "--depth", "yok", ok=False).stderr)
+        self.assertIn("invalid choice", r.nightshift("plan", "review", "yok", ok=False).stderr)
+        over = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("modüller", over)
+        self.assertIn("review: doğrudan", (r.root / ".claude/plan/index.yaml").read_text())   # --depth kaydı değiştirmez
+        r.out("plan", "review", "hepsi")
+        full = r.out("plan", "preview", "P1")
+        self.assertIn("modüller", full)
+        self.assertIn("review: hepsi", (r.root / ".claude/plan/index.yaml").read_text())
+        r.out("plan", "mode", "faz")
+        self.assertIn("review: hepsi", (r.root / ".claude/plan/index.yaml").read_text())   # durma biçimi derinliği silmez
+
+    def test_phase_approval_refuses_until_the_plan_is_written(self):
+        r = self.scoped_repo()
+        r.commit("plan")
+        res = r.nightshift("plan", "approve", "P1", "--scope", "--why", "evet", ok=False)
+        self.assertIn("plan bitmedi", res.stderr)
+        self.assertIn("görev yok", res.stderr)
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        (r.root / "arch/data.yaml").write_text("entities:\n  downloads: {feature: downloads}\n")
+        r.commit("varlık yok")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("media data.yaml'da varlık değil", res.stderr)
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n  downloads: {feature: downloads}\n")
+        flows = r.root / "arch/flows/library/library.yaml"
+        flows.write_text(flows.read_text().replace("  satisfies: [FR-0001]\n", "", 1))
+        r.commit("akış yok")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("FR-0001 hiçbir akışın satisfies'ında yok", res.stderr)
+        flows.write_text(flows.read_text().replace("browse:\n", "browse:\n  satisfies: [FR-0001]\n", 1))
+        r.commit("plan tamam")
+        r.out("plan", "approve", "P1", "--why", "evet")
+
+    def test_phase_approval_refuses_missing_decision_and_worker(self):
+        r = self.scoped_repo()
+        req = r.root / "arch/requirements.yaml"
+        req.write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: library, actor: user, does: \"kitaplığı görür\", reads: [media], phase: P1}\n"
+            "  - {id: FR-0002, feature: downloads, actor: user, does: \"indirir\", writes: [downloads], phase: P1}\n")
+        flows = r.root / "arch/flows/downloads/downloads.yaml"
+        flows.write_text(flows.read_text().replace("run:\n", "run:\n  satisfies: [FR-0002]\n", 1))
+        r.commit("plan")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads",
+              "--flow", "downloads.downloads.request", "--flow", "downloads.downloads.run")
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n  downloads: {feature: downloads}\n")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("karar yok", preview)
+        self.assertIn("worker: downloads.downloads.run yüzey görevi yok", preview)
+        self.assertIn("onay: durur", preview)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("plan bitmedi", res.stderr)
+        self.assertIn("karar yok", res.stderr)
+        self.assertIn("worker: downloads.downloads.run yüzey görevi yok", res.stderr)
+        r.out("plan", "edit", "P1-F02", "--decision", "serviste: birden çok kontrol")
+        r.out("plan", "add", "P1", "--title", "Yüzey worker", "--touch", "worker",
+              "--flow", "downloads.downloads.run", "--after", "P1-F02")
+        r.commit("karar ve worker")
+        self.assertIn("onay: hazır", r.out("plan", "preview", "P1"))
+        r.out("plan", "approve", "P1", "--why", "evet")
+
+    def test_frless_phase_approval_refuses_missing_decision(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "İstek", "--activate")
+        r.out("plan", "add", "P1", "--title", "İndirme", "--touch", "features/downloads", "--flow", "downloads.downloads.request")
+        r.commit("görev")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("plan bitmedi", res.stderr)
+        self.assertIn("karar yok", res.stderr)
+        r.out("plan", "edit", "P1-F01", "--decision", "serviste: birden çok kontrol")
+        r.commit("karar")
+        r.out("plan", "approve", "P1", "--why", "evet")
+
     def test_scope_exemption_needs_every_touched_approval_area_and_a_clean_plan(self):
         two = RISKY.replace("risk:\n  C0:", "  plans:\n    paths: [\"src/app/lib/media_plan/**\"]\n    rules: .claude/rules/backend.md\n"
                             "    risk: C3\n    test: [\"true\"]\nrisk:\n  C0:", 1)
         r = self.scoped_repo(two)
         r.commit("plan")
+        self.plan_ready(r, "P1", "library")
         r.out("plan", "approve", "P1", "--scope", "--class", "store", "--why", "evet, yalnız depo")
         out = r.out("plan", "add", "P1", "--title", "İki alan", "--touch", "features/library", "--touch", "infra/store",
                     "--touch", "lib/media_plan", "--flow", "library.library.browse")
@@ -1778,7 +1915,7 @@ class AutonomousPlan(unittest.TestCase):
         req = r.root / "arch/requirements.yaml"                                        # başka fazın FR'si değişince P1 kapsamı kalır
         req.write_text(req.read_text().replace("indirme ister", "indirmeyi sıraya koyar"))
         self.assertNotIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
-        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library, fields: {title: {type: text}}}\n")   # fazın okuduğu varlık (commit'siz de) düşürür
+        (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library, fields: {title: {type: text}}}\n  downloads: {feature: downloads}\n")   # fazın okuduğu varlık (commit'siz de) düşürür
         self.assertIn("kapsam onayından", r.nightshift("plan", "check", "P1", ok=False).stdout)
 
     def test_widening_an_approved_risky_task_needs_the_human_again(self):
@@ -2382,12 +2519,17 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("plan")
         r.out("plan", "phase", "P1", "--title", "Kütüphane", "--activate")
         r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library", "--flow", "library.library.browse")
+        (r.root / "arch/data.yaml").write_text("entities: {}\n")
+        r.out("layout", "migrate")
+        r.commit("veri")
         r.out("plan", "approve", "P1", "--why", "evet")
         r.out("take", "P1-F01")
         path = r.wt("W-0001") / "src/app/features/library/__init__.py"
         path.write_text(path.read_text() + "\n# W-0001\n")
-        r.finish("W-0001", gates=("test", "flows"))
-        # kapanıştan sonra planlı veri modeli yazıldı, owns architecture.yaml'da kaldı: iki kaynak
+        self.assertEqual(r.finish("W-0001", gates=("test", "flows")).returncode, 0)
+        # kapanıştan sonra owns geri yazıldı: iki kaynak
+        man = r.root / "arch/architecture.yaml"
+        man.write_text(man.read_text() + "owns:\n  downloads: [downloads]\n  library: [media]\n")
         (r.root / "arch/data.yaml").write_text("entities:\n  media: {feature: library}\n  downloads: {feature: downloads}\n")
         r.commit("veri modeli")
         res = r.nightshift("plan", "advance", ok=False)
@@ -2601,7 +2743,7 @@ risk:
         r.phase()
         self.assertIn("durma biçimi değişiklik: büyük değişiklikte", r.out("next"))          # yazılmadıysa varsayılan
         r.out("plan", "add", "P1", "--title", "y", "--touch", "features/library")
-        self.assertIn("dediyse şimdi: nightshift plan mode faz|kesintisiz", r.out("plan", "approve", "P1", "--why", "evet"))
+        self.assertIn("dediyse şimdi: nightshift plan mode faz|kesintisiz|taslak", r.out("plan", "approve", "P1", "--why", "evet"))
         r.out("plan", "mode", "kesintisiz")
         self.assertIn("durma biçimi kesintisiz: büyük değişiklik ya da geri alınmaz soru çıkan işi kenara al", r.out("next"))
         r.out("plan", "add", "P1", "--title", "x", "--touch", "features/library")         # index yeniden yazılır: biçim kalır
@@ -2617,6 +2759,61 @@ risk:
         r.out("plan", "assume", "P1", "--settle", "1", "--why", "olur")
         self.assertIn("(karar: olur)", r.out("plan", "assume", "P1"))
         self.assertNotIn("varsayım", r.out("digest"))
+
+    def test_taslak_mode_runs_without_questions_and_reports_at_phase_end(self):
+        r = Repo()
+        stub_tests(r)
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Kütüphane", "--exit", "library.library.browse", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "add", "P1", "--title", "Kütüphane", "--touch", "features/library",
+              "--flow", "library.library.browse", "--after", "P1-I01")
+        r.out("plan", "phase", "P2", "--title", "Çekici")
+        r.out("plan", "add", "P2", "--title", "Çekici", "--touch", "infra/fetcher")
+        r.out("plan", "approve", "P1", "--why", "evet")
+        r.out("plan", "approve", "P2", "--why", "evet")
+        r.out("plan", "mode", "taslak")
+        self.assertIn("stop: taslak", (r.root / ".claude/plan/index.yaml").read_text())
+        self.assertIn("durma biçimi taslak: onaydan sonra faz bitene kadar soru sorulmaz", r.out("next"))
+        r.out("plan", "assume", "P1", "Liste en yeniden eskiye", "--on", "library.library.browse")
+        report = r.out("digest")
+        self.assertIn("taslak rapor:", report)
+        self.assertIn("library.library.browse", report)
+        self.assertIn("Liste en yeniden eskiye", report)
+        self.assertIn("bunlardan değiştirmek istediğin var mı?", report)
+        r.out("take", "P1-I01")
+        change(r, "W-0001", "src/app/infra/store/client.py")
+        r.out("close", "W-0001", "--merge")
+        r.out("take", "P1-F01")
+        change(r, "W-0002", "src/app/features/library/service.py")
+        r.nightshift("report", "W-0002", "--role", "tester", "--gate", "test=pass", "--gate", "flows=pass", cwd=r.wt("W-0002"))
+        r.out("close", "W-0002", "--merge")
+        self.assertIn("sıradaki: dur, nightshift digest ile rapor ver", r.out("next"))
+        res = r.nightshift("plan", "advance", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("arşivlenen faz: P1", res.stdout)
+        self.assertIn("durma biçimi taslak: dur", res.stdout)
+        self.assertNotIn("P2 active", res.stdout)
+        self.assertIn("durma biçimi taslak: dur", r.out("next"))
+        digest = r.out("digest")
+        self.assertIn("taslak rapor:", digest)
+        self.assertIn("bunlardan değiştirmek istediğin var mı?", digest)
+
+    def test_taslak_does_not_skip_the_approval_gate(self):
+        r = Repo()
+        stub_tests(r)
+        dec = r.root / "arch/decisions.yaml"
+        dec.write_text("decisions:\n  - {subject: Veritabanı, choice: PostgreSQL, reversible: no, assumption: true}\n")
+        r.commit("kararlar")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "x", "--activate")
+        r.out("plan", "add", "P1", "--title", "Depo", "--touch", "infra/store")
+        r.out("plan", "mode", "taslak")
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("Veritabanı: PostgreSQL (varsayım)", res.stderr)
 
     def test_plan_approval_never_covers_lost_tests(self):
         """Test silmek ya da iddiasını azaltmak hiçbir görevde (mimari görev dahil) plan onayıyla geçmez: insana gider."""

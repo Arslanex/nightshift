@@ -178,7 +178,7 @@ Roller: **ana oturum** (kullanıcıyla konuşan Claude Code oturumu; insan da ay
 | `flag` | evet | evet | hayır | yalnız `--backlog` ile | evet |
 | `digest`, `unowned` | evet | evet | hayır | hayır | hayır |
 | `layout` | hepsi | `LAYOUT_WRITER` kümesi | `LAYOUT_READ` kümesi | `LAYOUT_READ` kümesi | `LAYOUT_READ` ve `deploy` |
-| `plan` | hepsi | `(boş)`, `tasks`, `show`, `check` | aynı | aynı | aynı |
+| `plan` | hepsi | `(boş)`, `tasks`, `show`, `preview`, `check` | aynı | aynı | aynı |
 | `discover` | hepsi | `(boş)`, `questions`, `group`, `files` | aynı | aynı | aynı |
 | `issue` | hepsi | `draft`, `list` | aynı | aynı | aynı |
 | `env` | hepsi | `keys`, `check` | aynı | aynı | hayır |
@@ -1546,7 +1546,7 @@ P1-I01 todo
 
 **Ne yapar.** Sabah raporu: plan tablosu; belirli süredeki biten işler (birleşme durumu ve onay türüyle: `birleşti → main`, `birleşti (elle)`, `BİRLEŞMEDİ: ...`, `onay: plan P1`); kesik işler (yaşam sinyali kesilmiş); açık işler; kenara alınanlar ve soruları; devam ettirilebilir ve bekleyen görevler; onay bekleyen öneriler; sıradaki faz; karar bekleyen birikim maddeleri (önem ve tekrar sırasıyla ilk beşi; `security` ve `data` maddeleri ayrıca kararlar listesine girer); `arch/requirements.yaml` varsa rollere göre liste: her rolün FR'leri faz sırasıyla, akışı bitmiş görevde doğrulananlar ✓, ötekiler planlı fazıyla (`user: kitaplığı görür ✓ · indirme ister (P2)`). Sonunda kullanıcıdan beklenen kararlar tek numaralı listede. Yalnız okur.
 
-Süre penceresi: `--hours` verilirse o kadar saat; verilmezse son plan onayından ya da faz açılışından beri, en az 24 saat. Birleşemeyen iş (`BİRLEŞMEDİ`) çözülene kadar yeni görev alınmaz; rapor bunu `senden beklenen` listesine yazar. Kapsam onayı düşen faz da (yeniden onay komutuyla) ve görevleri bitmiş ama kapanmayan kapılı faz da bu listededir. Son kapanan fazın kanıt örneklemi (FR → akış → test) ve kapanan fazların onay bekleyen paket kartları da listeye girer ([plan advance](plan.md#nightshift-plan-advance)).
+Süre penceresi: `--hours` verilirse o kadar saat; verilmezse son plan onayından ya da faz açılışından beri, en az 24 saat. Birleşemeyen iş (`BİRLEŞMEDİ`) çözülene kadar yeni görev alınmaz; rapor bunu `senden beklenen` listesine yazar. Kapsam onayı düşen faz da (yeniden onay komutuyla) ve görevleri bitmiş ama kapanmayan kapılı faz da bu listededir. Son kapanan fazın kanıt örneklemi (FR → akış → test) ve kapanan fazların onay bekleyen paket kartları da listeye girer ([plan advance](plan.md#nightshift-plan-advance)). Durma biçimi `taslak` iken sonda `taslak rapor` durur: yazılan akışlar (giriş ve dallar), açık notlar ve "bunlardan değiştirmek istediğin var mı?"
 
 **Kim çalıştırır.** Ana oturum, writer (guard'a göre); tester, reviewer ve deployer çalıştıramaz.
 

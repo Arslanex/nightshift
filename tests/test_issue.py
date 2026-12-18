@@ -268,6 +268,7 @@ class IssueFlow(unittest.TestCase):
         self.assertFalse(ok("nightshift:writer", "nightshift issue send I-0001"))
         self.assertFalse(ok("nightshift:reviewer", "nightshift issue show I-0001"))
         self.assertFalse(ok("", "gh issue create --repo Arslanex/nightshift --title x --body y"))
+        self.assertFalse(ok("", "gh issue create --repo arslanex/saas-crew --title x --body y"))
         self.assertTrue(ok("", "gh issue create --repo someone/else --title x"))
         self.assertTrue(ok("", "nightshift issue send I-0001"))
 

@@ -74,23 +74,28 @@ Akış dosyasının biçimi: [../arch-files.md](../arch-files.md).
 - **Geri dönüş planı.** Değişiklik geri alınırsa veri ne olur, yazılır.
 - **Kod öncesi açık onay.** Bu adım atlanmaz.
 
-## 6. Görevler
+## 6. Görevler, önizleme, onay
 
-Onaydan sonra iş ya tek bir iş olarak `/nightshift:start` ile yürütülür ya da görevlere bölünüp plana eklenir (`nightshift plan add`). Plana eklemek senin onayına bağlıdır.
+Akışlar yazıldıktan sonra plan onaydan önce biter. Sıra şudur: görevler, denetim, önizleme, senin onayın, sonra yazım.
+
+FR'li özellikte görevler `nightshift plan slice P<n> <feature>` ile akışlardan kurulur. Aynı özelliğin akışları tek feature görevinde toplanır. Akışın andığı depo ve kütüphane ayrı görev olur. HTTP girişi `interface/api` görevini açar. `job` ve `schedule` girişi `worker` görevini açar. `nightshift plan add` dilimin açmadığı iş içindir: FR'siz iskelet, ekran, düzeltme, bakım şeridi.
 
 - Her görev tek bir pakete dokunur.
-- Sıra alttan üste: önce altyapı ve kütüphane, sonra özellik, sonra API ya da ekran.
+- Sıra alttan üste: önce altyapı ve kütüphane, sonra özellik, sonra API, worker ya da ekran.
 - Yeni bir paket açılacaksa onu açan görev önce gelir ve `arch` türündedir (mimariyi değiştirdiği için onay ister).
 - Kaynak kökü dışındaki işler (frontend, dağıtım) `side/<alan>` görevleridir ve sırası `--after` ile verilir.
 - Planlı veri modeli varsa önce veri görevi gelir: eksikleri `nightshift layout data-diff --phase P<n>` verir. Gereksinim listesi varsa `nightshift plan check` fazın her gereksiniminin bir görevde karşılandığını denetler.
 
-Planı görmek için `nightshift plan tasks`, bir görevin kartı için `nightshift plan show P1-F01`.
+Plan, onaydan önce `nightshift plan preview P<n>` ile gösterilir: iş, kararlar, akışlar, veri, modüller, duraklar. İnceleme derinliğini `nightshift plan review` tutar; yazılmadıysa `önemli`. Plan bitmeden, `karar yok` dururken, worker yüzeyi açılmadan ve geri alınmaz karar açıkken onay verilmez. Onay senin sözünledir: `nightshift plan approve P<n> --why "..."`.
+
+Görev kartı `nightshift plan show P1-F01` yazarın okuyacağı çıktıdır.
 
 ## Bu aşamanın sonunda elinde olanlar
 
 - Onaylanmış davranış listesi ve akış dosyası
 - `arch/decisions.yaml`'da kararlar ve varsayımlar
-- Plana eklenmiş, sıralı görevler
+- Dilimle açılmış, sıralı görevler
+- Önizlemede görülen ve onaylanmış faz planı
 
 Sıradaki adım görevleri yürütmek: [../execution/feature-implementation.md](../execution/feature-implementation.md).
 

@@ -1,5 +1,15 @@
 # Değişiklik günlüğü
 
+## 1.29.0
+
+- FR'li fazın onayı plan bitmeden verilmez: her FR'nin akışı, o akışı taşıyan görev ve FR'nin andığı varlık `arch/data.yaml`'da durur. `plan approve --scope` görevi olmayan fazı onaylamaz.
+- `nightshift plan preview [<faz>]` onaydan önce fazın işini, kararlarını, akışlarını, verisini, modüllerini ve duraklarını tek ekranda basar.
+- `nightshift plan review [hepsi|akış|önemli|doğrudan]` inceleme derinliğini kaydeder. Varsayılan `önemli`. `plan preview` bu derinliğe uyar.
+- `nightshift plan mode taslak` onaydan sonra faz bitene kadar soru sormaz. Çıkan soruda önerilen seçenek not düşülür. Faz bitince rapor akışları, notları ve tek soruyu basar. Varsayılan durma biçimi `değişiklik` kalır.
+- Shape, start ve planlama belgeleri aynı sırayı anlatır: akış yaz, `plan slice` ile görev aç, `plan preview` ile göster, onayla, yürüt. `plan add` dilimin açmadığı iş içindir.
+- `plan slice` `job` ve `schedule` girişi için `worker` görevini açar. Lib yoksa ve `check` birden fazlaysa feature görevine `serviste: birden çok kontrol` yazar. Önizleme `karar yok` ya da açılmayan worker durağında `onay: durur` der. FR'li fazın `plan approve` kapısı da bu iki durakta durur.
+- `plan slice` `call` girişini tanır: yüzey görevi açılmaz, akış feature görevinde kalır. FR'siz fazın onayı da `karar yok` durağında durur. Eski depo adı `arslanex/saas-crew` ile `gh issue create` hâlâ engellenir.
+
 ## 1.28.0
 
 - `TenantRepo` iskelet açıklaması D3 biçimindedir. `karar yok` uyarısı `test` ve `arch` görevine düşmez; kararı yazan `build` görevidir. `plan slice` komut başlığı belgededir.

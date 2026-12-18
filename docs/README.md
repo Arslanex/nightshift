@@ -12,7 +12,7 @@ docs/
 ├── planning/                    PLANLAMA (kod yazılmadan önce)
 │   ├── new-project.md           Proje planlama: boş klasörden ürün tanımı ve fazlar
 │   ├── existing-project.md      Var olan projeye bağlama: keşif ve arch/ haritası
-│   └── feature-planning.md      Özellik planlama: davranış soruları, akış, görevler
+│   └── feature-planning.md      Özellik planlama: davranış soruları, akış, dilim, önizleme
 │
 ├── execution/                   UYGULAMA (kod yazılırken)
 │   ├── feature-implementation.md  Özellik uygulama: görev döngüsü, onay, kapanış
@@ -59,7 +59,7 @@ docs/
 |---|---|
 | [planning/new-project.md](planning/new-project.md) | Proje planlama: boş klasörden `/nightshift:shape` ile ürün tanımı, fazlar, iskelet |
 | [planning/existing-project.md](planning/existing-project.md) | Var olan projeye bağlama: `/nightshift:discover`, sorular, harita, taban listesi |
-| [planning/feature-planning.md](planning/feature-planning.md) | Özellik planlama: riske göre süreç, davranış turu, "şu durumda şu olur", akış dosyası, görevler |
+| [planning/feature-planning.md](planning/feature-planning.md) | Özellik planlama: riske göre süreç, davranış turu, akış, dilim, önizleme, onay |
 
 ## Uygulama
 

@@ -26,7 +26,7 @@ GIT_READ = {"status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree",
 BRANCH_LIST_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--show-current", "--all", "--remotes", "--contains", "--merged", "--no-merged"}
 NIGHTSHIFT_READ = {"report", "beat", "block", "status", "show", "scope", "area", "next", "gate"}
 NIGHTSHIFT_WRITER_DENIED = {"open", "claim", "round", "approve", "reject", "close", "cancel", "take", "archive", "rescope", "shape"}
-PLAN_READ = {"", "tasks", "show", "check", "backlog"}   # nightshift plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
+PLAN_READ = {"", "tasks", "show", "preview", "check", "backlog"}   # nightshift plan alt komutları: bunlar dışındakiler (init, phase, add, approve, drop) ana oturumun
 LAYOUT_READ = {"check", "audit", "anchor", "flow", "flow-diff", "verify", "plan", "impact", "draft", "api", "find", "errors", "packages", "system", "map"}   # tester/reviewer: yalnız okuyan alt komutlar
 ISSUE_AGENT = {"draft", "list"}   # alt ajan nightshift'in kendi engeli için yalnız taslak yazar; göstermek ve göndermek ana oturumun (kullanıcı onayıyla)
 DISCOVER_READ = {"", "questions", "group", "files"}   # keşif notlarını okumak; run/answer/report/finalize ana oturumun
@@ -1120,7 +1120,7 @@ def check_segment(seg: str, extra: set[str], role: str) -> None:
         if sub == "plan":
             psub = subcommand(tokens, 2)
             if psub not in PLAN_READ:
-                raise Deny(f"nightshift plan {psub} yalnız ana oturumun (koordinatör); okuma: nightshift plan [tasks|show|check|backlog]")
+                raise Deny(f"nightshift plan {psub} yalnız ana oturumun (koordinatör); okuma: nightshift plan [tasks|show|preview|check|backlog]")
             return
         if sub == "flag":
             if role == "tester":

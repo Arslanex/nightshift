@@ -55,7 +55,7 @@ def table() -> str:
         "Onaylı plan yürütülürken (kullanıcı fazı nightshift plan approve ile onayladı ve planı yürütmeni istedi) sormadan yapılır:",
         "- nightshift next, nightshift take, writer/tester/reviewer çağırmak, düzeltme turları, iş dalında commit, nightshift close --merge "
         "(yerel birleştirme), birleşmeden sonra nightshift layout facts ve türetilen dosyaların yerel commit'i, nightshift plan advance "
-        "(sıradaki fazı yalnız onaylıysa açar), takılan işi nightshift block ile kenara almak, sonunda nightshift digest.",
+        "(sıradaki fazı yalnız onaylıysa açar; durma biçimi taslak ise faz arşivlenince durur), takılan işi nightshift block ile kenara almak, sonunda nightshift digest.",
         "- Plan onayı, planda listelenen riskli ve mimari görevlerin kapanış onayının yerine geçer; reviewer yine inceler.",
         "Onaylı planda da kullanıcıya kalır (gece sorma: kenara al ya da dur, sabah raporuna yaz): planı değiştirmek (add, phase, drop, approve), "
         "onaysız fazı açmak, plan dışı mimari değişiklik ve arch/decisions.yaml, push, PR, deploy, production ya da dışa açık "

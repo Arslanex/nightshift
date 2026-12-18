@@ -58,20 +58,30 @@ def emit(c, v) -> str:
     return c._emit_scalar(v) if v != "" else '""'
 
 
+REVIEWS = {   # inceleme derinliği: onaydan önce ne gösterilir, ne sorulur (nightshift plan review)
+    "hepsi": "planın tamamı gösterilir; davranış ve önemli sorular sorulur",
+    "akış": "yalnız akışlar gösterilir; soru akışların davranışı üzerinedir",
+    "önemli": "yalnız önemli sorular: geri alınmaz karar, durak ve onay",
+    "doğrudan": "plan bitmişse soru sorulmadan onay istenir",
+}
 STOPS = {   # durma biçimi: döngü neyde durur (nightshift plan mode; nightshift next her çağrıda kuralı basar)
     "faz": "her faz geçişinden sonra dur (plan advance çıkış 3); faz içinde 'değişiklik' kuralı geçerli",
     "değişiklik": "büyük değişiklikte ya da geri alınmaz soruda dur: gereksinim, veri, karar ya da kaynak kaydı değişikliği, "
                   "yeni paket, risk sınıfının yükselmesi, kapsam dışı görev, durak fazı",
     "kesintisiz": "büyük değişiklik ya da geri alınmaz soru çıkan işi kenara al (nightshift block; faz hazırlığında soru "
                   "varsayım olur), bağımsız işlerle sür; yalnız iş kalmayınca, durak fazında ya da kapsamı düşen fazda dur",
+    "taslak": "onaydan sonra faz bitene kadar soru sorulmaz; çıkan soruda önerilen seçenek uygulanır ve not düşülür; "
+              "faz bitince ya da kullanıcı bölünce rapor verilir, sıradaki faz kendiliğinden başlamaz",
 }
 
 
-def render_index(c, phases: dict, stop: str | None = None) -> str:
+def render_index(c, phases: dict, stop: str | None = None, review: str | None = None) -> str:
     lines = ["# nightshift plan: fazlar (her faz .claude/plan/<P>.yaml; biten faz archive/ altında).",
              "# Yapıyı yalnız ana oturum nightshift plan komutlarıyla değiştirir; durum alanlarını nightshift yazar."]
     if stop:
         lines.append(f"stop: {stop}   # durma biçimi (nightshift plan mode)")
+    if review:
+        lines.append(f"review: {review}   # inceleme derinliği (nightshift plan review)")
     lines.append("phases:" if phases else "phases: {}")
     lines += [f"  {pid}: {emit(c, row)}" for pid, row in phases.items()]
     return "\n".join(lines) + "\n"
@@ -258,8 +268,8 @@ class Plan:
         data = self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}
         return dict(data.get("phases") or {})
 
-    def write_index(self, phases: dict, stop: str | None = None) -> None:
-        write_atomic(self.index_path, render_index(self.c, phases, stop or self._stop()))
+    def write_index(self, phases: dict, stop: str | None = None, review: str | None = None) -> None:
+        write_atomic(self.index_path, render_index(self.c, phases, stop or self._stop(), review or self._review()))
 
     def _stop(self) -> str | None:
         if not self.index_path.exists():
@@ -270,6 +280,16 @@ class Plan:
     def stop(self) -> str:
         """Durma biçimi; yazılmadıysa 'değişiklik' (büyük değişiklikte dur)."""
         return self._stop() or "değişiklik"
+
+    def _review(self) -> str | None:
+        if not self.index_path.exists():
+            return None
+        review = (self.c.parse_yaml(self.index_path.read_text(encoding="utf-8")) or {}).get("review")
+        return review if review in REVIEWS else None
+
+    def review(self) -> str:
+        """İnceleme derinliği; yazılmadıysa 'önemli' (bugünkü shape)."""
+        return self._review() or "önemli"
 
     def open_assumptions(self) -> list[tuple[str, int, dict]]:
         """Kullanıcının henüz karar vermediği varsayımlar, arşivlenen fazlar dahil: (faz, sıra, kayıt)."""
@@ -1268,18 +1288,82 @@ class Plan:
     def decisions(self) -> list[dict]:
         return self.c.read_decisions(self.project)[0]
 
+    def surface_gaps(self, pid: str) -> list[str]:
+        """FR'li fazda job/schedule akışı worker görevi ister; check adımı karar ister. FR'siz faz bu kapıya girmez."""
+        frs, derived, _ = self.fr_cover(pid)
+        if not frs:
+            return []
+        live = [t for t in self.load(pid)["tasks"].values() if t.get("status") != "dropped"]
+        if not live:
+            return []
+        out = []
+        specs = self._flow_specs()
+        if not any("worker" in (t.get("touches") or []) for t in live):
+            for fid in derived:
+                entry = str((specs.get(fid) or {}).get("entry") or "")
+                if entry.startswith("job") or entry.startswith("schedule"):
+                    out.append(f"worker: {fid} yüzey görevi yok")
+        _, warnings = self.check(pid)
+        out += [w for w in warnings if "karar yok" in w]
+        return out
+
+    def unplanned(self, pid: str) -> list[str]:
+        """FR'li fazın onayı plan bitmeden verilmez: akış, veri tasarımı, görev, worker yüzeyi, karar. FR'siz faz bu kapıya girmez."""
+        frs, derived, bare = self.fr_cover(pid)
+        if not frs:
+            return []
+        out = []
+        if bare:
+            out.append("akışı olmayan FR: " + ", ".join(bare) + " (akışı yaz, satisfies ile bağla)")
+        live = [t for t in self.load(pid)["tasks"].values() if t.get("status") != "dropped"]
+        covered = {flow_id(f) for t in live for f in t.get("flows") or []}
+        if not live:
+            data, _, _ = self.reqs()
+            feats = sorted({str(r.get("feature")) for r in self.std()[0].requirements().rows(data)
+                            if r.get("phase") == pid and r.get("feature")})
+            hint = ", ".join(f"nightshift plan slice {pid} {f}" for f in feats) or f"nightshift plan slice {pid} <feature>"
+            out.append(f"görev yok: {hint}")
+        else:
+            missing = [f for f in derived if f not in covered]
+            if missing:
+                out.append("görevde olmayan akış: " + ", ".join(missing))
+            out += self.surface_gaps(pid)
+        data, _, bad = self.reqs()
+        if data is None or bad:
+            return out
+        rq = self.std()[0].requirements()
+        names = sorted({m.group(1) for r in rq.rows(data) if r.get("phase") == pid
+                        for k in ("reads", "writes") for x in rq.targets(r, k) if (m := rq.TARGET.match(x))})
+        if not names:
+            return out
+        lay, cfg, _ = self.std()
+        dm = None if cfg is None else cfg.data
+        if dm is None:
+            dm, dbad = lay.datamodel().read(self.arch_root, self.c.parse_yaml)
+            if dbad:
+                out.append(f"{lay.datamodel().FILE} okunamadı: {dbad}")
+                return out
+        if dm is None:
+            out.append(f"veri tasarımı yok: {lay.datamodel().FILE} (fazın FR'leri {', '.join(names)} okur ya da yazar)")
+            return out
+        ents = lay.datamodel().entities(dm)
+        absent = [n for n in names if n not in ents]
+        if absent:
+            out.append("data.yaml'da olmayan varlık: " + ", ".join(absent))
+        return out
+
     def unsettled(self) -> list[dict]:
         """Geri dönüşü zor ama kullanıcının onaylamadığı kararlar: varsayım ya da açık soru (issue #10)."""
         dec = self.std()[0].decisions()
         return [d for d in self.decisions() if dec.no(d.get("reversible")) and word(d.get("status")) != "superseded"
                 and (dec.yes(d.get("assumption")) or word(d.get("status")) == "open")]
 
-    def unsettled_refusal(self, what: str) -> None:
+    def unsettled_refusal(self, what: str, hold: bool = True) -> None:
         bad = self.c.read_decisions(self.project)[1]
         if bad:   # okunamayan kayıt kapıyı açmaz; kullanıcıya sorulur
             raise self.c.Refuse(f"{what}: arch/decisions.yaml okunamadı ({bad}); kaydı düzelt ya da kullanıcıya göster", self.c.EXIT_LIMIT)
         open_ = self.unsettled()
-        if open_:
+        if open_ and hold:
             raise self.c.Refuse(f"{what}: geri dönüşü zor {len(open_)} karar kullanıcı onayı bekliyor (arch/decisions.yaml). "
                                 "Kullanıcıya sor; onaylarsa kaydın assumption alanını kaldır ya da status: open yerine seçimi yaz\n  "
                                 + "\n  ".join(f"{d.get('subject')}: {d.get('choice') or '?'}"
@@ -1364,6 +1448,12 @@ class Plan:
             raise self.c.Refuse(f"{pid} fazında görev yok; önce nightshift plan add (ya da FR'li fazı --scope ile onayla)")
         elif drafts := self.drafts():   # kullanıcı commit'lenmiş planı onaylar (kapsam onayıyla aynı kural)
             raise self.c.Refuse(f"{pid} onaylanamaz: {', '.join(drafts)} commit'lenmemiş; önce commit'le, sonra onayla")
+        gaps = self.unplanned(pid)
+        if not self.fr_cover(pid)[0]:   # FR'siz faz akış kapısına girmez; check adımı yine karar ister
+            gaps += [w for w in warnings if "karar yok" in w]
+        if gaps:
+            raise self.c.Refuse(f"{pid} onaylanamaz, plan bitmedi:\n  " + "\n  ".join(gaps)
+                                + f"\n(akış, veri ve görevler onaydan önce yazılır; nightshift plan check {pid})")
         risky = []
         ph["approved"] = rec = {"why": why, "by": who, "at": self.c.stamp(), "branch": self.c.root_branch(self.project)}
         reasons = {tid: self.risky(tid, t) for tid, t in live.items()}
@@ -1406,6 +1496,9 @@ class Plan:
         if own:   # kullanıcı hatalı FR'yi onaylamasın: hata yoksa faz kapısında yakalanırdı
             raise self.c.Refuse(f"{pid} kapsamı onaylanamaz, fazın FR'lerinde gereksinim hatası:\n  " + "\n  ".join(own)
                                 + "\n(nightshift layout check; düzeltip commit'le, sonra onayla)")
+        if gaps := self.unplanned(pid):
+            raise self.c.Refuse(f"{pid} kapsamı onaylanamaz, plan bitmedi:\n  " + "\n  ".join(gaps)
+                                + f"\n(akış, veri ve görevler onaydan önce yazılır; nightshift plan check {pid})")
         known = self.approval_areas()
         wrong = [x for x in classes if x not in known]
         if wrong:
@@ -1635,6 +1728,37 @@ class Plan:
             roles.setdefault(str(r.get("actor") or "?"), []).append(f"{r.get('does')} {mark}")
         return [f"{a}: " + " · ".join(roles[a]) for a in sorted(roles, key=lambda a: (a == rq.SYSTEM, a))]
 
+    def taslak_report(self) -> list[str]:
+        """taslak kipinde faz sonu ya da kesilince: yazılan akışlar, notlar, tek soru."""
+        if self.stop() != "taslak" or not self.ready():
+            return []
+        pid = next((p for p, r in self.index().items() if r.get("status") == "active" and not r.get("archive")), None)
+        if pid is None:
+            archived = [p for p, r in self.index().items() if r.get("archive") and p != LANE]
+            pid = max(archived, key=phase_no) if archived else None
+        out = ["taslak rapor:"]
+        out.append("akışlar:")
+        specs = self._flow_specs()
+        flows = []
+        if pid:
+            ph = self.load(pid)
+            flows = self.fr_cover(pid)[1] if self.fr_cover(pid)[0] else [flow_id(f) for f in self.exits(pid, ph)]
+        if not flows:
+            out.append("  yok")
+        for fid in flows:
+            spec = specs.get(fid) or {}
+            entry = str(spec.get("entry") or "giriş yok")
+            branches = ", ".join(str(n) for n in (spec.get("outcomes") or {})) if isinstance(spec.get("outcomes"), dict) else ""
+            out.append(f"  {fid}  {entry}" + (f"  dallar: {branches}" if branches else ""))
+        out.append("notlar:")
+        notes = [(p, i, x) for p, i, x in self.open_assumptions() if pid is None or p == pid]
+        if not notes:
+            out.append("  yok")
+        for p, i, x in notes:
+            out.append(f"  {p} {i}. {x.get('text')} → {', '.join(x.get('on') or []) or '-'}")
+        out.append("bunlardan değiştirmek istediğin var mı?")
+        return out
+
     def flow_tasks(self) -> dict[str, list[tuple[str, str]]]:
         """Akış -> onu yazan görevler (kimlik, durum), arşivlenmiş fazlar ve şerit dahil, düşürülenler hariç; okunamayan faz atlanır."""
         out: dict[str, list[tuple[str, str]]] = {}
@@ -1734,6 +1858,139 @@ class Plan:
                     out.append(f"       {r['id']} {fl} {who}")
         return out
 
+    def preview(self, pid: str | None, depth: str | None = None) -> list[str]:
+        """Onaydan önce fazın planı. Derinlik neyin gösterileceğini seçer. Eksik plan da basılır; onay yine kapıdadır."""
+        depth = depth or self.review()
+        if depth not in REVIEWS:
+            raise self.c.Refuse(f"inceleme derinliği yok: {depth}; olanlar: {', '.join(REVIEWS)}", 2)
+        if pid is None:
+            pid = next((p for p, r in self.index().items() if r.get("status") == "active" and not r.get("archive")), None)
+            if pid is None:
+                raise self.c.Refuse("etkin faz yok: nightshift plan preview <faz>")
+        if pid not in self.index() or self.index()[pid].get("archive"):
+            raise self.c.Refuse(f"faz yok: {pid}")
+        ph = self.load(pid)
+        out = [f"{pid}  {ph.get('title', '')}" + (f" — {ph['goal']}" if ph.get("goal") else ""),
+               f"inceleme: {depth}"]
+        data, _, bad = self.reqs()
+        rq = self.std()[0].requirements()
+        rows = [r for r in rq.rows(data) if r.get("phase") == pid] if data is not None and not bad else []
+        out.append("iş")
+        if bad:
+            out.append(f"  {rq.FILE} okunamadı: {bad}")
+        elif not rows:
+            exits = [flow_id(f) for f in self.exits(pid, ph)]
+            out.append("  " + (ph.get("goal") or ph.get("title") or "FR yok"))
+            if exits:
+                out.append("  çıkış: " + ", ".join(exits))
+        else:
+            feats: dict[str, list[dict]] = {}
+            for r in rows:
+                feats.setdefault(str(r.get("feature") or "?"), []).append(r)
+            for feat, frs in feats.items():
+                out.append(f"  {feat}")
+                for r in frs:
+                    out.append(f"    {r['id']} {r.get('actor') or '?'}: {r.get('does')}")
+        out.append("kararlar")
+        dec = self.std()[0].decisions()
+        ids = {r["id"] for r in rows}
+        shown = 0
+        for d in self.decisions():
+            if dec.status(d) == "superseded":
+                continue
+            bound = {str(x) for x in dec.as_list(d.get("requirements"))}
+            if bound and ids and not (bound & ids):
+                continue
+            if bound and not ids:
+                continue
+            mark = " (açık)" if dec.status(d) == "open" else " (varsayım)" if dec.yes(d.get("assumption")) else ""
+            hard = " geri alınmaz" if dec.no(d.get("reversible")) else ""
+            out.append(f"  {dec.label(d)}: {d.get('choice') or '?'}{hard}{mark}")
+            shown += 1
+        if not shown:
+            out.append("  yok")
+        out.append("akışlar")
+        specs = self._flow_specs()
+        tasks = self.flow_tasks()
+        flows = self.fr_cover(pid)[1] if rows else [flow_id(f) for f in self.exits(pid, ph)]
+        if rows:
+            for fr in self.fr_cover(pid)[2]:
+                out.append(f"  {fr} karşılanmıyor")
+        if not flows and not (rows and self.fr_cover(pid)[2]):
+            out.append("  yok")
+        for fid in flows:
+            spec = specs.get(fid) or {}
+            entry = str(spec.get("entry") or "giriş yok")
+            branches = ", ".join(str(n) for n in (spec.get("outcomes") or {})) if isinstance(spec.get("outcomes"), dict) else ""
+            who = ", ".join(f"{tid} {st}" for tid, st in tasks.get(fid, []) if tid.startswith(pid + "-")) or "görev yok"
+            out.append(f"  {fid}  {entry}" + (f"  dallar: {branches}" if branches else "") + f"  {who}")
+        out.append("veri")
+        names = sorted({m.group(1) for r in rows for k in ("reads", "writes") for x in rq.targets(r, k) if (m := rq.TARGET.match(x))})
+        lay, cfg, _ = self.std()
+        dm = None if cfg is None else cfg.data
+        if dm is None:
+            dm = lay.datamodel().read(self.arch_root, self.c.parse_yaml)[0]
+        ents = lay.datamodel().entities(dm) if dm is not None else {}
+        if not names:
+            out.append("  yok")
+        elif dm is None:
+            out.append(f"  {lay.datamodel().FILE} yok")
+        else:
+            for name in names:
+                spec = ents.get(name)
+                out.append(f"  {name}: " + (lay.datamodel().entity_line(spec) if spec else "data.yaml'da yok"))
+        out.append("modüller")
+        live = [(tid, t) for tid, t in ph["tasks"].items() if t.get("status") != "dropped"]
+        live.sort(key=lambda it: (self.tiers(it[1])[0], it[0]))
+        if not live:
+            out.append("  görev yok")
+        for tid, t in live:
+            after = ", ".join(t.get("after") or [])
+            flows_ = ", ".join(flow_id(f) for f in t.get("flows") or [])
+            out.append(f"  {tid}  {', '.join(t.get('touches') or []) or 'paket yok'}"
+                       + (f"  after {after}" if after else "")
+                       + (f"  {flows_}" if flows_ else ""))
+        out.append("durak")
+        stops = list(self.unplanned(pid))
+        errors, warnings = self.check(pid)
+        stops += errors
+        stops += [w for w in warnings if "karar yok" in w or "karar onay bekliyor" in w]
+        for fid in flows:
+            entry = str((specs.get(fid) or {}).get("entry") or "")
+            if (entry.startswith("job") or entry.startswith("schedule")) and not any(
+                    "worker" in (t.get("touches") or []) for _, t in live):
+                stops.append(f"worker: {fid} yüzey görevi yok")
+        if drafts := self.drafts():
+            stops.append("commit'lenmemiş: " + ", ".join(drafts))
+        if stop := re.search(r"\(durak:[^)]*\)", str(ph.get("goal") or "")):
+            stops.append(stop.group(0))
+        if not stops:
+            out.append("  yok")
+        else:
+            out += [f"  {s}" for s in dict.fromkeys(stops)]
+        ready = (bool(live) and not self.unplanned(pid) and not errors and not self.unsettled() and not self.drafts()
+                 and not any("karar yok" in s or s.startswith("worker:") for s in stops))
+        out.append("onay: hazır" if ready else "onay: durur")
+        return self._preview_depth(out, depth)
+
+    def _preview_depth(self, lines: list[str], depth: str) -> list[str]:
+        """İnceleme derinliği: hepsi bütün bölümler; akış yalnız akışlar; önemli açık ve geri alınmaz kararlar; doğrudan yalnız durak."""
+        if depth == "hepsi":
+            return lines
+        keep = {"akış": {"akışlar", "durak"}, "önemli": {"kararlar", "durak"}, "doğrudan": {"durak"}}[depth]
+        out, section = [], ""
+        for line in lines:
+            if line in ("iş", "kararlar", "akışlar", "veri", "modüller", "durak") or line.startswith("onay:"):
+                section = line if not line.startswith("onay:") else "onay"
+            if section in ("", "onay") or section in keep:
+                if depth == "önemli" and section == "kararlar" and line.startswith("  ") and line != "  yok":
+                    if not any(mark in line for mark in ("geri alınmaz", "(açık)", "(varsayım)")):
+                        continue
+                out.append(line)
+        if depth == "önemli" and "kararlar" in out and out[out.index("kararlar") + 1:out.index("durak")] == []:
+            out.insert(out.index("durak"), "  yok")
+        return out
+
     def _flow_specs(self) -> dict[str, dict]:
         self.entry_branches("")
         return self._entry_branches
@@ -1784,6 +2041,8 @@ class Plan:
                 http.append(fid)
             elif entry.startswith("job") or entry.startswith("schedule"):
                 jobs.append(fid)
+            elif entry == "call" or entry.startswith("call "):
+                pass   # başka feature çağırır; yüzey görevi yok, akış feature görevinde kalır
             else:
                 unknown.append(f"{fid} {entry or 'giriş yok'}")
         notes = [f"karşılanmıyor: {f}" for f in bare]
@@ -1799,7 +2058,9 @@ class Plan:
             return tid
         infra_ids = [ensure(p, f"Kayıt {p.split('/')[-1]}", [], []) for p in dict.fromkeys(infra)]
         lib_ids = [ensure(p, f"Karar {p.split('/')[-1]}", [], []) for p in dict.fromkeys(libs)]
-        decision = "serviste: tek kontrol" if checks == 1 and not libs else None
+        decision = None
+        if checks and not libs:
+            decision = "serviste: tek kontrol" if checks == 1 else "serviste: birden çok kontrol"
         feat = f"features/{feature}"
         have = self._task_touching(pid, feat, flows)
         if have:
@@ -1817,8 +2078,8 @@ class Plan:
             made.append(f"açıldı {fid} {feat}")
         if http:
             ensure("interface/api", "Yüzey api", http, [fid])
-        for fid_ in jobs:
-            notes.append(f"worker: {fid_} yüzey görevi yok")
+        if jobs:
+            ensure("worker", "Yüzey worker", jobs, [fid])
         notes += [f"giriş tanınmadı: {u}" for u in unknown]
         return made + notes
 
@@ -2229,7 +2490,7 @@ class Plan:
 
 # ── Komut satırı: nightshift plan ... ─────────────────────────────────────────────────────────────
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="nightshift plan", description="fazlar ve görevler; okuma: (boş) | tasks | trace | show | check")
+    p = argparse.ArgumentParser(prog="nightshift plan", description="fazlar ve görevler; okuma: (boş) | tasks | trace | show | preview | check")
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("tasks", help="süzülmüş görev listesi, satır başına bir görev")
     s.add_argument("phase", nargs="?")
@@ -2246,6 +2507,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("feature", help="FR'lerin feature alanı")
     s = sub.add_parser("show", help="görev kartı")
     s.add_argument("task")
+    s = sub.add_parser("preview", help="onaydan önce fazın planı: iş, karar, akış, veri, modül, durak")
+    s.add_argument("phase", nargs="?", help="faz (P1 ...); yoksa etkin faz")
+    s.add_argument("--depth", choices=tuple(REVIEWS), help="bu görünüm için derinlik; yazılmazsa plan review")
     s = sub.add_parser("check", help="planı mimariye karşı doğrula")
     s.add_argument("phase", nargs="?")
     s.add_argument("--env", action="store_true", help="ortam kapısını bir kez dene (up, migrate, bütün testler, down); plan denetlenmez")
@@ -2277,7 +2541,7 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("approve", help="önerilen görevi ya da fazın planını onayla (kullanıcının sözüyle)")
     s.add_argument("task", help="görev (P1-F01) ya da faz (P1): faz onayı tüm görevlerini ve riskli olanları kapsar")
     s.add_argument("--why", help="kullanıcının sözü (onayda gerekli)")
-    s.add_argument("--scope", action="store_true", help="fazı FR kapsamıyla onayla (görevsiz faz da); hazırlıkta eklenen kapsam içi görev yeniden onay istemez")
+    s.add_argument("--scope", action="store_true", help="fazı FR kapsamıyla onayla; akış, veri ve görevler yazılmış olmalı; sonraki kapsam içi görev yeniden onay istemez")
     s.add_argument("--class", dest="cls", action="append", default=[], metavar="ALAN",
                    help="--scope ile: kullanıcının açıkça onayladığı onay isteyen alan, sahiplik tablosundaki adıyla (yinelenebilir)")
     s.add_argument("--preview", action="store_true", help="--scope ile: onaydan önce kullanıcıya gösterilecekleri bas, yazma")
@@ -2287,8 +2551,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--on", action="append", default=[], help="etkilenen akış ya da görev (yinelenebilir)")
     s.add_argument("--settle", type=int, metavar="N", help="N. varsayımı kullanıcının kararıyla kapat")
     s.add_argument("--why", help="--settle ile: kullanıcının sözü")
-    s = sub.add_parser("mode", help="durma biçimi: faz | değişiklik | kesintisiz (boşsa gösterir; ana oturum, kullanıcının sözüyle)")
+    s = sub.add_parser("mode", help="durma biçimi: faz | değişiklik | kesintisiz | taslak (boşsa gösterir; ana oturum, kullanıcının sözüyle)")
     s.add_argument("stop", nargs="?", choices=tuple(STOPS))
+    s = sub.add_parser("review", help="inceleme derinliği: hepsi | akış | önemli | doğrudan (boşsa gösterir; ana oturum, kullanıcının sözüyle)")
+    s.add_argument("depth", nargs="?", choices=tuple(REVIEWS))
     sub.add_parser("advance", help="biten fazı birleştir, testleri koş, arşivle, sıradaki onaylı fazı etkinleştir (ana oturum)")
     s = sub.add_parser("accept-skip", help="faz çıkışında atlanan bir testi kullanıcının sözüyle kabul et (ana oturum)")
     s.add_argument("phase")
@@ -2336,6 +2602,9 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
         return 0
     if a.cmd == "show":
         print("\n".join(pl.card(a.task)))
+        return 0
+    if a.cmd == "preview":
+        print("\n".join(pl.preview(a.phase, a.depth)))
         return 0
     if a.cmd == "check" and a.env:
         return check_env(c, pl, project)
@@ -2477,8 +2746,8 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
             for w in warnings:   # onayı engellemez ama kullanıcı görmeden geçmesin
                 print(f"  uyarı {w}")
             if TASK.match(a.task) is None:   # faz onayı: gece ne zaman durulacağı da kullanıcının sözüdür
-                print(f"  durma biçimi {pl.stop()}: {STOPS[pl.stop()]}; kullanıcı \"her fazda dur\" ya da \"hiç durma\" "
-                      f"dediyse şimdi: nightshift plan mode faz|kesintisiz")
+                print(f"  durma biçimi {pl.stop()}: {STOPS[pl.stop()]}; kullanıcı \"her fazda dur\", \"hiç durma\" "
+                      f"ya da \"soru sorma, önerinle yürü\" dediyse şimdi: nightshift plan mode faz|kesintisiz|taslak")
             return 0
         if a.cmd == "advance":
             return cmd_advance(c, pl, project, who)
@@ -2490,6 +2759,13 @@ def main(c, project, argv: list[str], who: str, arch_root: Path | None = None) -
                 project.event(who, "plan", "plan", why=f"durma biçimi: {a.stop}")
             stop = a.stop or pl.stop()
             print(f"durma biçimi: {stop}: {STOPS[stop]}")
+            return 0
+        if a.cmd == "review":
+            if a.depth:
+                pl.write_index(pl.index(), review=a.depth)
+                project.event(who, "plan", "plan", why=f"inceleme derinliği: {a.depth}")
+            depth = a.depth or pl.review()
+            print(f"inceleme: {depth}: {REVIEWS[depth]}")
             return 0
         if a.cmd == "accept-skip":
             row = pl.index().get(a.phase)
@@ -2982,12 +3258,16 @@ def cmd_advance(c, pl: Plan, project, who: str) -> int:
     moved = c.archive_phases(project, pl)
     if moved:
         print(f"arşivlenen faz: {', '.join(moved)}")
+    if pl.stop() == "taslak" and moved:
+        print("durma biçimi taslak: dur, nightshift digest ile rapor ver")
+        return c.EXIT_LIMIT
     nxt = pl.next_planned()
     if not nxt:
         print("plan bitti: sıradaki planlı faz yok")
         return 0
     ph = pl.load(nxt)
-    pl.unsettled_refusal(f"{nxt} etkinleşmedi (onaydan sonra yazılan karar; plan bu kararların üstüne kurulur)")
+    pl.unsettled_refusal(f"{nxt} etkinleşmedi (onaydan sonra yazılan karar; plan bu kararların üstüne kurulur)",
+                         hold=pl.stop() != "taslak")
     if not approval(ph):
         raise c.Refuse(f"{nxt} onaylı değil: taslağı kullanıcıya göster; onaylarsa nightshift plan approve {nxt} --why \"<kullanıcının sözü>\"", c.EXIT_LIMIT)
     gaps = pl.approval_gaps(nxt, ph)

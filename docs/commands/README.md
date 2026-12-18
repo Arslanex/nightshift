@@ -59,6 +59,8 @@ Fazlar ve görevler. Ayrıntı: [plan.md](plan.md).
 | `nightshift plan trace` | ikisi | Özellik → FR → akış → görev ağacı ve kararlar; `--open` yalnız kalanlar |
 | `nightshift plan show <görev>` | ikisi | Görev kartı |
 | `nightshift plan check P<n>` | ikisi | Hatalar ve onay isteyecek görevler |
+| `nightshift plan preview P<n>` | ikisi | Onaydan önce fazın planı; derinlik `plan review` |
+| `nightshift plan review [hepsi\|akış\|önemli\|doğrudan]` | sen (sözünle) | Onaydan önce ne gösterilir |
 | `nightshift plan approve P<n> --why "..."` | sen (sözünle) | Fazı onayla; gece sormadan yürür |
 | `nightshift digest` | ikisi | Sabah raporu |
 | `nightshift next` | ns | Şimdi başlatılabilecek görevler |
