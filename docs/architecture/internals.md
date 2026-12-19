@@ -6,8 +6,8 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 
 | Klasör | İçerik |
 |---|---|
-| `bin/` | `nightshift` komutu: iş kaydı, atomik kilit, worktree, kapanış kapıları (tek dosya, yalnız standart kütüphane) |
-| `scripts/` | Motorlar ve korumalar. `layout.py` (mimari denetimi), `archmap.py` (proje haritası ve akış doğrulaması), `archfacts.py` (koddan türetilen dosyalar), `archaudit.py` (harita denetimi), `libmap.py` (lib katmanı), `uimap.py` (frontend sözleşmesi), `deploymap.py` (dağıtım standardı), `plan.py` (fazlar ve görevler), `discover.py` (var olan projeyi okuma), `issue.py` (nightshift issue), `envfile.py` (`nightshift env`), `guard_bash.py`, `guard_scope.py`, `guard_read.py` (koruma hook'ları), `session_context.py` (SessionStart) |
+| `bin/` | `nightshift` komutu: iş kaydı, atomik kilit, worktree, kapanış kapıları (cephe; gövde `scripts/ns*.py`, yalnız standart kütüphane) |
+| `scripts/` | Motorlar ve korumalar. `layout.py` (mimari denetimi), `archmap.py` (proje haritası ve akış doğrulaması), `testrun.py` (test koşusu ve ortam hatası), `graph.py` (kod satırı ve servis döngüsü), `flowload.py` (akış dosyası yükleme), `flowmigrate.py` (eski akış yerleşimini taşıma), `baseline.py` (taban listesi), `apischema.py` (API şema kırılması), `claims.py` (test iddiası), `steps.py` (Outline ve Steps), `routes.py` (rota, test dizini ve sahiplik), `flowcheck.py` (akış şema denetimi), `anchor.py` (kavram haritası ve çapa), `flowview.py` (akış görünümü), `draft.py` (girişler ve akış taslağı), `impact.py` (plan ve etki), `gates.py` (akış ve sözleşme kapıları), `lookup.py` (yüzey, arama ve hata kodu), `archfacts.py` (koddan türetilen dosyalar), `aftest.py` (test eşlemesi), `afentry.py` (girişler), `afauth.py` (kimlik doğrulama), `afsuite.py` (test takımı), `afrun.py` (çalışma zamanı), `afcard.py` (paket kartları), `afreview.py` (akış gözden geçirmesi), `afwrite.py` (üretim, yazma ve sapma), `archaudit.py` (harita denetimi), `libmap.py` (lib katmanı), `libtree.py` (planlı lib ağacı), `uimap.py` (frontend sözleşmesi), `deploymap.py` (dağıtım standardı), `datamodel.py` (veri modeli), `decisions.py` (karar kaydı), `requirements.py` (gereksinimler), `resources.py` (dış kaynaklar), `system.py` (kök mimari), `plan.py` (fazlar ve görevler), `planwrite.py` (plan yazımı), `plansurface.py` (plan yüzeyi), `planstore.py` (plan dosyaları), `plantouch.py` (plan dokunuşu), `plantask.py` (plan görevi), `planscope.py` (plan kapsamı), `plangaps.py` (plan boşlukları), `planboard.py` (plan dağıtımı), `planview.py` (plan görünümü), `plancard.py` (plan kartı), `plancheck.py` (plan denetimi), `plancli.py` (plan komut satırı), `plansuite.py` (plan takımı), `plangate.py` (plan kapısı), `planbacklog.py` (plan birikimi), `nsyaml.py` (mini YAML), `nsproject.py` (proje, git ve kilit), `nsrisk.py` (iş sınıfı ve risk), `nsopen.py` (iş açma ve kapsam), `nslife.py` (tur, rapor ve onay), `nsclose.py` (kapanış ve birleştirme), `nsdecide.py` (karar, gösterim ve durum), `nsgate.py` (kapı, kapsam ve alan), `nsengine.py` (layout, discover, env, issue ve shape), `nsplan.py` (plan bağları), `nsnext.py` (sıradaki görev, alma ve bayrak), `nsdigest.py` (sabah raporu), `nsarchive.py` (faz özeti ve arşiv), `nscli.py` (komut satırı), `discover.py` (var olan projeyi okuma), `discoio.py` (keşif notları), `discodec.py` (keşif kararları), `discoroots.py` (S0 kök), `discoinv.py` (S1 envanter), `discograph.py` (S2 graf), `discoroles.py` (S3 rol), `discogroups.py` (S4 grup), `discoasis.py` (S5 mimari), `discomap.py` (S6 eşleme), `discoreport.py` (keşif raporu), `discocli.py` (keşif komut satırı), `shape.py` (kaynak doğrulama), `mutate.py` (mutasyon koşusu), `openapi.py` (OpenAPI bileşenleri), `reqs.py` (gereksinim ve kanıt), `migrate.py` (eski yerleri taşıma), `scaffold.py` (iskelet, init ve sahiplik), `deploy.py` (dağıtım raporu ve iskelet), `check.py` (check, baseline ve yol denetimi), `rules.py` (kural cephesi), `placement.py` (yerleşim ve adlar), `imports.py` (import kuralları), `migrations.py` (göç ve RLS), `contracts.py` (sözleşme, kapı ve sır), `content.py` (çekirdek, yakalama, parola, SQL ve içerik), `client.py` (istemci şekli), `surface.py` (sözleşme yüzeyi, lib, paket ve docstring), `verify.py` (verify, iş kapısı ve kod komutları), `data.py` (veri, kaynak ve karar yardımcıları), `cli.py` (komut satırı), `apps.py` (uygulama kökü, plan klasörü ve koddan bildirim), `lint.py` (kaynak derlemesi), `issue.py` (nightshift issue), `envfile.py` (`nightshift env`), `guard_bash.py` (Bash koruması), `gbsplit.py` (segment ve sarmalayıcı), `gbsecret.py` (sır ve grep), `gbenv.py` (ortam, git yazma ve compose), `gbdeploy.py` (deployer), `gbrun.py` (yorumlayıcı ve yazar git), `gbseg.py` (segment denetimi), `gbdecide.py` (karar), `gbtest.py` (Bash öz-testi), `guard_scope.py`, `guard_read.py` (koruma hook'ları), `session_context.py` (SessionStart) |
 | `hooks/` | `hooks.json`: hook tanımları ([safety.md](safety.md)) |
 | `skills/` | `/nightshift:` becerileri: `discover`, `shape`, `start`, `work`, `health`, `describe`, `issue` (her biri `SKILL.md`) |
 | `agents/` | Rol dosyaları: `writer`, `tester`, `reviewer`, `deployer`, `outsider`, `scout` ([agents.md](agents.md)) |
@@ -76,7 +76,7 @@ Koruma bağlantısı (belgeden ve canlı denemeden doğrulandı): hook girdisi a
 
 ## Mimari standardı (`nightshift layout`)
 
-Kapalı yerleşim, projeden bağımsız bir motorla zorlanır (`scripts/layout.py`, yalnız stdlib).
+Kapalı yerleşim, projeden bağımsız bir motorla zorlanır (`scripts/layout.py` cephe; kurallar `scripts/rules.py` ve kural scriptleri, yalnız stdlib).
 
 - **Girdi:** projenin `arch/architecture.yaml` dosyası (standart, profil, kaynak kökü, envanter, gerekçeli istisnalar) + `standards/<standart>/core.yaml` + isteğe bağlı profil.
 - **Kurallar:** A1 kapalı yerleşim, A2 yasak adlar, A3 paket dosya kümeleri, A4 profil ve birim şekli, B1 katman matrisi, B2 yalıtım (lib paketleri, yüzeyler; çekirdek yüzey bilmez), B3 sıralı katman (yalnız paket kökü), B4 SDK hapsi, B5 kullanılmayan ya da yanlış katmandaki paket, C1 içerik kuralları (işleyicide `try` yok), S1 işleyici dosya adı = feature (webhooks'ta sağlayıcı), S2 zincir dosyası listede kayıtlı, S3 işleyici dosyası `HANDLERS`'ta kayıtlı.
@@ -84,7 +84,7 @@ Kapalı yerleşim, projeden bağımsız bir motorla zorlanır (`scripts/layout.p
 - **Sınır:** Bash ile yazılan dosyayı hook görmez; `nightshift close` ve CI yakalar. "Mantık doğru katmanda mı" sorusunu makine yalnız kısmen yakalar (B5 gibi); kalanı reviewer'ın işidir.
 - **Standartlar:** `backend` (core + `nosql`/`sql` profili) ve `frontend` (sayfa = veri, tembel widget, slotlu şablon). Yeni standart eklemek `standards/<ad>/core.yaml` yazmaktır; motor değişmez.
 
-#### Proje haritası (`scripts/archmap.py`)
+#### Proje haritası (`scripts/archmap.py` cephe)
 
 Ajanın projeyi dosya dosya gezmeden bilmesi için. Kalıcı mimari bilgisi tek yerde, projenin `arch/` klasöründedir; yapı, proje sıfırdan kurulsa da (`nightshift layout init`) var olan projeden okunsa da (`nightshift discover`) aynıdır:
 
@@ -162,7 +162,7 @@ Benimseme (var olan proje):
 
 Plandan önceki adım: istek, kod yazılmadan önce kullanıcıyla konuşularak ürün ya da özellik tanımına, fazlara ve onaya çevrilir. İki göz vardır: ana oturum (kodu, `arch/`'ı ve eski kararları bilir, kullanıcıyla konuşan tek taraftır) ve `outsider` (her seferinde sıfırdan başlar, yalnız verilen belgeleri görür). Bağlamı bilen göz, belgede yazmayanı kafasından tamamlar; bilmeyen göz tamamlayamaz ve boşluğu gösterir.
 
-- **Yeni ürün:** özet ve onay → iki gözün ayrı ayrı çıkardığı sorular → en çok 4 tur, tur başına en çok 4 soru (sorun ve ölçü → özellik kartları → taslak onayı → ilk sürümün davranışı; giriş, platform, hesap yapısı, roller ve gelir soru değil sonucuyla anlatılan öneridir) → `arch/product.md` → taze göz bir kez okur, ana oturum ayıklar → kullanıcı onayı → iskelet ve etkin fazın planı.
+- **Yeni ürün:** özet ve onay → iki gözün ayrı ayrı çıkardığı sorular → en çok 5 tur, tur başına en çok 4 soru, toplam en çok 20 (sorun ve roller → özellikler ve kanallar → veri, gizlilik, temel öneriler → sektör karşılaştırmasının kararları → taze göz ve denetim bulgularından yalnız geri alınmazlar; giriş, platform, hesap yapısı, roller ve gelir soru değil sonucuyla anlatılan öneridir) → `arch/product.md` → taze göz bir kez okur, ana oturum ayıklar → kullanıcı onayı → iskelet ve etkin fazın planı.
 - **Keşifle bağlanan proje (bir kez):** `nightshift discover finalize` risk alanları taslağını da yazar (`.claude/ownership.yaml`; `nightshift layout ownership [--write]`: veri modeli, kimlik, yetki ve para paketleri ad ve katmandan tahmin edilip inceleme + onay sınıfına konur, mimari haritası onay ister, kalan kod incelemeden geçer). Ardından şekillendirme özellik haritasını koddan çıkarır, amaçları kullanıcıya doğrulatır ve `arch/product.md`'yi geriye dönük yazar. Taslak tahmindir; kullanıcı onaylar.
 - **Var olan ürün:** özet ve etki (`anchor`, `impact`, eski kararlar) → risk sürecin ağırlığını belirler: düşük işte soru yok, ortada tek tur ve akışın `intent`'i, yüksekte iki göz, teknik tasarım, geri dönüş planı ve kod öncesi açık onay. Risk önce tahmin edilir, iş açılınca gerçek dosyalardan yeniden hesaplanır.
 - **Soru biçimi:** tek karar, 2–4 seçenek, öneri başta ve gerekçesi, sonradan değiştirmenin bedeli; "bilmiyorum, sen karar ver" her zaman geçerlidir ve varsayım olarak kaydedilir. Geri alınır belirsizlik varsayılır ve onayda listelenir; geri alınmaz olan (veri görünürlüğü, giriş, para, silme, yasal yükümlülük, dış sözleşme) sorulur. Çerçeve, veritabanı, şema ve süre tahmini kullanıcıya sorulmaz.
@@ -208,6 +208,7 @@ Testler yalnız standart kütüphane ve geçici git depoları kullanır; ağ ve 
 ```bash
 python3 -m unittest discover -s tests          # bütün birim testleri
 python3 -m unittest tests.test_session_context # tek modül
+python3 scripts/lint.py                        # bin/, scripts/, tests/ sözdizimi
 python3 scripts/guard_bash.py --self-test      # Bash koruması öz-testi
 python3 scripts/guard_scope.py --self-test     # yazma kapsamı öz-testi
 python3 scripts/guard_read.py --self-test      # okuma sınırı öz-testi
@@ -228,9 +229,11 @@ claude plugin validate .                       # eklenti bildirimi
 | `tests/test_env.py` | `nightshift env` |
 | `tests/test_issue.py` | `nightshift issue` ve temizleyici |
 | `tests/test_session_context.py` | SessionStart izin tablosu ve beceri ayarlarıyla tutarlılığı |
+| `tests/test_shape.py` | `nightshift shape verify-sources` |
+| `tests/test_measure.py` | Benchmark koşu ölçümü |
 | `tests/surface_smoke.py` | Yüzey şablonlarının gerçek FastAPI ile davranışı; `python tests/surface_smoke.py <init edilmiş projenin src kökü>` ile elle koşulur |
 
-CI (`.github/workflows/tests.yml`) Python 3.11 ve 3.13'te `python3 -m unittest discover tests` ile üç koruma öz-testini (`guard_bash.py`, `guard_scope.py`, `guard_read.py`) koşar.
+CI (`.github/workflows/tests.yml`) Python 3.10, 3.11 ve 3.13'te `python3 scripts/lint.py`, `python3 -m unittest discover tests` ile üç koruma öz-testini (`guard_bash.py`, `guard_scope.py`, `guard_read.py`) koşar.
 
 Ölçüm düzeneği (`benchmarks/`): aynı isteği nightshift'li ve nightshift'siz kollara verip sonucu gizli kabul testleriyle karşılaştırır. Ayrıntı ve görev listesi: [`benchmarks/tasks.md`](../../benchmarks/tasks.md). Düzeneğin kendi sağlamlık testi: `python3 benchmarks/run.py --selftest`.
 

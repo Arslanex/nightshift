@@ -72,6 +72,12 @@ class PlayerContract(unittest.TestCase):
         self.assertIn("GET /v1/library/{}/link", ui.backend.routes)
         self.assertEqual(ui.backend.routes["GET /v1/library/{}/link"]["codes"], {"media_not_found": "not_found"})
 
+    def test_u12_rejects_schema_less_as_t(self):
+        api = self.p.root / "src/shared/api/index.ts"
+        api.write_text(api.read_text().replace("return schema.parse<T>(data)", "return data as T").replace(
+            "export const schema = {\n  parse<T>(data: unknown): T {\n    return data as T\n  },\n}\n\n", ""))
+        self.assertTrue(any(r == "U12" for r, _, _ in self.p.errors()))
+
     def test_backend_resolves_from_the_main_project_inside_a_work_worktree(self):
         """issue #5: api.backend göreli yolu ana projeye göre yazılır; iş worktree'si (<proje>-wt/W-xxxx) onu oradan çözer."""
         env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin"}
@@ -233,7 +239,7 @@ class FrontendJobGate(unittest.TestCase):
 
     def test_nightshift_open_accepts_widget_ids(self):
         import re
-        text = (PKG / "bin" / "nightshift").read_text()
+        text = (PKG / "scripts" / "nsopen.py").read_text()
         pat = re.search(r're\.fullmatch\(r"([^"]+)", f\)', text).group(1)
         self.assertTrue(re.fullmatch(pat, "widgets.add-download"))
         self.assertTrue(re.fullmatch(pat, "identity.identity.register"))

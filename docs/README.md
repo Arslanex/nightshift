@@ -26,7 +26,7 @@ docs/
 │   ├── nightshift.md            İş komutları
 │   ├── plan.md                  Plan komutları
 │   ├── layout.md                Mimari komutları
-│   └── discover.md, env.md, issue.md
+│   └── discover.md, env.md, issue.md, shape.md
 │
 ├── backend/                     BACKEND STANDARDI
 │   └── overview.md …            katmanlar, kurallar, kiracı, sözleşme, olaylar
@@ -79,7 +79,7 @@ docs/
 | [commands/nightshift.md](commands/nightshift.md) | İş komutları: open, close, approve, gate, status … |
 | [commands/plan.md](commands/plan.md) | Plan komutları: plan, next, take, digest … |
 | [commands/layout.md](commands/layout.md) | Mimari komutları: check, verify, anchor, impact … |
-| [commands/discover.md](commands/discover.md), [commands/env.md](commands/env.md), [commands/issue.md](commands/issue.md) | Keşif, `.env`, issue |
+| [commands/discover.md](commands/discover.md), [commands/env.md](commands/env.md), [commands/issue.md](commands/issue.md), [commands/shape.md](commands/shape.md) | Keşif, `.env`, issue, şekillendirme kaynağı |
 
 ## Standartlar
 

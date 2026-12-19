@@ -14,7 +14,7 @@ Bu belge mimari standardı denetleyen, haritayı okuyan ve iskelet açan `nights
 Davranışlar:
 
 - İş worktree'sinde çağrılırsa o ağaç denetlenir, değilse proje kökü. `nightshift layout --work W-xxxx <alt komut>` klasör değiştirmeden işin worktree'sini denetler; iş ya da worktree yoksa reddedilir.
-- Önyüz (frontend) projelerinde okuma `anchor` ve `verify` ile yapılır; `check`, `facts`, `flow-diff`, `packages`, `baseline --list` ve `scaffold` da çalışır. `flow`, `plan`, `impact`, `api`, `find`, `errors`, `system` ve `audit` çalışmaz (`map` ve `resource` da: `sistem haritası ve kaynak kaydı backend projesinde tutulur`): `<komut> frontend için yok; anchor ve verify var` (`audit` için `nightshift layout verify kullan`) deyip 2 ile çıkar; yazan `baseline` `taban listesi yalnız backend için`, `draft`, `draft --sync` ve `reviews` da 2 ile çıkar (`draft`: `feature envanterde yok`). Widget kimlikleri `widgets.<ad>` biçimindedir.
+- Önyüz (frontend) projelerinde okuma `anchor` ve `verify` ile yapılır; `check`, `facts`, `flow-diff`, `packages`, `baseline --list` ve `scaffold` da çalışır. `flow`, `plan`, `impact`, `api`, `find`, `errors`, `system` ve `audit` çalışmaz (`map` ve `resource` da: `sistem haritası ve kaynak kaydı backend projesinde tutulur`): `<komut> frontend için yok; anchor ve verify var` (`audit` için `nightshift layout verify kullan`) deyip 2 ile çıkar; `openapi` `sözleşme backend schema.py sınıflarındadır`, yazan `baseline` `taban listesi yalnız backend için`, `data-diff` `yalnız backend için`, `mutate` `frontend projesi`, `draft`, `draft --sync` ve `reviews` da 2 ile çıkar (`draft`: `feature envanterde yok`). `feature` depo kökünden çalışır. Widget kimlikleri `widgets.<ad>` biçimindedir.
 - Standart hatası (`LayoutError`) `nightshift layout: <mesaj>` yazar ve **2** ile çıkar. `check` ve `verify` ise bulgu varsa **1** ile çıkar.
 - Rol izinleri: okuma kümesi `check audit anchor flow flow-diff verify plan impact draft api find errors packages system map` (ve `baseline --list`) tüm ajanlara açıktır. `scaffold` ve `draft --sync` yalnız writer'a; `deploy` yalnız deployer'a; `audit --write-tests` ve geri kalanı (`init`, `deploy-init`, `migrate`, `resource add`, `ownership`, `baseline`, `facts`, `review`, `reviews`, `flows-migrate`) yalnız ana oturum ve insana. Ayrıntı: [nightshift.md](nightshift.md#kim-hangi-komutu-çalıştırabilir).
 
@@ -24,7 +24,7 @@ Aşağıdaki çıktılar `examples/projects` altındaki `identity` (backend), `d
 
 ### nightshift layout check
 
-**Ne yapar.** Kapalı kurallar listesini bütün projeye uygular (katman içe aktarmaları, adlar, `__init__` amacı, türetilmiş dosyaların güncelliği, akış tutarlılığı, taban...). Her bulgunun kural kodu köşeli parantezdedir. Tabandaki eski hatalar sayılmaz, yalnız sayısı yazılır. `arch/architecture.yaml` yokken `arch/requirements.yaml` varsa yalnız gereksinimleri ([RQ](../backend/rules.md#rq-gereksinimler)) ve `arch/data.yaml` biçimini denetler (şekillendirme kurulumdan önce).
+**Ne yapar.** Kapalı kurallar listesini bütün projeye uygular (katman içe aktarmaları, adlar, `__init__` amacı, türetilmiş dosyaların güncelliği, akış tutarlılığı, taban...). `arch/libs.yaml` varsa yazılmış lib ağacını bu kayıtla karşılaştırır (LA). Her bulgunun kural kodu köşeli parantezdedir. Tabandaki eski hatalar sayılmaz, yalnız sayısı yazılır. `arch/architecture.yaml` yokken `arch/requirements.yaml` varsa yalnız gereksinimleri ([RQ](../backend/rules.md#rq-gereksinimler)) ve `arch/data.yaml` biçimini denetler (şekillendirme kurulumdan önce).
 
 **Kim çalıştırır.** Herkes. Writer'ın `lint` kapısı budur (`nightshift gate W-xxxx lint`).
 
@@ -164,7 +164,7 @@ test komutu test koşamadı: No module named pytest. Kod değil komut ya da orta
 
 (Çıkış kodu 1.)
 
-Testler veritabanı ya da kuyruk gibi bir servise bağlanamadığı için koşamazsa da dallar ne geçti ne kaldı sayılır ve `ortam hazır değil: testler bağlanamadı ...` ipucu yazılır (kod: `scripts/layout.py`; bu çalışmada koşulmadı). Olmayan akış kimliği 2 ile çıkar:
+Testler veritabanı ya da kuyruk gibi bir servise bağlanamadığı için koşamazsa da dallar ne geçti ne kaldı sayılır ve `ortam hazır değil: testler bağlanamadı ...` ipucu yazılır (kod: `scripts/verify.py`; bu çalışmada koşulmadı). Olmayan akış kimliği 2 ile çıkar:
 
 ```text
 $ nightshift layout verify nope.x.y

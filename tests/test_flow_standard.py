@@ -26,6 +26,7 @@ request_reset:
     - {call: "UsersRepo.find_by_email", uses: "infra/store:users", do: "kullanıcıyı bul"}
   outcomes:
     ok: {returns: None, test: test_request_reset_ok}
+    missing: {error: no_session, test: test_logout_unknown_token}
 """
 
 SERVICE = '''\
@@ -108,7 +109,7 @@ class DevelopmentFlow(unittest.TestCase):
         view = self.nightshift("layout", "flow", ident)
         self.assertIn(f"akış {ident}  (arch/flows/identity/password.yaml:1;", view)
         for part in ("niyet   problem: parolasını unutan", "giriş   POST /v1/auth/password/reset", "servis  PasswordService.request_reset",
-                     "1. kullanıcıyı bul\n        call: UsersRepo.find_by_email  uses: infra/store:users", "ok  döner None"):
+                     "1. kullanıcıyı bul\n        call: UsersRepo.find_by_email  uses: infra/store:users", "döner None"):
             self.assertIn(part, view)
         only = self.nightshift("layout", "flow", "request_reset", "--part", "outcomes")      # kısa ad tek akışa denk gelir
         self.assertIn("test test_request_reset_ok", only)
@@ -232,12 +233,14 @@ class TextsTeachTheStandard(unittest.TestCase):
                      r"arch/flows/[<\w>]+/[<\w>]+/[<\w.>*]+\.yaml|noktayı `?/`? yap")   # alt klasörlü akış düzeni
     # Eski biçimi yalnız geçiş komutunun kendi açıklaması anabilir.
     ALLOWED = {"scripts/archmap.py": re.compile(r"Eski düzen|Ara düzen|anahtar 'kavram\.ad'"),
+               "scripts/flowmigrate.py": re.compile(r"Eski düzen|Ara düzen|anahtar 'kavram\.ad'"),
                "scripts/layout.py": re.compile(r"flows-migrate"),
+               "scripts/cli.py": re.compile(r"flows-migrate"),
                "docs/arch-files.md": re.compile(r"flows-migrate"),                       # geçiş komutunun anlatımı
                "docs/commands/layout.md": re.compile(r"flows-migrate|eski yerde|^arch/flows/\S+ -> arch/flows/")}
 
     def test_no_text_uses_the_old_flow_layout(self):
-        files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
+        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
         hits = []
         for name in files:
             if name.startswith("tests/") or name == "CHANGELOG.md":

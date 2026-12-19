@@ -1,7 +1,8 @@
 # Kimlik doğrulama, koddan türetilir (nightshift layout facts). mechanism yalnız kanıttır; hangi stratejinin
 # geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.
 # özet: 3 HTTP ucu · koruyuculu 0 · açık 3 · isteğe bağlı oturum 0
-mechanism: {}
+mechanism:
+  password-hash: ["src/app/lib/passwords/hashing.py:1"]
 guards: {}
 middleware:
   - {name: request_id, at: "src/app/interface/http/middleware/request_id.py:1", prefixes: []}

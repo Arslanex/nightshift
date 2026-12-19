@@ -1,6 +1,6 @@
 # Kural ve uyarı kodları (başvuru)
 
-Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`), `scripts/layout.py`, `scripts/archmap.py`, `scripts/libmap.py` ve `scripts/archfacts.py` kaynaklarından çıkarılmıştır. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
+Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`) ve kural scriptlerinden çıkarılmıştır: `scripts/layout.py` (S1–S3, LA), `scripts/placement.py` (A1–A4), `scripts/imports.py` (B0–B5, L3, LK), `scripts/migrations.py` (MG), `scripts/contracts.py` (CT, PG, DG), `scripts/content.py` (C1, CR, DB, EW, EX, PH), `scripts/client.py` (A4, CR, SZ), `scripts/surface.py` (C2–C6, D0–D3, L1, L2, L4, LS, LD, LP, LY, LT, HP, SZ), `scripts/archmap.py` (F2, F4, F7–F9), `scripts/flowload.py` (F0, FS), `scripts/flowcheck.py` (FP), `scripts/routes.py` (O1), `scripts/check.py` (BL, CY, MG, T1, UY), `scripts/reqs.py` (DM, MN, RQ), `scripts/data.py` (DC, DM, RS, SY), `scripts/apps.py` ve `scripts/system.py` (SY), `scripts/resources.py` (RS), `scripts/deploymap.py` (P0–P11), `scripts/deploy.py` (P2), `scripts/uimap.py` (U0–U12), `scripts/libmap.py`, `scripts/libtree.py` ve `scripts/archfacts.py` (AR, PK). `scripts/rules.py` kural çağrılarını sarmalar. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
 
 ## Özet tablo
 
@@ -39,13 +39,17 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [S3](#s3-işleyici-kaydı) | işleyici kaydı | hata | İşleyici dosyası `HANDLERS`'ta kayıtlı olmalı |
 | [F8](#f8-http-durum-tablosu) | HTTP durum tablosu | hata | Hata kodu `STATUS`'ta yok |
 | [O1](#o1-veri-sahipliği) | veri sahipliği | hata | Başka feature'ın verisine erişim |
-| [F0, F2, F4, F7, FS, FP](#akış-dosyası-kodları) | akış denetimleri | hata / uyarı | Akış dosyası şeması ve kodla çelişki |
+| [F0, F2, F4, F7, F9, FS, FP](#akış-dosyası-kodları) | akış denetimleri | hata / uyarı | Akış dosyası şeması ve kodla çelişki |
 | [HP](#hp-tek-kullanıcılı-yardımcı) | tek kullanıcılı yardımcı | uyarı | `helpers.py` fonksiyonu tek yerde kullanılıyor |
 | [SZ](#sz-büyüyen-dosya) | büyüyen dosya | uyarı | Servis ya da lib modülü 400, infra istemci modülü 200 kod satırını aştı |
+| [LA](#la-lib-ağacı) | lib ağacı | hata / uyarı | `arch/libs.yaml` varken plan kusuru ya da kod sapması (hata); envanterdeki paket kayıtsız (uyarı) |
 | [CY](#cy-servis-döngüsü) | servis döngüsü | uyarı | Feature içinde servisler döngü kuruyor |
-| [LY](#ly-lib-döngüsü) | lib döngüsü | uyarı | lib içinde aşama ya da modül döngüsü |
+| [LY](#ly-lib-döngüsü) | lib döngüsü | hata | lib içinde aşama ya da modül döngüsü |
+| [LS](#ls-motor-durumsuz) | motor durumsuz | hata | `engine.py` cephe metodunda `__init__` dışında `self.x =` |
+| [LD](#ld-degraded-listesi) | degraded listesi | hata | `ports.py` Protocol varken sonuç tipinde `degraded: list` yok |
+| [LP](#lp-motor-port-yutması) | motor port yutması | hata | `engine.py` geniş `except` asıl portu yutuyor |
 | [LT](#lt-tip-yolu) | tip yolu | uyarı | lib tipi kanonik yol dışında ya da interface'te |
-| [C2L](#c2l-lib-açık-imzası) | lib açık imzası | uyarı | lib açık imzasında ham ya da tipsiz tip |
+| [C2L](#c2l-lib-açık-imzası) | lib açık imzası | hata | lib açık imzasında ham ya da tipsiz tip |
 | [T1](#t1-test-paketi-eksik) | test paketi eksik | uyarı | Test klasöründe `__init__.py` yok |
 | [AR](#ar-türetilmiş-dosya-bayat) | türetilmiş dosya bayat | uyarı | `arch/*.yaml` türevi kodla uyuşmuyor |
 | [PK](#pk-paket-kartı-bayat) | paket kartı bayat | uyarı | Onaylanmış kart, onaydan sonra değişen kod |
@@ -57,10 +61,11 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [RS](#rs-dış-kaynak-kaydı) | dış kaynak kaydı | uyarı | Kaynak kaydı (`arch/system.yaml` `resources` ya da `arch/resources.yaml`) kodla, örnek ortam dosyasıyla ya da karar kaydıyla uyuşmuyor |
 | [BL](#bl-düzelmiş-taban-kaydı) | düzelmiş taban kaydı | uyarı | Tabandaki eski hata artık yok |
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
-| [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | uyarı | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
-| [DG](#dg-debug) | debug | uyarı | `Settings.debug` var ama `production_problems` bu ada bakmıyor |
-| [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı |
-| [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok |
+| [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | hata (mapped: uyarı) | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
+| [DG](#dg-debug) | debug | hata (mapped: uyarı) | `Settings.debug` var ama `production_problems` bu ada bakmıyor |
+| [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı; `passwords`/`pricing`/`tenancy`/`money` lib'inde sözleşme yoksa hata |
+| [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı / worker'da hata | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok; worker'da noqa muaf değil (EW) |
+| [PH](#ph-zayıf-parola-özeti) | zayıf parola özeti | hata | lib `hash_password` / `verify_password` / `PasswordHasher` tuzsuz hashlib.md5/sha1/sha256 kullanıyor |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
@@ -301,13 +306,14 @@ HATA   [B5] src/app/infra/llm: yalnız bootstrap kullanıyor; yeri o katman olma
 
 ### C1: içerik kuralları
 
-**Ne denetler.** Dosya metninde yasak kalıplar. Yorumlar ve docstring'ler sayılmaz (kural, kuralı anlatan yorumu değil kodu yakalar). Dört kural:
+**Ne denetler.** Dosya metninde yasak kalıplar. Yorumlar ve docstring'ler sayılmaz (kural, kuralı anlatan yorumu değil kodu yakalar). Beş kural:
 
 | Nerede | Yasak | Neden |
 |---|---|---|
 | İşleyici klasörü (`routes/`, `providers/`, `channels/`, `handlers/`, `topics/`, `commands/`) | `try:` | İşleyici incedir: girdi → servis → çıktı; hata eşlemesi çekirdekte (`interface/http/errors.py`) |
 | `interface/**` | kiracı başlığı: `"x-tenant…"` dizgesi ya da `x_tenant…: … Header()` parametresi | Kiracı istemcinin başlığından alınmaz; `caller` kimliği doğrularken aktörden çözer |
 | `features/**` (SQL profili) | `session.add/add_all/delete/execute/merge/flush/commit(` | Feature veritabanına yalnız depo üzerinden gider; oturum çağrısı `infra/database` içinde kalır |
+| `features/**` ve `infra/database/**` (SQL profili) | `execute`/`executemany`/`text(` ilk argümanı f-string veya `%` / `+` birleştirmesi | SQL metni kullanıcı girdisiyle birleştirilmez; parametreli sorgu kullanılır |
 | Her yer (SQL profili) | `SET [SESSION] app.…` ya da `set_config(..., false)` | Kiracı ve istek ayarı transaction'la sınırlıdır: `SET LOCAL` ya da `set_config(..., true)`; oturum düzeyi ayar havuzdaki bağlantıyla sonraki isteğe sızar |
 
 ✗
@@ -537,7 +543,7 @@ def f():
 
 ## L: lib
 
-İhlal listesi, motorun `degraded` sonucu ve parola ile jeton tarifi denetim kodu değildir. Yerleri [lib.md](lib.md). L1, L2, L3, L4, LY, LT, LK ve C2L aşağıda kalır.
+İhlal listesi, motorun `degraded` sonucu ve parola ile jeton tarifi denetim kodu değildir. Yerleri [lib.md](lib.md). L1, L2, L3, L4, LK, LY, LS, LD, LP, LT ve C2L aşağıda kalır.
 
 ### L1: lib saflığı
 
@@ -765,6 +771,7 @@ ya da sahibin servisini çağırın. `shared` anahtarı herkesin olan veriyi lis
 | F2 | hata | Gizli bağımlılık: kod bir paketi kullanıyor, akış adımlarında yok |
 | F4 | hata | Akışa bağlanmamış HTTP ucu: uç feature servisini çağırıyor ama akışı yok |
 | F7 | hata | Tanımsız dal: kod bir hata kodu atıyor, `outcomes`'ta yok |
+| F9 | hata | Yazan giriş (`POST`/`PUT`/`PATCH`/`DELETE`/`job`/`schedule`) `outcomes` içinde en az bir `error` dalı taşımaz |
 | FS | uyarı | Bir akış dosyasında 12'den fazla akış var: kavramı alt paketlere böl |
 | FP | uyarı | Akış dosyasının yolu, servis metodunun koddaki alt paketini izlemiyor |
 
@@ -809,6 +816,23 @@ uyarı  [SZ] src/app/lib/refunds/big.py: 410 kod satırı (sınır 400): konu mo
 
 **Düzeltme.** Servis: önce saf kararı `lib`'e taşıyın, sonra `loading.py`/`saving.py`, sonra kavram alt paketi ([features.md](features.md#servicepy-büyüdü-çare-sırası-sz-uyarısı)). lib: konu modülüne ya da aşamaya bölün. infra istemcisi: rol dosyalarına bölün (hatalar `errors.py`, yanıt çevirme `parse.py`, kimlik doğrulama `credentials.py`; [infra.md](infra.md#client)). Kardeş `ticket_service.py` açmayın (A2).
 
+### LA: lib ağacı
+
+**Ne denetler.** `arch/libs.yaml` varsa her kayıtlı paketin türünü, dosya listesini ve yazılmış kod ağacını karşılaştırır. Saf pakette alt klasör, derin klasör, aynı kavramın bölünmesi, motor iskelet eksiği ve planda olup kodda olmayan ya da kodda olup planda olmayan dosya hatadır. Envanterdeki lib paketinin kaydı yoksa uyarıdır. Dosya yoksa denetim susar.
+
+**Neden.** Ağaç onaydan önce yazılır; yazar kendi klasörünü icat etmez.
+
+✗
+
+```text
+HATA   [LA] arch/libs.yaml: lib/pricing: saf pakette alt klasör (quote/base.py)
+HATA   [LA] lib/media_plan: lib/media_plan: cap.py kodda var, planda yok
+```
+
+✓ `files` listedeki dosyalar kodda durur; listede olmayan dosya yazılmaz.
+
+**Düzeltme.** Planı ya da kodu kayda uydurun. Ağaç değişecekse önce `arch/libs.yaml` güncellenir.
+
 ### CY: servis döngüsü
 
 **Ne denetler.** Bir feature içindeki `service.py` dosyaları doğrudan (A ↔ B) ya da dolaylı (A → B → C → A) döngü kurmaz.
@@ -828,10 +852,52 @@ uyarı  [CY] src/app/features/billing/invoices/service.py: servis döngüsü: in
 ✗
 
 ```text
-uyarı  [LY] src/app/lib/pricing/engine.py: döngü (lib/pricing): engine → rules → scoring → engine; ortak kısım alta (köke) iner, bağımlılık tek yönde olmalı (uyarı)
+HATA   [LY] src/app/lib/pricing/engine.py: döngü (lib/pricing): engine → rules → scoring → engine; ortak kısım alta (köke) iner, bağımlılık tek yönde olmalı
 ```
 
 ✓ İki aşama birbirine ihtiyaç duyuyorsa ortak kısım köke (kök yardımcısı) iner.
+
+### LS: motor durumsuz
+
+**Ne denetler.** `engine.py` cephe sınıfında `__init__` dışındaki metotta `self.x =` (veya `+=`). Yalnız `kind: engine` / `engine.py` olan paket.
+
+**Neden.** Aynı motor nesnesi eşzamanlı çağrılarda paylaşılır; çağrı verisi alanda durursa karar karışır.
+
+✗
+
+```text
+HATA   [LS] src/app/lib/windows/engine.py: WindowEngine.evaluate:18 motor durumsuzdur; çağrı verisi self alanına yazılmaz, dönüş değerinde taşınır
+```
+
+✓ Kurucuda `self.clock = clock`; `evaluate` dönüşte `Window(...)` üretir.
+
+### LD: degraded listesi
+
+**Ne denetler.** `ports.py` içinde `Protocol` varken cephe metodunun dönüş tipi `degraded: list[...]` alanı taşır. `missing: bool` veya yalnız `ok: bool` yetmez.
+
+**Neden.** Yardımcı adım turu bozmaz; tek bayrak hangi adımın düştüğünü söylemez.
+
+✗
+
+```text
+HATA   [LD] src/app/lib/windows/types.py: Window: sonuç tipinde degraded: list[...] yok; ok bayrağı yetmez
+```
+
+✓ `@dataclass class Window: allowed: bool; as_of: datetime; degraded: list[Degraded]`
+
+### LP: motor port yutması
+
+**Ne denetler.** `engine.py` içinde `except Exception` / `BaseException` / çıplak `except:` ve gövdede `raise` yok.
+
+**Neden.** Asıl port düşünce istisna çağırana çıkar. İlerleme (`ProgressSink`) dar istisna ile yutulur.
+
+✗
+
+```text
+HATA   [LP] src/app/lib/windows/engine.py: satır 14: motor geniş yakalama asıl portu yutamaz; dar except (port istisnası) ve raise, ProgressSink yutması dar istisna
+```
+
+✓ `except ClockError: raise`; `except SinkError: pass`.
 
 ### LT: tip yolu
 
@@ -856,7 +922,7 @@ Diğer iletiler: `<lib> tipi interface'e ulaşıyor (<adlar>, <yol> üzerinden):
 ✗
 
 ```text
-uyarı  [C2L] src/app/lib/pricing/__init__.py: parse:6 açık imza tipli olmalı (data: Any): lib tipi kullan (uyarı)
+HATA   [C2L] src/app/lib/pricing/__init__.py: parse:6 açık imza tipli olmalı (data: Any): lib tipi kullan
 ```
 
 ✓ `def parse(data: QuoteRequest) -> Quote: ...`; ham tipler yalnız `_özel` fonksiyonlarda kalır.
@@ -940,7 +1006,7 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 
 ### PG: üretim açılış denetimi
 
-**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında adı `_secret`, `_key`, `_keys`, `_token` ya da `_password` ile biten bir alan varsa üç şey birlikte olmalı: `Settings`'te `app_env` alanı, `config/checks.py` içinde `production_problems` işlevi ve `bootstrap.py` ya da `main.py`'de `ensure_production` çağrısı. Yalnız alan adları yazılır, değer yazılmaz. Yalnız `config/settings.py`'deki `Settings` izlenir (başka dosyada tanımlanıp oradan dışa aktarılan sınıf görülmez). Eşlemeli (`layout: mapped`) projede denetlenmez.
+**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında adı `_secret`, `_key`, `_keys`, `_token` ya da `_password` ile biten bir alan varsa üç şey birlikte olmalı: `Settings`'te `app_env` alanı, `config/checks.py` içinde `production_problems` işlevi ve `bootstrap.py` ya da `main.py`'de `ensure_production` çağrısı. Yalnız alan adları yazılır, değer yazılmaz. Yalnız `config/settings.py`'deki `Settings` izlenir (başka dosyada tanımlanıp oradan dışa aktarılan sınıf görülmez). Eşlemeli (`layout: mapped`) projede uyarıdır; kapalı yerleşimde hatadır.
 
 **Neden.** Üretim, geliştirme varsayılanı (`"dev-secret"`), boş ya da kısa bir sırla sessizce açılabilir; oturum imzası ya da API anahtarı tahmin edilebilir olur. Kapı açılışta durdurur; hata metni yalnız ayar adını taşır.
 
@@ -956,7 +1022,7 @@ Geri alınamayan göç nedenini yazar: `raise NotImplementedError("veri silinir"
 Sorunlar: sır boş (`None` dahil), geliştirme varsayılanı değişmemiş, 32 karakterden kısa, yer tutucu (`change-me`, `example`, `dev-...`, 6 ve üzeri art arda `x`), iki sır aynı değerde.
 
 ```text
-uyarı  [PG] src/app/config/settings.py: sır alanları (session_secret) var ama üretim açılış denetimi eksik: Settings.app_env, config/checks.py production_problems ve bootstrap ya da main'de ensure_production çağrısı gerekir. Şablon: standards/backend/template/src/config/checks.py (uyarı)
+HATA   [PG] src/app/config/settings.py: sır alanları (session_secret) var ama üretim açılış denetimi eksik: Settings.app_env, config/checks.py production_problems ve bootstrap ya da main'de ensure_production çağrısı gerekir. Şablon: standards/backend/template/src/config/checks.py (uyarı)
 ```
 
 ```text
@@ -967,14 +1033,14 @@ SettingsError: production ayarları güvenli değil: SESSION_SECRET: geliştirme
 
 ### DG: debug
 
-**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında `debug` alanı varsa `config/checks.py` içindeki `production_problems` gövdesi `debug` adını anmalı. Alan yoksa `DG` yoktur. Eşlemeli (`layout: mapped`) projede denetlenmez. `verbose` ve `reload` bu kurala girmez.
+**Ne denetler.** `config/settings.py` içindeki `Settings` sınıfında `debug` alanı varsa `config/checks.py` içindeki `production_problems` gövdesi `debug` adını anmalı. Alan yoksa `DG` yoktur. Eşlemeli (`layout: mapped`) projede uyarıdır; kapalı yerleşimde hatadır. `verbose` ve `reload` bu kurala girmez.
 
 **Neden.** Üretimde açık debug yığını ve iç durumu dışarı yazar. Sır kapısı bu alana bakmaz.
 
 **Kapı ne yapar.** `development`'ta bakılmaz. `staging`'te `debug` açıksa kayda uyarı yazılır, süreç açılır. `production`'da `SettingsError`. Açık sayılanlar: `True` ve `"1"`, `"true"`, `"yes"`, `"on"`. İleti `DEBUG: production'da kapalı olmalı`. `only` sır listesi bu bakışı atlamaz.
 
 ```text
-uyarı  [DG] src/app/config/settings.py: Settings.debug var ama config/checks.py production_problems bu ada bakmıyor. Şablon: standards/backend/template/src/config/checks.py (uyarı)
+HATA   [DG] src/app/config/settings.py: Settings.debug var ama config/checks.py production_problems bu ada bakmıyor. Şablon: standards/backend/template/src/config/checks.py (uyarı)
 ```
 
 **Düzeltme.** Şablondaki `production_problems` gövdesini alın ya da aynı bakışı yazın. Alanı kullanmıyorsanız `Settings`'ten silin.
@@ -989,11 +1055,27 @@ uyarı  [DG] src/app/config/settings.py: Settings.debug var ama config/checks.py
 uyarı  [EX] src/app/features/admin/system/service.py: satır 62: geniş yakalama hatayı yutuyor; kaydet, yeniden fırlat ya da satıra `# noqa: BLE001 — <gerekçe>` yaz (uyarı)
 ```
 
-**Düzeltme.** Hatayı kaydedin (`logger.exception(...)`), yeniden fırlatın (`raise X from e`) ya da bilinçli yutuyorsanız: `except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil` (şablon `surfaces/http/server.py`).
+**Düzeltme.** Hatayı kaydedin (`logger.exception(...)`), yeniden fırlatın (`raise X from e`) ya da bilinçli yutuyorsanız: `except Exception:   # noqa: BLE001 — hangi hata olursa olsun hazır değil` (şablon `surfaces/http/server.py`). Worker'da (`worker/**`) aynı yutma **EW** hatasıdır; `# noqa: BLE001` muaf değildir. `done()` yalnız başarıda; istisnada kaydet ve `queue.fail` yoksa yeniden fırlat.
+
+```text
+HATA   [EW] src/app/worker/app.py: satır 24: worker geniş yakalama hatayı yutamaz; kaydet ve yeniden fırlat ya da iş kaydını failed yap (noqa muaf değil)
+```
+
+### PH: zayıf parola özeti
+
+**Ne denetler.** `lib/**` içinde `hash_password` / `verify_password` fonksiyonu veya `PasswordHasher` sınıfı gövdesinde `hashlib.md5` / `sha1` / `sha256` veya tuzsuz `hexdigest` çağrısı.
+
+**Neden.** Tuzsuz SHA-256 parola özeti kırılır. Argon2 veya bcrypt gerekir (`architecture.yaml` `lib.external`). Standart kütüphane özeti yetmez.
+
+```text
+HATA   [PH] src/app/lib/passwords/hashing.py: hash_password: tuzsuz hashlib.md5/sha1/sha256 parola özeti; argon2 veya bcrypt kullan
+```
+
+**Düzeltme.** `argon2.PasswordHasher` (veya bcrypt) çağırın; algoritmayı `arch/contracts/passwords.yaml` ile bağlayın (`# contract: passwords.algorithm`).
 
 ### CT: sözleşme bağı
 
-**Ne denetler.** `arch/contracts/<ad>.yaml` varsa (uygulamanın kendi `arch/contracts/` klasörü ve depo kökündeki ürün düzeyi olan): koddaki `# contract: <ad>.<kural>` (TypeScript'te `// contract: …`) bağları sözleşmenin `rules` satırlarıyla uyuşmalı. **Hata:** sözleşme dosyası okunamıyor ya da `rules` eşleme değil, dosyadaki `contract:` adı dosya adından farklı, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı (`LIMIT = 2000  # contract: feed.members.limit`). **Uyarı:** uygulamanın kendi sözleşmesindeki bir kuralın kodda bağı yok. Sözleşme yoksa denetim yoktur (bağlar yalnız `arch/contracts/` varken aranır). Kimlik en az bir noktalıdır (`<ad>.<kural>`), noktasız yorum (`# contract: C2 service`) bağ sayılmaz; kod değeri literal değilse (`Field(500)`, `None`) değer karşılaştırılmaz, kimlik yine denetlenir. Frontend (TypeScript) uygulamalarında da çalışır. Aynı kimlik uygulamanın ve kökün sözleşmesinde varsa hata.
+**Ne denetler.** `arch/contracts/<ad>.yaml` varsa (uygulamanın kendi `arch/contracts/` klasörü ve depo kökündeki ürün düzeyi olan): koddaki `# contract: <ad>.<kural>` (TypeScript'te `// contract: …`) bağları sözleşmenin `rules` satırlarıyla uyuşmalı. **Hata:** sözleşme dosyası okunamıyor ya da `rules` eşleme değil, dosyadaki `contract:` adı dosya adından farklı, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı (`LIMIT = 2000  # contract: feed.members.limit`); `lib/passwords`, `lib/pricing`, `lib/tenancy` veya `lib/money` varken `arch/contracts/<ad>.yaml` yok. **Uyarı:** uygulamanın kendi sözleşmesindeki bir kuralın kodda bağı yok. Sözleşme yoksa (hassas lib dışında) denetim yoktur. Kimlik en az bir noktalıdır (`<ad>.<kural>`), noktasız yorum (`# contract: C2 service`) bağ sayılmaz; kod değeri literal değilse (`Field(500)`, `None`) değer karşılaştırılmaz, kimlik yine denetlenir. Frontend (TypeScript) uygulamalarında da çalışır. Aynı kimlik uygulamanın ve kökün sözleşmesinde varsa hata.
 
 **Neden.** Dış bir sistemin kuralı (satır sınırı, durum sayısı, tarih biçimi) çoğu zaman düzyazı belgede, karar kaydında ve kodda ayrı ayrı yaşar ve sessizce ayrışır. Kural tek yerde (kimlikli, makinece okunur) durur; kod ona bağlanır; değişiklik insan onayı ister.
 

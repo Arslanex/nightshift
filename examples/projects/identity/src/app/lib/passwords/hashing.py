@@ -1,9 +1,15 @@
-import hashlib
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+
+ALGORITHM = "argon2id"  # contract: passwords.algorithm
 
 
 def hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+    return PasswordHasher().hash(password)
 
 
 def verify_password(password: str, digest: str) -> bool:
-    return hash_password(password) == digest
+    try:
+        return PasswordHasher().verify(digest, password)
+    except VerifyMismatchError:
+        return False

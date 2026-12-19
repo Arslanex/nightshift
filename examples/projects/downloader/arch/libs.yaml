@@ -1,0 +1,9 @@
+libs:
+  media_plan:
+    kind: pure
+    purpose: "Adresi plana çevir"
+    files: [types.py, plan.py]
+  windows:
+    kind: engine
+    purpose: "Süre penceresi: sınır ve saat"
+    files: [engine.py, ports.py, config.py, types.py, testing.py]

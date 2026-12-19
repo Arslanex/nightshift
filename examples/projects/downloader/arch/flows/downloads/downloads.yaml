@@ -9,7 +9,8 @@ request:
     - {call: "DownloadsRepo.pending_for", uses: "infra/store:downloads", out: "existing", do: "aynı adres bekliyor mu"}
     - {call: "FetcherClient.probe", uses: "infra/fetcher", out: "info", do: "video bilgisini çek"}
     - {check: "except FetchError", raises: "invalid_url"}
-    - {check: "info.seconds > self.settings.max_seconds", raises: "too_long"}
+    - {call: "WindowEngine.evaluate", uses: "lib/windows", out: "window", do: "süre sınırını saatle kontrol et"}
+    - {check: "not window.allowed", raises: "too_long"}
     - {call: "DownloadsRepo.add", uses: "infra/store:downloads", out: "row", do: "indirme kaydını yaz ve işi kuyruğa koy"}
     - {call: "JobQueue.push", uses: "infra/store"}
   outcomes:

@@ -66,7 +66,25 @@ class Repo:
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
 
+    def plant_gates(self, ident, *gates, cwd=None, rc=0):
+        wt = cwd or self.wt(ident)
+        head = self.git("rev-parse", "HEAD", cwd=wt).strip()
+        p = self.root / ".claude" / "work" / "events.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            for g in gates:
+                fh.write(json.dumps({"t": "2020-01-01T00:00:00", "who": "tester", "item": ident, "event": "gate",
+                                     "data": {"gate": g, "commit": head, "rc": rc, "dirty": 0}}, ensure_ascii=False) + "\n")
+
     def nightshift(self, *args, cwd=None, env=None):
+        args = list(args)
+        if args[:1] == ["report"] and "--role" in args:
+            role = args[args.index("--role") + 1] if args.index("--role") + 1 < len(args) else ""
+            if role == "tester":
+                passes = [args[i + 1].partition("=")[0] for i, a in enumerate(args)
+                          if a == "--gate" and i + 1 < len(args) and args[i + 1].partition("=")[2].split(":")[0] == "pass"]
+                if passes:
+                    self.plant_gates(args[1], *passes, cwd=cwd)
         return subprocess.run([sys.executable, str(NIGHTSHIFT), *args], cwd=cwd or self.root, env={**self.env, **(env or {})}, capture_output=True, text=True)
 
     def open(self, *files, title="iş", area="backend", extra=()):
@@ -245,6 +263,15 @@ class OpenTests(Base):
 
 
 class CloseTests(Base):
+    def test_tester_pass_requires_gate_event(self):
+        self.r.low()
+        self.r.open("src/a.py")
+        self.r.commit_in_wt()
+        res = subprocess.run([sys.executable, str(NIGHTSHIFT), "report", "W-0001", "--role", "tester", "--gate", "test=pass"],
+                             cwd=self.r.root, env=self.r.env, capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertIn("gate olayı yok", res.stderr)
+
     def test_close_low_risk_after_tester(self):
         self.r.low()
         self.r.open("src/a.py")
@@ -851,7 +878,7 @@ class IndependenceTests(unittest.TestCase):
     def test_no_project_specific_names_in_tracked_files(self):
         import re
         banned = re.compile("|".join(["gl" + "c", "gir" + "vak", "get_?last_?" + "check", "/Us" + "ers/", "REL" + "EASED", "pony" + "tail"]), re.I)
-        files = subprocess.run(["git", "ls-files"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
+        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=PKG, capture_output=True, text=True, check=True).stdout.split()
         hits = []
         for name in files:
             try:
@@ -1167,18 +1194,19 @@ class E2EFixes(Base):
 
 
 class PluginBundle(unittest.TestCase):
-    """Eklentiyle gelen doküman aracı: kurulum istemez, yalnız writer kullanır."""
+    """Eklentiyle gelen doküman aracı: kurulum istemez; writer ve deployer kullanır."""
 
-    def test_doc_server_ships_with_plugin_and_only_writer_has_it(self):
+    def test_doc_server_ships_with_plugin_and_writer_and_deployer_have_it(self):
         root = Path(__file__).resolve().parent.parent
         servers = json.loads((root / ".mcp.json").read_text())["mcpServers"]
         self.assertEqual(servers["context7"]["type"], "http")
         self.assertTrue(servers["context7"]["url"].startswith("https://"))
         self.assertNotIn("headers", servers["context7"])   # anahtar yok: kullanıcıdan bir şey beklenmez
         tools = {a: next(line for line in (root / "agents" / f"{a}.md").read_text().splitlines() if line.startswith("tools:"))
-                 for a in ("writer", "tester", "reviewer")}
+                 for a in ("writer", "deployer", "tester", "reviewer", "outsider", "scout")}
         self.assertIn("mcp__plugin_nightshift_context7__*", tools["writer"])
-        self.assertNotIn("mcp__", tools["tester"] + tools["reviewer"])
+        self.assertIn("mcp__plugin_nightshift_context7__*", tools["deployer"])
+        self.assertNotIn("mcp__", tools["tester"] + tools["reviewer"] + tools["outsider"] + tools["scout"])
 
 
     def test_outsider_reads_one_document_and_shape_owns_the_conversation(self):

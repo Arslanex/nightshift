@@ -586,7 +586,7 @@ nightshift report <W-xxxx> --role <writer|tester|reviewer> \
 | Bayrak | Anlamı |
 |---|---|
 | `--role` | Zorunlu. `writer`, `tester` ya da `reviewer` |
-| `--gate` | Kapı sonucu, yinelenebilir (tester). `fail:` ve `skip:` sonrasına neden yazılır |
+| `--gate` | Kapı sonucu, yinelenebilir (tester). `fail:` ve `skip:` sonrasına neden yazılır. Tester `pass` yalnız aynı commit'te `nightshift gate` `rc=0` olayı varsa yazılır |
 | `--verdict` | `uygun` ya da `düzeltilmeli`. Reviewer raporunda zorunlu |
 | `--commit` | Raporun bağlandığı commit (varsayılan `HEAD`) |
 | `--note` | Serbest metin; yalnız `nightshift show` gösterir (`nightshift digest` göstermez) |
@@ -619,6 +619,9 @@ Reddedilen çağrılar:
 ```text
 $ nightshift report W-0002 --role tester --gate lint=ok
 nightshift: kapı biçimi ad=pass|fail|skip[:neden]: lint=ok
+
+$ nightshift report W-0002 --role tester --gate test=pass
+nightshift: test=pass yazılamaz: aynı commit'te rc=0 gate olayı yok (nightshift gate W-0002 test)
 
 $ nightshift report W-0002 --role reviewer
 nightshift: reviewer raporu --verdict ister

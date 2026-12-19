@@ -78,7 +78,7 @@ nightshift kodu okur, anlayamadığını sorar ve onayınla `arch/` haritasını
 /nightshift:shape ekip üyelerinin haftalık durum notu bıraktığı bir API
 ```
 
-nightshift en çok dört turda soru sorar, ürün belgesini ve fazları önerir; onaylarsan iskeleti kurar ve ilk fazın görevlerini çıkarır.
+nightshift en çok 5 turda (tur başına 4, toplam 20 soru) sorar, ürün belgesini ve fazları önerir; onaylarsan iskeleti kurar ve ilk fazın görevlerini çıkarır.
 
 **Sonra bir iş:**
 

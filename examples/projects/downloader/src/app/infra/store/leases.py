@@ -21,3 +21,6 @@ class JobQueue:
 
     async def done(self, job_id: int) -> None:
         self.jobs[:] = [j for j in self.jobs if j["id"] != job_id]
+
+    async def fail(self, job_id: int) -> None:
+        self.jobs[:] = [j for j in self.jobs if j["id"] != job_id]

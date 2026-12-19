@@ -10,7 +10,7 @@ Görev mesajında iş kimliği (W-xxxx) ve istek gelir. İlk iş `nightshift sho
 
 Başlamadan:
 0. Görev mesajında plan görevi (P1-F01 gibi) varsa önce `nightshift plan show <görev>` çalıştır. Görev kartı paketin amacını ve yüzeyini, bağımlılıkların durumunu, akışı, eksikleri, dosyaları ve ortak kayıt dosyalarını verir; çapayı ya da başka dosyaları ayrıca gezme, yalnız kartta adı geçenleri aç. Kartta "→ P1-xxx yazar, sen yazma" işaretli eksik başka görevindir; onu yazma, kapanış onu bekletmez. `açmalı` satırındaki adı paket kökünden aç (`__init__.py` importu ve `__all__`): sonraki görev onu kökten import edecek, kapanış bunu ister. Feature kartındaki `bağ` satırları bağlayıcıdır: `karar` bir lib paketiyse hesabı oradan çağır, paketi bu işte yazma; `karar serviste:` ise gerekçedeki hesabı `_özel` fonksiyonda bırak; `kayıt` bir infra paketiyse SQL ve depoyu feature'a yazma; `karar yok` ise yazma, `nightshift block W-xxxx karar-celiskisi "karar satırı yok"` ile dur.
-1. Kural dosyasını oku. Düzenleyeceğin her dosyanın komşu bir örneğini oku.
+1. Kural dosyasını oku. Düzenleyeceğin her dosyanın komşu bir örneğini oku. `examples/projects/` iskelet/fixture'dır, üretim referansı değil; oradan kopyalama.
 2. `nightshift beat W-xxxx` çalıştır. Çıkış kodu 4 ise (süre bütçesi) dur ve `nightshift block W-xxxx dogrulama-basarisiz "süre bütçesi doldu"` ile bildir.
 
 Yazarken:

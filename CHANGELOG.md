@@ -1,5 +1,49 @@
 # Değişiklik günlüğü
 
+## Yayımlanmadı
+
+- Shape soru bütçesi kullanıcı belgelerinde beceriyle aynı: yeni üründe en çok 5 tur, tur başına 4, toplam 20 soru.
+- Komut listesi `layout.md` başlıklarıyla eşitlendi (`openapi`, `feature`, `map`, `mutate`, `resource add`, `migrate`); belge haritasına `shape.md` eklendi.
+- CI desteklenen en eski sürümü de koşar: Python 3.10, 3.11, 3.13.
+- Belge testleri shape bütçesini, komut dizinini ve iç yapı envanterini kodla karşılaştırır.
+- Mutasyon koşusu `scripts/mutate.py`, OpenAPI türetmesi `scripts/openapi.py`, gereksinim/kanıt `scripts/reqs.py`, taşıma `scripts/migrate.py`, iskelet/init/sahiplik `scripts/scaffold.py`, dağıtım raporu `scripts/deploy.py`, check/baseline `scripts/check.py`, kural cephesi `scripts/rules.py`, verify/iş kapısı `scripts/verify.py`, veri/kaynak/karar yardımcıları `scripts/data.py`, komut satırı `scripts/cli.py`, uygulama kökü/plan klasörü/koddan bildirim `scripts/apps.py` dosyasına alındı; `layout.py` aynı komutları sarmalar.
+- Yerleşim/ad `scripts/placement.py`, import `scripts/imports.py`, göç/RLS `scripts/migrations.py`, sözleşme/kapı/sır `scripts/contracts.py`, çekirdek/içerik `scripts/content.py`, istemci şekli `scripts/client.py`, sözleşme yüzeyi/lib/docstring `scripts/surface.py` dosyasına alındı; `rules.py` aynı çağrıları sarmalar.
+- Test koşusu `scripts/testrun.py`, kod satırı/döngü `scripts/graph.py`, akış yükleme `scripts/flowload.py`, akış taşıma `scripts/flowmigrate.py`, taban listesi `scripts/baseline.py`, API şema `scripts/apischema.py`, test iddiası `scripts/claims.py` dosyasına alındı; `archmap.py` aynı adları verir.
+- Outline/Steps `scripts/steps.py`, rota/sahiplik `scripts/routes.py`, akış şeması `scripts/flowcheck.py`, çapa `scripts/anchor.py`, akış görünümü `scripts/flowview.py`, giriş/taslak `scripts/draft.py`, plan/etki `scripts/impact.py`, sözleşme kapısı `scripts/gates.py`, yüzey/arama `scripts/lookup.py` dosyasına alındı; `archmap.py` aynı adları verir.
+- Plan yazımı `scripts/planwrite.py`, yüzey `scripts/plansurface.py`, dosya `scripts/planstore.py`, dokunuş `scripts/plantouch.py`, görev `scripts/plantask.py`, kapsam `scripts/planscope.py`, boşluk `scripts/plangaps.py`, dağıtım `scripts/planboard.py`, görünüm `scripts/planview.py`, kart `scripts/plancard.py`, denetim `scripts/plancheck.py`, komut satırı `scripts/plancli.py`, takım `scripts/plansuite.py`, kapı `scripts/plangate.py`, birikim `scripts/planbacklog.py` dosyasına alındı; `plan.py` aynı adları verir.
+- Mini YAML `scripts/nsyaml.py`, proje/git/kilit `scripts/nsproject.py`, sınıf/risk `scripts/nsrisk.py`, açma/kapsam `scripts/nsopen.py`, tur/rapor/onay `scripts/nslife.py`, kapanış `scripts/nsclose.py`, karar/durum `scripts/nsdecide.py`, kapı/alan `scripts/nsgate.py`, motor komutları `scripts/nsengine.py`, plan bağları `scripts/nsplan.py`, next/take/flag `scripts/nsnext.py`, digest `scripts/nsdigest.py`, arşiv `scripts/nsarchive.py`, komut satırı `scripts/nscli.py` dosyasına alındı; `bin/nightshift` aynı adları verir.
+- Keşif notları `scripts/discoio.py`, kararlar `scripts/discodec.py`, S0 `scripts/discoroots.py`, S1 `scripts/discoinv.py`, S2 `scripts/discograph.py`, S3 `scripts/discoroles.py`, S4 `scripts/discogroups.py`, S5 `scripts/discoasis.py`, S6 `scripts/discomap.py`, rapor `scripts/discoreport.py`, komut satırı `scripts/discocli.py` dosyasına alındı; `discover.py` aynı adları verir.
+- Bash koruması segment `scripts/gbsplit.py`, sır `scripts/gbsecret.py`, ortam `scripts/gbenv.py`, deployer `scripts/gbdeploy.py`, koşucu `scripts/gbrun.py`, segment denetimi `scripts/gbseg.py`, karar `scripts/gbdecide.py`, öz-test `scripts/gbtest.py` dosyasına alındı; `guard_bash.py` aynı adları verir.
+- Kural ve işlev kaynakları belgelerde güncel script adlarını gösterir (`rules.md`, `contracts.md`, `layout.md`).
+- Türetilmiş dosya test eşlemesi `scripts/aftest.py`, girişler `scripts/afentry.py`, kimlik `scripts/afauth.py`, test takımı `scripts/afsuite.py`, çalışma zamanı `scripts/afrun.py`, paket kartı `scripts/afcard.py`, gözden geçirme `scripts/afreview.py`, yazma/sapma `scripts/afwrite.py` dosyasına alındı; `archfacts.py` aynı adları verir.
+- CI ve `python3 scripts/lint.py` eklenti Python kaynaklarını derler.
+- `schema_breaks` karşılaştırması `re.split` için `maxsplit` anahtarını kullanır. Bağımsızlık ve akış metni testleri izlenmeyen ürün dosyalarını da tarar. `research_notes/` depoya girmez.
+
+## 1.34.0
+
+- Motor sözleşmesi kapı: `LS` (cephe `self.x =` `__init__` dışında), `LD` (`ports.py` varken sonuçta `degraded: list`), `LP` (`engine.py` geniş except yutması).
+- `LY` lib içi döngü ve `C2L` açık imzada ham tip artık hata.
+- Engine iskeleti Clock / ProgressSink / `degraded` taşır. Downloader `lib/windows` öğreten motor fixture.
+
+## 1.33.0
+
+- `F9`: yazan giriş (`POST`/`PUT`/`PATCH`/`DELETE`/`job`/`schedule`) `outcomes` içinde en az bir `error` dalı ister.
+- `arch/contracts/{passwords,money,tenancy}.yaml` iskelete kopyalanır. `passwords`/`pricing`/`tenancy`/`money` lib paketinde bağ yoksa `CT` hatadır.
+- SQL birleştirme C1: `execute`/`text(` f-string veya `%`/`+` ile kullanıcı girdisi (`features/**`, `infra/database/**`).
+- Mapped olmayan backend'de `PG` ve `DG` hata. Eşlemeli projede uyarı kalır.
+- C3 iş kapanışında yaşayan mutasyon kapanışı tutar; faz kapanışında da tutar. Ortam yoksa eskisi gibi "koşmadı".
+- `U12`: `shared/api` içinde şemasız `as T`. Frontend `ownership` lint listesine `typecheck` veya `tsc --noEmit` eklenir.
+
+## 1.32.0
+
+- `PH`: lib parola özeti tuzsuz `hashlib.md5/sha1/sha256` kullanamaz; argon2 veya bcrypt gerekir.
+- Worker'da sessiz geniş yakalama `EW` hatasıdır; `# noqa: BLE001` muaf değil. `done()` yalnız başarıda.
+- `nightshift gate` iş olayına `{gate, commit, rc, dirty}` yazar. Tester `pass` aynı commit'te `rc==0` gate olayı ister.
+
+## 1.31.0
+
+- Faz hazırlığı lib paketinin türünü ve iç ağacını `arch/libs.yaml` içine yazar. `plan preview` modül satırının altında türü ve dosyaları basar. Lib görevi varken ağaç yoksa, derin klasörde, saf pakette alt klasörde veya aynı kavram bölünmüşse onay durur. Aynı feature'ın iki akışında `check` varken lib yoksa `karar lib'de olmalı` der. `layout check` yazılmış ağacı kayıtla karşılaştırır. Kısa dosya tek başına kusur değildir; 400 satır SZ uyarısı olarak kalır.
+
 ## 1.30.0
 
 - `plan slice` her giriş türünün yüzey görevini açar: `/admin` yolu `interface/admin`, `webhook`/`ws`/`tool`/`event`/`cli` kendi yüzeyi. Yüzey envanterde yoksa not düşer. FR'li fazın onayı açılmayan yüzeyde, envanterde olmayan yüzeyde ve tanınmayan girişte durur; `interface/api` de bu kapıdadır. FR'siz fazın önizlemesi yüzey durağında durmaz.

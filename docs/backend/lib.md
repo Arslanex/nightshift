@@ -17,7 +17,7 @@ lib yalnız `core` import eder (B1). Başka bir lib paketini import edemez (B2);
 | Kendi istisna sınıfları ve sonuç tipleri | ORM modeli, oturum, istemci (lib'e model girmez) |
 | Port arayüzleri (`Protocol`) ve test çiftleri | Kriptografik sır, tuz, kimlik **üretmek**: üretim feature ya da infra'dadır, lib üretilmiş değeri argümanla alır (hesaplama ve doğrulama lib'de kalır) |
 
-Parola ve jeton bu satıra uyar. Politika saf fonksiyondur: girdi paroladır, dönüş bir neden enum'udur (`PasswordProblem`). HTTP kodu yoktur. `PasswordHasher` ve `TokenSigner` kurucudan parametre ve anahtar alır. Saat gerekiyorsa argümandır. Ortam okunmaz. Özet algoritması `architecture.yaml` içinde `lib.external` kaydıdır (`argon2` gibi). Sızmış parola sorgusu ağdır, `infra` paketindedir. Feature, politika sonucundan sonra onu çağırır. Kurtarma kodu, TOTP sırrı ve tuz lib'de üretilmez. `secrets` import'u L1'de yasak kalır. CPU'yu iş parçacığına almak feature'dadır. Hasher çağrısı transaction içinde yapılmaz.
+Parola ve jeton bu satıra uyar. Politika saf fonksiyondur: girdi paroladır, dönüş bir neden enum'udur (`PasswordProblem`). HTTP kodu yoktur. `PasswordHasher` ve `TokenSigner` kurucudan parametre ve anahtar alır. Saat gerekiyorsa argümandır. Ortam okunmaz. Özet algoritması `architecture.yaml` içinde `lib.external` kaydıdır (`argon2` gibi). Standart kütüphane özeti (`hashlib.md5/sha1/sha256`, tuzsuz `hexdigest`) yetmez: `layout check` bunu PH hatası yapar. Sızmış parola sorgusu ağdır, `infra` paketindedir. Feature, politika sonucundan sonra onu çağırır. Kurtarma kodu, TOTP sırrı ve tuz lib'de üretilmez. `secrets` import'u L1'de yasak kalır. CPU'yu iş parçacığına almak feature'dadır. Hasher çağrısı transaction içinde yapılmaz.
 
 ## İki tür paket
 
@@ -61,12 +61,12 @@ Terimler: **paket kökü** `lib/<ad>/__init__.py`'dir; **kök yardımcısı** k�
 1. **Cephe tek orkestratördür** (inceleme). Aşamaları sırayla çağıran yalnız `engine.py`'dir. Başka katmanlar lib'i yalnız paket kökünden import eder: `from app.lib.pricing import PricingEngine` (L3).
 2. **Aşamalar kapıdan kullanılır** (L4). `from .scoring import score` doğru; `from .scoring.score import ...` yanlış.
 3. **Aşamalar yukarıyı bilmez** (L4). Aşama `engine.py`'yi ve paket kökünü import etmez; kök yardımcılarını ve gerekirse başka bir aşamanın kapısını kullanır. Kök yardımcısı aşama import etmez.
-4. **Döngü yok** (LY uyarısı). İki aşama birbirine ihtiyaç duyuyorsa ortak kısım köke iner. Yalnız bir aşamanın kullandığı kök yardımcısı o aşamanın içine taşınır.
+4. **Döngü yok** (LY hata). İki aşama birbirine ihtiyaç duyuyorsa ortak kısım köke iner. Yalnız bir aşamanın kullandığı kök yardımcısı o aşamanın içine taşınır.
 5. **Port yalnız çalışmanın ortasındaki dış iş içindir** (inceleme). Girdi önceden yüklenip argümanla verilebiliyorsa port açılmaz. Saat bir porttur (`ports.py`'de `Clock`, kurucudan gelir, testte `FixedClock`); tek bir "şimdi" yetiyorsa argüman da olur. Rastgele değer argümanla gelir. Port çağrısı (LLM gibi) servisin transaction'ı dışında yapılır: kilit → yükle → motor → kaydet.
-6. **Motor durumsuzdur** (inceleme). Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir ve onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
+6. **Motor durumsuzdur** (LS). Bir çağrının verisi motorun alanlarında saklanmaz; aynı motor nesnesi eşzamanlı çağrılarda paylaşılır. Bütün çağrılar için aynı olanlar (LLM istemcisi, saat, config) kurucudan gelir. Motor süreç ömürlüdür: kurucu çağrısı feature'ın `wiring.py`'sindedir ve onu `bootstrap.py` bir kez çağırır (C6); bootstrap lib'i doğrudan import etmez. Tek bir işe ait port (ilerleme bildirimi gibi) cephe metodunun argümanıdır.
 7. **Port sözleşmesi** (inceleme). Zaman aşımı, yeniden deneme, hız sınırı ve sağlayıcı hatasının çevirisi portun gerçek uygulamasının işidir (`adapters.py` ve altındaki `infra` istemcisi); lib bunları bilmez. Port metodu ya sonucu döner ya da lib'in `ports.py`'de tanımladığı tek istisnayı (örneğin `LlmUnavailable`) fırlatır. Uzun port çağrısı `async` ise görev iptali yukarı geçer, motor yakalamaz.
-8. **Asıl çağrı ve yardımcı adım** (inceleme). Kararı üreten çağrı asıldır. O düşünce istisna çağırana çıkar. Özet, olgu, ikinci bir açıklama gibi yardımcı adım düşünce tur bozulmaz. Sonuç tipinde `degraded` listesi durur. Her öğe adımın adını ve port istisnasını taşır. Liste boşsa tur tamdır. Tek "eksik" bayrağı yetmez.
-9. **İlerleme portu** (inceleme). `ProgressSink` kararı değiştirmez. Hatası yutulur ve `degraded` listesine yazılmaz. Yutma dardır. Geniş `except Exception` ile bütün portlar yutulmaz. Satırda gerekçe yazılır (`EX`).
+8. **Asıl çağrı ve yardımcı adım** (LD). Kararı üreten çağrı asıldır. O düşünce istisna çağırana çıkar. Özet, olgu, ikinci bir açıklama gibi yardımcı adım düşünce tur bozulmaz. Sonuç tipinde `degraded` listesi durur. Her öğe adımın adını ve port istisnasını taşır. Liste boşsa tur tamdır. Tek "eksik" bayrağı yetmez.
+9. **İlerleme portu** (LP). `ProgressSink` kararı değiştirmez. Hatası yutulur ve `degraded` listesine yazılmaz. Yutma dardır (`except SinkError`). Geniş `except Exception` ile bütün portlar yutulmaz.
 10. **Yan yana aşama** (inceleme). Birbirinin çıktısına bakmayan aşamaları cephe yan yana koşturabilir. Aşamalar birbirini import etmez. Ortak veri argümanla girer. Sırayı yine yalnız `engine.py` bilir. L4 durur.
 
 Örnek: saat portu, test çifti ve motor.
@@ -155,7 +155,7 @@ lib:
 
 lib'in iş tipi lib'in paket kökünden alınır. Feature onu kendi yüzeyinden yeniden dışa açmaz, başka bir feature onu o feature üzerinden almaz. lib tipi `interface`'e (HTTP gövdesi, CLI çıktısı) ulaşmaz: dış sözleşme feature'ın `*Out`'udur. İki ayrı alanın lib paketi aynı kavrama ihtiyaç duyarsa her paket kavramı kendi dilinde tanımlar, feature çevirir; kavram gerçekten tek alanınsa iki paket birleşir (karar `arch/decisions.yaml`'a yazılır).
 
-### Boyut ve imza (SZ, C2L uyarıları)
+### Boyut ve imza (SZ uyarısı, C2L hatası)
 
 - Her lib modülü en çok 400 **kod satırı** olmalıdır; boş satır, yalnız yorum taşıyan satır ve docstring sayılmaz. Aşılırsa SZ uyarısı çıkar (uyarıdır, işi durdurmaz).
 - `__all__`'daki fonksiyon ve metotların parametre ve dönüş tipleri yazılıdır; `dict`, `Any`, `object`, `Mapping` gibi ham tipler yalnız `_özel` fonksiyonlarda kalır (C2L). Parametreli kap (`dict[str, Rights]`) ham sayılmaz; yalnız içindeki tipe bakılır. İstisna ve enum alt sınıfları denetlenmez.
@@ -168,7 +168,7 @@ Tek çağrı bozuksa lib kendi istisnasını fırlatır (`types.py` ya da `error
 
 Bir belgenin, katalogun ya da paketin bütünü denetleniyorsa lib ihlal listesi döner. İlk hatada durmaz. Boş liste serbest demektir. İhlal tipi `types.py` içindedir. Alanları sabittir: kural kimliği, yer (alan ya da satır), kısa neden. `dict` ve `Any` dönmez (C2L). Feature listeyi kendi hata koduna çevirir.
 
-Reviewer motor diff'inde üç şeye bakar: asıl çağrının istisnası yutulmuş mu, yardımcı adım sonucu bozmadan `degraded` yazıyor mu, ilerleme hatası kararı değiştirmiş mi. Makine bu yolları koddan seçmez.
+`layout check` LS (alana yazma), LD (`degraded` listesi), LP (geniş yutma) yollarını seçer. Portun önceden yüklenebilir olup olmadığı ve retry'nin adapter'da durması incelemede kalır.
 
 ## Feature ile birlikte kullanım
 
@@ -263,6 +263,10 @@ from app.lib.pricing.testing import FixedClock            # ✗ LK: testing.py �
 from app.lib.pricing import PricingEngine
 ```
 
+## Planlı ağaç
+
+Onaydan önce her lib paketinin türü ve dosyaları `arch/libs.yaml` içine yazılır. Saf paket düzdür: konu başına bir modül, alt klasör yok. Motor iskeleti ve bir seviye aşama klasörü taşır. Aynı kavram birden çok dosyaya bölünmez. Kısa dosya tek başına kusur değildir. Yazımdan sonra `nightshift layout check` kod ağacını bu kayıtla karşılaştırır (LA).
+
 ## Paket kartı ve çapa
 
 `nightshift layout facts` her lib paketi için `arch/packages/lib.<ad>.yaml` kartına bir `lib` bölümü yazar: yüzey (cephe, config, port, tip, fonksiyon), port uygulayıcıları (aynı metotları taşıyan sınıflar; bulunamazsa `bilinmiyor`, uydurulmaz) ve test çiftleri, saflık durumu, aşamalar ya da konu modülleri (seviye, döngü, kod satırı, kapı) ve tiplerin dolaştığı yerler. `nightshift layout anchor lib/<ad>` bu özeti basar; `nightshift layout anchor lib/<ad> <aşama>` aşamanın modüllerini gösterir. Komutlar [commands/layout.md](../commands/layout.md)'de.
@@ -277,10 +281,14 @@ from app.lib.pricing import PricingEngine
 | L3 | Başka katman lib'e yalnız paket kökünden girer | hata |
 | L4 | Motor katmanı: kapı, yukarıyı bilmeme | hata |
 | LK | `testing.py` üretimde import edilmez | hata |
-| LY | lib içinde döngü | uyarı |
+| LY | lib içinde döngü | hata |
+| LS | Motor cephesi durumsuz | hata |
+| LD | Port varken `degraded: list` | hata |
+| LP | Motor geniş except yutması | hata |
 | LT | Tip kanonik yol dışında ya da interface'te | uyarı |
 | SZ | Modül 400 kod satırını aştı | uyarı |
-| C2L | Açık imzada ham tip | uyarı |
+| LA | Planlı lib ağacı kodla uyuşmuyor | hata |
+| C2L | Açık imzada ham tip | hata |
 | D0–D2 | `__init__.py`: sözdizimi, amaç satırı, `__all__` | hata |
 
 Her birinin ✗/✓ örneği ve düzeltmesi [rules.md](rules.md)'de.

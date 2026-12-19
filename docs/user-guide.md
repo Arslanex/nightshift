@@ -147,7 +147,7 @@ Yeni bir ürün, birden çok ekranı ya da tabloyu etkileyen bir özellik ya da 
 
 **nightshift ne yapar:**
 
-1. İsteğini özetler ve en çok dört turda sorar: kim kullanacak, hangi durumda ne olacak, neyin olmaması gerekir.
+1. İsteğini özetler ve en çok 5 turda (tur başına 4, toplam 20 soru) sorar: kim kullanacak, hangi durumda ne olacak, neyin olmaması gerekir.
 2. Ürün ya da özellik tanımını yazar. Ayrı bir "yabancı göz" ajanı yalnız bu belgeyi okuyup belirsizlikleri ve çelişkileri listeler.
 3. Akışları yazar. FR'li özellikte görevleri `nightshift plan slice` ile açar. Her görev tek bir pakete dokunur; sıra alttan üste (önce altyapı, sonra özellik, sonra API ya da worker).
 4. Planı `nightshift plan preview` ile sana gösterir. Onaylamadan kod yazılmaz.

@@ -86,7 +86,7 @@ FR'li özellikte görevler `nightshift plan slice P<n> <feature>` ile akışlard
 - Kaynak kökü dışındaki işler (frontend, dağıtım) `side/<alan>` görevleridir ve sırası `--after` ile verilir.
 - Planlı veri modeli varsa önce veri görevi gelir: eksikleri `nightshift layout data-diff --phase P<n>` verir. Gereksinim listesi varsa `nightshift plan check` fazın her gereksiniminin bir görevde karşılandığını denetler.
 
-Plan, onaydan önce `nightshift plan preview P<n>` ile gösterilir: iş, kararlar, akışlar, veri, modüller, duraklar. İnceleme derinliğini `nightshift plan review` tutar; yazılmadıysa `önemli`. Plan bitmeden, `karar yok` dururken, yüzey görevi açılmadan, yüzey envanterde yokken, giriş tanınmadığında ve geri alınmaz karar açıkken onay verilmez. Onay senin sözünledir: `nightshift plan approve P<n> --why "..."`.
+Plan, onaydan önce `nightshift plan preview P<n>` ile gösterilir: iş, kararlar, akışlar, veri, modüller, duraklar. Lib görevi varsa modül satırının altında tür ve dosya ağacı durur; kayıt `arch/libs.yaml` içindedir. İnceleme derinliğini `nightshift plan review` tutar; yazılmadıysa `önemli`. Plan bitmeden, `karar yok` dururken, `karar lib'de olmalı` dururken, lib ağacı yokken ya da kusurluyken, yüzey görevi açılmadan, yüzey envanterde yokken, giriş tanınmadığında ve geri alınmaz karar açıkken onay verilmez. Onay senin sözünledir: `nightshift plan approve P<n> --why "..."`.
 
 Görev kartı `nightshift plan show P1-F01` yazarın okuyacağı çıktıdır.
 

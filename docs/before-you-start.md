@@ -152,7 +152,7 @@ nightshift'i iki durumda kullanırsın: boş klasörde sıfırdan, ya da kodu ol
 ### Boş klasör
 
 1. Klasörü aç, `git init` yap, Claude Code'u başlat.
-2. `/nightshift:shape girişimciler için mentor eşleştirme platformu` yaz. nightshift isteği özetler, en çok dört turda sorar, `arch/product.md` belgesini yazar ve fazları önerir.
+2. `/nightshift:shape girişimciler için mentor eşleştirme platformu` yaz. nightshift isteği özetler, en çok 5 turda (tur başına 4, toplam 20 soru) sorar, `arch/product.md` belgesini yazar ve fazları önerir.
 3. Özeti, ürün belgesini ve fazları onayla. Onaydan sonra iskelet kurulur ve ilk fazın görevleri çıkar.
 4. `/nightshift:start <ilk görev>` yaz. Ajanlar yazar, test eder, gerekirse inceler; onay gereken yerde sana sorulur.
 5. `/nightshift:work` açık işleri ve bekleyen onayları gösterir.

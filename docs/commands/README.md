@@ -87,11 +87,17 @@ Projenin `arch/` haritasını okur, denetler ve yazar. Ayrıntı: [layout.md](la
 | `plan` | Bir akış ya da paket için kodda eksik olanlar | ✓ | — |
 | `impact` | Değişikliğin etkilediği paketler, akışlar, testler | ✓ | — |
 | `api` | Bir paketin dış yüzeyi (imzalar) | ✓ | — |
+| `openapi` | `*In`/`*Out` sınıflarından OpenAPI 3 şema bileşenleri | ✓ | — |
 | `find` | Bir adın tanımlı olduğu yer | ✓ | — |
+| `feature` | Bir özelliğin FR, akış, frontend widget ve plan görünümü | ✓ | ✓ |
 | `errors` | Bir özelliğin hata kodları | ✓ | — |
 | `system` | Dış kaynaklar (`arch/system.yaml` `resources`, yoksa `arch/resources.yaml`): paket, kullananlar, ortam anahtarı, compose; sapmalar | ✓ | — |
+| `map` | Sistem haritası (Mermaid) | ✓ | — |
 | `data-diff` | Planlı veri modeli (`arch/data.yaml`) ile koddaki tabloların farkı | ✓ | — |
 | `reqs` | Onay ekranının ham bilgisi: rol başına yetenekler, faz başına FR, veri özeti, kişisel veriyi kim görür, kararlar | ✓ | — |
+| `mutate` | Testlerin hatalı davranışı yakalayıp yakalamadığını mutasyonla ölçer | ✓ | — |
+| `resource add` | Dış kaynağı `arch/system.yaml`'a kaydet | ✓ | — |
+| `migrate` | Eski kaynak/dağıtım/göç yerlerini `arch/system.yaml` düzenine taşı | ✓ | ✓ |
 | `audit` | Sağlık tablosu (yapı, kapsam, test bağı) | ✓ | — |
 | `draft` | Akışı olmayan özellik için akış taslağı | ✓ | — |
 | `review` | Paket kartının insan gözden geçirmesini kaydet | ✓ | — |
@@ -101,7 +107,7 @@ Projenin `arch/` haritasını okur, denetler ve yazar. Ayrıntı: [layout.md](la
 | `deploy` | Dağıtım bloğunu ve dosyalarını denetle | ✓ | ✓ |
 | `deploy-init` | Dağıtım iskeletini yaz | ✓ | ✓ |
 
-Frontend'de çalışmayan komut 2 ile çıkar: `flow`, `plan`, `impact`, `api`, `find`, `errors` ve `system` `<komut> frontend için yok; anchor ve verify var` der; `audit` `nightshift layout verify kullan`, `baseline` (yazarken) `taban listesi yalnız backend için` der. Frontend standardı: [../frontend/overview.md](../frontend/overview.md).
+Frontend'de çalışmayan komut 2 ile çıkar: `flow`, `plan`, `impact`, `api`, `find`, `errors` ve `system` `<komut> frontend için yok; anchor ve verify var` der; `openapi` sözleşme backend `schema.py` sınıflarındadır, `audit` `nightshift layout verify kullan`, `map` ve `resource` sistem haritası backend'de tutulur, `baseline` (yazarken) `taban listesi yalnız backend için`, `data-diff` ve `mutate` yalnız backend der. `feature` depo kökünden çalışır. Frontend standardı: [../frontend/overview.md](../frontend/overview.md).
 
 ## Diğer komutlar
 

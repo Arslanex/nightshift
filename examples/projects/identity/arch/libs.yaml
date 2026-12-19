@@ -1,0 +1,5 @@
+libs:
+  passwords:
+    kind: pure
+    purpose: "Parola özeti üret ve doğrula"
+    files: [hashing.py]

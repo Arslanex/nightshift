@@ -1,8 +1,8 @@
 # Test takımı, koddan türetilir (nightshift layout facts). verified yalnız testler koşunca yazılır (nightshift layout facts --run).
-# özet: 5 dosya, 21 test · testi bulunmayan giriş 3/6 · testi bulunmayan akış dalı 0/16
+# özet: 6 dosya, 26 test · testi bulunmayan giriş 3/6 · testi bulunmayan akış dalı 0/16
 root: "tests"
 kinds:
-  unit: {files: 5, tests: 21}
+  unit: {files: 6, tests: 26}
 untested_entries:
   - "GET /v1/downloads/{download_id}"
   - "POST /v1/downloads/{download_id}/cancel"

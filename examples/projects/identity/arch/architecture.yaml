@@ -17,3 +17,6 @@ tests:
 exceptions: []
 allow_files: []
 confine: {}
+lib:
+  external:
+    - {module: argon2, why: "parola özeti: deterministik hesaplama"}

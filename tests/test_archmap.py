@@ -173,6 +173,15 @@ class Contradictions(unittest.TestCase):
         self.assertFalse(p.verify("identity.identity.logout")["adımlar"][0])
         self.assertFalse(p.verify("identity.identity.login")["dallar"][0])
 
+    def test_f9_requires_error_outcome_on_mutating_entry(self):
+        p = Identity()
+        p.edit(FLOWS, "    taken: {error: email_taken, test: test_register_email_taken}",
+               "    taken: {returns: UserOut, test: test_register_email_taken}")
+        self.assertTrue(any(r == "F9" for r, _, _ in lay.check(p.root)[0]))
+        p.edit(FLOWS, "    taken: {returns: UserOut, test: test_register_email_taken}",
+               "    taken: {error: email_taken, test: test_register_email_taken}")
+        self.assertFalse(any(r == "F9" for r, _, _ in lay.check(p.root)[0]))
+
     def test_entry_dependency_branch_is_not_expected_in_the_service(self):
         """issue #5: girişin bağımlılığının (Depends) attığı hata dalı from: entry ile yazılır; servis onu atmaz."""
         p = Identity()
@@ -549,6 +558,8 @@ class Contradictions(unittest.TestCase):
     def test_close_merge_refreshes_derived_files_in_their_own_commit(self):
         p = Identity()
         lay.write_ownership(p.root)
+        own = p.root / ".claude" / "ownership.yaml"
+        own.write_text(own.read_text().replace("version: 1\n", "version: 1\nmutation_limit: 0\n"))
         p.commit("own")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
         run = lambda *a, cwd=None: subprocess.run([*NIGHTSHIFT, *a], cwd=cwd or p.root, env=env, capture_output=True, text=True)
@@ -557,6 +568,12 @@ class Contradictions(unittest.TestCase):
         with open(wt / "src/app/lib/passwords/hashing.py", "a") as fh:
             fh.write("\n\ndef _extra(value: str) -> str:\n    return value.strip()\n")
         subprocess.run(["git", "commit", "-qam", "fix(lib/passwords): x [W-0001]"], cwd=wt, env=ENV, check=True)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, env=ENV, capture_output=True, text=True, check=True).stdout.strip()
+        ev = p.root / ".claude" / "work" / "events.jsonl"
+        with ev.open("a", encoding="utf-8") as fh:
+            for g in ("lint", "test"):
+                fh.write(json.dumps({"t": "2020-01-01T00:00:00", "who": "tester", "item": "W-0001", "event": "gate",
+                                     "data": {"gate": g, "commit": head, "rc": 0, "dirty": 0}}, ensure_ascii=False) + "\n")
         run("report", "W-0001", "--role", "tester", "--gate", "lint=pass", "--gate", "test=pass")
         run("report", "W-0001", "--role", "reviewer", "--verdict", "uygun")
         run("approve", "W-0001")
@@ -642,7 +659,8 @@ class RealWorld(unittest.TestCase):
     def test_class_name_import_is_not_a_submodule_on_case_insensitive_fs(self):
         p = Identity()
         p.write("src/app/lib/passwords/hasher/__init__.py", "")
-        p.edit("src/app/lib/passwords/hashing.py", "import hashlib", "import hashlib\n\n\nclass Hasher:\n    pass")
+        p.edit("src/app/lib/passwords/hashing.py", "from argon2 import PasswordHasher",
+               "from argon2 import PasswordHasher\n\n\nclass Hasher:\n    pass")
         p.edit("src/app/lib/passwords/__init__.py", "from .hashing import hash_password, verify_password",
                "from .hashing import Hasher, hash_password, verify_password")
         p.edit(SERVICE, "from app.lib.passwords import hash_password, verify_password",
@@ -726,8 +744,8 @@ class Impact(unittest.TestCase):
 
     def test_internal_change_stays_local(self):
         p = Identity()
-        p.edit("src/app/lib/passwords/hashing.py", "    return hashlib.sha256(password.encode()).hexdigest()",
-               "    data = password.encode()\n    return hashlib.sha256(data).hexdigest()")
+        p.edit("src/app/lib/passwords/hashing.py", "    return PasswordHasher().hash(password)",
+               "    data = password\n    return PasswordHasher().hash(data)")
         res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
         self.assertEqual(res["surface_changed"], [])
         self.assertEqual(res["affected"], ["lib/passwords"])
@@ -735,8 +753,8 @@ class Impact(unittest.TestCase):
 
     def test_behavior_change_reaches_users_transitively(self):
         p = Identity()
-        p.edit("src/app/lib/passwords/hashing.py", "    return hashlib.sha256(password.encode()).hexdigest()",
-               "    return hashlib.sha256(password.strip().encode()).hexdigest()")
+        p.edit("src/app/lib/passwords/hashing.py", "    return PasswordHasher().hash(password)",
+               "    return PasswordHasher().hash(password.strip())")
         plain = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
         self.assertEqual(plain["affected"], ["lib/passwords"])              # beyansız: yalnız paketin kendisi
         res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD", behavior=True)
@@ -1538,7 +1556,8 @@ class Adoption(unittest.TestCase):
                      "ok: {returns: \"DownloadOut\", writes: [downloads], test: test_cancel_pending}",
                      '    - {call: "DownloadsRepo.get", uses: "infra/store:downloads", out: "row"}\n'
                      '    - {check: "row is None", raises: "not_found"}\n',       # adımlar kod sırasıyla, hata yeriyle
-                     '{check: "info.seconds > self.settings.max_seconds", raises: "too_long"}',
+                     '{check: "not window.allowed", raises: "too_long"}',
+                     '{call: "WindowEngine.evaluate", uses: "lib/windows", out: "window"}',
                      'ok: {writes: [downloads], test: test_run_stores_and_adds_to_library}'):   # sessiz dal (skips) ok testi değil
             self.assertIn(want, text)
         self.assertIn("sessiz dal", text)  # request ve run: iki ok adayı -> sessiz dal ipucu
@@ -1578,7 +1597,7 @@ class Adoption(unittest.TestCase):
         self.assertIn('auth: "public"', entries)
         self.assertIn("public:\n", (p.root / "arch/auth.yaml").read_text())
         tests = (p.root / "arch/tests.yaml").read_text()
-        self.assertIn("unit: {files: 5, tests: 21}", tests)
+        self.assertIn("unit: {files: 6, tests: 26}", tests)
         self.assertIn("verified: {}", tests)                       # koşulmadan doğrulandı yazılmaz
         self.assertIn('runs: "DownloadsService.run"', (p.root / "arch/runtime.yaml").read_text())
         self.assertEqual([w for w in lay.check(p.root)[1] if w[0] == "AR"], [])
@@ -1595,10 +1614,10 @@ class Adoption(unittest.TestCase):
         self.assertIn("kind: pure", card)
         self.assertIn('"make_plan": {in: "url: str, quality: str", out: "MediaPlan", raises: [PlanError], flows: [downloads.downloads.request], used_by: [features/downloads]', card)
         feat = (p.root / "arch/packages/features.downloads.yaml").read_text()
-        self.assertIn("depends: {lib: [media_plan], infra: [fetcher, objects, store, transcoder], features: [library], external: []}", feat)
+        self.assertIn("depends: {lib: [media_plan, windows], infra: [fetcher, objects, store, transcoder], features: [library], external: []}", feat)
         self.assertIn("flows: [downloads.downloads.cancel]", feat)                    # işlem -> onu kullanan akış
         out = p.cli("packages").stdout
-        self.assertIn("onaylandı 0 · kalan 7", out)
+        self.assertIn("onaylandı 0 · kalan 8", out)
         self.assertLess(out.index("infra/store"), out.index("lib/media_plan"))          # okuma sırası: infra, lib, feature
         self.assertLess(out.index("features/library"), out.index("features/downloads"))  # kullanılan önce
         # dış kütüphane kilit dosyasındaki kurulu sürümle yazılır

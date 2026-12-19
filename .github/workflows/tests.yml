@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python: ["3.11", "3.13"]
+        python: ["3.10", "3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,6 +21,8 @@ jobs:
           git config --global user.email "ci@example.invalid"
           git config --global user.name "ci"
           git config --global init.defaultBranch main
+      - name: kaynak derlemesi
+        run: python3 scripts/lint.py
       - name: birim testleri
         run: python3 -m unittest discover tests
       - name: koruma öz-testleri

@@ -11,6 +11,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/decisions.yaml` | Mimari kararlar | Ana oturum, yalnız kullanıcı onayından sonra | Yalnız insan onayıyla |
 | `arch/requirements.yaml` | Roller, ortak iş kuralları ve gereksinim (FR) satırları; fazın kapsamı FR'lerin `phase` alanıdır | Ana oturum (`/nightshift:shape`), insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/data.yaml` | Planlı veri modeli: varlıklar, alanlar, ilişkiler, sahip özellik; varsa veri sahipliğinin tek yeri | Ana oturum (`/nightshift:shape`), insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
+| `arch/libs.yaml` | Planlı lib türü ve iç dosya ağacı | Ana oturum (`/nightshift:shape`), insan onayıyla | Yalnız insan onayıyla |
 | `arch/system.yaml` | Kök mimari: uygulamalar (`apps`), süreçler (`processes`), dış kaynaklar (`resources`) ve dağıtım senaryosu (`deploy`); varsa bunların tek yeri | Ana oturum, insan onayıyla (isteğe bağlı); `deploy-init` deploy bölümünü yazar | Yalnız insan onayıyla |
 | `arch/resources.yaml` | (system.yaml yokken) Dış kaynaklar (veritabanı, e-posta, ödeme…): tür, kullanan infra paketi, bağlantı anahtarları | Ana oturum, insan onayıyla (isteğe bağlı) | Yalnız insan onayıyla |
 | `arch/packages/<katman>.<paket>.yaml` | Paket kartı | `nightshift layout facts` (script); `contracts`/`notes` insan; `review` yalnız `nightshift layout review` | Yalnız `contracts` ve `notes` |
@@ -29,7 +30,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
-Temel ilke: **aynı bilgi iki dosyada durmaz.** Gereksinim `requirements.yaml`'da, niyet `flows/`'ta, karar `decisions.yaml`'da, planlı veri modeli ve veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/data.yaml`, `arch/requirements.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
+Temel ilke: **aynı bilgi iki dosyada durmaz.** Gereksinim `requirements.yaml`'da, niyet `flows/`'ta, karar `decisions.yaml`'da, planlı veri modeli ve veri sahipliği `data.yaml`'da (yoksa `architecture.yaml` `owns`), planlı lib ağacı `libs.yaml`'da, dış kaynak ve dağıtım senaryosu `system.yaml`'da (yoksa `resources.yaml` ve `architecture.yaml` `deploy:` bloğunda), geri kalan her şey koddan türetilir. Türetilen bir dosyada elle yapılan değişiklik bir sonraki `nightshift layout facts` ile silinir. Hangi dosyayı kimin yazabileceğini ayrıca koruma betikleri (guard) zorlar: alt ajanlar (writer, tester, reviewer, deployer) `arch/decisions.yaml`, `arch/product.md`, `arch/system.yaml`, `arch/data.yaml`, `arch/requirements.yaml`, `arch/libs.yaml`, `arch/baseline.json`, `.claude/plan` ve `.claude/work` dosyalarına okuma dışı Bash komutlarıyla dokunamaz, Edit/Write ile yalnız iş kaydındaki dosyalara yazabilir; `facts`, `review`, `baseline` ve `init` komutları alt ajanlara kapalıdır ([safety.md](architecture/safety.md)).
 
 ---
 
@@ -261,6 +262,29 @@ Kıyas kuralları [DM](backend/rules.md#dm-planlı-veri-modeli)'dedir. Gerçek �
 `null` verilmezse `false`'tur; kodda `nullable=` ya da `Optional[...]` / `... | None`'dan okunur. Başka tip (`bytes`, `time`, `LargeBinary`, `Annotated` takma adı, `TypeDecorator`) tahmin edilmez: alan "okunamadı" uyarısı olur, varlığı ve unique'i sayılır, tipi kıyaslanmaz; böyle alanı planda en yakın kaba tiple yaz (ör. ikili veri ve saat için `text`, yapılı veri için `json`). Taban ve mixin sınıflarının alanları `infra/` içinde tek yerde tanımlıysa okunur; tabanı dışarıdan gelen, birden çok yerde tanımlı ya da kendisi tablo olan (kalıtımlı tablo) tablonun eksik alanı ve unique'i söylenmez.
 
 **Var olan projede başlamak.** Dosyayı `entities:` satırıyla aç (dosya yokken kıyas da `migrate` taşıması da kapalıdır). Dosya varken kodda olup planda olmayan her tablo hatadır; önce her tablo için yalnız sahibini yaz (`<ad>: {feature: <sahip>}`; `owns` varsa `nightshift layout migrate` yazar), alanları sonra varlık varlık ekle: alanı olmayan varlık kıyasa girmez.
+
+---
+
+## arch/libs.yaml
+
+**Ne:** lib paketinin onaydan önceki türü ve iç ağacı. Paket kartı koddan türer; bu dosya plan kaynağıdır.
+**Kim yazar:** ana oturum, faz hazırlığında.
+**Elle düzenlenir mi:** Evet, insan onayıyla. Writer bu dosyayı değiştirmez; ağaç sapması `layout check` LA ile durur.
+
+```yaml
+libs:
+  media_plan:
+    kind: pure
+    purpose: "Adresi plana çevir"
+    files: [types.py, plan.py]
+  pricing:
+    kind: engine
+    purpose: "Fiyat motoru"
+    stages: [quote, tax]
+    files: [engine.py, ports.py, config.py, types.py, testing.py, quote/base.py, tax/rate.py]
+```
+
+`__init__.py` yazılmaz; paket kökü ve aşama kapısı örtülüdür. Saf pakette alt klasör ve `ports.py` yoktur. Motor iskeleti `engine.py`, `ports.py`, `config.py`, `types.py`, `testing.py` ister. Klasör derinliği en çok bir aşamadır. Aynı klasörde `refund.py` ile `refund_window.py` aynı kavram sayılır.
 
 ---
 

@@ -108,6 +108,60 @@ class Docs(unittest.TestCase):
         for name in ("guide.md", "architecture.md", "backend-layers.md", "getting-started.md", "workflows", "agents.md", "safety.md", "internals.md"):
             self.assertFalse((DOCS / name).exists(), f"docs/{name} yeni belgelere dağıtılmalı")
 
+    def test_shape_round_budget_matches_skill(self):
+        """Yeni ürün soru bütçesinin tek kaynağı skills/shape/SKILL.md: 5 tur, tur başına 4, toplam 20."""
+        skill = (ROOT / "skills" / "shape" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("en çok 5 tur", skill)
+        self.assertIn("toplam en çok 20", skill)
+        stale, missing = [], []
+        pages = (ROOT / "README.md", DOCS / "user-guide.md", DOCS / "before-you-start.md",
+                 DOCS / "architecture" / "internals.md", DOCS / "planning" / "new-project.md", DOCS / "commands" / "slash.md")
+        for page in pages:
+            text = page.read_text(encoding="utf-8")
+            rel = str(page.relative_to(ROOT))
+            if re.search(r"en çok dört tur|en çok 4 tur", text):
+                stale.append(rel)
+            if "5 tur" not in text:
+                missing.append(rel)
+        self.assertEqual(stale, [], "eski 4 tur bütçesi duruyor")
+        self.assertEqual(missing, [], "5 tur bütçesi yazılmamış")
+
+    def test_every_command_doc_is_listed_in_docs_map(self):
+        text = (DOCS / "README.md").read_text(encoding="utf-8")
+        missing = sorted(p.name for p in (DOCS / "commands").glob("*.md") if p.name != "README.md" and p.name not in text)
+        self.assertEqual(missing, [], "docs/README.md komut belgelerini saymıyor")
+
+    def test_every_layout_heading_is_in_the_command_index(self):
+        heads = re.findall(r"^### nightshift layout (.+)$", (DOCS / "commands" / "layout.md").read_text(encoding="utf-8"), re.M)
+        index = (DOCS / "commands" / "README.md").read_text(encoding="utf-8")
+        missing = [h for h in heads if f"`{h}`" not in index]
+        self.assertEqual(missing, [], "docs/commands/README.md layout komutunu saymıyor")
+
+    def test_cited_script_functions_exist(self):
+        """Belgedeki `scripts/x.py` `fn` ve `bin/nightshift` `fn` işaretleri o dosyada tanımlı olmalı."""
+        cite = re.compile(r"`((?:scripts/[a-z0-9_]+\.py)|bin/nightshift)` `([A-Za-z_][A-Za-z0-9_]*)`")
+        missing = []
+        for doc in [ROOT / "README.md", *DOCS.rglob("*.md")]:
+            text = doc.read_text(encoding="utf-8")
+            for rel, name in cite.findall(text):
+                path = ROOT / rel
+                body = path.read_text(encoding="utf-8") if path.exists() else ""
+                if not re.search(rf"^(?:async )?def {re.escape(name)}\b|^{re.escape(name)}\s*=", body, re.M):
+                    missing.append(f"{doc.relative_to(ROOT)} → {rel} `{name}`")
+        self.assertEqual(missing, [], "belgedeki işlev işareti kaynak dosyada yok")
+
+    def test_internals_lists_scripts_and_unit_tests(self):
+        text = (DOCS / "architecture" / "internals.md").read_text(encoding="utf-8")
+        scripts = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if p.name not in text)
+        tests = sorted(p.name for p in (ROOT / "tests").glob("test_*.py") if p.name not in text)
+        self.assertEqual(scripts, [], "docs/architecture/internals.md scripts/ dosyasını saymıyor")
+        self.assertEqual(tests, [], "docs/architecture/internals.md test dosyasını saymıyor")
+        self.assertIn("3.10, 3.11 ve 3.13", text)
+
+    def test_plugin_sources_compile(self):
+        res = subprocess.run([sys.executable, str(ROOT / "scripts" / "lint.py")], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
 class OldPython(unittest.TestCase):
     """Desteklenen en eski sürümler (3.10+) 3.12'nin f-string genişlemesini (iç içe aynı tırnak, ifadede ters bölü) tanımaz."""
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from app.config.settings import Settings
 from app.features.downloads import DownloadsService
+from app.features.downloads.wiring import make_windows
 from app.features.library import LibraryService
 from app.infra.fetcher import FetcherClient
 from app.infra.objects import ObjectsClient
@@ -32,7 +33,7 @@ def build(settings: Settings | None = None, fetcher: FetcherClient | None = None
     library = LibraryService(MediaRepo(store), objects)
     queue = JobQueue(store)
     downloads = DownloadsService(settings, DownloadsRepo(store), queue, fetcher or FetcherClient(), TranscoderClient(),
-                                 objects, library)
+                                 objects, library, make_windows())
     return Container(   # her alan kendi satırında (kayıt dosyası: yalnız satır eklenir)
         downloads=downloads,
         library=library,

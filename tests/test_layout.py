@@ -830,7 +830,7 @@ class ClientShape(unittest.TestCase):
 
     def test_pg_warns_when_secret_fields_have_no_production_gate(self):
         p = Proj(std="backend", profile="sql")
-        pg = lambda: [m for r, _, m in p.check()[1] if r == "PG"]
+        pg = lambda: [m for r, _, m in p.check()[0] + p.check()[1] if r == "PG"]
         self.assertEqual(pg(), [])                                          # sır alanı yok
         f = p.root / "src/app/config/settings.py"
         f.write_text(f.read_text().replace('    log_level: str = "INFO"\n', '    log_level: str = "INFO"\n    session_secret: str = "x"\n'))
@@ -851,7 +851,7 @@ class ClientShape(unittest.TestCase):
         f.write_text(f.read_text().replace(
             '    log_level: str = "INFO"\n',
             '    log_level: str = "INFO"\n    session_secret: str = "x"\n    api_key: str = "y"\n'))
-        pg = lambda: [m for r, _, m in p.check()[1] if r == "PG"]
+        pg = lambda: [m for r, _, m in p.check()[0] + p.check()[1] if r == "PG"]
         self.assertEqual(pg(), [])
         sysf = p.root / "arch/system.yaml"
         sysf.write_text("processes:\n  api: {runs: [interface/api]}\n  worker: {runs: [worker]}\n")
@@ -901,7 +901,7 @@ class ClientShape(unittest.TestCase):
         self.assertFalse(any(x.startswith("DEBUG") for x in got["off"]), got["off"])
         self.assertEqual(got["dev"], [])
         self.assertTrue(any(x.startswith("DEBUG") for x in got["word"]), got["word"])
-        dg = lambda: [m for r, _, m in p.check()[1] if r == "DG"]
+        dg = lambda: [m for r, _, m in p.check()[0] + p.check()[1] if r == "DG"]
         f = p.root / "src/app/config/settings.py"
         f.write_text(f.read_text().replace("    debug: bool = False            # production'da True olamaz (DG); sır alanı değildir\n", ""))
         self.assertEqual(dg(), [])
@@ -924,6 +924,29 @@ class ClientShape(unittest.TestCase):
         self.assertEqual(ex("try:\n    f()\nexcept Exception:   # noqa: BLE001 — hazır değil\n    return False\n"), [])
         self.assertEqual(ex("try:\n    f()\nexcept OSError:\n    pass\n"), [])                  # dar yakalama serbest
         self.assertEqual(ex("def f(:\n"), [])                                                   # bozuk dosya çökertmez
+
+    def test_ew_worker_swallow_is_error_and_noqa_does_not_exempt(self):
+        src = "try:\n    f()\nexcept Exception:\n    pass\n"
+        err, warn = lay.except_violations({"worker/app.py": src})
+        self.assertTrue(any(r == "EW" for r, _, _ in err), err)
+        self.assertEqual(warn, [])
+        src2 = "try:\n    f()\nexcept Exception:  # noqa: BLE001 — x\n    pass\n"
+        err2, _ = lay.except_violations({"worker/app.py": src2})
+        self.assertTrue(any(r == "EW" for r, _, _ in err2), err2)
+        logged = "try:\n    f()\nexcept Exception:\n    log.exception('x')\n"
+        self.assertEqual(lay.except_violations({"worker/app.py": logged})[0], [])
+
+    def test_ph_rejects_sha256_password_hash_and_accepts_argon2(self):
+        red = {"lib/passwords/hashing.py": "import hashlib\ndef hash_password(p):\n    return hashlib.sha256(p.encode()).hexdigest()\n"}
+        self.assertTrue(any(r == "PH" for r, _, _ in lay.password_violations(red)), red)
+        green = {"lib/passwords/hashing.py": "from argon2 import PasswordHasher\ndef hash_password(p):\n    return PasswordHasher().hash(p)\n"}
+        self.assertEqual(lay.password_violations(green), [])
+
+    def test_sql_concat_is_c1(self):
+        red = {"features/x/service.py": "def f(q):\n    db.execute(f'SELECT {q}')\n"}
+        self.assertTrue(any(r == "C1" for r, _, _ in lay.sql_concat_violations(red)))
+        green = {"features/x/service.py": "def f(q):\n    db.execute('SELECT id FROM t WHERE q = :q', {'q': q})\n"}
+        self.assertEqual(lay.sql_concat_violations(green), [])
 
     def test_retry_after_parser(self):
         import types
@@ -1515,7 +1538,7 @@ class SystemYaml(unittest.TestCase):
 
 
 class LibRules(unittest.TestCase):
-    """0.8.0 lib kuralları: L1 saflık, L2 dış paket, L3 paket kökü, LK test çifti, L4 motor katmanı, LY döngü, LT tip yolu, SZ, C2L."""
+    """0.8.0 lib kuralları: L1 saflık, L2 dış paket, L3 paket kökü, LK test çifti, L4 motor katmanı, LY döngü, LS durumsuz, LD degraded, LP yutma, LT tip yolu, SZ, C2L."""
     def setUp(self):
         self.p = Proj("chatbot")
         build_backend(self.p)
@@ -1531,7 +1554,22 @@ class LibRules(unittest.TestCase):
 
     def test_clean_scaffold_has_no_lib_findings(self):
         e, w = self.p.check()
-        self.assertEqual([x for x in e + w if x[0] in ("L1", "L2", "L3", "L4", "LK", "LY", "LT", "C2L")], [])
+        self.assertEqual([x for x in e + w if x[0] in ("L1", "L2", "L3", "L4", "LK", "LY", "LS", "LD", "LP", "LT", "C2L", "LA")], [])
+
+    def test_planned_lib_tree_must_match_code(self):
+        self.assertEqual(self.found("LA"), [])
+        self.p.write("arch/libs.yaml",
+                     "libs:\n  chat_engine:\n    kind: pure\n    purpose: \"Sohbet kararı\"\n    files: [types.py]\n")
+        self.assertEqual(self.found("LA"), [])
+        self.p.write(f"{self.lib}/extra.py", "X = 1\n")
+        self.assertTrue(any("extra.py kodda var, planda yok" in x for x in self.found("LA")), self.found("LA"))
+        (self.p.root / f"{self.lib}/extra.py").unlink()
+        (self.p.root / f"{self.lib}/types.py").unlink()
+        self.assertTrue(any("types.py planda var, kodda yok" in x for x in self.found("LA")), self.found("LA"))
+        (self.p.root / "arch/libs.yaml").write_text(
+            "libs:\n  chat_engine:\n    kind: pure\n    purpose: \"Sohbet kararı\"\n"
+            "    files: [types.py, quote/base/deep.py]\n")
+        self.assertTrue(any("derin klasör" in x for x in self.found("LA")), self.found("LA"))
 
     def test_purity_resolves_aliases(self):
         cases = {
@@ -1588,11 +1626,35 @@ class LibRules(unittest.TestCase):
         self.p.write(f"{self.lib}/scoring/core.py", "from .. import ChatEngineEngine\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
         self.assertTrue(any("paket kökünü" in x for x in self.found("L4")))
         self.p.write(f"{self.lib}/scoring/core.py", "from ..rules import rules_fn\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
-        self.assertTrue(any("rules → scoring → rules" in x or "scoring → rules → scoring" in x for x in self.found("LY", errors=False)))
+        self.assertTrue(any("rules → scoring → rules" in x or "scoring → rules → scoring" in x for x in self.found("LY")))
         self.p.write(f"{self.lib}/scoring/core.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from ..rules import rules_fn\n\ndef scoring_fn(x: int) -> int:\n    return x\n")
-        self.assertEqual(self.found("LY", errors=False), [])
+        self.assertEqual(self.found("LY"), [])
         self.p.write(f"{self.lib}/text.py", "from .rules import rules_fn\n")
         self.assertTrue(any("kök yardımcısı" in x for x in self.found("L4")))
+
+    def test_engine_state_degraded_and_swallow(self):
+        self.p.write(f"{self.lib}/ports.py", "from typing import Protocol\n\nclass Clock(Protocol):\n    def now(self) -> str: ...\n")
+        self.p.write(f"{self.lib}/types.py", "from dataclasses import dataclass\n\n@dataclass\nclass Out:\n    ok: bool\n")
+        self.p.write(f"{self.lib}/engine.py",
+                     "from .types import Out\n\nclass ChatEngineEngine:\n    def __init__(self) -> None:\n        self.n = 0\n"
+                     "    def run(self, x: int) -> Out:\n        self.n = x\n        try:\n            return Out(ok=True)\n"
+                     "        except Exception:\n            return Out(ok=False)\n")
+        self.p.write(f"{self.lib}/__init__.py",
+                     '"""Sohbet motoru."""\nfrom .engine import ChatEngineEngine\n\n__all__ = ["ChatEngineEngine"]\n')
+        self.assertTrue(any("self alanına" in x for x in self.found("LS")), self.found("LS"))
+        self.assertTrue(any("degraded" in x for x in self.found("LD")), self.found("LD"))
+        self.assertTrue(any("geniş yakalama" in x for x in self.found("LP")), self.found("LP"))
+        self.p.write(f"{self.lib}/types.py",
+                     "from dataclasses import dataclass, field\nfrom datetime import datetime\n\n"
+                     "@dataclass\nclass Degraded:\n    step: str\n    error: str\n\n"
+                     "@dataclass\nclass Out:\n    value: int\n    as_of: datetime\n"
+                     "    degraded: list[Degraded] = field(default_factory=list)\n")
+        self.p.write(f"{self.lib}/engine.py",
+                     "from datetime import datetime\nfrom .types import Out\n\nclass ChatEngineEngine:\n"
+                     "    def run(self, x: int) -> Out:\n        return Out(value=x, as_of=datetime(2020, 1, 1))\n")
+        self.assertEqual(self.found("LS"), [])
+        self.assertEqual(self.found("LD"), [])
+        self.assertEqual(self.found("LP"), [])
 
     def test_type_path_and_signature(self):
         self.p.write(f"{self.lib}/types.py", "from pydantic import BaseModel\n\nclass Verdict(BaseModel):\n    ok: bool\n")
@@ -1602,7 +1664,7 @@ class LibRules(unittest.TestCase):
         self.p.write("src/app/features/chat/service.py", "from app.features.conversations import Verdict\n")
         kinds = sorted(x.split("(")[0] for x in self.found("LT", errors=False))
         self.assertEqual(len(kinds), 2, kinds)
-        self.assertTrue(any("parse" in x and "Any" in x for x in self.found("C2L", errors=False)))
+        self.assertTrue(any("parse" in x and "Any" in x for x in self.found("C2L")))
 
     def test_review_regressions(self):
         self.p.write(f"{self.lib}/codes.py", "from http import HTTPStatus\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import socket\n\n"
@@ -1621,7 +1683,7 @@ class LibRules(unittest.TestCase):
                      "@dataclass\nclass Rights:\n    n: int\n\ndef merge(m: Mapping[str, Rights]) -> dict[str, Rights]:\n    return dict(m)\n\n"
                      "def raw(m: Mapping, x: dict[str, Any]) -> None:\n    pass\n")
         self.p.write(f"{self.lib}/__init__.py", '"""x"""\nfrom .meters import merge, raw\n\n__all__ = ["merge", "raw"]\n')
-        msgs = self.found("C2L", errors=False)
+        msgs = self.found("C2L")
         self.assertFalse(any("merge" in m for m in msgs), msgs)
         self.assertTrue(any("raw" in m and "Mapping" in m and "Any" in m for m in msgs), msgs)
 
@@ -1780,8 +1842,26 @@ class AppsJobGate(unittest.TestCase):
     def git(self, *a, cwd=None):
         return subprocess.run(["git", *a], cwd=cwd or self.root, env=self.env, capture_output=True, text=True)
 
+    def plant_gates(self, ident, *gates, cwd=None, rc=0):
+        wt = cwd or self.wt
+        head = self.git("rev-parse", "HEAD", cwd=wt).stdout.strip()
+        p = self.root / ".claude" / "work" / "events.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            for g in gates:
+                fh.write(json.dumps({"t": "2020-01-01T00:00:00", "who": "tester", "item": ident, "event": "gate",
+                                     "data": {"gate": g, "commit": head, "rc": rc, "dirty": 0}}, ensure_ascii=False) + "\n")
+
     def ns(self, *a):
-        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), *a], cwd=self.root, env=self.env,
+        args = list(a)
+        if args[:1] == ["report"] and "--role" in args:
+            role = args[args.index("--role") + 1] if args.index("--role") + 1 < len(args) else ""
+            if role == "tester":
+                passes = [args[i + 1].partition("=")[0] for i, x in enumerate(args)
+                          if x == "--gate" and i + 1 < len(args) and args[i + 1].partition("=")[2].split(":")[0] == "pass"]
+                if passes:
+                    self.plant_gates(args[1], *passes)
+        return subprocess.run([sys.executable, str(PKG / "bin" / "nightshift"), *args], cwd=self.root, env=self.env,
                               capture_output=True, text=True)
 
     def open_job(self, *files):
@@ -1920,7 +2000,7 @@ class AppsJobGate(unittest.TestCase):
 
     def bind(self, line):
         f = self.root / "backend/src/app/config/limits.py"
-        f.write_text(f'"""Sınırlar."""\n{line}\n')
+        f.write_text(f'"""Sınırlar."""\n\n{line}\n')
 
     def test_openapi_derives_in_out_and_keeps_the_contract_id(self):
         doc = lay.derive_openapi({
@@ -1944,7 +2024,8 @@ class AppsJobGate(unittest.TestCase):
         self.write_contract()
         self.bind("LIMIT = 2000  # contract: feed.members.limit")
         out = self.ns("layout", "check", "--in", "backend").stdout
-        self.assertNotIn("[CT]", out, out)
+        self.assertNotIn("feed.members.limit kodda", out, out)
+        self.assertNotIn("sözleşme kuralı yok", out, out)
         self.bind("LIMIT = 500  # contract: feed.members.limit")
         res = self.ns("layout", "check", "--in", "backend")
         self.assertEqual(res.returncode, 1, res.stdout)
@@ -1960,7 +2041,8 @@ class AppsJobGate(unittest.TestCase):
         (self.root / "backend/arch/contracts/feed.yaml").unlink()
         self.bind("LIMIT = 500  # contract: feed.items.limit")
         out = self.ns("layout", "check", "--in", "backend").stdout
-        self.assertNotIn("[CT]", out, out)
+        self.assertNotIn("feed.items.limit kodda", out, out)
+        self.assertNotIn("sözleşme kuralı yok", out, out)
 
     def test_contract_values_compare_as_numbers_and_urls_do_not_break_the_comment(self):
         self.write_contract(rules="members.limit: 2000\n  url: https://x.test/a#b")

@@ -5,7 +5,7 @@ profile: nosql          # nosql | sql
 root: src/app           # kaynak kökü; son klasör adı paket adıdır
 inventory:
   infra: [store, fetcher, transcoder, objects]
-  lib: [media_plan]
+  lib: [media_plan, windows]
   features: [downloads, library]          # soldaki feature yalnız sağındakileri import edebilir
   interface: [http, api]
 owns:

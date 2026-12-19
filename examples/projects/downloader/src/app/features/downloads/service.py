@@ -5,6 +5,7 @@ from app.infra.objects import ObjectsClient
 from app.infra.store import Download, DownloadsRepo, JobQueue
 from app.infra.transcoder import TranscoderClient
 from app.lib.media_plan import PlanError, make_plan
+from app.lib.windows import WindowEngine, WindowRequest
 
 from .errors import DownloadsError
 from .errors import DownloadsErrorCode as Code
@@ -19,7 +20,8 @@ def _out(row: Download) -> DownloadOut:
 
 class DownloadsService:
     def __init__(self, settings: Settings, downloads: DownloadsRepo, queue: JobQueue, fetcher: FetcherClient,
-                 transcoder: TranscoderClient, objects: ObjectsClient, library: LibraryService) -> None:
+                 transcoder: TranscoderClient, objects: ObjectsClient, library: LibraryService,
+                 windows: WindowEngine) -> None:
         self.settings = settings
         self.downloads = downloads
         self.queue = queue
@@ -27,6 +29,7 @@ class DownloadsService:
         self.transcoder = transcoder
         self.objects = objects
         self.library = library
+        self.windows = windows
 
     async def request(self, data: DownloadIn) -> DownloadOut:
         try:
@@ -40,7 +43,8 @@ class DownloadsService:
             info = await self.fetcher.probe(plan.url)
         except FetchError:
             raise DownloadsError(Code.invalid_url) from None
-        if info.seconds > self.settings.max_seconds:
+        window = self.windows.evaluate(WindowRequest(seconds=info.seconds, limit=self.settings.max_seconds))
+        if not window.allowed:
             raise DownloadsError(Code.too_long)
         row = await self.downloads.add(Download(url=plan.url, title=info.title, seconds=info.seconds, format=plan.format))
         await self.queue.push(JOB_KIND, row.id)
@@ -58,9 +62,14 @@ class DownloadsService:
             row.status, row.error = "failed", Code.fetch_failed.value
             await self.downloads.save(row)
             raise DownloadsError(Code.fetch_failed) from None
-        data = await self.transcoder.convert(raw, row.format)
-        key = await self.objects.put(f"{download_id}.{row.format}", data)
-        media = await self.library.add(MediaIn(title=row.title, key=key, seconds=row.seconds))
+        try:
+            data = await self.transcoder.convert(raw, row.format)
+            key = await self.objects.put(f"{download_id}.{row.format}", data)
+            media = await self.library.add(MediaIn(title=row.title, key=key, seconds=row.seconds))
+        except Exception:
+            row.status, row.error = "failed", Code.fetch_failed.value
+            await self.downloads.save(row)
+            raise
         row.status, row.media_id = "done", media.id
         await self.downloads.save(row)
 

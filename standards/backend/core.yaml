@@ -117,7 +117,8 @@ contract:
 # lib katmanı (bkz. README "Bir lib paketi nasıl yazılır"). Proje genişletemez; yalnız exceptions (L1) ve lib.external (L2) yazar.
 #   L1 saflık: aşağıdaki modüller import edilmez, adlar kullanılmaz (takma adlar çözülür), metotlar çağrılmaz (hata).
 #   L2 dış paket: standart kütüphane ve external dışındaki paket (hata). L3 başka katman lib'e yalnız paket kökünden (hata).
-#   L4 motor katmanı (hata), LK testing.py üretimde yok (hata), LY lib içi döngü, LT tip yolu, SZ boyut, C2L açık imza (uyarı).
+#   L4 motor katmanı (hata), LK testing.py üretimde yok (hata), LY lib içi döngü (hata).
+#   LS durumsuz cephe, LD degraded listesi, LP motor geniş yutma (hata). LT tip yolu, SZ boyut (uyarı); C2L açık imza (hata).
 lib_rules:
   modules:
     random: rastgelelik

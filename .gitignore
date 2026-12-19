@@ -22,6 +22,9 @@ dist/
 .claude/discover/
 .claude/worktrees/
 
+# Yerel araştırma notları depoya girmez
+research_notes/
+
 # Ölçüm koşuları ve sırlar
 benchmarks/runs/
 .env

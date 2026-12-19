@@ -56,7 +56,25 @@ class Repo:
         self.git("add", "-A", cwd=cwd)
         self.git("commit", "-q", "--allow-empty", "-m", msg, cwd=cwd)
 
+    def plant_gates(self, work, *gates, cwd=None, rc=0):
+        wt = cwd or self.wt(work)
+        head = self.git("rev-parse", "HEAD", cwd=wt).strip()
+        p = self.root / ".claude" / "work" / "events.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as fh:
+            for g in gates:
+                fh.write(json.dumps({"t": "2020-01-01T00:00:00", "who": "tester", "item": work, "event": "gate",
+                                     "data": {"gate": g, "commit": head, "rc": rc, "dirty": 0}}, ensure_ascii=False) + "\n")
+
     def nightshift(self, *args, cwd=None, ok=True):
+        args = list(args)
+        if args[:1] == ["report"] and "--role" in args:
+            role = args[args.index("--role") + 1] if args.index("--role") + 1 < len(args) else ""
+            if role == "tester":
+                passes = [args[i + 1].partition("=")[0] for i, a in enumerate(args)
+                          if a == "--gate" and i + 1 < len(args) and args[i + 1].partition("=")[2].split(":")[0] == "pass"]
+                if passes:
+                    self.plant_gates(args[1], *passes, cwd=cwd)
         res = subprocess.run([sys.executable, str(NIGHTSHIFT), *args], cwd=cwd or self.root, env=self.env, capture_output=True, text=True)
         if ok and res.returncode != 0:
             raise AssertionError(f"nightshift {' '.join(args)} -> {res.returncode}\n{res.stdout}{res.stderr}")
@@ -1977,6 +1995,68 @@ class AutonomousPlan(unittest.TestCase):
         r.commit("karar")
         r.out("plan", "approve", "P1", "--why", "evet")
 
+    def test_lib_tree_is_previewed_and_required_before_approval(self):
+        r = Repo()
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "Plan", "--activate")
+        r.out("plan", "add", "P1", "--title", "Medya planı", "--touch", "lib/media_plan")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("lib/media_plan", preview)
+        self.assertIn("pure", preview)
+        self.assertIn("plan.py", preview)
+        self.assertIn("onay: hazır", preview)
+        r.out("plan", "approve", "P1", "--why", "evet")
+        (r.root / "arch/libs.yaml").unlink()
+        r.commit("ağaç yok")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("lib/media_plan: ağaç yok", preview)
+        self.assertIn("onay: durur", preview)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("ağaç yok", res.stderr)
+        (r.root / "arch/libs.yaml").write_text(
+            "libs:\n  media_plan:\n    kind: pure\n    purpose: \"Adresi plana çevir\"\n"
+            "    files: [plan.py, plan_cap.py]\n")
+        r.commit("bölünmüş kavram")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("aynı kavram", preview)
+        self.assertIn("onay: durur", preview)
+        (r.root / "arch/libs.yaml").write_text(
+            "libs:\n  media_plan:\n    kind: engine\n    purpose: \"Adresi plana çevir\"\n"
+            "    stages: [quote]\n"
+            "    files: [engine.py, ports.py, config.py, types.py, testing.py, quote/base/deep.py]\n")
+        r.commit("derin klasör")
+        self.assertIn("derin klasör", r.out("plan", "preview", "P1", "--depth", "hepsi"))
+
+    def test_two_checked_flows_need_the_decision_in_lib(self):
+        r = Repo()
+        (r.root / "arch/requirements.yaml").write_text(
+            "actors: [user]\nrequirements:\n"
+            "  - {id: FR-0001, feature: downloads, actor: user, does: \"indirir\", writes: [downloads], phase: P1}\n"
+            "  - {id: FR-0002, feature: downloads, actor: user, does: \"iptal eder\", writes: [downloads], phase: P1}\n")
+        (r.root / "arch/flows/downloads/downloads.yaml").write_text(
+            "request:\n  satisfies: [FR-0001]\n  entry: POST /v1/downloads\n  service: DownloadsService.request\n"
+            "  steps:\n    - {check: \"url\", raises: \"bad\"}\n"
+            "  outcomes:\n    ok: {returns: None, test: test_ok}\n"
+            "cancel:\n  satisfies: [FR-0002]\n  entry: POST /v1/downloads/{id}/cancel\n  service: DownloadsService.cancel\n"
+            "  steps:\n    - {check: \"row\", raises: \"missing\"}\n"
+            "  outcomes:\n    ok: {returns: None, test: test_cancel}\n")
+        r.commit("iki akış")
+        r.out("plan", "init")
+        r.commit("plan")
+        r.out("plan", "phase", "P1", "--title", "İndirme", "--activate")
+        r.out("plan", "slice", "P1", "downloads")
+        r.out("plan", "add", "P1", "--title", "Yüzey api", "--touch", "interface/api",
+              "--flow", "downloads.downloads.request", "--flow", "downloads.downloads.cancel", "--after", "P1-F01")
+        (r.root / "arch/data.yaml").write_text("entities:\n  downloads: {feature: downloads}\n")
+        r.commit("görev")
+        preview = r.out("plan", "preview", "P1", "--depth", "hepsi")
+        self.assertIn("karar lib'de olmalı", preview)
+        self.assertIn("onay: durur", preview)
+        res = r.nightshift("plan", "approve", "P1", "--why", "evet", ok=False)
+        self.assertIn("karar lib'de olmalı", res.stderr)
+
     def test_scope_exemption_needs_every_touched_approval_area_and_a_clean_plan(self):
         two = RISKY.replace("risk:\n  C0:", "  plans:\n    paths: [\"src/app/lib/media_plan/**\"]\n    rules: .claude/rules/backend.md\n"
                             "    risk: C3\n    test: [\"true\"]\nrisk:\n  C0:", 1)
@@ -2495,6 +2575,9 @@ class AutonomousPlan(unittest.TestCase):
         r.out("plan", "phase", "P1", "--title", "Plan", "--activate")
         r.out("plan", "add", "P1", "--title", "Sınır", "--touch", "lib/media_plan")
         r.out("plan", "approve", "P1", "--why", "evet")
+        tree = r.root / "arch/libs.yaml"
+        tree.write_text(tree.read_text().replace("files: [types.py, plan.py]", "files: [types.py, plan.py, cap.py]"))
+        r.commit("ağaç")
         r.out("take", "P1-L01")
         wt = r.wt("W-0001")
         (wt / "src/app/lib/media_plan/cap.py").write_text("def capped(n: int) -> int:\n    if n < 0:\n        raise ValueError(n)\n    return n\n")
@@ -2511,11 +2594,13 @@ class AutonomousPlan(unittest.TestCase):
         self.assertEqual(run(), [])                                                   # C0 onay istemez: mutasyon yok
         own = r.root / ".claude/ownership.yaml"
         own.write_text(own.read_text().replace("C0: {review: false, approval: false}", "C0: {review: true, approval: true}"))
-        lines = run()
-        self.assertRegex(lines[0], r"^mutasyon: \d+ denendi, \d+ öldü, \d+ yaşadı · [0-9a-f]{10}'den beri değişen fonksiyonlar")
-        self.assertIn("  yaşadı  src/app/lib/media_plan/cap.py:2  capped: `n < 0` → `n <= 0`", lines)
-        self.assertIn("  yaşadı  src/app/lib/media_plan/cap.py:3  capped: `raise ValueError(n)` → `pass`", lines)   # negatif sınanmıyor
-        self.assertFalse([x for x in lines if "plan.py" in x])                       # fazın değiştirmediği fonksiyon denenmez
+        with self.assertRaises(core.Refuse) as ctx:
+            run()
+        text = str(ctx.exception)
+        self.assertIn("yaşayan mutasyon", text)
+        self.assertIn("src/app/lib/media_plan/cap.py:2  capped: `n < 0` → `n <= 0`", text)
+        self.assertIn("src/app/lib/media_plan/cap.py:3  capped: `raise ValueError(n)` → `pass`", text)   # negatif sınanmıyor
+        self.assertNotIn("plan.py", text)                                            # fazın değiştirmediği fonksiyon denenmez
         own.write_text(own.read_text().replace("version: 1\n", "version: 1\nmutation_limit: 0\n"))
         self.assertEqual(run(), [])                                                   # kapatılabilir
 

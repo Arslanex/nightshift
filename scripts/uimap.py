@@ -10,7 +10,8 @@ kaynağı birbirine bağlar:
 Kodlar: U0 şema, U1 backend'de olmayan uç, U2 karşılanmayan/fazla hata kodu, U3 metni olmayan
 kod, U4 api.ts ile sözleşme uyuşmazlığı, U5 bulunamayan test, U6 sayfa verisi, U7 sözleşmesiz widget,
 U8 hata kodu testi kodu üretmiyor ya da metni denetlemiyor (sezgisel), U9 emit/useEvent ile
-sözleşmenin emits/listens'i uyuşmuyor, U10 yayınlayanı olmayan olay dinleniyor (dinleyeni olmayan yayın uyarı).
+sözleşmenin emits/listens'i uyuşmuyor, U10 yayınlayanı olmayan olay dinleniyor (dinleyeni olmayan yayın uyarı),
+U12 shared/api yanıtı `as T` ile şemasız kabul ediliyor.
 """
 from __future__ import annotations
 
@@ -48,6 +49,22 @@ def api_calls(text: str) -> list[str]:
     text = re.sub(r"(?m)^\s*//.*$", "", text)
     return list(dict.fromkeys(f"{_HELPER[m.group(1)]} {norm_path(m.group(3))}" for m in _CALL.finditer(text)
                               if m.group(3).startswith("/")))
+
+
+_AS_T = re.compile(r"\bas\s+T\b")
+_PARSE = re.compile(r"\.parse\s*(?:<[^>]*>)?\s*\(")
+
+
+def schema_cast_violations(files: dict[str, str]) -> list[tuple[str, str, str]]:
+    """U12: shared/api yanıtı `as T` ile doğrulamadan kabul ediyor ve .parse yok."""
+    out: list[tuple[str, str, str]] = []
+    for rel, text in sorted(files.items()):
+        path = rel.replace("\\", "/")
+        if "shared/api/" not in path and not path.endswith("shared/api.ts"):
+            continue
+        if _AS_T.search(text) and not _PARSE.search(text):
+            out.append(("U12", rel, "yanıt `as T` ile doğrulanmadan kabul ediliyor; zod/valibot parse veya schema.parse kullan"))
+    return out
 
 
 _DYNAMIC = re.compile(r"""\b(get|post|put|patch|del)\s*(?:<[^()]*?>)?\(\s*(?!['"`])(?=\S)(?!\))""")
