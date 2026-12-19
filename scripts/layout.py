@@ -354,14 +354,34 @@ def _load(name: str):
     return _MODULES[name]
 
 
+class _LiveHost:
+    """layout globals: testler modülü sys.modules'e koymadan yüklese de güncel adları verir."""
+
+    def __getattribute__(self, name: str):
+        if name in {"__doc__", "__file__", "__name__"}:
+            try:
+                return globals()[name]
+            except KeyError as exc:
+                raise AttributeError(name) from exc
+        return object.__getattribute__(self, name)
+
+    def __getattr__(self, name: str):
+        try:
+            return globals()[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    def __setattr__(self, name: str, value) -> None:
+        globals()[name] = value
+
+
+_HOST = _LiveHost()
+
+
 def layout_host():
-    """Bu layout modülü; testler sys.modules'e koymadan yüklediği için gerekirse globals kopyası."""
+    """Bu layout modülü; testler sys.modules'e koymadan yüklediği için canlı konak."""
     host = sys.modules.get(__name__)
-    if host is not None:
-        return host
-    host = type(sys)("nightshift_layout_host")
-    host.__dict__.update(globals())
-    return host
+    return host if host is not None else _HOST
 
 
 def _bind_engine(name: str):
@@ -402,53 +422,7 @@ def reqs_engine():
     return _bind_engine("reqs")
 
 
-def satisfies_map(project: Path) -> dict[str, list[str]]:
-    return reqs_engine().satisfies_map(project)
-
-
-def fr_errors(project: Path, cfg: "Cfg | None" = None) -> list[tuple[set[str], str]]:
-    return reqs_engine().fr_errors(project, cfg)
-
-
-def requirement_problems(project: Path, cfg: "Cfg | None" = None) -> tuple[list[Violation], list[Violation]]:
-    return reqs_engine().requirement_problems(project, cfg)
-
-
-def meaning_warnings(cfg: Cfg) -> list[Violation]:
-    return reqs_engine().meaning_warnings(cfg)
-
-
-def evidence(project: Path, phase: str | None = None, pkg: str | None = None, ops: bool = True) -> dict:
-    return reqs_engine().evidence(project, phase, pkg, ops)
-
-
-def evidence_lines(ev: dict) -> list[str]:
-    return reqs_engine().evidence_lines(ev)
-
-
 # ── Mutasyon (etkinlik seviyesi, D5) ──────────────────────────────────────────────────────────
-def mutants(src: str, lines: set[int] | None = None) -> list[dict]:
-    return mutate_engine().mutants(src, lines)
-
-
-def changed_lines(cfg: Cfg, rel: str, since: str) -> set[int] | None:
-    return mutate_engine().changed_lines(cfg, rel, since)
-
-
-def restore_mutation(cfg: Cfg) -> str | None:
-    return mutate_engine().restore_mutation(cfg)
-
-
-def mutate(project: Path, targets: list[str], since: str | None = None, limit: int = 20, minutes: float = 10) -> dict:
-    return mutate_engine().mutate(project, targets, since, limit, minutes)
-
-
-def mutate_lines(r: dict) -> list[str]:
-    return mutate_engine().mutate_lines(r)
-
-
-def reqs_summary(project: Path, phase: str | None = None) -> list[str]:
-    return reqs_engine().reqs_summary(project, phase)
 
 
 def system():
@@ -461,129 +435,12 @@ def data_engine():
     return _bind_engine("data")
 
 
-def deploy_source(project: Path) -> tuple[Path, object]:
-    return data_engine().deploy_source(project)
-
-
-def resource_file(project: Path) -> str:
-    return data_engine().resource_file(project)
-
-
-def read_resources(project: Path) -> tuple[dict | None, str | None]:
-    return data_engine().read_resources(project)
-
-
-def resource_inputs(cfg: Cfg, files: dict[str, str]):
-    return data_engine().resource_inputs(cfg, files)
-
-
-def resource_warnings(cfg: Cfg, files: dict[str, str], inputs=None) -> list[Violation]:
-    return data_engine().resource_warnings(cfg, files, inputs)
-
-
 def migrate_engine():
     """Taşıma (scripts/migrate.py)."""
     return _bind_engine("migrate")
 
 
-def migrate(project: Path, dry: bool) -> list[str]:
-    return migrate_engine().migrate(project, dry)
-
-
-def surface_move(project: Path, writes: dict) -> tuple[list[tuple[Path, Path]], list[str]]:
-    return migrate_engine().surface_move(project, writes)
-
-
-def owns_move(project: Path, writes: dict) -> list[str]:
-    return migrate_engine().owns_move(project, writes)
-
-
-def apply_writes(writes: dict, move: list[tuple[Path, Path]]) -> None:
-    migrate_engine().apply_writes(writes, move)
-
-
-def migration_move(project: Path, writes: dict) -> tuple[list[tuple[Path, Path]], list[str]]:
-    return migrate_engine().migration_move(project, writes)
-
-
-def ini_get(text: str, key: str) -> str | None:
-    return migrate_engine().ini_get(text, key)
-
-
-def ini_set(text: str | None, key: str, value: str) -> str | None:
-    return migrate_engine().ini_set(text, key, value)
-
-
 RUNTIME = "arch/runtime.yaml"
-
-
-def runtime_processes(project: Path) -> set[str] | None:
-    return data_engine().runtime_processes(project)
-
-
-def system_map_violations(cfg: Cfg) -> tuple[list[Violation], list[Violation]]:
-    return data_engine().system_map_violations(cfg)
-
-
-def system_map(cfg: Cfg) -> list[str]:
-    return data_engine().system_map(cfg)
-
-
-def infra_brief(project: Path, files: list[str], work: str = "<iş>") -> list[str]:
-    return data_engine().infra_brief(project, files, work)
-
-
-def plan_brief(project: Path, files: list[str], flows: list[str], work: str = "<iş>") -> list[str]:
-    return data_engine().plan_brief(project, files, flows, work)
-
-
-def data_gaps(project: Path, data: dict) -> tuple[list[str], list[str], list[str]]:
-    return data_engine().data_gaps(project, data)
-
-
-def draft_data(project: Path) -> str:
-    return data_engine().draft_data(project)
-
-
-def edit_list(text: str, block: str, layer: str, change) -> str | None:
-    return data_engine().edit_list(text, block, layer, change)
-
-
-def resource_add(project: Path, name: str, kind: str, vias: list[str], envs: list[str], decision: str | None,
-                 dry: bool) -> list[str]:
-    return data_engine().resource_add(project, name, kind, vias, envs, decision, dry)
-
-
-def decision_problems(project: Path) -> tuple[list[Violation], list[Violation]]:
-    return data_engine().decision_problems(project)
-
-
-def phase_due(project: Path, pid: str):
-    return data_engine().phase_due(project, pid)
-
-
-def code_models(cfg: Cfg) -> tuple[list[dict], list[str]]:
-    return data_engine().code_models(cfg)
-
-
-def migration_gap(cfg: Cfg, files: list[str]) -> str | None:
-    return data_engine().migration_gap(cfg, files)
-
-
-def alembic_check_missing(cfg: Cfg) -> str | None:
-    return data_engine().alembic_check_missing(cfg)
-
-
-def data_problems(cfg: Cfg, phase: str | None = None) -> tuple[list[Violation], list[Violation]]:
-    return data_engine().data_problems(cfg, phase)
-
-
-def data_diff(project: Path, phase: str | None = None) -> tuple[list[str], int]:
-    return data_engine().data_diff(project, phase)
-
-
-def compose_services(project: Path) -> list[tuple[str, dict]]:
-    return data_engine().compose_services(project)
 
 
 _UIMAP = None
@@ -751,166 +608,6 @@ def rules_engine():
     return _bind_engine("rules")
 
 
-def name_violations(cfg: Cfg, rel: str) -> list[Violation]:
-    return rules_engine().name_violations(cfg, rel)
-
-
-def placement_violations(cfg: Cfg, rels: list[str], whole: bool = True) -> list[Violation]:
-    return rules_engine().placement_violations(cfg, rels, whole)
-
-
-def exact_exists(path: Path) -> bool:
-    return rules_engine().exact_exists(path)
-
-
-def py_imports(cfg: Cfg, rel: str, text: str) -> list[tuple[str, str]]:
-    return rules_engine().py_imports(cfg, rel, text)
-
-
-def ts_imports(cfg: Cfg, rel: str, text: str) -> list[tuple[str, str]]:
-    return rules_engine().ts_imports(cfg, rel, text)
-
-
-def excepted(cfg: Cfg, rel: str, target: str) -> bool:
-    return rules_engine().excepted(cfg, rel, target)
-
-
-def import_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().import_violations(cfg, files)
-
-
-def migration_root(cfg: Cfg) -> str | None:
-    return rules_engine().migration_root(cfg)
-
-
-def alembic_ini(cfg: Cfg) -> Path | None:
-    return rules_engine().alembic_ini(cfg)
-
-
-def walk_own(project: Path):
-    return rules_engine().walk_own(project)
-
-
-def app_home(cfg: Cfg) -> Path:
-    return rules_engine().app_home(cfg)
-
-
-def alembic_ini_text(cfg: Cfg, home: Path) -> str:
-    return rules_engine().alembic_ini_text(cfg, home)
-
-
-def inner_migration_dirs(cfg: Cfg) -> list[Path]:
-    return rules_engine().inner_migration_dirs(cfg)
-
-
-def outside_migrations(cfg: Cfg) -> dict[str, str]:
-    return rules_engine().outside_migrations(cfg)
-
-
-def tenancy(project: Path) -> tuple[str | None, str | None]:
-    return rules_engine().tenancy(project)
-
-
-def migration_warnings(files: dict[str, str], outside: dict[str, str] | None = None, tenancy_choice: str | None = None, roles: bool = False) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().migration_warnings(files, outside, tenancy_choice, roles)
-
-
-def core_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().core_warnings(cfg, files)
-
-
-def except_violations(files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().except_violations(files)
-
-
-def except_warnings(files: dict[str, str]) -> list[Violation]:
-    return rules_engine().except_warnings(files)
-
-
-def password_violations(files: dict[str, str]) -> list[Violation]:
-    return rules_engine().password_violations(files)
-
-
-def sql_concat_violations(files: dict[str, str]) -> list[Violation]:
-    return rules_engine().sql_concat_violations(files)
-
-
-def sensitive_lib_contract_errors(cfg: 'Cfg', files: dict[str, str]) -> list[Violation]:
-    return rules_engine().sensitive_lib_contract_errors(cfg, files)
-
-
-def api_schema_violations(files: dict[str, str]) -> list[Violation]:
-    return rules_engine().api_schema_violations(files)
-
-
-def git_toplevel(path: Path) -> Path | None:
-    return rules_engine().git_toplevel(path)
-
-
-def contract_rules(project: Path) -> tuple[dict[str, object], set[str], list[str]]:
-    return rules_engine().contract_rules(project)
-
-
-def contract_binding_problems(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().contract_binding_problems(cfg, files)
-
-
-def production_gate_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().production_gate_warnings(cfg, files)
-
-
-def debug_gate_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().debug_gate_warnings(cfg, files)
-
-
-def process_secret_warnings(cfg: Cfg, secrets: list[str]) -> list[Violation]:
-    return rules_engine().process_secret_warnings(cfg, secrets)
-
-
-def client_roles(cfg: Cfg) -> dict[str, str]:
-    return rules_engine().client_roles(cfg)
-
-
-def is_client(layer: str, kind: str | None, name: str) -> bool:
-    return rules_engine().is_client(layer, kind, name)
-
-
-def client_warnings(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().client_warnings(cfg, files)
-
-
-def engine_warnings(files: dict[str, str], any_path: bool = False) -> list[Violation]:
-    return rules_engine().engine_warnings(files, any_path)
-
-
-def code_only(text: str) -> str:
-    return rules_engine().code_only(text)
-
-
-def content_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().content_violations(cfg, files)
-
-
-def contract_violations(cfg: Cfg, files: dict[str, str]) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().contract_violations(cfg, files)
-
-
-def lib_violations(cfg: Cfg, idx) -> tuple[list[Violation], list[Violation]]:
-    return rules_engine().lib_violations(cfg, idx)
-
-
-def package_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().package_violations(cfg, files)
-
-
-def docstring_violations(cfg: Cfg, files: dict[str, str]) -> list[Violation]:
-    return rules_engine().docstring_violations(cfg, files)
-
-
-def ts_docstring_violations(files: dict[str, str]) -> list[Violation]:
-    return rules_engine().ts_docstring_violations(files)
-
-
 def derive_openapi(files: dict[str, str]) -> dict:
     return _load("openapi").derive_openapi(files, archmap(), rules_engine().CONTRACT_BIND)
 
@@ -921,34 +618,6 @@ def check_engine():
     return _bind_engine("check")
 
 
-def norm(v: Violation) -> Violation:
-    return check_engine().norm(v)
-
-
-def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
-    return check_engine().raw_check(project)
-
-
-def test_tree_warnings(cfg: Cfg) -> list[Violation]:
-    return check_engine().test_tree_warnings(cfg)
-
-
-def main_checkout(cfg: Cfg) -> Path | None:
-    return check_engine().main_checkout(cfg)
-
-
-def work_worktree(cfg: Cfg) -> bool:
-    return check_engine().work_worktree(cfg)
-
-
-def main_tests_run(cfg: Cfg) -> str | None:
-    return check_engine().main_tests_run(cfg)
-
-
-def main_baseline(cfg: Cfg) -> set[Violation]:
-    return check_engine().main_baseline(cfg)
-
-
 def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     eng = check_engine()
     out = eng.check(project)
@@ -956,18 +625,6 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
     check.deploy_codes = getattr(eng.check, "deploy_codes", set())
     check.sy_source = getattr(eng.check, "sy_source", False)
     return out
-
-
-def baseline(project: Path, accept_growth: bool) -> str:
-    return check_engine().baseline(project, accept_growth)
-
-
-def baseline_list(project: Path, details: bool = False) -> list[str]:
-    return check_engine().baseline_list(project, details)
-
-
-def path_problems(project: Path, abs_path: Path) -> list[str]:
-    return check_engine().path_problems(project, abs_path)
 
 
 # ── Scaffold ─────────────────────────────────────────────────────────────────────────────────
@@ -981,127 +638,9 @@ def scaffold_engine():
     return _bind_engine("scaffold")
 
 
-def camel(name: str) -> str:
-    return scaffold_engine().camel(name)
-
-
-def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...] = ()) -> dict[str, str]:
-    return scaffold_engine().templates(cfg, layer, kind, name, traits)
-
-
-def unplanned_text(cfg: Cfg, layer: str, name: str) -> str | None:
-    return scaffold_engine().unplanned_text(cfg, layer, name)
-
-
-def unplan(cfg: Cfg, layer: str, name: str) -> bool:
-    return scaffold_engine().unplan(cfg, layer, name)
-
-
-def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
-    return scaffold_engine().register(cfg, layer, name, position)
-
-
-def test_command(project: Path, src: str | None = None) -> str:
-    return scaffold_engine().test_command(project, src)
-
-
-def check_test_command(cfg: "Cfg", template: str) -> None:
-    scaffold_engine().check_test_command(cfg, template)
-
-
-def ownership_draft(project: Path) -> tuple[str, list[str], str]:
-    return scaffold_engine().ownership_draft(project)
-
-
-def declared_apps(project: Path) -> list[str]:
-    return scaffold_engine().declared_apps(project)
-
-
-def local_app_dir(spec) -> str:
-    return scaffold_engine().local_app_dir(spec)
-
-
-def app_scopes(project: Path) -> dict[str, str]:
-    return scaffold_engine().app_scopes(project)
-
-
-def fill_gates(project: Path) -> list[str]:
-    return scaffold_engine().fill_gates(project)
-
-
-def write_ownership(project: Path) -> list[str]:
-    return scaffold_engine().write_ownership(project)
-
-
-def surface_home(cfg: Cfg, layer: str, name: str) -> Path:
-    return scaffold_engine().surface_home(cfg, layer, name)
-
-
-def scaffold(project: Path, layer: str, name: str, kind: str, position: str, purpose: str | None = None,
-             traits: tuple[str, ...] = ()) -> list[str]:
-    return scaffold_engine().scaffold(project, layer, name, kind, position, purpose, traits)
-
-
-def init(project: Path, std: str, profile: str | None, root: str | None) -> list[str]:
-    return scaffold_engine().init(project, std, profile, root)
-
-
 def apps_engine():
     """Uygulama kökü, plan klasörü ve koddan bildirim (scripts/apps.py)."""
     return _bind_engine("apps")
-
-
-def app_standard(app: Path) -> str:
-    return apps_engine().app_standard(app)
-
-
-def mapped_apps(project: Path) -> list[Path]:
-    return apps_engine().mapped_apps(project)
-
-
-def plan_root(project: Path) -> Path:
-    return apps_engine().plan_root(project)
-
-
-def product_check(project: Path) -> tuple[list[Violation], list[Violation]]:
-    return apps_engine().product_check(project)
-
-
-def plan_choice(project: Path) -> list[str]:
-    return apps_engine().plan_choice(project)
-
-
-def plan_choice_problem(project: Path) -> str | None:
-    return apps_engine().plan_choice_problem(project)
-
-
-def app_roots(project: Path) -> list[Path]:
-    return apps_engine().app_roots(project)
-
-
-def resolve_app(project: Path, cwd: Path, name: str | None = None, apps: list[Path] | None = None) -> Path:
-    return apps_engine().resolve_app(project, cwd, name, apps)
-
-
-def app_folder(root: str | None) -> str:
-    return apps_engine().app_folder(root)
-
-
-def repo_path(cfg: Cfg, path: str) -> str:
-    return apps_engine().repo_path(cfg, path)
-
-
-def existing_code(src_root: Path, exts=(".py", ".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")) -> list[str]:
-    return apps_engine().existing_code(src_root, exts)
-
-
-def arch_skeleton(project: Path, cfg: Cfg) -> list[str]:
-    return apps_engine().arch_skeleton(project, cfg)
-
-
-def discover(project: Path, root: str | None) -> list[str]:
-    return apps_engine().discover(project, root)
-
 
 
 # ── Kod zekâsı komutları ───────────────────────────────────────────────────────────────────────
@@ -1113,79 +652,10 @@ def verify_engine():
     return _bind_engine("verify")
 
 
-def gate_defer() -> dict[str, str]:
-    return verify_engine().gate_defer()
-
-
-def defer_owner(ident: str, label: str, defer: dict[str, str]) -> str | None:
-    return verify_engine().defer_owner(ident, label, defer)
-
-
-def deferred_flow(path: str, defer: dict[str, str]) -> str | None:
-    return verify_engine().deferred_flow(path, defer)
-
-
-def was_before(ident: str, label: str, detail: str, old: set[tuple[str, str, str]]) -> bool:
-    return verify_engine().was_before(ident, label, detail, old)
-
-
-def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str, str] | None = None, strict: bool = False, need: str | None = None) -> tuple[list[str], list[str]]:
-    return verify_engine().job_gate(project, flows, base, defer, strict, need)
-
-
-def surface_breaks(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[str]:
-    return verify_engine().surface_breaks(cfg, proj, am, base, files)
-
-
-def untested_surface(cfg: Cfg, proj, am, base: str, files: list[str]) -> list[str]:
-    return verify_engine().untested_surface(cfg, proj, am, base, files)
-
-
-def ui_gate(cfg: Cfg, flows: list[str], base: str | None) -> tuple[list[str], list[str]]:
-    return verify_engine().ui_gate(cfg, flows, base)
-
-
-def ui_command(cfg: Cfg, args) -> int:
-    return verify_engine().ui_command(cfg, args)
-
-
-def code_command(project: Path, args) -> int:
-    return verify_engine().code_command(project, args)
-
-
-def env_hint(project: Path, hosts: list[str]) -> list[str]:
-    return verify_engine().env_hint(project, hosts)
-
-
-def sync_flow(project: Path, ident: str) -> list[str]:
-    return verify_engine().sync_flow(project, ident)
-
-
-def flow_diff(project: Path, base: str) -> tuple[list[str], bool]:
-    return verify_engine().flow_diff(project, base)
-
-
 # ── Dağıtım ──────────────────────────────────────────────────────────────────────────────────
 def deploy_engine():
     """Dağıtım raporu ve iskelet (scripts/deploy.py)."""
     return _bind_engine("deploy")
-
-
-def deploy_report(project: Path) -> list[str]:
-    return deploy_engine().deploy_report(project)
-
-
-def deploy_init(project: Path, scenario: str, envs: list[str], edge: list[str] | None, monitoring: bool | None,
-                apps: list[str] | None, dry: bool) -> list[str]:
-    return deploy_engine().deploy_init(project, scenario, envs, edge, monitoring, apps, dry)
-
-
-def deploy_detect(project: Path) -> tuple[list[str], bool]:
-    return deploy_engine().deploy_detect(project)
-
-
-def scenario_notes(project: Path, before, spec, planned: list[tuple[str, str]]) -> list[str]:
-    return deploy_engine().scenario_notes(project, before, spec, planned)
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────────────────────
@@ -1194,13 +664,27 @@ def cli_engine():
     return _bind_engine("cli")
 
 
-def feature_view(root: Path, name: str) -> list[str]:
-    return cli_engine().feature_view(root, name)
+def _take_engine(loader, *attrs):
+    mod = loader()
+    g = globals()
+    for attr in attrs:
+        g[attr] = getattr(mod, attr)
 
 
 def main(argv: list[str], project: Path) -> int:
     return cli_engine().main(argv, project)
 
+_take_engine(reqs_engine, 'satisfies_map', 'fr_errors', 'requirement_problems', 'meaning_warnings', 'evidence', 'evidence_lines', 'reqs_summary')
+_take_engine(mutate_engine, 'mutants', 'changed_lines', 'restore_mutation', 'mutate', 'mutate_lines')
+_take_engine(data_engine, 'deploy_source', 'resource_file', 'read_resources', 'resource_inputs', 'resource_warnings', 'runtime_processes', 'system_map_violations', 'system_map', 'infra_brief', 'plan_brief', 'data_gaps', 'draft_data', 'edit_list', 'resource_add', 'decision_problems', 'phase_due', 'code_models', 'migration_gap', 'alembic_check_missing', 'data_problems', 'data_diff', 'compose_services')
+_take_engine(migrate_engine, 'migrate', 'surface_move', 'owns_move', 'apply_writes', 'migration_move', 'ini_get', 'ini_set')
+_take_engine(rules_engine, 'name_violations', 'placement_violations', 'exact_exists', 'py_imports', 'ts_imports', 'excepted', 'import_violations', 'migration_root', 'alembic_ini', 'walk_own', 'app_home', 'alembic_ini_text', 'inner_migration_dirs', 'outside_migrations', 'tenancy', 'migration_warnings', 'core_warnings', 'except_violations', 'except_warnings', 'password_violations', 'sql_concat_violations', 'sensitive_lib_contract_errors', 'api_schema_violations', 'git_toplevel', 'contract_rules', 'contract_binding_problems', 'production_gate_warnings', 'debug_gate_warnings', 'process_secret_warnings', 'client_roles', 'is_client', 'client_warnings', 'engine_warnings', 'code_only', 'content_violations', 'contract_violations', 'lib_violations', 'package_violations', 'docstring_violations', 'ts_docstring_violations')
+_take_engine(check_engine, 'norm', 'raw_check', 'test_tree_warnings', 'main_checkout', 'work_worktree', 'main_tests_run', 'main_baseline', 'baseline', 'baseline_list', 'path_problems')
+_take_engine(scaffold_engine, 'camel', 'templates', 'unplanned_text', 'unplan', 'register', 'test_command', 'check_test_command', 'ownership_draft', 'declared_apps', 'local_app_dir', 'app_scopes', 'fill_gates', 'write_ownership', 'surface_home', 'scaffold', 'init')
+_take_engine(apps_engine, 'app_standard', 'mapped_apps', 'plan_root', 'product_check', 'plan_choice', 'plan_choice_problem', 'app_roots', 'resolve_app', 'app_folder', 'repo_path', 'existing_code', 'arch_skeleton', 'discover')
+_take_engine(verify_engine, 'gate_defer', 'defer_owner', 'deferred_flow', 'was_before', 'job_gate', 'surface_breaks', 'untested_surface', 'ui_gate', 'ui_command', 'code_command', 'env_hint', 'sync_flow', 'flow_diff')
+_take_engine(deploy_engine, 'deploy_report', 'deploy_init', 'deploy_detect', 'scenario_notes')
+_take_engine(cli_engine, 'feature_view')
 
 
 if __name__ == "__main__":

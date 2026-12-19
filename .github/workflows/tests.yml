@@ -21,7 +21,7 @@ jobs:
           git config --global user.email "ci@example.invalid"
           git config --global user.name "ci"
           git config --global init.defaultBranch main
-      - name: kaynak derlemesi
+      - name: kaynak denetimi
         run: python3 scripts/lint.py
       - name: birim testleri
         run: python3 -m unittest discover tests

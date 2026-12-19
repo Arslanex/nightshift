@@ -641,18 +641,19 @@ class CoreStandards(unittest.TestCase):
         self.assertTrue((p.root / "src/app/core/pagination.py").is_file())
         self.assertFalse([m for _, f, m in p.check()[1] if "pagination" in f and "kararı yok" in m])
         code = (
-            "from app.core.pagination import PageRequest, decode_cursor, encode_cursor\n"
+            "from app.core.pagination import Page, PageRequest, decode_cursor, encode_cursor\n"
             "token = encode_cursor('2026-01-01T00:00:00Z', 'id-1')\n"
             "print(*decode_cursor(token))\n"
             "print(PageRequest(limit=500).limit, PageRequest(limit=0).limit)\n"
             "print(hasattr(PageRequest(), 'offset'))\n"
+            "print(Page(items=['a'], next_cursor=None).items[0])\n"
             "try:\n"
             "    decode_cursor('nope')\n"
             "except ValueError:\n"
             "    print('bozuk')\n"
         )
         out = subprocess.run([sys.executable, "-c", code], cwd=p.root / "src", capture_output=True, text=True)
-        self.assertEqual(out.stdout.split(), ["2026-01-01T00:00:00Z", "id-1", "100", "20", "False", "bozuk"], out.stderr)
+        self.assertEqual(out.stdout.split(), ["2026-01-01T00:00:00Z", "id-1", "100", "20", "False", "a", "bozuk"], out.stderr)
 
 
 class ClientShape(unittest.TestCase):

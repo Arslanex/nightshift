@@ -2,6 +2,22 @@
 
 ## Yayımlanmadı
 
+## 1.35.0
+
+- İskelet `Page` 3.10 ve 3.11'de de yazılır: `class Page(Generic[T])`. `UnitOfWork.__enter__` `typing.Self` kullanmaz.
+- `python3 scripts/lint.py` kaynakları derler; ayrıca satır sonu boşluğu, sekme, CR ve eksik son satır sonunu denetler. Şablon ve örnek Python dosyaları da derlenir.
+- Dağıtım haritası `scripts/dmread.py`, `scripts/dmspec.py`, `scripts/dmsug.py`, `scripts/dmcheck.py`, `scripts/dmskel.py`, `scripts/dmsvc.py` dosyasına alındı; `deploymap.py` aynı adları verir.
+- Veri modeli `scripts/dmyaml.py`, `scripts/dmsql.py`, `scripts/dmnosql.py`, `scripts/dmdiff.py` dosyasına alındı; `datamodel.py` aynı adları verir.
+- Lib analizi `scripts/lmpure.py`, `scripts/lmlayer.py`, `scripts/lmport.py`, `scripts/lmeng.py` dosyasına alındı; `libmap.py` aynı adları verir.
+- İskelet şablonları `scripts/sctpl.py`, sahiplik `scripts/scown.py`, init `scripts/scinit.py` dosyasına alındı; `scaffold.py` aynı adları verir.
+- Verify kapısı `scripts/vgate.py`, yüzey `scripts/vsurf.py`, kod komutları `scripts/vcode.py` dosyasına alındı; `verify.py` aynı adları verir.
+- Girişler `scripts/dent.py`, akış taslağı `scripts/dflow.py`, tahmin `scripts/dguess.py` dosyasına alındı; `draft.py` aynı adları verir.
+- Outline `scripts/stout.py`, Steps `scripts/stwalk.py`, eşleme `scripts/stsync.py` dosyasına alındı; `steps.py` aynı adları verir.
+- `Project` yöntemleri `scripts/amproj.py` dosyasına alındı; `archmap.py` aynı sınıfı verir.
+- `layout.py` motor sarmalayıcılarını `_take` ile bağlar; `check` gizli sayaçları kopyalamaya devam eder.
+
+## 1.34.0
+
 - Shape soru bütçesi kullanıcı belgelerinde beceriyle aynı: yeni üründe en çok 5 tur, tur başına 4, toplam 20 soru.
 - Komut listesi `layout.md` başlıklarıyla eşitlendi (`openapi`, `feature`, `map`, `mutate`, `resource add`, `migrate`); belge haritasına `shape.md` eklendi.
 - CI desteklenen en eski sürümü de koşar: Python 3.10, 3.11, 3.13.
@@ -18,9 +34,6 @@
 - Türetilmiş dosya test eşlemesi `scripts/aftest.py`, girişler `scripts/afentry.py`, kimlik `scripts/afauth.py`, test takımı `scripts/afsuite.py`, çalışma zamanı `scripts/afrun.py`, paket kartı `scripts/afcard.py`, gözden geçirme `scripts/afreview.py`, yazma/sapma `scripts/afwrite.py` dosyasına alındı; `archfacts.py` aynı adları verir.
 - CI ve `python3 scripts/lint.py` eklenti Python kaynaklarını derler.
 - `schema_breaks` karşılaştırması `re.split` için `maxsplit` anahtarını kullanır. Bağımsızlık ve akış metni testleri izlenmeyen ürün dosyalarını da tarar. `research_notes/` depoya girmez.
-
-## 1.34.0
-
 - Motor sözleşmesi kapı: `LS` (cephe `self.x =` `__init__` dışında), `LD` (`ports.py` varken sonuçta `degraded: list`), `LP` (`engine.py` geniş except yutması).
 - `LY` lib içi döngü ve `C2L` açık imzada ham tip artık hata.
 - Engine iskeleti Clock / ProgressSink / `degraded` taşır. Downloader `lib/windows` öğreten motor fixture.

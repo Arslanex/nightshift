@@ -7,6 +7,9 @@ PageRequest bağlam tipidir. Depo Page döner. İmleç opak dizgedir. Sorgu bu m
 import base64
 import json
 from dataclasses import dataclass
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
@@ -31,7 +34,7 @@ class PageRequest:
 
 
 @dataclass(frozen=True)
-class Page[T]:
+class Page(Generic[T]):
     """Liste çıktısı. Son sayfada next_cursor boştur."""
 
     items: list[T]

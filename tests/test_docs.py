@@ -177,6 +177,7 @@ class OldPython(unittest.TestCase):
             self.skipTest("3.12'den eski python yok")
         root = Path(__file__).resolve().parent.parent
         files = [str(p) for p in sorted((root / "scripts").glob("*.py"))] + [str(root / "bin" / "nightshift")]
+        files += [str(p) for tree in ("standards", "examples") for p in sorted((root / tree).rglob("*.py"))]
         code = "import sys\nfor f in sys.argv[1:]:\n    compile(open(f, encoding='utf-8').read(), f, 'exec')\n"
         res = subprocess.run([old, "-c", code, *files], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)

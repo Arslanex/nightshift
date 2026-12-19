@@ -100,7 +100,7 @@ class UnitOfWork:
         self._factory = session_factory
         self._tenant = tenant_id
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> "UnitOfWork":
         self.session = self._factory()
         event.listen(self.session, "after_begin", self._scope)
         # self.users: UsersRepo = UsersRepo(self.session)

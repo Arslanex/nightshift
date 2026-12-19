@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""nightshift kaynak derlemesi: bin/, scripts/, tests/ altındaki Python 3.10+ sözdizimi.
-Yalnız stdlib. Çıkış 0 temiz, 1 sözdizimi hatası."""
+"""nightshift kaynak denetimi: bin/, scripts/, tests/, standards/, examples/ altındaki Python 3.10+ sözdizimi ve biçim.
+Derleme; satır sonu boşluğu, sekme, CR ve eksik son satır sonu. Yalnız stdlib.
+Çıkış 0 temiz, 1 sorun."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TREES = ("bin", "scripts", "tests")
+TREES = ("bin", "scripts", "tests", "standards", "examples")
 
 
 def sources() -> list[Path]:
@@ -28,20 +29,35 @@ def problems() -> list[str]:
     for path in sources():
         rel = path.relative_to(ROOT).as_posix()
         try:
-            compile(path.read_text(encoding="utf-8"), rel, "exec")
-        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+            raw = path.read_bytes()
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
             bad.append(f"{rel}: {exc}")
+            continue
+        try:
+            compile(text, rel, "exec")
+        except SyntaxError as exc:
+            bad.append(f"{rel}: {exc}")
+        if b"\r" in raw:
+            bad.append(f"{rel}: CR satır sonu")
+        if b"\t" in raw:
+            bad.append(f"{rel}: sekme")
+        if text and not text.endswith("\n"):
+            bad.append(f"{rel}: son satır sonu yok")
+        for i, line in enumerate(text.splitlines(), 1):
+            if line.endswith(" ") or line.endswith("\t"):
+                bad.append(f"{rel}:{i}: satır sonu boşluğu")
     return bad
 
 
 def main() -> int:
     bad = problems()
     if bad:
-        print("lint: kaynak derlenmedi", file=sys.stderr)
+        print("lint: kaynak denetimi geçmedi", file=sys.stderr)
         for line in bad:
             print(f"  {line}", file=sys.stderr)
         return 1
-    print(f"lint: {len(sources())} dosya derlendi")
+    print(f"lint: {len(sources())} dosya temiz")
     return 0
 
 
