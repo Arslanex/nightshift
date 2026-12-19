@@ -22,7 +22,7 @@ Yeni extract bu harita güncellenmeden açılmaz. İz sürmek için önce tanım
 |---|---|
 | `_host()._lay()` | 0 |
 | `_host()._am()` | 0 |
-| `_lay()` | 671 |
+| `_lay()` | 726 |
 | `_am()` | 560 |
 | `_ns()` | 534 |
 | `_host()` | 2 |
@@ -62,9 +62,9 @@ Yeni extract bu harita güncellenmeden açılmaz. İz sürmek için önce tanım
 | `archfacts.py` | üst cephe | 112 | `layout.py` | `afauth.py`, `afcard.py`, `afentry.py`, `afreview.py`, `afrun.py`, `afsuite.py`, `aftest.py`, `afwrite.py` |
 | `archmap.py` | üst cephe | 343 | `layout.py` | `amproj.py`, `anchor.py`, `apischema.py`, `baseline.py`, `claims.py`, `dent.py`, `dflow.py`, `dguess.py`, `flowcheck.py`, `flowload.py`, `flowmigrate.py`, `flowview.py`, `gates.py`, `graph.py`, `impact.py`, `lookup.py`, `routes.py`, `stout.py`, `stsync.py`, `stwalk.py`, `testrun.py` |
 | `baseline.py` | extract | 35 | `archmap.py` | — |
-| `check.py` | extract | 280 | `layout.py` | — |
+| `check.py` | extract | 296 | `layout.py` | — |
 | `claims.py` | extract | 124 | `archmap.py` | — |
-| `cli.py` | extract | 490 | `layout.py` | — |
+| `cli.py` | extract | 494 | `layout.py` | — |
 | `client.py` | extract | 190 | `rules.py` | — |
 | `content.py` | extract | 325 | `rules.py` | — |
 | `contracts.py` | extract | 237 | `rules.py` | — |
@@ -121,7 +121,7 @@ Yeni extract bu harita güncellenmeden açılmaz. İz sürmek için önce tanım
 | `impact.py` | extract | 249 | `archmap.py` | — |
 | `imports.py` | extract | 198 | `rules.py` | — |
 | `issue.py` | bağımsız | 488 | `nsengine.py` | — |
-| `layout.py` | üst cephe | 735 | `bin/nightshift` | `apps.py`, `archaudit.py`, `archfacts.py`, `archmap.py`, `check.py`, `cli.py`, `data.py`, `datamodel.py`, `decisions.py`, `deploy.py`, `deploymap.py`, `libmap.py`, `libtree.py`, `migrate.py`, `mutate.py`, `openapi.py`, `reqs.py`, `requirements.py`, `resources.py`, `rules.py`, `scinit.py`, `scown.py`, `sctpl.py`, `system.py`, `uimap.py`, `vcode.py`, `vgate.py`, `vsurf.py` |
+| `layout.py` | üst cephe | 736 | `bin/nightshift` | `apps.py`, `archaudit.py`, `archfacts.py`, `archmap.py`, `check.py`, `cli.py`, `data.py`, `datamodel.py`, `decisions.py`, `deploy.py`, `deploymap.py`, `libmap.py`, `libtree.py`, `migrate.py`, `mutate.py`, `openapi.py`, `reqs.py`, `requirements.py`, `resources.py`, `rules.py`, `scinit.py`, `scown.py`, `sctpl.py`, `system.py`, `uimap.py`, `vcode.py`, `vgate.py`, `vsurf.py` |
 | `libmap.py` | üst cephe | 103 | `layout.py` | `lmeng.py`, `lmlayer.py`, `lmport.py`, `lmpure.py` |
 | `libtree.py` | bağımsız | 203 | `layout.py` | — |
 | `lint.py` | bağımsız | 65 | — | — |
@@ -170,9 +170,9 @@ Yeni extract bu harita güncellenmeden açılmaz. İz sürmek için önce tanım
 | `resources.py` | bağımsız | 272 | `layout.py` | — |
 | `routes.py` | extract | 194 | `archmap.py` | — |
 | `rules.py` | iç içe cephe | 210 | `layout.py` | `client.py`, `content.py`, `contracts.py`, `imports.py`, `migrations.py`, `placement.py`, `surface.py` |
-| `scinit.py` | extract | 248 | `layout.py` | — |
-| `scown.py` | extract | 275 | `layout.py` | — |
-| `sctpl.py` | extract | 227 | `layout.py` | — |
+| `scinit.py` | extract | 315 | `layout.py` | — |
+| `scown.py` | extract | 352 | `layout.py` | — |
+| `sctpl.py` | extract | 285 | `layout.py` | — |
 | `session_context.py` | bağımsız | 116 | — | — |
 | `shape.py` | bağımsız | 242 | `nsengine.py` | — |
 | `stout.py` | extract | 325 | `archmap.py` | — |
@@ -681,7 +681,7 @@ Gövde: `gbdecide.py`, `gbdeploy.py`, `gbenv.py`, `gbrun.py`, `gbsecret.py`, `gb
 
 ### `layout.py`
 
-Tür: üst cephe. Satır: 735.
+Tür: üst cephe. Satır: 736.
 Yükleyen: `bin/nightshift`.
 Gövde: `apps.py`, `archaudit.py`, `archfacts.py`, `archmap.py`, `check.py`, `cli.py`, `data.py`, `datamodel.py`, `decisions.py`, `deploy.py`, `deploymap.py`, `libmap.py`, `libtree.py`, `migrate.py`, `mutate.py`, `openapi.py`, `reqs.py`, `requirements.py`, `resources.py`, `rules.py`, `scinit.py`, `scown.py`, `sctpl.py`, `system.py`, `uimap.py`, `vcode.py`, `vgate.py`, `vsurf.py`.
 
@@ -782,12 +782,14 @@ Gövde: `apps.py`, `archaudit.py`, `archfacts.py`, `archmap.py`, `check.py`, `cl
 | `unplanned_text` | `scown.py` | `scown.py` |
 | `unplan` | `scown.py` | `scown.py` |
 | `register` | `scown.py` | `scown.py` |
+| `ownership_home` | `scown.py` | `scown.py` |
 | `ownership_draft` | `scown.py` | `scown.py` |
 | `declared_apps` | `scown.py` | `scown.py` |
 | `local_app_dir` | `scown.py` | `scown.py` |
 | `app_scopes` | `scown.py` | `scown.py` |
 | `fill_gates` | `scown.py` | `scown.py` |
 | `write_ownership` | `scown.py` | `scown.py` |
+| `ensure_ownership` | `scown.py` | `scown.py` |
 | `surface_home` | `scown.py` | `scown.py` |
 | `test_command` | `scinit.py` | `scinit.py` |
 | `check_test_command` | `scinit.py` | `scinit.py` |
@@ -1547,6 +1549,7 @@ Cepheye alınan her ad. Tanım sütunu gövde dosyasıdır; iç içe cephe adı 
 | `emit` | `planwrite.py` | `plan.py` |
 | `endpoints` | `testrun.py` | `archmap.py` |
 | `engine_warnings` | `rules.py` | `layout.py` |
+| `ensure_ownership` | `scown.py` | `layout.py` |
 | `entities` | `dmyaml.py` | `datamodel.py` |
 | `entity_line` | `dmyaml.py` | `datamodel.py` |
 | `entries` | `dent.py` | `archmap.py` |
@@ -1716,6 +1719,7 @@ Cepheye alınan her ad. Tanım sütunu gövde dosyasıdır; iç içe cephe adı 
 | `own_base` | `nsplan.py` | `bin/nightshift` |
 | `owners` | `routes.py` | `archmap.py` |
 | `ownership_draft` | `scown.py` | `layout.py` |
+| `ownership_home` | `scown.py` | `layout.py` |
 | `owns` | `dmyaml.py` | `datamodel.py` |
 | `owns_move` | `migrate.py` | `layout.py` |
 | `owns_violations` | `routes.py` | `archmap.py` |

@@ -350,7 +350,7 @@ nightshift layout anchor [<paket> [<kavram>]] [--files]
 ```text
 $ nightshift layout anchor
 infra/store                  Belge deposu: bağlantı, indeksler, kiracı tabanı, modeller ve depolar.  ·  ← identity
-lib/passwords                Parola özeti: üret ve doğrula (I/O yok).  ·  pure · saf  ·  ← identity
+lib/credentials                Kimlik bilgisi özeti: parola, jeton ve API anahtarı (I/O yok).  ·  pure · saf  ·  ← identity
 features/identity            Kimlik: kayıt, giriş, çıkış.  ·  veri: users, sessions  ·  3 akış
 interface/http               HTTP taşıma çekirdeği: yüzeyleri tek uygulamaya bağlar, her isteğe ortak zinciri ve hata tablosunu uygular.
 interface/api                Kullanıcı API yüzeyi: tarayıcı ve frontend buradan girer (/v1).
@@ -365,7 +365,7 @@ $ nightshift layout anchor features/identity
 features/identity  Kimlik: kayıt, giriş, çıkış.
   yüzey (2): CredentialsIn, IdentityService
   kullanan: interface/api
-  kullandığı: infra/store, lib/passwords
+  kullandığı: infra/store, lib/credentials
   testler: tests/unit/features/identity
   dosyalar:
     features/identity/errors.py                          
@@ -374,13 +374,13 @@ features/identity  Kimlik: kayıt, giriş, çıkış.
   akış identity.identity.register
     giriş   POST /v1/auth/register  interface/api/routes/identity.py:11
     servis  IdentityService.register  features/identity/service.py:14
-    adımlar infra/store:users → lib/passwords
+    adımlar infra/store:users → lib/credentials
     ok           UserOut                      test_register_ok  tests/unit/features/identity/test_service.py:19
     taken        email_taken                  test_register_email_taken  tests/unit/features/identity/test_service.py:24
   akış identity.identity.login
     giriş   POST /v1/auth/login  interface/api/routes/identity.py:16
     servis  IdentityService.login  features/identity/service.py:20
-    adımlar infra/store:users → lib/passwords → infra/store:sessions
+    adımlar infra/store:users → lib/credentials → infra/store:sessions
     ok           SessionOut                   test_login_ok  tests/unit/features/identity/test_service.py:32
     bad          bad_credentials              test_login_bad_password  tests/unit/features/identity/test_service.py:38
   akış identity.identity.logout
@@ -399,7 +399,7 @@ features/identity  identity: 3 akış
   akış identity.identity.register
     giriş   POST /v1/auth/register  interface/api/routes/identity.py:11
     servis  IdentityService.register  features/identity/service.py:14
-    adımlar infra/store:users → lib/passwords
+    adımlar infra/store:users → lib/credentials
     ok           UserOut                      test_register_ok  tests/unit/features/identity/test_service.py:19
     taken        email_taken                  test_register_email_taken  tests/unit/features/identity/test_service.py:24
 …
@@ -478,7 +478,7 @@ akış identity.identity.register  (arch/flows/identity/identity.yaml:3; değiş
      3. kullanıcıyı yaz
         call: UsersRepo.insert  uses: infra/store:users  out: row
      4. parolayı özetle
-        call: hash_password  uses: lib/passwords
+        call: hash_password  uses: lib/credentials
   dallar
     ok     döner UserOut                  test test_register_ok  tests/unit/features/identity/test_service.py:19  writes: users
     taken  hata email_taken               test test_register_email_taken  tests/unit/features/identity/test_service.py:24
@@ -569,10 +569,10 @@ akışlar: identity.identity.login, identity.identity.logout, identity.identity.
 koşulacak testler: tests/unit/features/identity
 not: taban verilmedi: dışa açık yüzey değişmiş sayıldı (fazla test koşar, eksik koşmaz)
 
-$ nightshift layout impact --base HEAD src/app/lib/passwords/hashing.py
-değişen: lib/passwords
+$ nightshift layout impact --base HEAD src/app/lib/credentials/hashing.py
+değişen: lib/credentials
 yüzeyi değişen: -
-etkilenen: lib/passwords
+etkilenen: lib/credentials
 akışlar: identity.identity.login, identity.identity.register
 koşulacak testler: tests/unit/features/identity/test_service.py::test_login_bad_password, tests/unit/features/identity/test_service.py::test_login_ok, tests/unit/features/identity/test_service.py::test_register_email_taken, tests/unit/features/identity/test_service.py::test_register_ok
 
@@ -588,17 +588,17 @@ not: taban verilmedi: dışa açık yüzey değişmiş sayıldı (fazla test ko�
 `--json` aynı bilgiyi `changed`, `surface_changed`, `affected`, `flows`, `tests` ve `notes` anahtarlarıyla verir:
 
 ```text
-$ nightshift layout impact --json src/app/lib/passwords/hashing.py
+$ nightshift layout impact --json src/app/lib/credentials/hashing.py
 {
   "changed": [
-    "lib/passwords"
+    "lib/credentials"
   ],
   "surface_changed": [
-    "lib/passwords"
+    "lib/credentials"
   ],
   "affected": [
     "features/identity",
-    "lib/passwords"
+    "lib/credentials"
   ],
   "flows": [
     "identity.identity.login",
@@ -960,7 +960,7 @@ nightshift layout packages
 $ nightshift layout packages
 paketler: 3 · onaylandı 0 · kalan 3 (okuma sırası: infra, lib, feature'lar)
   → infra/store                      bekliyor  arch/packages/infra.store.yaml
-    lib/passwords                    bekliyor  arch/packages/lib.passwords.yaml
+    lib/credentials                    bekliyor  arch/packages/lib.credentials.yaml
     features/identity                bekliyor  arch/packages/features.identity.yaml
 ```
 
@@ -1000,14 +1000,14 @@ facts: hepsi güncel
 
 ### nightshift layout ownership
 
-**Ne yapar.** Projenin klasörlerinden `.claude/ownership.yaml` taslağı üretir ve ekrana yazar; `--write` dosyayı yazar (dosya varsa yazmaz). `--gates` var olan dosyada lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün `package.json`'u sonradan geldi); başka satıra dokunmaz. Hassas alan paket adından (kimlik, yetki, para) ve katmandan tahmin edilir; `arch/data.yaml`'da kişisel alanı (`pii: true`) olan varlığın sahibi özellik de (envanterde ya da `planned:`'da; kodu henüz yokken de) hassastır. Keşifle bağlanmış (eşlenmiş) projede yol gerçek dosyalardan çıkar: kodu olmayan paket yazılmaz. Alanlar, risk sınıfları ve kapı komutları buradan gelir.
+**Ne yapar.** Projenin klasörlerinden `.claude/ownership.yaml` taslağı üretir ve ekrana yazar; `--write` dosyayı yazar (dosya varsa yazmaz). `--refresh` üretilmiş taslağı haritadan yeniden yazar; elle düzenlenmiş dosyaya dokunmaz. `--gates` var olan dosyada lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün `package.json`'u sonradan geldi); başka satıra dokunmaz. `layout init` taslağı kendisi yazar. Hassas alan paket adından (kimlik, yetki, para) ve katmandan tahmin edilir; `arch/data.yaml`'da kişisel alanı (`pii: true`) olan varlığın sahibi özellik de (envanterde ya da `planned:`'da; kodu henüz yokken de) hassastır. Keşifle bağlanmış (eşlenmiş) projede yol gerçek dosyalardan çıkar: kodu olmayan paket yazılmaz. Alanlar, risk sınıfları ve kapı komutları buradan gelir.
 
 **Kim çalıştırır.** Ana oturum ya da insan.
 
 **Söz dizimi.**
 
 ```bash
-nightshift layout ownership [--write | --gates]
+nightshift layout ownership [--write | --gates | --refresh]
 ```
 
 **Örnek.**
@@ -1020,8 +1020,8 @@ max_rounds: 2
 budget_minutes: 60
 gate_timeout_minutes: 20
 areas:
-  sensitive:            # infra/store: veri modeli; lib/passwords: kimlik, yetki ya da para; features/identity: kimlik, yetki ya da para
-    paths: ["src/app/infra/store/**", "src/app/lib/passwords/**", "src/app/features/identity/**"]
+  sensitive:            # infra/store: veri modeli; lib/credentials: kimlik, yetki ya da para; features/identity: kimlik, yetki ya da para
+    paths: ["src/app/infra/store/**", "src/app/lib/credentials/**", "src/app/features/identity/**"]
     risk: C3
     rules: .claude/rules/project.md
     lint: ["nightshift layout check"]
@@ -1033,7 +1033,7 @@ areas:
 $ nightshift layout ownership --write
 .claude/ownership.yaml
 .claude/rules/project.md
-hassas (inceleme + onay): infra/store: veri modeli, lib/passwords: kimlik, yetki ya da para, features/identity: kimlik, yetki ya da para
+hassas (inceleme + onay): infra/store: veri modeli, lib/credentials: kimlik, yetki ya da para, features/identity: kimlik, yetki ya da para
 
 $ nightshift layout ownership --write
 nightshift layout: .claude/ownership.yaml zaten var; taslağı görmek için: nightshift layout ownership
@@ -1041,7 +1041,7 @@ nightshift layout: .claude/ownership.yaml zaten var; taslağı görmek için: ni
 
 Taslakta `budget_minutes: 60` yazılır; ayar hiç yazılmazsa `nightshift`'un varsayılanı 120'dir ([nightshift.md](nightshift.md#risk-sınıfları-ve-gerekenler)). Test komutu projenin `tests.run` ayarından türetilir.
 
-**Çıkış kodları.** 0 · 2 `--write` ile dosya zaten var.
+**Çıkış kodları.** 0 · 2 `--write` ile dosya zaten var; `--refresh` ile dosya elle düzenlenmiş.
 
 ### nightshift layout review
 
@@ -1182,7 +1182,7 @@ nightshift layout: git diff okunamadı (nope): fatal: bad revision 'nope'
 
 **Ne yapar.** Yeni paketin iskeletini açar, envantere (`arch/architecture.yaml`) kaydeder ve feature ise boş akış dosyasını yazar. `--purpose` paketin tek cümlelik amacını `__init__` docstring'ine koyar; verilmezse yer tutucu kalır ve `check` `D1` der. Yasak adlar (`utils`, `helpers`...) reddedilir. Envanter değişikliği yapısaldır: kapanışta insan onayı ister.
 
-Tür `--kind`: feature için `flat` ya da `engine`; lib için `engine` ya da `pure`; infra için `client`, `database` ya da `store`; interface için yüzey adı (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`) verilir, tür yok.
+Tür `--kind`: feature için `flat`, `engine` ya da `identity`; lib için `engine`, `pure`, `credentials` ya da `passwords`; infra için `client`, `database` ya da `store`; interface için yüzey adı (`api`, `admin`, `webhooks`, `realtime`, `mcp`, `events`, `cli`) verilir, tür yok.
 
 **Kim çalıştırır.** Writer (kendi worktree'sinde) ve ana oturum.
 
@@ -1324,7 +1324,7 @@ Eski kimliği başka dosyalarda (ör. `.claude/` altında) kullanan yer varsa he
 
 ### nightshift layout init
 
-**Ne yapar.** Boş projeye mimari bildirimini ve iskeleti kurar. Backend için `--profile sql|nosql` zorunludur; frontend için gerekmez. Proje zaten bağlıysa (`arch/architecture.yaml` var) ya da kaynak kökünde kod varsa reddeder: var olan projeyi bağlamak için [nightshift discover](discover.md) kullanılır. `--root` kaynak kökünü seçer; `--discover` iskelet açmaz, var olan koddan `arch/architecture.yaml` çıkarır (aşağıda).
+**Ne yapar.** Boş projeye mimari bildirimini ve iskeleti kurar. Backend için `--profile sql|nosql` zorunludur; frontend için gerekmez. Proje zaten bağlıysa (`arch/architecture.yaml` var) ya da kaynak kökünde kod varsa reddeder: var olan projeyi bağlamak için [nightshift discover](discover.md) kullanılır. `--root` kaynak kökünü seçer; `--discover` iskelet açmaz, var olan koddan `arch/architecture.yaml` çıkarır (aşağıda). Kurulum `.claude/ownership.yaml` ve `.claude/rules/project.md` taslağını da depo köküne yazar; dosya elle düzenlenmişse dokunmaz.
 
 **Çok uygulamalı depo** (backend, frontend ve dağıtım aynı depoda). Backend `--root backend/src/app` ile kurulur:
 - Kaynak `backend/src/app/` altına, testler `backend/tests/` altına açılır.
@@ -1419,6 +1419,10 @@ arch/runtime.yaml
 arch/packages/infra.database.yaml
 not: bağımlılık dosyası yok (pyproject.toml): onaylanan yığını ve test aracını (pytest) yaz, kurulumu kullanıcı onayıyla yap, tests.run'ı o araçla düzelt; yoksa hiçbir görevin testi koşmaz
 not: .gitignore yok (sanal ortam, önbellek ve .env dışarıda kalmalı)
+not: kimlik iskeleti argon2-cffi ister; bağımlılık dosyasına yaz, kurulumu kullanıcı onayıyla yap
+.claude/ownership.yaml
+.claude/rules/project.md
+hassas (inceleme + onay): infra/database: veri modeli, lib/credentials: kimlik, yetki ya da para, features/identity: kimlik, yetki ya da para
 sonra: nightshift layout check; özellikleri tasarlamak için /nightshift:shape
 
 $ nightshift layout init frontend
@@ -1432,6 +1436,9 @@ src/shared/hooks/useLoad.ts
 src/shared/page/index.ts
 not: package.json, tsconfig.json yok: onaylanan yığını (React, test aracı vitest, tip denetimi tsc), lint ve test betiklerini yaz; kurulum kullanıcı onayıyla; sahiplik dosyasının lint/test komutları bunlara bağlanır
 not: .gitignore yok (node_modules, dist ve .env dışarıda kalmalı)
+.claude/ownership.yaml
+.claude/rules/project.md
+hassas (inceleme + onay): yok: elle işaretle
 sonra: nightshift layout check; özellikleri tasarlamak için /nightshift:shape
 ```
 
@@ -1448,7 +1455,7 @@ $ nightshift layout init backend --profile sql
 nightshift layout: src/app altında kod var (a.py): init yalnız boş proje içindir (çalışsaydı kodun yanına ikinci bir şablon açardı); hiçbir şey yazılmadı. Kodu olan proje keşifle bağlanır: /nightshift:discover
 ```
 
-Kurulum sonrası ilk `nightshift layout check` (backend, `sql` profili) `[B5] src/app/infra/database: kullanıcısı yok (silinebilir mi?)` uyarısını verir; henüz hiçbir feature veritabanını kullanmadığı için beklenen bir uyarıdır.
+Kurulum `identity` ve `lib/credentials` ile gelir; identity veri paketini kullandığı için ilk `nightshift layout check` B5 uyarısı vermez. SQL profilinde kuyruk ve outbox dosyaları da yazılır.
 
 `--discover` iskelet açmaz; var olan koddan envanter, sıra, profil ve sahiplik çıkarıp `arch/architecture.yaml` yazar (arch/ klasörü olmayan, kodu olan bir kopyada):
 

@@ -81,13 +81,15 @@ infra/database/
 ├── rls.py          rls_problems(): RLS ön koşulları (rol, FORCE, kiracı sütunu)
 ├── base.py         tablo tabanı (declarative base), ortak sütunlar
 ├── notify.py       (isteğe bağlı) pg-notify: canlı bildirim, worker uyandırma
-├── models/<ad>.py  tablolar
-└── repos/<ad>.py   depolar (outbox.py dahil)
+├── queue.py        SKIP LOCKED kuyruk (JobQueue; worker Container üzerinden)
+├── publisher.py    outbox yayımcısı (publisher bayrağı)
+├── models/<ad>.py  tablolar (users, sessions, jobs, outbox, processed_events, event_actions)
+└── repos/<ad>.py   depolar
 ```
 
 Göçler paketin dışındadır: `src` ve `tests` ile aynı seviyedeki `migrations/` (alembic `env.py` ve `versions/<sıra>_<feature>_<ne>.py`).
 
-Bu paket yalnız şu dosyaları taşır (A4): `__init__.py`, `engine.py`, `uow.py`, `rls.py`, `base.py`, `notify.py`, `models/*.py`, `repos/*.py`, `migrations/*.py`, `migrations/versions/*.py` (son ikisi eski göç yeri; yeni projede göçler paketin dışındadır, bkz. [health-and-ops.md](health-and-ops.md)). `engine.py` ya da `uow.py` yoksa "zorunlu dosya yok" (A4) çıkar.
+Bu paket yalnız şu dosyaları taşır (A4): `__init__.py`, `engine.py`, `uow.py`, `rls.py`, `base.py`, `notify.py`, `queue.py`, `publisher.py`, `models/*.py`, `repos/*.py`, `migrations/*.py`, `migrations/versions/*.py` (son ikisi eski göç yeri; yeni projede göçler paketin dışındadır, bkz. [health-and-ops.md](health-and-ops.md)). `engine.py` ya da `uow.py` yoksa "zorunlu dosya yok" (A4) çıkar. `queue.py`, `publisher.py` ya da outbox/jobs/processed depoları yoksa `OB` uyarısı çıkar.
 
 ### store (NoSQL profili)
 
@@ -97,8 +99,8 @@ infra/store/
 ├── client.py       bağlantı                                          zorunlu
 ├── indexes.py      bütün indeksler tek kayıt (göç yerine)            zorunlu
 ├── tenant.py       TenantRepo: her sorguya kiracı anahtarını ekler   zorunlu
-├── outbox.py       (isteğe bağlı) olay kutusu
-├── leases.py       (isteğe bağlı) iş kirası: koşullu güncellemeyle kuyruk
+├── outbox.py       olay kutusu (iskelet getirir)
+├── leases.py       iş kirası: koşullu güncellemeyle kuyruk (iskelet getirir)
 ├── collections/<ad>.py   belge şemaları
 └── repos/<ad>.py         depolar
 ```

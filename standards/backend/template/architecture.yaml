@@ -5,9 +5,12 @@ profile: nosql          # nosql | sql
 root: src/app           # kaynak kökü; son klasör adı paket adıdır
 inventory:
   infra: [telemetry, store]
-  lib: []
-  features: []          # soldaki feature yalnız sağındakileri import edebilir
+  lib: [credentials]
+  features: [identity]    # soldaki feature yalnız sağındakileri import edebilir; identity en sağda durur
   interface: [http, api]  # http = taşıma çekirdeği; yüzeyler: api, admin, webhooks, realtime, mcp, events, cli
+lib:
+  external:
+    - {module: argon2, why: "parola özeti: argon2id"}
 # Veri sahipliği arch/data.yaml'dadır (varlık başına owner); buradaki owns yalnız eski projelerden kalır, boş bırak
 # (dolu owns + data.yaml = DM hatası; nightshift layout migrate taşır).
 owns: {}

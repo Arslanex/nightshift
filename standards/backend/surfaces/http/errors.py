@@ -10,7 +10,10 @@ from fastapi.responses import JSONResponse
 from app.core.errors import AppError
 
 STATUS: dict[str, int] = {
-    # "invalid_url": 422,
+    "email_taken": 409,
+    "bad_credentials": 401,
+    "no_session": 404,
+    "unauthenticated": 401,
 }
 
 

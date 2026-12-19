@@ -26,7 +26,7 @@ ENGINE_CALLS = ("create_engine", "create_async_engine", "engine_from_config", "a
 
 LOG_SETUP = {"basicConfig", "dictConfig", "fileConfig", "configure_logging"}
 CLOCK_CALLS, ID_CALLS = {"now", "utcnow", "today"}, {"uuid4", "uuid1"}
-CORE_BASELINE = frozenset({"errors", "actor", "events", "clock", "ids", "context", "retry", "pagination"})
+CORE_BASELINE = frozenset({"errors", "actor", "events", "clock", "ids", "context", "retry", "pagination", "schema"})
 NET_MODULES = frozenset({"socket", "urllib", "http", "requests", "httpx", "aiohttp"})
 
 

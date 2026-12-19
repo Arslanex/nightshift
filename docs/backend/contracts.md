@@ -28,7 +28,7 @@ register:
     - {call: "UsersRepo.find_by_email", uses: "infra/store:users", do: "e-posta kayıtlı mı bak"}
     - {check: "await self.users.find_by_email(data.email)", raises: "email_taken"}
     - {call: "UsersRepo.insert", uses: "infra/store:users", out: "row", do: "kullanıcıyı yaz"}
-    - {call: "hash_password", uses: "lib/passwords", do: "parolayı özetle"}
+    - {call: "hash_password", uses: "lib/credentials", do: "parolayı özetle"}
   outcomes:
     ok:    {returns: UserOut, writes: [users], test: test_register_ok}
     taken: {error: email_taken, test: test_register_email_taken}
@@ -237,7 +237,7 @@ identity.identity.change_password: 5 adım → 6 adım (açıklaması korunan 3)
 dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağlı (nightshift layout flow-diff ile denetle)
 ```
 
-Eklenen satır `{call: "verify_password", uses: "lib/passwords"}` oldu: kod `check` içinde `verify_password` çağırıyordu ve niyet dosyasında yoktu. Sonuç `flow-diff`'te "koda eşitleme" sayılır ve onay istemez.
+Eklenen satır `{call: "verify_password", uses: "lib/credentials"}` oldu: kod `check` içinde `verify_password` çağırıyordu ve niyet dosyasında yoktu. Sonuç `flow-diff`'te "koda eşitleme" sayılır ve onay istemez.
 **İlgili** · aşağıdaki `flow-diff`
 
 ### nightshift layout flow-diff
@@ -391,7 +391,7 @@ Onay, onay anındaki commit'e bağlıdır: onaydan sonra commit gelirse "insan o
 
 Kalıcı çözüm eski ucu bırakıp yeni bir yüzey sürümü açmaktır: yeni yüzey öneki (`PREFIX = "/v2"`, ayrı `routes/`). Eski sürümün kaldırılma tarihi `arch/decisions.yaml`'a yazılır. Alanı yeniden adlandırmak iki sürümlük işlemdir: önce yeni alanı ekleyin (eski de kalsın), istemciler geçince eskisini kaldırın.
 
-`*In` için ek not: uç fazla alanı reddetmeliyse (sessizce yok saymak yerine) modelde `model_config = ConfigDict(extra="forbid")` kullanın; böylece eski adla gelen değer hata verir. İstek doğrulama hataları her yüzeyde aynı gövdeyi döner: `{"error": "validation", "fields": [...]}` (gelen değer gövdeye konmaz).
+`*In` `core.schema.FeatureIn`'den türer: fazla alan reddedilir, eski adla gelen değer hata verir. İstek doğrulama hataları her yüzeyde aynı gövdeyi döner: `{"error": "validation", "fields": [...]}` (gelen değer gövdeye konmaz).
 
 ## İlgili
 

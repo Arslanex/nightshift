@@ -2,7 +2,7 @@
 
 Bu belge, bir feature'ın başka bir feature'a "şu oldu" demesinin nightshift'teki tek yolunu anlatır: olay zarfı (`core/events.py` `Event`), outbox üzerinden en az bir kez teslim, tüketicinin tekrarı kendisinin elemesi (`processed_events`), yeniden deneme ve ölü mektup kutusu (DLQ), elle müdahale kaydı (`event_actions`), saklama süreleri ve dış sistemlere giden etkilerde idempotency anahtarı. Bir feature'ın başka bir feature'ı tetiklemesi gerektiğinde (ör. "ödeme bitti, sipariş güncellensin") ya da olay yayımlayan ve tüketen kod yazacak geliştirici okumalıdır. Katman kuralları için [overview.md](overview.md), servis ve runner yazımı için [features.md](features.md), worker için [interface.md](interface.md), kural kodları için [rules.md](rules.md) belgelerine bakın.
 
-Bu belgedeki saklama, yeniden deneme ve tekrar eleme kuralları **tariftir** (standardın önerdiği tek yol): iskelet yalnız `Event` zarfını ve boş `worker/kinds.py`, `worker/schedules.py` dosyalarını getirir; `outbox`, `processed_events` ve `event_actions` tabloları ve bunları yazan kod projenizindir ve `nightshift layout check` bunları denetlemez. Tariften sapmak mimari karardır (`arch/decisions.yaml`, insan onayıyla).
+`nightshift layout init` SQL profilinde `outbox`, `jobs`, `processed_events` ve `event_actions` modellerini, depolarını, `queue.py` / `publisher.py` dosyalarını ve worker kiracı sarmalayıcısını getirir. NoSQL profilinde `infra/store/outbox.py` ve `leases.py` gelir. `nightshift layout check` bu dosyalar yoksa `OB` uyarısı verir. Saklama süreleri ve elle müdahale komutları tariftir; sapmak mimari karardır (`arch/decisions.yaml`, insan onayıyla). Göç klasörünü ilk veri görevi açar: modeller iskelette durur, tablolar göçle oluşur.
 
 ## Neden olay
 
@@ -11,7 +11,8 @@ Feature'lar tek yönde import eder (envanter sırası, B3): soldaki yalnız sağ
 ```
 features/payments servis        aynı transaction'da OutboxRepo.add(Event("payments.paid", ...))
 infra/database/repos/outbox.py  olay tablosu; yalnız ekler ve okur (NoSQL: infra/store/outbox.py)
-worker/schedules.py             "outbox" zamanlanmış işi: bekleyen olayları okur, KINDS'a iş olarak koyar, işaretler
+infra/database/publisher.py     pending olayları kuyruğa koyar ve satırı işaretler
+python -m app.main worker       outbox.publish, sonra drain; SIGTERM yeni iş almayı keser
 worker/kinds.py                 "orders.on_payment_paid" -> container -> OrdersService.on_payment_paid
 ```
 
@@ -95,12 +96,7 @@ create table outbox (
 );
 ```
 
-**Kiracılı projede outbox ve RLS (standart çözmez, projenin kararıdır).** Yukarıdaki tabloda `tenant_id` sütunu var ve tabloda RLS yok; kiracılı projede `rls_problems()` bunu "kiracı sütunu var ama RLS kapalı: outbox" diye bildirir ([tenancy.md](tenancy.md)). RLS ve `FORCE` açılırsa bu kez kiracı bağlamı kurmayan bir yayımcı (`Actor.system()` ile koşan outbox zamanlanmış işi) hiç satır göremez. Standart bunun için tek bir yol dayatmaz (tarif, denetlenmez); seçim bir mimari karardır ve maliyetleri şunlardır:
-
-- **Sütunu başka adla tutmak** (ör. `event_tenant_id`): `rls_problems(conn, tenant_column="tenant_id")` yalnız verilen adı arar; varsayılan çağrıda bu sütun "kiracı sütunu" sayılmaz ve outbox için 3. denetim uyarmaz. Maliyet: outbox'ta RLS yoktur, yani uygulama rolü başka kiracının olayını da okuyabilir; tabloya yalnız worker'ın eriştiğini belgelemeniz ve bunu kendi testinizle sağlamanız gerekir. Aynı çağrıyı `tenant_column="event_tenant_id"` ile yaparsanız `rls_problems` yine uyarır.
-- **Yayımcıya ayrı, belgelenmiş rol ya da yol vermek**: outbox'ı RLS altında tutup okuyucuya yalnız o tabloda politikayı aşan ayrı bir rol (ya da her kiracıyı sırayla bağlama kurarak gezen bir yol) vermek. Maliyet: ikinci bir veritabanı rolü, onun yetkisi, parolası ve izlenmesi; sırayla gezmek ise yayım gecikmesini kiracı sayısıyla büyütür.
-
-Hangisini seçerseniz `arch/decisions.yaml`'a yazın; `check` bu seçimi denetlemez.
+**Kiracılı projede outbox ve RLS (varsayılan yol).** `outbox` ve `jobs` `tenant_id` taşır. Çok kiracılı kararda RLS ve `FORCE` açılır. Politika iki koşulun birleşimidir: satırın kiracısı `app.tenant_id` ile eşleşir, **veya** transaction'a özel `app.publisher=on` bayrağı kuruludur. HTTP `UnitOfWork(factory, actor.tenant_id)` ile yalnız kendi kiracısını görür. Yayımcı ve kuyruk claim `UnitOfWork(factory, publisher=True)` açar; `set_config('app.publisher', 'on', true)` transaction bitince düşer (C1). Sütunu `event_tenant_id` yapmak veya yayımcıya ayrı rol vermek varsayılan yol değildir. Göç örneği [tenancy.md](tenancy.md) içindedir.
 
 Worker tarafında `outbox` zamanlanmış işi `pending` olayları (`next_at <= now()`) okur, her biri için `KINDS`'a bir iş koyar ve işaretler. İşi koşturan `KINDS` satırı container üzerinden dinleyen feature'ın servisini doğrudan çağırır (iskeletin `kinds.py` yorumundaki örnek de böyledir):
 

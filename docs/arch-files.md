@@ -26,7 +26,7 @@ Bu belge, nightshift'in bir projede tuttuğu bütün dosyaların başvurusudur: 
 | `arch/product.md` | Ürün tanımı ve özellik kartları | Ana oturum (`/nightshift:shape`), insan onayıyla | Evet, insan onayıyla |
 | `.claude/plan/` | Fazlar ve görevler | `nightshift plan …` komutları | Hayır |
 | `.claude/work/` | İş kayıtları, kilitler, olay günlüğü | `nightshift` komutları | Hayır |
-| `.claude/ownership.yaml` | Alanlar, riskler, kapı komutları | `nightshift layout ownership --write` taslak; insan düzeltir | Evet (insan) |
+| `.claude/ownership.yaml` | Alanlar, riskler, kapı komutları | `nightshift layout init` ve keşif taslak yazar; insan düzeltir | Evet (insan) |
 | `.claude/rules/` | Alan kuralları, kontrol maddeleri | İnsan / taslak script | Evet (insan) |
 | `schemas/*.json` | JSON şemaları (eklentide) | Eklentinin kendisi | Projeye ait değil |
 
@@ -363,25 +363,25 @@ Sapmalar `nightshift layout check`'te `RS` uyarısıdır ([backend/rules.md](bac
 **Kim yazar:** `nightshift layout facts` kodu okuyup yazar. `contracts` ve `notes` alanları insanındır ve yeniden üretimde korunur. `review` alanını yalnız `nightshift layout review <katman/paket>` yazar (insan kararı, kaynak özetiyle damgalar).
 **Elle düzenlenir mi:** Yalnız `contracts` ve `notes`. Diğer her şey bir sonraki `facts`'te silinir. Kaynak değişince onaylı kart `bayat` olur (`check` PK uyarısı).
 
-Gerçek örnek (`examples/projects/identity/arch/packages/lib.passwords.yaml`, kısaltılmış):
+Gerçek örnek (`examples/projects/identity/arch/packages/lib.credentials.yaml`, kısaltılmış):
 
 ```yaml
-package: lib/passwords
+package: lib/credentials
 kind: pure
-purpose: "Parola özeti: üret ve doğrula (I/O yok)."
+purpose: "Kimlik bilgisi özeti: parola, jeton ve API anahtarı (I/O yok)."
 review: {state: "bekliyor", at: "", hash: ""}
 contracts: []
 notes: []
-depends: {lib: [], infra: [], features: [], external: []}
+depends: {lib: [], infra: [], features: [], external: [argon2]}
 used_by: [features/identity]
 ports: {}
 lib:
-  surface: {functions: [hash_password, verify_password]}
+  surface: {functions: [digest_api_key, digest_token, hash_password, verify_password]}
   purity: {state: saf, exceptions: []}
   ...
 operations:
-  "hash_password": {in: "password: str", out: "str", flows: [identity.identity.register], used_by: [features/identity], tests: {}, code: "src/app/lib/passwords/hashing.py:4"}
-  "verify_password": {in: "password: str, digest: str", out: "bool", flows: [identity.identity.login], used_by: [features/identity], tests: {}, code: "src/app/lib/passwords/hashing.py:8"}
+  "hash_password": {in: "password: str", out: "str", flows: [identity.identity.register], used_by: [features/identity], tests: {}, code: "src/app/lib/credentials/hashing.py:10"}
+  "verify_password": {in: "password: str, digest: str", out: "bool", flows: [identity.identity.login], used_by: [features/identity], tests: {}, code: "src/app/lib/credentials/hashing.py:14"}
 types: []
 ```
 
@@ -404,7 +404,7 @@ nightshift layout facts --run [tür…]     # ayrıca test türlerini koşar ve 
 
 ```
 $ nightshift layout facts
-facts: arch/entries.yaml, arch/auth.yaml, arch/tests.yaml, arch/packages/infra.store.yaml, arch/packages/lib.passwords.yaml, arch/packages/features.identity.yaml yenilendi
+facts: arch/entries.yaml, arch/auth.yaml, arch/tests.yaml, arch/packages/infra.store.yaml, arch/packages/lib.credentials.yaml, arch/packages/features.identity.yaml yenilendi
 ```
 
 ### arch/entries.yaml
@@ -666,7 +666,7 @@ Durumu okumak için `nightshift status`, `nightshift show W-xxxx`, `nightshift n
 ## .claude/ownership.yaml
 
 **Ne:** hangi yolun hangi alana, kural dosyasına, riske ve kapı komutuna ait olduğu. Risk sınıfı (örnekte `C0`, `C2`, `C3`) kapanışta inceleme ve insan onayı gerekip gerekmediğini belirler; kapı komutları tester'ın koştuğu lint ve test komutlarıdır.
-**Kim yazar:** `nightshift layout ownership` haritadan bir taslak üretir (`--write` ile dosyayı yazar, dosya yoksa); hassas alanı (veri modeli, kimlik, yetki, para) ad ve katmandan tahmin eder. Taslak tahmindir; insan gözden geçirir ve düzeltir. `nightshift discover finalize` bunu bir kez yazar.
+**Kim yazar:** `nightshift layout init` ve `nightshift discover finalize` taslağı bir kez yazar. `nightshift layout ownership` haritadan üretir (`--write` dosya yoksa yazar, `--refresh` üretilmiş taslağı yeniler). Hassas alanı (veri modeli, kimlik, yetki, para) ad ve katmandan tahmin eder. Taslak tahmindir; insan gözden geçirir ve düzeltir.
 **Elle düzenlenir mi:** Evet (insan). `.claude/ownership.yaml` kendisi `arch` alanındadır ve C3'tür: değişikliği insan onayı ister.
 
 Gerçek örnek (`examples/projects/downloader` için üretilen taslak, kısaltılmış):
@@ -724,7 +724,7 @@ Bir yolun alanını sormak için `nightshift area <yol>`. Şema: `schemas/owners
 ## .claude/rules/
 
 **Ne:** alan kuralları (`project.md` gibi, ownership `rules:` alanının gösterdiği dosyalar) ve inceleyicinin kontrol maddeleri (`.claude/rules/checks/`). Yazar ve inceleyici ajanlar ilgili alan kuralını okur.
-**Kim yazar:** `nightshift layout ownership --write` kısa bir `project.md` taslağı da yazar; sonrası insandır.
+**Kim yazar:** `nightshift layout init`, keşif ve `nightshift layout ownership --write` kısa bir `project.md` taslağı da yazar; sonrası insandır.
 **Elle düzenlenir mi:** Evet (insan); `arch` alanında olduğu için değişiklik onay ister.
 
 Taslak örnek:
@@ -763,13 +763,13 @@ Bu şemaların `.claude/work/` içinde tuttuğunuz dosyalarla birebir aynı olma
 
 | Komut | Yazdığı dosya |
 |---|---|
-| `nightshift layout init` | `arch/architecture.yaml`, `decisions.yaml`, türetilen dosyalar |
+| `nightshift layout init` | `arch/architecture.yaml`, `decisions.yaml`, türetilen dosyalar, `.claude/ownership.yaml`, `.claude/rules/project.md` |
 | `nightshift layout scaffold` | Yeni paket dosyaları, `architecture.yaml` envanteri |
 | `nightshift layout facts` | `entries`, `auth`, `tests`, `runtime`, `packages/*.yaml` (`contracts`, `notes`, `review` korunur) |
 | `nightshift layout draft --sync` | Bir akış dosyasının `steps` listesi |
 | `nightshift layout review` | `reviews.yaml` ya da kartın `review` alanı |
 | `nightshift layout baseline` | `baseline.json` |
-| `nightshift layout ownership --write` | `.claude/ownership.yaml`, `.claude/rules/project.md` |
+| `nightshift layout ownership --write` / `--refresh` | `.claude/ownership.yaml`, `.claude/rules/project.md` |
 | `nightshift plan …` | `.claude/plan/*`, `.gitattributes` |
 | `nightshift open/report/approve/close…` | `.claude/work/*` |
 

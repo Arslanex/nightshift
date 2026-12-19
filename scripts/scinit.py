@@ -126,6 +126,69 @@ def scaffold(project: Path, layer: str, name: str, kind: str, position: str, pur
         made.append(flows.relative_to(project).as_posix())
     if changed:
         made.append(f"{_lay().MANIFEST} (envanter güncellendi: yapısal değişiklik, insan onayı ister)")
+    if cfg.std == "backend" and layer == "features" and name == "identity":
+        made += _wire_identity(project, _lay().load(project))
+    return made
+
+
+def _write_missing(project: Path, rel: str, body: str, made: list[str]) -> None:
+    out = project / rel
+    if out.exists():
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(body, encoding="utf-8")
+    made.append(rel)
+
+
+def _wire_identity(project: Path, cfg) -> list[str]:
+    """Kimlik rotası, akış, test ve parola lib'i: init ve scaffold features identity sonrası."""
+    made: list[str] = []
+    sql = str(cfg.manifest.get("profile") or "") == "sql"
+    kinds = _lay().STANDARDS / "backend" / "kinds"
+    src = cfg.src.relative_to(project).as_posix()
+    tests = str((cfg.manifest.get("tests") or {}).get("root") or "tests")
+    libs = cfg.inventory.get("lib", [])
+    if "credentials" not in libs and "passwords" not in libs:
+        made += scaffold(project, "lib", "credentials", "credentials", "last",
+                         "Kimlik bilgisi özeti: parola, jeton ve API anahtarı")
+        cfg = _lay().load(project)
+    lib_name = "credentials" if "credentials" in cfg.inventory.get("lib", []) else "passwords"
+    api = _lay().surface_home(cfg, "interface", "api")
+    route = api / "routes" / "identity.py"
+    if api.is_dir():
+        _write_missing(project, route.relative_to(project).as_posix(),
+                       (kinds / "identity" / "routes.py").read_text(encoding="utf-8"), made)
+        app = api / "app.py"
+        if app.exists() and "identity" not in app.read_text(encoding="utf-8"):
+            text = app.read_text(encoding="utf-8")
+            if "from .routes import identity" not in text:
+                text = text.replace("from app.interface.http import Surface\n",
+                                    "from app.interface.http import Surface\n\nfrom .routes import identity\n")
+            text = text.replace("HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)\n]",
+                                "HANDLERS: list = [   # her girdi kendi satırında (kayıt dosyası: yalnız satır eklenir)\n    identity,\n]")
+            app.write_text(text, encoding="utf-8")
+            made.append(app.relative_to(project).as_posix() + " (HANDLERS: identity)")
+        deps = api / "deps.py"
+        if deps.exists() and "def caller" not in deps.read_text(encoding="utf-8"):
+            deps.write_text((kinds / "identity" / "deps.py").read_text(encoding="utf-8"), encoding="utf-8")
+            made.append(deps.relative_to(project).as_posix())
+    flows = project / _lay().FLOWS_DIR / "identity" / "identity.yaml"
+    flow_src = kinds / "identity" / ("flows_sql.yaml" if sql else "flows_nosql.yaml")
+    flows.parent.mkdir(parents=True, exist_ok=True)
+    if not flows.exists() or flows.read_text(encoding="utf-8") == _lay().FLOWS_TEMPLATE:
+        flows.write_text(flow_src.read_text(encoding="utf-8"), encoding="utf-8")
+        made.append(flows.relative_to(project).as_posix())
+    for folder in (f"{tests}/unit", f"{tests}/unit/features", f"{tests}/unit/features/identity",
+                   f"{tests}/unit/lib", f"{tests}/unit/lib/{lib_name}"):
+        init = project / folder / "__init__.py"
+        if not init.exists():
+            init.parent.mkdir(parents=True, exist_ok=True)
+            init.write_text("", encoding="utf-8")
+            made.append(init.relative_to(project).as_posix())
+    _write_missing(project, f"{tests}/unit/features/identity/test_service.py",
+                   (kinds / "identity" / ("test_sql.py" if sql else "test_nosql.py")).read_text(encoding="utf-8"), made)
+    _write_missing(project, f"{tests}/unit/lib/{lib_name}/test_hashing.py",
+                   (kinds / lib_name / "test_hashing.py").read_text(encoding="utf-8"), made)
     return made
 
 def init(project: Path, std: str, profile: str | None, root: str | None) -> list[str]:
@@ -180,7 +243,8 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
     cfg = _lay().load(project)
     if std == "backend":  # envanterin varsayılan paketleri de açılır; check boş projede temiz başlar
         defaults = {("infra", "store"): "store", ("infra", "database"): "database" if str(cfg.manifest.get("profile") or "") == "sql" else None,
-                    ("infra", "telemetry"): "telemetry"}
+                    ("infra", "telemetry"): "telemetry", ("lib", "credentials"): "credentials",
+                    ("lib", "passwords"): "passwords", ("features", "identity"): "identity"}
         for layer, names in cfg.inventory.items():
             for name in names:
                 target = _lay().surface_home(cfg, layer, name)
@@ -218,6 +282,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
         if routes_src.is_file() and not routes_dest.exists():
             routes_dest.write_text(routes_src.read_text(encoding="utf-8"), encoding="utf-8")
             made.append(routes_dest.relative_to(project).as_posix())
+        made += _wire_identity(project, cfg)
         ini = _lay().app_home(cfg) / "alembic.ini"
         if str(cfg.manifest.get("profile") or "") == "sql" and not ini.exists():   # göçler src ve tests ile aynı seviyede
             ini.write_text(_lay().alembic_ini_text(cfg, ini.parent), encoding="utf-8")
@@ -236,6 +301,7 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                         "aracını (pytest) yaz, kurulumu kullanıcı onayıyla yap, tests.run'ı o araçla düzelt; yoksa hiçbir görevin testi koşmaz")
         if not (project / ".gitignore").exists():
             made.append("not: .gitignore yok (sanal ortam, önbellek ve .env dışarıda kalmalı)")
+        made.append("not: kimlik iskeleti argon2-cffi ister; bağımlılık dosyasına yaz, kurulumu kullanıcı onayıyla yap")
     else:
         home = project / (_lay().app_folder(root) or ".")
         missing = [f for f in ("package.json", "tsconfig.json") if not (home / f).exists()]
@@ -244,5 +310,6 @@ def init(project: Path, std: str, profile: str | None, root: str | None) -> list
                         "lint ve test betiklerini yaz; kurulum kullanıcı onayıyla; sahiplik dosyasının lint/test komutları bunlara bağlanır")
         if not (project / ".gitignore").exists():
             made.append("not: .gitignore yok (node_modules, dist ve .env dışarıda kalmalı)")
+    made += _lay().ensure_ownership(project)
     made.append("sonra: nightshift layout check; özellikleri tasarlamak için /nightshift:shape")
     return made

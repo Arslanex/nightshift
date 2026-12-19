@@ -1,5 +1,5 @@
 libs:
-  passwords:
+  credentials:
     kind: pure
-    purpose: "Parola özeti üret ve doğrula"
+    purpose: "Kimlik bilgisi özeti: parola, jeton ve API anahtarı"
     files: [hashing.py]

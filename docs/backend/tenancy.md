@@ -118,7 +118,7 @@ class UnitOfWork:
         self.session.commit()
 ```
 
-`set_config(ad, değer, true)` üçüncü argümanı `true` olduğu için değer yalnız içinde bulunulan transaction boyunca geçerlidir: commit, rollback ya da hatayla transaction bitince Postgres değeri kendisi düşürür. `after_begin` oturumda her yeni transaction başında yeniden tetiklendiği için aynı UoW içindeki ikinci transaction da kiracıyı yeniden kurar.
+UoW bu ayarı yalnız Postgres bağlantısında kurar; iskeletin varsayılan `sqlite://` yolu kimlik ve kuyruğu yerelde koşturur. `set_config(ad, değer, true)` üçüncü argümanı `true` olduğu için değer yalnız içinde bulunulan transaction boyunca geçerlidir: commit, rollback ya da hatayla transaction bitince Postgres değeri kendisi düşürür. `after_begin` oturumda her yeni transaction başında yeniden tetiklendiği için aynı UoW içindeki ikinci transaction da kiracıyı yeniden kurar.
 
 Servisten kullanımı:
 
@@ -147,7 +147,7 @@ Denetimin sınırı: kural koddaki `SET app.…`, `SET SESSION app.…` ve `set_
 
 ### İş kuyruğu ve worker
 
-Kuyruğa giren her iş kiracıyı taşır: iş verisinde `tenant_id`. Worker işi koşmadan önce aynı bağlamı kurar. **Bu bir tariftir:** iskelet `worker/runtime/tenant.py` kiracı sarmalayıcısını getirmez ve `check` denetlemez; `worker/app.py` içindeki `RUNTIME` zincirine kendiniz bir sarmalayıcı (`wrap(işleyici) -> işleyici`) koyarak işi koşmadan önce bağlamı kurarsınız. Kiracısız çalışan bir iş (`Actor.system()`) kiracı verisini göremez; kiracılı veriye dokunan iş `Actor.system(tenant_id)` ile çalışır ve `tenant_id`'yi iş verisinden alır.
+Kuyruğa giren her iş kiracıyı taşır: iş verisinde `tenant_id`. İskelet `worker/runtime/tenant.py` sarmalayıcısını getirir ve `RUNTIME` listesine kaydeder: iş koşmadan önce `bound(tenant_id=...)` kurulur. Kiracısız çalışan bir iş (`Actor.system()`) kiracı verisini göremez; kiracılı veriye dokunan iş `Actor.system(tenant_id)` ile çalışır ve `tenant_id`'yi iş verisinden alır. Kuyruk claim kiracılar arasıdır: `UnitOfWork(..., publisher=True)`.
 
 ## RLS: veritabanının zorladığı süzgeç
 
@@ -273,7 +273,17 @@ Düzeltme: her `enable row level security` satırının yanına `force row level
 
 ## Outbox tablosu ve RLS
 
-Olay outbox'ı `tenant_id` taşırsa iki istek çatışır: `rls_problems()` RLS'siz kiracı sütununu hata sayar (3. denetim); RLS ve `FORCE` açılırsa kiracı bağlamı kurmayan yayımcı (`Actor.system()`) hiç satır göremez. Standart bunu çözmez; tarif denetlenmez, karar projenindir. Seçenekler (sütunu başka adla tutmak, ör. `event_tenant_id`; ya da yayımcıya ayrı, belgelenmiş bir rol ya da yol vermek) ve maliyetleri [events.md](events.md) belgesinde, outbox tablosunun altındadır.
+Varsayılan yol: `outbox` ve `jobs` `tenant_id` taşır, RLS ve `FORCE` açılır, politika kiracı eşleşmesi **veya** `current_setting('app.publisher', true) = 'on'` olur. HTTP UoW kiracıyı kurar, yayımcı UoW `publisher=True` ile bayrağı kurar. `rls_problems()` kiracı sütunu + kapalı RLS'yi yine bildirir. Ayrıntı [events.md](events.md).
+
+```python
+op.execute("alter table outbox enable row level security")
+op.execute("alter table outbox force row level security")
+op.execute(
+    "create policy tenant_or_publisher on outbox using ("
+    "tenant_id = nullif(current_setting('app.tenant_id', true), '') "
+    "or current_setting('app.publisher', true) = 'on')"
+)
+```
 
 ## İzolasyon kanıtı: test nasıl yazılır
 
@@ -363,7 +373,7 @@ NoSQL profilinde RLS yoktur. Her sorguya kiracı anahtarını `infra/store/tenan
 - [ ] Her kiracılı tabloda `tenant_id`, `enable` + `force row level security`, `using` politikası (MG temiz).
 - [ ] Uygulama rolü sahip değil, superuser değil, `BYPASSRLS` değil; göç rolü ayrı.
 - [ ] `rls_problems(conn) == []` bütünleşik testte, uygulama rolüyle.
-- [ ] `tenant_id` taşıyan outbox tablosu için karar verilmiş ve `arch/decisions.yaml`'a yazılmış (bkz. "Outbox tablosu ve RLS").
+- [ ] `outbox` ve `jobs` için kiracı **veya** publisher politikası yazılmış (bkz. "Outbox tablosu ve RLS").
 - [ ] Her kiracılı tablo için "B göremez" ve "B adına yazamaz" testi.
 - [ ] Kuyruktaki işler `tenant_id` taşıyor; worker zinciri bağlamı kuruyor.
 

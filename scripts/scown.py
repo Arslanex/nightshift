@@ -63,12 +63,52 @@ def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
     path.write_text(new, encoding="utf-8")
     return True
 
+DRAFT_MARK = "nightshift layout ownership ile haritadan üretilen taslak"
+
+
+def ownership_home(project: Path) -> Path:
+    """Sahiplik ve kurallar depo kökündedir. Uygulama klasöründen çağrılınca git köküne çıkar."""
+    project = project.resolve()
+    top = _lay().git_toplevel(project)
+    if top is not None:
+        top = top.resolve()
+        if project == top or top in project.parents:
+            return top
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    if env:
+        root = Path(env).resolve()
+        if project == root or root in project.parents:
+            return root
+    return project
+
+
+def _arch_home(home: Path, project: Path) -> Path:
+    """Taslağın okuyacağı mimari klasör: kök bildirimi, yoksa plan uygulaması, yoksa ilk haritalı uygulama."""
+    if _lay().has_manifest(home):
+        return home
+    planned = _lay().plan_root(home)
+    if planned != home and _lay().has_manifest(planned):
+        return planned
+    mapped = _lay().mapped_apps(home)
+    if mapped:
+        return mapped[0]
+    if _lay().has_manifest(project):
+        return project
+    apps = _lay().app_roots(home)
+    if apps:
+        return apps[0]
+    raise _lay().LayoutError(f"{_lay().MANIFEST} yok ({home}); nightshift layout init <backend|frontend> ile kur")
+
+
 def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     """Haritadan risk alanları taslağı: (ownership.yaml metni, hassas paketler ve nedenleri, kural dosyası metni).
-    Tahmin: ad, katman ve arch/data.yaml'da pii taşıyan varlığın sahibi özellik; insan gözden geçirir."""
-    cfg = _lay().load(project)
+    Tahmin: ad, katman ve arch/data.yaml'da pii taşıyan varlığın sahibi özellik; insan gözden geçirir.
+    Yollar depo köküne göredir; `.claude/` kökte tek kalır."""
+    home = ownership_home(project)
+    arch = _arch_home(home, project.resolve())
+    cfg = _lay().load(arch)
     files = _lay().list_files(cfg)
-    src = cfg.src.relative_to(project).as_posix()
+    src = cfg.src.relative_to(home).as_posix()
     why: dict[str, str] = {}
     for layer, names in cfg.inventory.items():
         for pkg in names:
@@ -82,29 +122,48 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         if spec.get("feature") in feats and any(isinstance(x, dict) and x.get("pii") is True for x in fields.values()):
             why.setdefault(f"features/{spec['feature']}", "kişisel veri")
     paths: list[str] = []
-    for key in why:
-        if not cfg.mapped:   # eşlenmiş projede yol gerçek dosyalardan gelir; kodu olmayan paket yazılmaz
-            paths.append(f"{src}/{key}/**")
-            continue
-        mine = {cfg.real(r) for r in files if r.startswith(key + "/") or _lay().strip_ext(r) == key}
-        rest = {cfg.real(r) for r in files} - mine
-        for d in sorted({os.path.dirname(r) for r in mine}):   # klasörün tamamı bu paketinse klasörü, değilse dosyaları yaz
-            inside = {r for r in mine if os.path.dirname(r) == d}
-            shared = any(r.startswith(d + "/") for r in rest)
-            paths += [f"{src}/{d}/**"] if d and not shared else sorted(f"{src}/{r}" for r in inside)
+    trees = [(cfg, src, files)]
+    if arch != home:
+        for other in _lay().mapped_apps(home):
+            if other.resolve() == arch.resolve():
+                continue
+            oc = _lay().load(other)
+            trees.append((oc, oc.src.relative_to(home).as_posix(), _lay().list_files(oc)))
+            for layer, names in oc.inventory.items():
+                for pkg in names:
+                    if layer == "infra" and pkg in _lay().DATA_PKGS:
+                        why.setdefault(f"{other.relative_to(home).as_posix()}:{layer}/{pkg}", "veri modeli")
+                    elif _lay().SENSITIVE.search(pkg):
+                        why.setdefault(f"{other.relative_to(home).as_posix()}:{layer}/{pkg}", "kimlik, yetki ya da para")
+    for oc, osrc, ofiles in trees:
+        keys = [k.split(":", 1)[-1] for k in why]
+        for key in dict.fromkeys(keys):
+            if not oc.mapped:   # eşlenmiş projede yol gerçek dosyalardan gelir; kodu olmayan paket yazılmaz
+                paths.append(f"{osrc}/{key}/**")
+                continue
+            mine = {oc.real(r) for r in ofiles if r.startswith(key + "/") or _lay().strip_ext(r) == key}
+            rest = {oc.real(r) for r in ofiles} - mine
+            for d in sorted({os.path.dirname(r) for r in mine}):   # klasörün tamamı bu paketinse klasörü, değilse dosyaları yaz
+                inside = {r for r in mine if os.path.dirname(r) == d}
+                shared = any(r.startswith(d + "/") for r in rest)
+                paths += [f"{osrc}/{d}/**"] if d and not shared else sorted(f"{osrc}/{r}" for r in inside)
     locks = []
     ini = (_lay().app_home(cfg) / "alembic.ini").is_file()   # göç kökü henüz açılmamış olabilir (init yalnız alembic.ini yazar)
     for name in ("migrations", "alembic"):
-        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in _lay().walk_own(project)):
+        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in _lay().walk_own(home)):
             paths.append(f"**/{name}/**")
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
     tests = cfg.manifest.get("tests") or {}
     troot = _lay().NIGHTSHIFT.tests_root(cfg.manifest)   # frontend testleri widget klasöründe (kaynak ağacında)
-    run = _lay().NIGHTSHIFT.app_test_command(cfg.project)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
+    if arch != home:
+        prefix = arch.relative_to(home).as_posix()
+        if troot != prefix and not troot.startswith(prefix + "/"):
+            troot = f"{prefix}/{troot}"
+    run = _lay().NIGHTSHIFT.app_test_command(home)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
-    side = _side_areas(project, {top, troot.split("/")[0]}, q, declared_apps(project))
+    side = _side_areas(home, {top, troot.split("/")[0]}, q, declared_apps(home))
     deps = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
             "tsconfig*.json"]
     config = deps + [".gitignore", "seed/**"]
@@ -113,24 +172,27 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         config += [f"{d}/{x}" for x in deps]
     lint_cmds = ["nightshift layout check"]
     if cfg.ts:
-        pkg = project / "package.json"
+        pkg_home = arch if arch != home else home
+        pkg = pkg_home / "package.json"
         try:
             scripts = (json.loads(pkg.read_text(encoding="utf-8")) or {}).get("scripts") or {} if pkg.is_file() else {}
         except (OSError, ValueError):
             scripts = {}
+        prefix = "" if pkg_home == home else f"cd {pkg_home.relative_to(home).as_posix()} && "
         if scripts.get("typecheck"):
-            lint_cmds.append("npm run typecheck")
-        elif (project / "tsconfig.json").is_file():
-            lint_cmds.append("npx tsc --noEmit")
+            lint_cmds.append(f"{prefix}npm run typecheck")
+        elif (pkg_home / "tsconfig.json").is_file():
+            lint_cmds.append(f"{prefix}npx tsc --noEmit")
     common = [f"    rules: {_lay().RULES_FILE}", f"    lint: {q(lint_cmds)}"] + ([f"    test: {_lay().NIGHTSHIFT.APP_TEST}   # komut architecture.yaml tests.run'dan gelir"] if run else [])
-    out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
+    out = [f"# {DRAFT_MARK}. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
     if paths:
         out += ["  sensitive:            # " + "; ".join(f"{k}: {v}" for k, v in why.items()),
                 f"    paths: {q(paths)}", "    risk: C3", *common] + ([f"    locks: {q(locks)}"] if locks else [])
     out += ["  arch:                 # mimari haritası, kurallar ve bu dosya: yapısal değişiklik",
-            '    paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]', "    risk: C3", f"    rules: {_lay().RULES_FILE}",
-            "  code:", f"    paths: {q(list(dict.fromkeys([top + '/**', troot + '/**'])))}"]
+            f'    paths: {q(list(dict.fromkeys((["arch/**"] if arch == home else [f"{arch.relative_to(home).as_posix()}/arch/**", "arch/**"]) + [".claude/ownership.yaml", ".claude/rules/**"])))}',
+            "    risk: C3", f"    rules: {_lay().RULES_FILE}",
+            "  code:", f"    paths: {q(list(dict.fromkeys([top + '/**', troot + '/**', *(d.relative_to(home).as_posix() + '/**' for d in _lay().app_roots(home))])))}"]
     if paths:
         out.append(f"    exclude: {q(paths)}")
     out += ["    risk: C2", *common,
@@ -223,7 +285,8 @@ def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[
 def fill_gates(project: Path) -> list[str]:
     """Var olan ownership.yaml'da lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün package.json'u
     sonradan geldi). Başka satıra dokunmaz; elle yazılmış kapı korunur."""
-    dest = project / _lay().OWNERSHIP
+    home = ownership_home(project)
+    dest = home / _lay().OWNERSHIP
     if not dest.exists():
         raise _lay().LayoutError(f"{_lay().OWNERSHIP} yok: nightshift layout ownership --write")
     def blocks(lines: list[str]) -> dict[str, list[int]]:   # areas altındaki alan adı -> [başlık satırı, blok sonu]
@@ -237,7 +300,7 @@ def fill_gates(project: Path) -> list[str]:
             elif name and ln.startswith("    "):
                 out[name][1] = i + 1
         return out
-    draft = ownership_draft(project)[0].splitlines()
+    draft = ownership_draft(home)[0].splitlines()
     lines = dest.read_text(encoding="utf-8").splitlines()
     have, want = blocks(lines), blocks(draft)
     added: list[str] = []
@@ -253,20 +316,34 @@ def fill_gates(project: Path) -> list[str]:
         dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return [f"kapı eklendi: {x}" for x in sorted(added)] or ["eklenecek kapı yok (kapısız alanın taslakta da komutu yok)"]
 
-def write_ownership(project: Path) -> list[str]:
-    dest = project / _lay().OWNERSHIP
-    if dest.exists():
+def write_ownership(project: Path, refresh: bool = False) -> list[str]:
+    home = ownership_home(project)
+    dest = home / _lay().OWNERSHIP
+    if dest.exists() and not refresh:
         raise _lay().LayoutError(f"{_lay().OWNERSHIP} zaten var; taslağı görmek için: nightshift layout ownership")
-    text, why, rules = ownership_draft(project)
+    if dest.exists() and DRAFT_MARK not in dest.read_text(encoding="utf-8"):
+        raise _lay().LayoutError(f"{_lay().OWNERSHIP} elle düzenlenmiş; yenilemek için dosyayı gözden geçir")
+    text, why, rules = ownership_draft(home)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
     made = [_lay().OWNERSHIP]
-    rf = project / _lay().RULES_FILE
-    if not rf.exists():
+    rf = home / _lay().RULES_FILE
+    if not rf.exists() or (refresh and rf.read_text(encoding="utf-8").startswith("# Proje kuralları")):
         rf.parent.mkdir(parents=True, exist_ok=True)
         rf.write_text(rules, encoding="utf-8")
         made.append(_lay().RULES_FILE)
     return made + [f"hassas (inceleme + onay): {', '.join(why) or 'yok: elle işaretle'}"]
+
+
+def ensure_ownership(project: Path) -> list[str]:
+    """İlk kurulum: yoksa taslağı yazar; üretilmiş taslaksa haritaya göre yeniler; elle yazılmışsa dokunmaz."""
+    home = ownership_home(project)
+    dest = home / _lay().OWNERSHIP
+    if not dest.exists():
+        return write_ownership(home)
+    if DRAFT_MARK in dest.read_text(encoding="utf-8"):
+        return write_ownership(home, refresh=True)
+    return [f"not: {_lay().OWNERSHIP} zaten var; gözden geçir"]
 
 def surface_home(cfg: Cfg, layer: str, name: str) -> Path:
     """HTTP kapısı çekirdeğin altında açılır. cli, events ve çekirdeğin kendisi interface/<ad> kalır."""

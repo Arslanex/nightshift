@@ -61,11 +61,11 @@ Genel bilgiler:
 
 Soru kuralları: her soru bir karardır, 2 ila 4 seçenek ve önerilen seçenek taşır; turda en çok dört soru; yeni üründe en çok 5 tur ve toplam 20 soru (geri alınmaz konu bütçe dolunca açık karar olarak kalır). İşi fazlara böler (faz kuralları beceride).
 
-**Ürettiği.** `arch/product.md` (ürün özeti), `arch/decisions.yaml` (kararlar), akış dosyaları, fazlı plan (`nightshift plan phase`, FR'li özellikte `nightshift plan slice`, dilimin açmadığı işte `nightshift plan add`) ve `deploy:` bloğu (senaryo seçildiyse). Onayından sonra gerekiyorsa iskeleti ve kayıtları kurar: `nightshift layout init`, `nightshift layout ownership --write`, `nightshift plan init`.
+**Ürettiği.** `arch/product.md` (ürün özeti), `arch/decisions.yaml` (kararlar), akış dosyaları, fazlı plan (`nightshift plan phase`, FR'li özellikte `nightshift plan slice`, dilimin açmadığı işte `nightshift plan add`) ve `deploy:` bloğu (senaryo seçildiyse). Onayından sonra gerekiyorsa iskeleti ve kayıtları kurar: `nightshift layout init` (sahiplik taslağı da gelir), `nightshift layout ownership --refresh`, `nightshift plan init`.
 
 **Çağırdığı ajanlar.** `nightshift:outsider`: yalnız tek bir belgeyi okuyup varsayım, belirsizlik ve çelişki listeleyen taze göz.
 
-**Nerede durup sorar.** Her karar sorusunda; sonunda planın onayında (`nightshift plan approve` ancak senin sözünle). Onaydan sonra `nightshift layout init`, `nightshift layout ownership --write` ve `nightshift plan init` komutlarını çalıştırır.
+**Nerede durup sorar.** Her karar sorusunda; sonunda planın onayında (`nightshift plan approve` ancak senin sözünle). Onaydan sonra `nightshift layout init`, `nightshift layout ownership --refresh` ve `nightshift plan init` komutlarını çalıştırır.
 
 **İlgili.** [../planning/new-project.md](../planning/new-project.md), [plan.md](plan.md).
 

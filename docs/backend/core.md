@@ -34,6 +34,7 @@ core/
 ├── ids.py           new_id(): zaman sıralı UUIDv7
 ├── retry.py         retry_after(), attempt_budget(), run_attempts()
 ├── pagination.py    PageRequest, Page, encode_cursor, decode_cursor; ofset yok
+├── schema.py        FeatureIn (*In tabanı: extra=forbid, frozen), FeatureOut (*Out tabanı; JSON zamanı Z)
 └── context.py       Context, current(), bound(...): istek ve iş bağlamı
 ```
 

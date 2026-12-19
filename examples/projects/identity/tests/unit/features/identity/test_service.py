@@ -18,7 +18,7 @@ def run(coro):
 
 def test_register_ok():
     svc = make()
-    assert run(svc.register(CredentialsIn("a@x.io", "pw"))).email == "a@x.io"  # passwords.algorithm
+    assert run(svc.register(CredentialsIn("a@x.io", "pw"))).email == "a@x.io"  # credentials.algorithm
 
 
 def test_register_email_taken():
@@ -32,7 +32,7 @@ def test_register_email_taken():
 def test_login_ok():
     svc = make()
     run(svc.register(CredentialsIn("a@x.io", "pw")))
-    assert run(svc.login(CredentialsIn("a@x.io", "pw"))).token
+    assert run(svc.login(CredentialsIn("a@x.io", "pw"))).token  # credentials.token_digest
 
 
 def test_login_bad_password():

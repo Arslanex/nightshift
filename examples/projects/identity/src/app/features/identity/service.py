@@ -1,5 +1,5 @@
 from app.infra.store import Session, SessionsRepo, User, UsersRepo
-from app.lib.passwords import hash_password, verify_password
+from app.lib.credentials import hash_password, verify_password
 
 from .errors import IdentityError
 from .errors import IdentityErrorCode as Code

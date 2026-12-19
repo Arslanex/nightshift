@@ -38,6 +38,18 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
     if cfg.std == "backend" and layer == "infra" and kind == "telemetry":   # kayıt yapılandırması (issue #14)
         base = _lay().STANDARDS / "backend" / "kinds" / "telemetry"
         return {f.name: f.read_text(encoding="utf-8") for f in sorted(base.glob("*.py"))}
+    if cfg.std == "backend" and layer == "lib" and kind in ("credentials", "passwords"):
+        base = _lay().STANDARDS / "backend" / "kinds" / kind
+        return {f.name: f.read_text(encoding="utf-8") for f in sorted(base.glob("*.py")) if f.name != "test_hashing.py"}
+    if cfg.std == "backend" and layer == "features" and (kind == "identity" or name == "identity"):
+        base = _lay().STANDARDS / "backend" / "kinds" / "identity"
+        sql = str(cfg.manifest.get("profile") or "") == "sql"
+        files = {n: (base / n).read_text(encoding="utf-8") for n in ("__init__.py", "errors.py", "schema.py")}
+        files["service.py"] = (base / ("service_sql.py" if sql else "service_nosql.py")).read_text(encoding="utf-8")
+        return files
+    if cfg.std == "backend" and layer == "lib" and name in ("credentials", "passwords") and kind in (None, name, "pure"):
+        base = _lay().STANDARDS / "backend" / "kinds" / name
+        return {f.name: f.read_text(encoding="utf-8") for f in sorted(base.glob("*.py")) if f.name != "test_hashing.py"}
     if cfg.std == "backend" and layer == "interface":  # yüzey adları kapalı; şablon standards/backend/surfaces/<ad>/
         base = _lay().STANDARDS / "backend" / "surfaces" / name
         if not base.is_dir():
@@ -49,7 +61,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
             ("features", "flat"): {
                 "__init__.py": f'"""{_lay().PURPOSE}"""\n\nfrom .service import {C}Service\n\n__all__ = ["{C}Service"]\n',
                 "errors.py": f"from enum import Enum\n\n\nclass {C}ErrorCode(str, Enum):\n    not_found = \"{N}_not_found\"\n",
-                "schema.py": f"from pydantic import BaseModel\n\n\nclass {C}In(BaseModel):\n    pass\n\n\nclass {C}Out(BaseModel):\n    id: str\n",
+                "schema.py": f"from app.core.schema import FeatureIn, FeatureOut\n\n\nclass {C}In(FeatureIn):\n    pass\n\n\nclass {C}Out(FeatureOut):\n    id: str\n",
                 "service.py": f"class {C}Service:\n    \"\"\"Açık metot *In alır, *Out döner. Akış tek metotta: yükle, karar ver, modeli kur, depoya ver, Out dön.\"\"\"\n",
             },
             ("features", "engine"): {
@@ -59,7 +71,7 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                 "adapters.py": "# Motor portlarının gerçek uygulamaları\n",
                 f"{N}/__init__.py": "",
                 f"{N}/service.py": f"class {C}Service:\n    \"\"\"kilit, UoW-1 yükle, motor, UoW-2 kaydet: akış bu metotta görünür.\"\"\"\n",
-                f"{N}/schema.py": "from pydantic import BaseModel\n",
+                f"{N}/schema.py": "from app.core.schema import FeatureIn, FeatureOut\n",
             },
             ("lib", "engine"): {
                 "__init__.py": (
@@ -124,58 +136,104 @@ def templates(cfg: Cfg, layer: str, kind: str, name: str, traits: tuple[str, ...
                    if f[:-3] in traits},
             },
             ("infra", "database"): {   # sql profili: bağlantı, oturum (unit of work), tablo tabanı, modeller, depolar, göçler
-                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller ve depolar."""\n\nfrom .engine import make_engine\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["UnitOfWork", "make_engine", "rls_problems"]\n',
+                "__init__.py": '"""İlişkisel veritabanı: bağlantı, işlem sınırı, tablo tabanı, modeller, depolar, kuyruk ve outbox."""\n\nfrom .engine import make_engine, make_session_factory\nfrom .publisher import OutboxPublisher\nfrom .queue import JobQueue\nfrom .rls import rls_problems\nfrom .uow import UnitOfWork\n\n__all__ = ["JobQueue", "OutboxPublisher", "UnitOfWork", "make_engine", "make_session_factory", "rls_problems"]\n',
                 "rls.py": _lay().RLS_TEMPLATE,
-                "engine.py": ("from sqlalchemy import Engine, create_engine\n\n\ndef make_engine(url: str, **options) -> Engine:\n"
+                "engine.py": ("from sqlalchemy import Engine, create_engine\nfrom sqlalchemy.orm import sessionmaker\n"
+                              "from sqlalchemy.pool import StaticPool\n\n\n"
+                              "def make_engine(url: str, **options) -> Engine:\n"
                               "    \"\"\"\n    Veritabanı bağlantısı (URL ortamdan gelir); iş kuralı yok.\n"
                               "    hide_parameters: SQL parametreleri (e-posta gibi kişisel veri) hata metnine ve kayda yazılmaz.\n"
                               "    pool_pre_ping: kopmuş bağlantı havuzdan verilmeden önce yenilenir.\n"
+                              "    sqlite:// bellek içidir: StaticPool tek bağlantıyı paylaşır, yoksa her iş parçacığı boş veritabanı görür.\n"
                               "    Sürücüye özgü bağlantı zaman aşımı options ile verilir (psycopg: connect_args={\"connect_timeout\": 5}).\n    \"\"\"\n"
-                              "    return create_engine(url, hide_parameters=True, pool_pre_ping=True, **options)\n"),
-                "uow.py": ("from collections.abc import Callable\n\nfrom sqlalchemy import event, text\n\n\nclass UnitOfWork:\n"
+                              "    if url in (\"sqlite://\", \"sqlite:///:memory:\"):\n"
+                              "        options.setdefault(\"connect_args\", {\"check_same_thread\": False})\n"
+                              "        options.setdefault(\"poolclass\", StaticPool)\n"
+                              "    return create_engine(url, hide_parameters=True, pool_pre_ping=True, **options)\n\n\n"
+                              "def make_session_factory(engine: Engine):\n"
+                              "    \"\"\"Oturum fabrikası: UnitOfWork her işlemde yeni oturum açar.\"\"\"\n"
+                              "    return sessionmaker(engine, expire_on_commit=False)\n"),
+                "uow.py": ("from collections.abc import Callable\n\nfrom sqlalchemy import event, text\n\n"
+                           "from .repos.event_actions import EventActionsRepo\nfrom .repos.jobs import JobsRepo\n"
+                           "from .repos.outbox import OutboxRepo\nfrom .repos.processed import ProcessedRepo\n"
+                           "from .repos.sessions import SessionsRepo\nfrom .repos.users import UsersRepo\n\n\nclass UnitOfWork:\n"
                            "    \"\"\"\n    Tek işlem sınırı: depolar aynı oturumu paylaşır, commit burada. Depo commit etmez.\n"
                            "    Her depo alanı tipiyle kurulur (self.users: UsersRepo = UsersRepo(self.session)); akış analizi\n"
                            "    `with UnitOfWork(...) as uow: uow.users.find(...)` çağrısını bu tiplerden çözer. Tipsiz alan akışta görünmez.\n"
                            "    Kiracı her transaction başında set_config(..., true) ile kurulur: transaction bitince düşer, havuzdaki\n"
                            "    bağlantıyla sonraki isteğe sızmaz (oturum düzeyi SET sızar; nightshift layout check C1 yasaklar).\n"
+                           "    publisher=True yayımcı/worker bayrağını kurar: outbox ve jobs satırları kiracılar arası görünür.\n"
                            "    read_only=True okuma isteğinde SET TRANSACTION READ ONLY açar.\n"
                            "    after_commit, commit başarılı olunca koşacak işi sıraya alır (kuyruk, önbellek). Rollback'te koşmaz.\n"
                            "    Yavaş dış çağrı bu sınıfın içinde yapılmaz.\n    \"\"\"\n\n"
-                           "    def __init__(self, session_factory, tenant_id: str | None = None, *, read_only: bool = False) -> None:\n"
+                           "    def __init__(self, session_factory, tenant_id: str | None = None, *, read_only: bool = False,\n"
+                           "                 publisher: bool = False) -> None:\n"
                            "        self._factory = session_factory\n        self._tenant = tenant_id\n"
-                           "        self._read_only = read_only\n        self._after: list[Callable[[], None]] = []\n\n"
+                           "        self._read_only = read_only\n        self._publisher = publisher\n"
+                           "        self._after: list[Callable[[], None]] = []\n\n"
                            "    def __enter__(self) -> \"UnitOfWork\":\n        self.session = self._factory()\n"
                            "        event.listen(self.session, \"after_begin\", self._scope)\n"
-                           "        # self.users: UsersRepo = UsersRepo(self.session)\n        return self\n\n"
+                           "        self.users: UsersRepo = UsersRepo(self.session)\n"
+                           "        self.sessions: SessionsRepo = SessionsRepo(self.session)\n"
+                           "        self.jobs: JobsRepo = JobsRepo(self.session)\n"
+                           "        self.outbox: OutboxRepo = OutboxRepo(self.session)\n"
+                           "        self.processed: ProcessedRepo = ProcessedRepo(self.session)\n"
+                           "        self.event_actions: EventActionsRepo = EventActionsRepo(self.session)\n"
+                           "        return self\n\n"
                            "    def _scope(self, session, transaction, connection) -> None:\n"
+                           "        if connection.dialect.name != \"postgresql\":\n"
+                           "            return\n"
                            "        if self._read_only:\n"
                            "            connection.execute(text(\"SET TRANSACTION READ ONLY\"))\n"
-                           "        connection.execute(text(\"select set_config('app.tenant_id', :t, true)\"), {\"t\": self._tenant or \"\"})\n\n"
+                           "        connection.execute(text(\"select set_config('app.tenant_id', :t, true)\"), {\"t\": self._tenant or \"\"})\n"
+                           "        connection.execute(text(\"select set_config('app.publisher', :p, true)\"),\n"
+                           "                           {\"p\": \"on\" if self._publisher else \"\"})\n\n"
                            "    def after_commit(self, fn: Callable[[], None]) -> None:\n        self._after.append(fn)\n\n"
                            "    def __exit__(self, *exc) -> None:\n        if exc[0] is not None:\n            self.session.rollback()\n"
                            "        self._after.clear()\n        self.session.close()\n\n"
                            "    def commit(self) -> None:\n        self.session.commit()\n"
                            "        pending, self._after = self._after, []\n        for fn in pending:\n            fn()\n"),
-                "base.py": "# Tablo tabanı (declarative base) ve ortak sütunlar\n",
-                "models/__init__.py": "",
+                "base.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "base.py").read_text(encoding="utf-8"),
+                "queue.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "queue.py").read_text(encoding="utf-8"),
+                "publisher.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "publisher.py").read_text(encoding="utf-8"),
+                "models/__init__.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "__init__.py").read_text(encoding="utf-8"),
+                "models/users.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "users.py").read_text(encoding="utf-8"),
+                "models/sessions.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "sessions.py").read_text(encoding="utf-8"),
+                "models/jobs.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "jobs.py").read_text(encoding="utf-8"),
+                "models/outbox.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "outbox.py").read_text(encoding="utf-8"),
+                "models/processed_events.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "processed_events.py").read_text(encoding="utf-8"),
+                "models/event_actions.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "models" / "event_actions.py").read_text(encoding="utf-8"),
                 "repos/__init__.py": ("\"\"\"\nDepo sayfası tek biçimdedir. Ofset yok.\n"
                                        "Sıra bir anahtar ve kimliktir. Sorgu limit+1 satır okur. Fazla satır sonraki imleci taşır.\n"
                                        "Sayfa tipi core.pagination içindedir. Depo PageRequest alır, Page döner. Sorgu bu pakette kalır.\n\"\"\"\n"),
+                "repos/users.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "users.py").read_text(encoding="utf-8"),
+                "repos/sessions.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "sessions.py").read_text(encoding="utf-8"),
+                "repos/jobs.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "jobs.py").read_text(encoding="utf-8"),
+                "repos/outbox.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "outbox.py").read_text(encoding="utf-8"),
+                "repos/processed.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "processed.py").read_text(encoding="utf-8"),
+                "repos/event_actions.py": (_lay().STANDARDS / "backend" / "profiles" / "sql" / "repos" / "event_actions.py").read_text(encoding="utf-8"),
             },
             ("infra", "store"): {
-                "__init__.py": '"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı."""\n\nfrom .client import StoreClient\nfrom .tenant import TenantRepo\n\n__all__ = ["StoreClient", "TenantRepo"]\n',
-                "client.py": "class StoreClient:\n    \"\"\"Veritabanı bağlantısı; iş kuralı yok.\"\"\"\n",
-                "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {}\n",
-                "tenant.py": "class TenantRepo:\n    \"\"\"\n"
-                              "    Her sorguya kiracı anahtarını zorlayan taban sınıf. Depo model alır, model döner (collections/).\n"
-                              "    Sayfa core.pagination ile aynıdır: PageRequest alır, Page döner, ofset yok.\n"
-                              "    \"\"\"\n",
+                "__init__.py": ('"""Tek belge deposu: bağlantı, indeks kaydı, kiracı tabanı, outbox ve kira."""\n\n'
+                                "from .client import StoreClient\nfrom .leases import JobLease\nfrom .outbox import OutboxStore\n"
+                                "from .repos.sessions import SessionsRepo\nfrom .repos.users import UsersRepo\n"
+                                "from .tenant import TenantRepo\n\n"
+                                '__all__ = ["JobLease", "OutboxStore", "SessionsRepo", "StoreClient", "TenantRepo", "UsersRepo"]\n'),
+                "client.py": (_lay().STANDARDS / "backend" / "profiles" / "nosql" / "client.py").read_text(encoding="utf-8"),
+                "indexes.py": "# Bütün indeksler burada tek kayıttır (göç yerine)\nINDEXES: dict[str, list[dict]] = {\"users\": [{\"keys\": [\"email\"], \"unique\": True}]}\n",
+                "tenant.py": (_lay().STANDARDS / "backend" / "profiles" / "nosql" / "tenant.py").read_text(encoding="utf-8"),
+                "outbox.py": (_lay().STANDARDS / "backend" / "profiles" / "nosql" / "outbox.py").read_text(encoding="utf-8"),
+                "leases.py": (_lay().STANDARDS / "backend" / "profiles" / "nosql" / "leases.py").read_text(encoding="utf-8"),
                 "collections/__init__.py": ('"""Belge şemaları: koleksiyon başına bir dosya (dosya adı koleksiyon adıdır), tek belge sınıfı."""\n\n'
                                             "class Ref:\n    \"\"\"Başvuru işareti (çalışma anında etkisiz): "
                                             "student_id: Annotated[str, Ref(\"students\")]. Silinince davranışı uygulama kuralıdır.\"\"\"\n\n"
                                             "    def __init__(self, collection: str) -> None:\n        self.collection = collection\n\n\n"
                                             "__all__ = [\"Ref\"]\n"),
-                "repos/__init__.py": "",
+                "collections/users.py": (_lay().STANDARDS / "backend" / "kinds" / "identity" / "nosql" / "collections" / "users.py").read_text(encoding="utf-8"),
+                "collections/sessions.py": (_lay().STANDARDS / "backend" / "kinds" / "identity" / "nosql" / "collections" / "sessions.py").read_text(encoding="utf-8"),
+                "repos/__init__.py": '"""Belge depoları: koleksiyon başına bir dosya."""\n',
+                "repos/users.py": (_lay().STANDARDS / "backend" / "kinds" / "identity" / "nosql" / "repos" / "users.py").read_text(encoding="utf-8"),
+                "repos/sessions.py": (_lay().STANDARDS / "backend" / "kinds" / "identity" / "nosql" / "repos" / "sessions.py").read_text(encoding="utf-8"),
             },
         }
     else:

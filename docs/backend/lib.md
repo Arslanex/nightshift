@@ -17,7 +17,7 @@ lib yalnız `core` import eder (B1). Başka bir lib paketini import edemez (B2);
 | Kendi istisna sınıfları ve sonuç tipleri | ORM modeli, oturum, istemci (lib'e model girmez) |
 | Port arayüzleri (`Protocol`) ve test çiftleri | Kriptografik sır, tuz, kimlik **üretmek**: üretim feature ya da infra'dadır, lib üretilmiş değeri argümanla alır (hesaplama ve doğrulama lib'de kalır) |
 
-Parola ve jeton bu satıra uyar. Politika saf fonksiyondur: girdi paroladır, dönüş bir neden enum'udur (`PasswordProblem`). HTTP kodu yoktur. `PasswordHasher` ve `TokenSigner` kurucudan parametre ve anahtar alır. Saat gerekiyorsa argümandır. Ortam okunmaz. Özet algoritması `architecture.yaml` içinde `lib.external` kaydıdır (`argon2` gibi). Standart kütüphane özeti (`hashlib.md5/sha1/sha256`, tuzsuz `hexdigest`) yetmez: `layout check` bunu PH hatası yapar. Sızmış parola sorgusu ağdır, `infra` paketindedir. Feature, politika sonucundan sonra onu çağırır. Kurtarma kodu, TOTP sırrı ve tuz lib'de üretilmez. `secrets` import'u L1'de yasak kalır. CPU'yu iş parçacığına almak feature'dadır. Hasher çağrısı transaction içinde yapılmaz.
+Parola ve jeton bu satıra uyar. `layout init` `lib/credentials` açar: `hash_password` / `verify_password` argon2id kullanır; `digest_token` ve `digest_api_key` yüksek entropili jeton ve API anahtarını saklamak için özetler. Jeton ve anahtar üretimi feature'dadır (`secrets`); lib üretilmiş değeri argümanla alır. Politika saf fonksiyondur: girdi paroladır, dönüş bir neden enum'udur (`PasswordProblem`). HTTP kodu yoktur. `PasswordHasher` ve `TokenSigner` kurucudan parametre ve anahtar alır. Saat gerekiyorsa argümandır. Ortam okunmaz. Özet algoritması `architecture.yaml` içinde `lib.external` kaydıdır (`argon2` gibi). Parola için standart kütüphane özeti (`hashlib.md5/sha1/sha256`, tuzsuz `hexdigest`) yetmez: `layout check` bunu PH hatası yapar. Yüksek entropili jeton özeti PH'nin dışındadır. Sızmış parola sorgusu ağdır, `infra` paketindedir. Feature, politika sonucundan sonra onu çağırır. Kurtarma kodu, TOTP sırrı ve tuz lib'de üretilmez. `secrets` import'u L1'de yasak kalır. CPU'yu iş parçacığına almak feature'dadır. Hasher çağrısı transaction içinde yapılmaz. Eski projelerdeki `lib/passwords` adı CT ve scaffold tarafında durur.
 
 ## İki tür paket
 
@@ -236,7 +236,7 @@ def validate(snapshot: CatalogSnapshot) -> tuple[Violation, ...]:
 ✓ Parola politikası ve özet lib'dedir. Sır üretilmez. Anahtar kurucudan gelir:
 
 ```python
-# lib/passwords/policy.py
+# lib/credentials/policy.py
 from enum import Enum
 
 class PasswordProblem(str, Enum):
@@ -244,7 +244,7 @@ class PasswordProblem(str, Enum):
 
 def check(password: str) -> PasswordProblem | None: ...
 
-# lib/passwords/hasher.py
+# lib/credentials/hasher.py
 class PasswordHasher:
     def __init__(self, time_cost: int, memory_cost: int) -> None: ...
     def verify(self, password: str, digest: str) -> bool: ...

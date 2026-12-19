@@ -4,6 +4,9 @@ Superuser ve BYPASSRLS rolü RLS'yi her zaman aşar; tablo sahibi FORCE ROW LEVE
 Politikası olmayan RLS tablosunu sahibi olmayan rol hiç göremez: hata vermeden boş sonuç.
 tenancy (arch/decisions.yaml'daki kiracı modeli): tek kiracılıda ("single") RLS açılmaz, koruma rol yetkileriyledir;
 sahip/FORCE ve kiracı sütunu denetimleri atlanır, rol ve politikasız tablo denetimleri kalır.
+Kiracılı outbox ve jobs: tenant_id kalır, RLS+FORCE açılır. Politika kiracı eşleşmesi YA DA transaction'a özel
+app.publisher=on bayrağıdır (UnitOfWork publisher=True, set_config(..., true)). HTTP kendi kiracısını görür;
+yayımcı ve kuyruk claim kiracılar arası okur. Sütunu event_tenant_id yapmak varsayılan yol değildir.
 """
 
 from sqlalchemy import Connection, text

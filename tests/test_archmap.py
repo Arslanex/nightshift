@@ -99,7 +99,7 @@ class Example(unittest.TestCase):
         detail = p.cli("anchor", "features/identity").stdout
         self.assertIn("yüzey (2): CredentialsIn, IdentityService", detail)
         self.assertIn("giriş   POST /v1/auth/register  interface/api/routes/identity.py:", detail)  # arayüz servise container ile ulaşır
-        self.assertIn("infra/store:users → lib/passwords → infra/store:sessions", detail)
+        self.assertIn("infra/store:users → lib/credentials → infra/store:sessions", detail)
         self.assertIn("test_login_bad_password  tests/unit/features/identity/test_service.py:", detail)
 
 
@@ -111,7 +111,7 @@ class ReadTools(unittest.TestCase):
         out = p.cli("api", "features/identity").stdout
         self.assertIn("IdentityService(users: UsersRepo, sessions: SessionsRepo)  features/identity/service.py:", out)
         self.assertIn("  async .login(data: CredentialsIn) -> SessionOut  :", out)
-        self.assertIn("verify_password(password: str, digest: str) -> bool  lib/passwords/hashing.py:", p.cli("api", "lib/passwords").stdout)
+        self.assertIn("verify_password(password: str, digest: str) -> bool  lib/credentials/hashing.py:", p.cli("api", "lib/credentials").stdout)
         self.assertIn("AppError(code: str)  core/errors.py:", p.cli("api", "core").stdout)  # __all__ yok: alt modüllerden
         self.assertIn("paket yok", p.cli("api", "features/nope").stdout)
 
@@ -152,11 +152,11 @@ class ReadTools(unittest.TestCase):
 
     def test_api_lists_async_function_by_its_name(self):
         p = Identity()
-        p.write("src/app/lib/passwords/__init__.py", '"""Parola özeti: üret ve doğrula (I/O yok)."""\nfrom .hashing import hash_password, verify_password, warm\n\n'
-                '__all__ = ["hash_password", "verify_password", "warm"]\n')
-        with open(p.root / "src/app/lib/passwords/hashing.py", "a") as fh:
+        p.write("src/app/lib/credentials/__init__.py", '"""Kimlik bilgisi özeti: parola, jeton ve API anahtarı (I/O yok)."""\nfrom .hashing import digest_api_key, digest_token, hash_password, verify_password, warm\n\n'
+                '__all__ = ["digest_api_key", "digest_token", "hash_password", "verify_password", "warm"]\n')
+        with open(p.root / "src/app/lib/credentials/hashing.py", "a") as fh:
             fh.write("\n\nasync def warm() -> None:\n    return None\n")
-        out = p.cli("api", "lib/passwords", "warm").stdout
+        out = p.cli("api", "lib/credentials", "warm").stdout
         self.assertIn("async warm() -> None", out)
 
 class Contradictions(unittest.TestCase):
@@ -221,7 +221,7 @@ class Contradictions(unittest.TestCase):
         p.edit(SERVICE, "password_hash=hash_password(data.password)", "password_hash=data.password")
         row = p.verify("identity.identity.register")["adımlar"]
         self.assertFalse(row[0])
-        self.assertIn("kodda yok: lib/passwords", row[1])
+        self.assertIn("kodda yok: lib/credentials", row[1])
 
     def test_contract_rule_needs_a_test_that_names_it(self):
         p = Identity()
@@ -563,11 +563,11 @@ class Contradictions(unittest.TestCase):
         p.commit("own")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
         run = lambda *a, cwd=None: subprocess.run([*NIGHTSHIFT, *a], cwd=cwd or p.root, env=env, capture_output=True, text=True)
-        self.assertEqual(run("open", "--title", "satır", "--file", "src/app/lib/passwords/hashing.py").returncode, 0)
+        self.assertEqual(run("open", "--title", "satır", "--file", "src/app/lib/credentials/hashing.py").returncode, 0)
         wt = p.root.parent / "id-wt" / "W-0001"
-        with open(wt / "src/app/lib/passwords/hashing.py", "a") as fh:
+        with open(wt / "src/app/lib/credentials/hashing.py", "a") as fh:
             fh.write("\n\ndef _extra(value: str) -> str:\n    return value.strip()\n")
-        subprocess.run(["git", "commit", "-qam", "fix(lib/passwords): x [W-0001]"], cwd=wt, env=ENV, check=True)
+        subprocess.run(["git", "commit", "-qam", "fix(lib/credentials): x [W-0001]"], cwd=wt, env=ENV, check=True)
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, env=ENV, capture_output=True, text=True, check=True).stdout.strip()
         ev = p.root / ".claude" / "work" / "events.jsonl"
         with ev.open("a", encoding="utf-8") as fh:
@@ -658,17 +658,17 @@ class Contradictions(unittest.TestCase):
 class RealWorld(unittest.TestCase):
     def test_class_name_import_is_not_a_submodule_on_case_insensitive_fs(self):
         p = Identity()
-        p.write("src/app/lib/passwords/hasher/__init__.py", "")
-        p.edit("src/app/lib/passwords/hashing.py", "from argon2 import PasswordHasher",
+        p.write("src/app/lib/credentials/hasher/__init__.py", "")
+        p.edit("src/app/lib/credentials/hashing.py", "from argon2 import PasswordHasher",
                "from argon2 import PasswordHasher\n\n\nclass Hasher:\n    pass")
-        p.edit("src/app/lib/passwords/__init__.py", "from .hashing import hash_password, verify_password",
+        p.edit("src/app/lib/credentials/__init__.py", "from .hashing import digest_api_key, digest_token, hash_password, verify_password",
                "from .hashing import Hasher, hash_password, verify_password")
-        p.edit(SERVICE, "from app.lib.passwords import hash_password, verify_password",
-               "from app.lib.passwords import Hasher, hash_password, verify_password")
+        p.edit(SERVICE, "from app.lib.credentials import hash_password, verify_password",
+               "from app.lib.credentials import Hasher, hash_password, verify_password")
         cfg = lay.load(p.root)
         targets = {m for _, m in lay.py_imports(cfg, "features/identity/service.py", (p.root / SERVICE).read_text())}
-        self.assertIn("lib/passwords", targets)
-        self.assertNotIn("lib/passwords/Hasher", targets)
+        self.assertIn("lib/credentials", targets)
+        self.assertNotIn("lib/credentials/Hasher", targets)
 
     def test_nested_route_file_may_be_named_auth(self):
         p = Identity()
@@ -697,7 +697,7 @@ class Ownership(unittest.TestCase):
 class Packages(unittest.TestCase):
     def test_package_init_needs_purpose_and_surface(self):
         p = Identity()
-        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        p.write("src/app/lib/credentials/__init__.py", "from .hashing import hash_password\n")
         self.assertEqual(p.rules(), {"D1", "D2"})
 
     def test_no_single_file_packages_in_any_package_layer(self):
@@ -734,35 +734,35 @@ class Greenfield(unittest.TestCase):
 class Impact(unittest.TestCase):
     def test_surface_change_reaches_dependent_flows(self):
         p = Identity()
-        p.edit("src/app/lib/passwords/hashing.py", "def verify_password(password: str, digest: str) -> bool:",
+        p.edit("src/app/lib/credentials/hashing.py", "def verify_password(password: str, digest: str) -> bool:",
                "def verify_password(password: str, digest: str, pepper: str = '') -> bool:")
-        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
-        self.assertEqual(res["surface_changed"], ["lib/passwords"])
+        res = lay.archmap().impact(p.project(), ["src/app/lib/credentials/hashing.py"], "HEAD")
+        self.assertEqual(res["surface_changed"], ["lib/credentials"])
         self.assertIn("features/identity", res["affected"])
         self.assertIn("identity.identity.login", res["flows"])
         self.assertIn("tests/unit/features/identity", res["tests"])
 
     def test_internal_change_stays_local(self):
         p = Identity()
-        p.edit("src/app/lib/passwords/hashing.py", "    return PasswordHasher().hash(password)",
+        p.edit("src/app/lib/credentials/hashing.py", "    return PasswordHasher().hash(password)",
                "    data = password\n    return PasswordHasher().hash(data)")
-        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
+        res = lay.archmap().impact(p.project(), ["src/app/lib/credentials/hashing.py"], "HEAD")
         self.assertEqual(res["surface_changed"], [])
-        self.assertEqual(res["affected"], ["lib/passwords"])
+        self.assertEqual(res["affected"], ["lib/credentials"])
 
 
     def test_behavior_change_reaches_users_transitively(self):
         p = Identity()
-        p.edit("src/app/lib/passwords/hashing.py", "    return PasswordHasher().hash(password)",
+        p.edit("src/app/lib/credentials/hashing.py", "    return PasswordHasher().hash(password)",
                "    return PasswordHasher().hash(password.strip())")
-        plain = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD")
-        self.assertEqual(plain["affected"], ["lib/passwords"])              # beyansız: yalnız paketin kendisi
-        res = lay.archmap().impact(p.project(), ["src/app/lib/passwords/hashing.py"], "HEAD", behavior=True)
+        plain = lay.archmap().impact(p.project(), ["src/app/lib/credentials/hashing.py"], "HEAD")
+        self.assertEqual(plain["affected"], ["lib/credentials"])              # beyansız: yalnız paketin kendisi
+        res = lay.archmap().impact(p.project(), ["src/app/lib/credentials/hashing.py"], "HEAD", behavior=True)
         self.assertEqual(res["surface_changed"], [])                       # imza aynı, davranış değişti
         self.assertTrue({"features/identity", "interface/api"} <= set(res["affected"]), res["affected"])   # lib → feature → arayüz
         self.assertIn("identity.identity.login", res["flows"])
         self.assertIn("tests/unit/features/identity", res["tests"])
-        self.assertIn("identity.identity.login", p.cli("impact", "src/app/lib/passwords/hashing.py", "--base", "HEAD", "--behavior").stdout)
+        self.assertIn("identity.identity.login", p.cli("impact", "src/app/lib/credentials/hashing.py", "--base", "HEAD", "--behavior").stdout)
 
 
     def test_selection_over_half_of_a_large_suite_runs_everything(self):
@@ -787,14 +787,14 @@ class Impact(unittest.TestCase):
 class Baseline(unittest.TestCase):
     def test_baseline_hides_old_and_only_shrinks(self):
         p = Identity()
-        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        p.write("src/app/lib/credentials/__init__.py", "from .hashing import hash_password\n")
         self.assertIn("baseline", lay.baseline(p.root, False) + "baseline")
         self.assertEqual(lay.check(p.root)[0], [])
         p.write("src/app/infra/store/__init__.py", "from .client import StoreClient\n")
         self.assertEqual(p.rules(), {"D1", "D2"})
         with self.assertRaises(lay.LayoutError):
             lay.baseline(p.root, False)
-        p.write("src/app/lib/passwords/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
+        p.write("src/app/lib/credentials/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
         warns = lay.check(p.root)[1]
         self.assertTrue(any(r == "BL" for r, _, _ in warns))
 
@@ -889,15 +889,15 @@ class Concepts(unittest.TestCase):
 
     def test_summary_and_list_show_baseline(self):
         p = Identity()
-        p.write("src/app/lib/passwords/__init__.py", "from .hashing import hash_password\n")
+        p.write("src/app/lib/credentials/__init__.py", "from .hashing import hash_password\n")
         lay.baseline(p.root, False)
         out = p.cli("check").stdout
         self.assertIn("· tabanda 2 eski hata (nightshift layout baseline --list)", out)
         listed = p.cli("baseline", "--list").stdout
         self.assertIn("arch/baseline.json: 2 eski hata", listed)
-        self.assertIn("lib/passwords", listed)
+        self.assertIn("lib/credentials", listed)
         self.assertIn("kayıtlar:", p.cli("baseline", "--list", "--details").stdout)
-        p.write("src/app/lib/passwords/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
+        p.write("src/app/lib/credentials/__init__.py", '"""x."""\nfrom .hashing import hash_password\n\n__all__ = ["hash_password"]\n')
         self.assertNotIn("tabanda", p.cli("check").stdout)   # düzelen eski hata sayılmaz
         self.assertNotIn("tabanda", Identity().cli("check").stdout)
 
@@ -1235,7 +1235,7 @@ class WorkerAndCalls(unittest.TestCase):
 
     def test_extra_code_steps_keep_order_and_sync_restores_them(self):
         p = Identity()
-        drop = '    - {call: "verify_password", uses: "lib/passwords", do: "parolayı doğrula"}\n'
+        drop = '    - {call: "verify_password", uses: "lib/credentials", do: "parolayı doğrula"}\n'
         p.edit(FLOWS, drop, "")
         rows = dict((lb, (ok, d)) for lb, ok, d in p.project().evaluate(p.project().flow("identity.identity.login")))
         self.assertTrue(rows["sıra"][0], rows["sıra"])
@@ -1872,7 +1872,7 @@ class LiveRunRegressions(unittest.TestCase):
         p = Identity()
         wt = p.root.parent / "wt"
         p.git("worktree", "add", "-q", "-b", "job", str(wt))
-        (wt / "src/app/lib/passwords/__init__.py").write_text("from .hashing import hash_password\n")
+        (wt / "src/app/lib/credentials/__init__.py").write_text("from .hashing import hash_password\n")
         env = {**ENV, "CLAUDE_PROJECT_DIR": str(p.root)}
         res = subprocess.run([*NIGHTSHIFT, "layout", "check"], cwd=wt, env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)

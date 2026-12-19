@@ -122,6 +122,7 @@ def main(argv: list[str], project: Path) -> int:
     og = o.add_mutually_exclusive_group()
     og.add_argument("--write", action="store_true", help="dosya yoksa yaz (insan gözden geçirir)")
     og.add_argument("--gates", action="store_true", help="var olan dosyada kapısız alana taslağın lint ve test satırlarını ekle")
+    og.add_argument("--refresh", action="store_true", help="üretilmiş taslağı haritadan yeniden yaz; elle düzenlenmiş dosyaya dokunmaz")
     b = sub.add_parser("baseline", help="mevcut ihlalleri taban listesine yaz (yalnız küçülür)")
     b.add_argument("--accept-growth", action="store_true", help="listeyi büyüt (insan kararı)")
     b.add_argument("--list", action="store_true", help="yazmadan listele: kural ve pakete göre sayılar")
@@ -320,7 +321,10 @@ def main(argv: list[str], project: Path) -> int:
             print("sonra: nightshift layout facts (türetilen dosyalar yeni kimlikleri alır), nightshift layout check")
             return 0
         if args.cmd == "ownership":
-            out = _lay().fill_gates(project) if args.gates else _lay().write_ownership(project) if args.write else [_lay().ownership_draft(project)[0]]
+            if (args.gates and (args.write or args.refresh)) or (args.write and args.refresh):
+                raise _lay().LayoutError("ownership: --write, --gates ve --refresh birlikte kullanılmaz")
+            out = (_lay().fill_gates(project) if args.gates else _lay().write_ownership(project, refresh=True) if args.refresh
+                   else _lay().write_ownership(project) if args.write else [_lay().ownership_draft(project)[0]])
             print("\n".join(out))
             return 0
         if args.cmd == "scaffold":

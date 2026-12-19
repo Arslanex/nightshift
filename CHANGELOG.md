@@ -1,5 +1,26 @@
 # Değişiklik günlüğü
 
+## 1.40.0
+
+- Kimlik iskeleti `lib/credentials` kullanır: argon2id parola özeti, jeton ve API anahtarı saklama özeti. Jeton üretimi `features/identity` içinde kalır. `layout init` yeni projede `credentials` yazar; eski `lib/passwords` CT ve scaffold tarafında durur.
+
+## 1.39.0
+
+- `layout init` `.claude/ownership.yaml` ve `.claude/rules/project.md` taslağını depo köküne yazar. Üretilmiş taslak sonraki init'te haritaya göre yenilenir; elle düzenlenmiş dosya durur. `layout ownership --refresh` aynı yenilemeyi yapar.
+
+## 1.38.0
+
+- `core/schema.py` gelir: `FeatureIn` (`*In` tabanı, `extra=forbid`, frozen) ve `FeatureOut` (`*Out` tabanı; JSON zamanı `Z`). Scaffold ve kimlik şemaları bu tabanlardan türer.
+- Kimlik büyüyünce alt paket tarifi `saas-patterns.md` içindedir: `registration/`, `sessions/`, `password/`, `profile/`.
+
+## 1.37.0
+
+- `layout init` kimlik iskeletini açar: `features/identity`, `lib/passwords` (argon2id), kayıt/giriş/çıkış/me uçları, akışlar ve birim testleri.
+- SQL iskeleti kuyruk ve outbox getirir: `jobs`, `outbox`, `processed_events`, `event_actions`, `JobQueue` (`SKIP LOCKED`), `OutboxPublisher`. NoSQL iskeleti `outbox.py` ve `leases.py` yazar.
+- Worker `runtime/tenant.py`, `main worker` girişi ve SIGTERM ile yeni iş kesme iskelette gelir.
+- Kiracılı outbox/jobs için varsayılan yol: `tenant_id` + RLS/FORCE + transaction'a özel `app.publisher` bayrağı. HTTP kendi kiracısını görür; yayımcı ve claim kiracılar arası okur.
+- `layout check` eksik kuyruk/outbox dosyalarında `OB` uyarısı verir.
+
 ## 1.36.0
 
 - Motor yükleme haritası `docs/architecture/engines.md` dosyasındadır; `python3 scripts/engines.py --check` haritayı kodla karşılaştırır.

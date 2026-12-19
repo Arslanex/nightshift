@@ -89,7 +89,7 @@ nightshift plan tasks [<faz>] --reqs
 
 ```text
 $ nightshift plan tasks P1 --status done,dropped
-P1-L01   done     build lib/passwords              Parola özeti kütüphanesi [W-0001]
+P1-L01   done     build lib/credentials              Parola özeti kütüphanesi [W-0001]
 P1-F01   dropped  build features/identity          Kimlik akışları [W-0002]
 P1-I01   done     build infra/store                kullanıcı tablosuna son_giris alanı gerekiyor [W-0003]
 ```
@@ -293,8 +293,8 @@ nightshift plan add <P1|M> --title "<başlık>" --touch <katman/paket> [--touch 
 **Örnek.**
 
 ```text
-$ nightshift plan add P1 --kind build --title "Parola özeti kütüphanesi" --touch lib/passwords
-P1-L01   todo     build lib/passwords              Parola özeti kütüphanesi
+$ nightshift plan add P1 --kind build --title "Parola özeti kütüphanesi" --touch lib/credentials
+P1-L01   todo     build lib/credentials              Parola özeti kütüphanesi
 
 $ nightshift plan add M --kind fix --title "Kayıt satırı kesilmiyor" --touch infra/store
 M-I01    proposed fix   infra/store                Kayıt satırı kesilmiyor
@@ -305,10 +305,10 @@ nightshift: en az bir --touch (katman/paket) gerekli
 $ nightshift plan add P2 --title x --touch nope/x
 nightshift: katman yok: nope (katmanlar: core, config, infra, lib, features, interface, worker, bootstrap)
 
-$ nightshift plan add P2 --title x --touch lib/passwords --after T99
+$ nightshift plan add P2 --title x --touch lib/credentials --after T99
 nightshift: after: görev yok: T99
 
-$ nightshift plan add P9 --title x --touch lib/passwords
+$ nightshift plan add P9 --title x --touch lib/credentials
 nightshift: faz yok: P9
 ```
 

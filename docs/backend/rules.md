@@ -1,6 +1,6 @@
 # Kural ve uyarı kodları (başvuru)
 
-Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`) ve kural scriptlerinden çıkarılmıştır: `scripts/layout.py` (S1–S3, LA), `scripts/placement.py` (A1–A4), `scripts/imports.py` (B0–B5, L3, LK), `scripts/migrations.py` (MG), `scripts/contracts.py` (CT, PG, DG), `scripts/content.py` (C1, CR, DB, EW, EX, PH), `scripts/client.py` (A4, CR, SZ), `scripts/surface.py` (C2–C6, D0–D3, L1, L2, L4, LS, LD, LP, LY, LT, HP, SZ), `scripts/amproj.py` (F2, F4, F7–F9; cephe `scripts/archmap.py`), `scripts/flowload.py` (F0, FS), `scripts/flowcheck.py` (FP), `scripts/routes.py` (O1), `scripts/check.py` (BL, CY, MG, T1, UY), `scripts/reqs.py` (DM, MN, RQ), `scripts/data.py` (DC, DM, RS, SY), `scripts/apps.py` ve `scripts/system.py` (SY), `scripts/resources.py` (RS), `scripts/dmcheck.py` (P0, P1, P4, P5, P7, P8, P9), `scripts/dmspec.py` (P2, P3, P4, P5, P6), `scripts/dmread.py` (P10, P11; cephe `scripts/deploymap.py`), `scripts/deploy.py` (P2), `scripts/uimap.py` (U0–U12), `scripts/libmap.py`, `scripts/libtree.py` ve `scripts/afwrite.py` (AR, PK; cephe `scripts/archfacts.py`). `scripts/rules.py` kural çağrılarını sarmalar. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
+Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anlatır: ne denetler, neden vardır, kötü ve iyi örnek, nasıl düzeltilir, varsa istisna. Bir hata satırı gördüğünüzde kodundan buraya gelin. Kodlar `standards/backend/core.yaml`, profil dosyaları (`profiles/sql.yaml`, `profiles/nosql.yaml`) ve kural scriptlerinden çıkarılmıştır: `scripts/layout.py` (S1–S3, LA), `scripts/placement.py` (A1–A4), `scripts/imports.py` (B0–B5, L3, LK), `scripts/migrations.py` (MG), `scripts/contracts.py` (CT, PG, DG), `scripts/content.py` (C1, CR, DB, EW, EX, PH), `scripts/client.py` (A4, CR, SZ), `scripts/surface.py` (C2–C6, D0–D3, L1, L2, L4, LS, LD, LP, LY, LT, HP, SZ), `scripts/amproj.py` (F2, F4, F7–F9; cephe `scripts/archmap.py`), `scripts/flowload.py` (F0, FS), `scripts/flowcheck.py` (FP), `scripts/routes.py` (O1), `scripts/check.py` (BL, CY, MG, OB, T1, UY), `scripts/reqs.py` (DM, MN, RQ), `scripts/data.py` (DC, DM, RS, SY), `scripts/apps.py` ve `scripts/system.py` (SY), `scripts/resources.py` (RS), `scripts/dmcheck.py` (P0, P1, P4, P5, P7, P8, P9), `scripts/dmspec.py` (P2, P3, P4, P5, P6), `scripts/dmread.py` (P10, P11; cephe `scripts/deploymap.py`), `scripts/deploy.py` (P2), `scripts/uimap.py` (U0–U12), `scripts/libmap.py`, `scripts/libtree.py` ve `scripts/afwrite.py` (AR, PK; cephe `scripts/archfacts.py`). `scripts/rules.py` kural çağrılarını sarmalar. Katmanların kendisini anlatan belgeler için [overview.md](overview.md) ile başlayın.
 
 ## Özet tablo
 
@@ -63,10 +63,11 @@ Bu belge `nightshift layout check`'in ürettiği her kural ve uyarı kodunu anla
 | [MG](#mg-göç) | göç | uyarı (politikasız RLS + iki rol + kiracı kararı: hata) | `downgrade` yok; politikalı RLS'te `FORCE` yok (çok kiracılı); politikasız RLS; kiracı modeli kararı yok |
 | [PG](#pg-üretim-açılış-denetimi) | üretim açılış denetimi | hata (mapped: uyarı) | `Settings`'te sır alanı var ama `config/checks.py` kapısı yok ya da `bootstrap`'ta çağrılmıyor |
 | [DG](#dg-debug) | debug | hata (mapped: uyarı) | `Settings.debug` var ama `production_problems` bu ada bakmıyor |
-| [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı; `passwords`/`pricing`/`tenancy`/`money` lib'inde sözleşme yoksa hata |
+| [CT](#ct-sözleşme-bağı) | sözleşme bağı | hata / uyarı | `# contract: <ad>.<kural>` bağı sözleşmedeki kuralla uyuşmalı; kimlik sözleşmede olmalı; bağsız kural uyarı; `credentials`/`passwords`/`pricing`/`tenancy`/`money` lib'inde sözleşme yoksa hata |
 | [EX](#ex-sessiz-geniş-yakalama) | sessiz geniş yakalama | uyarı / worker'da hata | `except Exception` / `BaseException` / çıplak `except:` hatayı yutuyor: gövdede `raise` ya da kayıt çağrısı yok, satırda gerekçe yok; worker'da noqa muaf değil (EW) |
 | [PH](#ph-zayıf-parola-özeti) | zayıf parola özeti | hata | lib `hash_password` / `verify_password` / `PasswordHasher` tuzsuz hashlib.md5/sha1/sha256 kullanıyor |
 | [DB](#db-veritabanı-motoru) | veritabanı motoru | uyarı | Motor `hide_parameters=True` olmadan kuruluyor |
+| [OB](#ob-kuyruk-ve-outbox-iskeleti) | kuyruk ve outbox iskeleti | uyarı | SQL'de queue/publisher/outbox/jobs/processed, NoSQL'de outbox/leases yok |
 | [UY](#uy-eşlemeli-yerleşim) | eşlemeli yerleşim | uyarı | `layout: mapped` projede uyum sayısı |
 | [P0–P11](#p0p11-dağıtım) | dağıtım | hata / uyarı | `deploy/` kapalı yerleşimi |
 
@@ -158,14 +159,14 @@ HATA   [A3] src/app/features/orders: zorunlu dosya yok: __init__.py
 
 ### A4: profil ve birim şekli
 
-**Ne denetler.** (1) Profilin veri paketi kapalı bir dosya kümesi taşır: SQL `infra/database` (`__init__.py, engine.py, uow.py, rls.py, base.py, notify.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py`; son ikisi eski göç yeri, yeni projede göçler kaynak kökünün dışındaki `migrations/`'tadır; `engine.py` ve `uow.py` zorunlu), NoSQL `infra/store` (`__init__.py, client.py, indexes.py, tenant.py, outbox.py, leases.py, collections/*.py, repos/*.py`; `client.py`, `indexes.py`, `tenant.py` zorunlu). (2) Her yüzey ve `worker` tek giriş dosyası, sabit klasörler ve tek seviye taşır. (3) NoSQL'de `**/migrations/**`, `**/alembic/**`, `infra/**/models/**` yasak yoldur. (4) Uyarı: veri paketi ve `telemetry` dışındaki infra paketi istemci şeklini taşır: rol dosyaları, zorunlu `client.py`, paket içi tek yön ([infra.md](infra.md#client)). Eşlemeli yerleşimde (4) bakılmaz.
+**Ne denetler.** (1) Profilin veri paketi kapalı bir dosya kümesi taşır: SQL `infra/database` (`__init__.py, engine.py, uow.py, rls.py, base.py, notify.py, queue.py, publisher.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py`; son ikisi eski göç yeri, yeni projede göçler kaynak kökünün dışındaki `migrations/`'tadır; `engine.py` ve `uow.py` zorunlu), NoSQL `infra/store` (`__init__.py, client.py, indexes.py, tenant.py, outbox.py, leases.py, collections/*.py, repos/*.py`; `client.py`, `indexes.py`, `tenant.py` zorunlu). (2) Her yüzey ve `worker` tek giriş dosyası, sabit klasörler ve tek seviye taşır. (3) NoSQL'de `**/migrations/**`, `**/alembic/**`, `infra/**/models/**` yasak yoldur. (4) Uyarı: veri paketi ve `telemetry` dışındaki infra paketi istemci şeklini taşır: rol dosyaları, zorunlu `client.py`, paket içi tek yön ([infra.md](infra.md#client)). Eşlemeli yerleşimde (4) bakılmaz.
 
 **Neden.** Profilin yapısı bütün projelerde aynı kalsın; yüzeyin açtığı her şey `app.py`'de görünsün.
 
 ✗
 
 ```text
-HATA   [A4] src/app/infra/database/cache.py: infra/database yalnız şunları taşır: __init__.py, engine.py, uow.py, rls.py, base.py, notify.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py
+HATA   [A4] src/app/infra/database/cache.py: infra/database yalnız şunları taşır: __init__.py, engine.py, uow.py, rls.py, base.py, notify.py, queue.py, publisher.py, models/*.py, repos/*.py, migrations/*.py, migrations/versions/*.py
 HATA   [A4] src/app/interface/api/middleware.py: interface/api yalnız şunları taşır: __init__.py, app.py, middleware/*.py, routes/*.py
 HATA   [A4] src/app/infra/database: zorunlu dosya yok: uow.py
 uyarı  [A4] src/app/infra/mailer: istemci paketinde şekil dışı dosya: helpers.py; izinliler: __init__.py, errors.py, types.py, parse.py, credentials.py, verify.py, client.py (docs/backend/infra.md "İstemci şekli") (uyarı)
@@ -285,7 +286,7 @@ HATA   [B4] src/app/lib/refunds/http.py: 'requests' yalnız infra içinde import
 
 ### B5: infra kullanımı
 
-**Ne denetler.** Her infra paketini bir feature, worker ya da başka bir infra paketi kullanmalıdır (`needs_user`). Kullanıcısı yoksa **uyarı**; yalnız `bootstrap` kullanıyorsa **hata**: sağlayıcı iş kuralını atlayıp yüzeye sızmış demektir. Kullanıcı katmanları (feature, worker) henüz yoksa kural erkendir ve çalışmaz. `nightshift layout init` iskeleti `worker/` klasörünü her zaman açar; bu yüzden yeni projede ilk `check` (henüz kullanan feature yokken) `B5 infra/database: kullanıcısı yok` uyarısı verir, bu beklenen durumdur. Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
+**Ne denetler.** Her infra paketini bir feature, worker ya da başka bir infra paketi kullanmalıdır (`needs_user`). Kullanıcısı yoksa **uyarı**; yalnız `bootstrap` kullanıyorsa **hata**: sağlayıcı iş kuralını atlayıp yüzeye sızmış demektir. Kullanıcı katmanları (feature, worker) henüz yoksa kural erkendir ve çalışmaz. `nightshift layout init` `identity` feature'ını açar; identity veri paketini kullandığı için ilk `check` B5 vermez. Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
 
 **Neden.** Yalnız `bootstrap` kurup yüzeye verdiği bir paket iş kuralı olmadan çalışır: yüzey doğrudan sağlayıcıyı çağırır.
 
@@ -384,7 +385,7 @@ async def create(self, data: OrderIn, actor: Actor) -> OrderOut: ...
 HATA   [C3] src/app/features/identity/schema.py: UserDTO:20 şema sınıfı *In ya da *Out olmalı (girdi ya da çıktı; ara nesne yok)
 ```
 
-✓ `class UserOut(BaseModel): ...`
+✓ `class UserOut(FeatureOut): ...`
 
 **Düzeltme.** Sınıfı `*In`/`*Out` olarak adlandırın ya da kaldırın (çeviri servis metodundaki `_özel` fonksiyonda). **İstisna yok.**
 
@@ -450,7 +451,7 @@ HATA   [C6] src/app/features/orders/service.py: satır 16: global durum; nesneyi
 - İstemci paketinde `Exception`, `RuntimeError`, `ConnectionError` gibi yerleşik hatadan doğrudan türeyen açık sınıf (`verify.py` hariç: imza hatası gelen isteğindir): sağlayıcı hatası `core.errors` ailesinden türer.
 - infra dosyasında `"Retry-After"` dizgesi geçiyor ama paketin hiçbir dosyası `core.retry` import etmiyor: başlık elle ayrıştırılıyor.
 - İki ya da daha çok infra paketinde aynı gövdeli (en az üç deyim) özel yardımcı (`_ad`, modül fonksiyonu ya da metot). Parametre ve yerel değişken adları farklı olsa da aynı sayılır; `self` alanı kullanan metot (ağ yapar, core'a taşınamaz) ve yapısı farklı bağımsız yazım sayılmaz.
-- İskelet dışı `core/<modül>.py` (`errors`, `actor`, `events`, `clock`, `ids`, `context`, `retry` dışında) için `arch/decisions.yaml` kaydı `subject: core:<modül>`. Kayıt yoksa uyarı. Açık ve yerine geçmiş kayıt sayılmaz.
+- İskelet dışı `core/<modül>.py` (`errors`, `actor`, `events`, `clock`, `ids`, `context`, `retry`, `pagination`, `schema` dışında) için `arch/decisions.yaml` kaydı `subject: core:<modül>`. Kayıt yoksa uyarı. Açık ve yerine geçmiş kayıt sayılmaz.
 - Aynı dosya `core` dışında bir katman import ediyorsa uyarı. Ağ (`socket`, `urllib`, `http`, `requests`, `httpx`, `aiohttp`), `open` ya da kayıt kurulumu da uyarı. Ortam okuma yukarıdaki satırdadır.
 - Dosyayı kullanan katman sayısı ikiden azsa ve `choice` içinde `her projede` yoksa uyarı. Çekirdeğin kendi import'u sayılmaz.
 
@@ -960,7 +961,7 @@ uyarı  [AR] arch/packages/infra.llm.yaml: türetilmiş dosya yok: nightshift la
 **Ne denetler.** `nightshift layout review <paket>` ile onaylanmış bir paket kartı, onaydan sonra paketin kodu değişirse bayat sayılır.
 
 ```text
-uyarı  [PK] arch/packages/lib.passwords.yaml: lib/passwords gözden geçirildikten sonra değişti (bayat): yeniden oku, nightshift layout review lib/passwords (uyarı)
+uyarı  [PK] arch/packages/lib.credentials.yaml: lib/credentials gözden geçirildikten sonra değişti (bayat): yeniden oku, nightshift layout review lib/credentials (uyarı)
 ```
 
 ✓ Paketi yeniden okuyup `nightshift layout review <paket>` ile tekrar onaylayın (insan kararı).
@@ -1068,14 +1069,14 @@ HATA   [EW] src/app/worker/app.py: satır 24: worker geniş yakalama hatayı yut
 **Neden.** Tuzsuz SHA-256 parola özeti kırılır. Argon2 veya bcrypt gerekir (`architecture.yaml` `lib.external`). Standart kütüphane özeti yetmez.
 
 ```text
-HATA   [PH] src/app/lib/passwords/hashing.py: hash_password: tuzsuz hashlib.md5/sha1/sha256 parola özeti; argon2 veya bcrypt kullan
+HATA   [PH] src/app/lib/credentials/hashing.py: hash_password: tuzsuz hashlib.md5/sha1/sha256 parola özeti; argon2 veya bcrypt kullan
 ```
 
-**Düzeltme.** `argon2.PasswordHasher` (veya bcrypt) çağırın; algoritmayı `arch/contracts/passwords.yaml` ile bağlayın (`# contract: passwords.algorithm`).
+**Düzeltme.** `argon2.PasswordHasher` (veya bcrypt) çağırın; algoritmayı `arch/contracts/credentials.yaml` ile bağlayın (`# contract: credentials.algorithm`).
 
 ### CT: sözleşme bağı
 
-**Ne denetler.** `arch/contracts/<ad>.yaml` varsa (uygulamanın kendi `arch/contracts/` klasörü ve depo kökündeki ürün düzeyi olan): koddaki `# contract: <ad>.<kural>` (TypeScript'te `// contract: …`) bağları sözleşmenin `rules` satırlarıyla uyuşmalı. **Hata:** sözleşme dosyası okunamıyor ya da `rules` eşleme değil, dosyadaki `contract:` adı dosya adından farklı, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı (`LIMIT = 2000  # contract: feed.members.limit`); `lib/passwords`, `lib/pricing`, `lib/tenancy` veya `lib/money` varken `arch/contracts/<ad>.yaml` yok. **Uyarı:** uygulamanın kendi sözleşmesindeki bir kuralın kodda bağı yok. Sözleşme yoksa (hassas lib dışında) denetim yoktur. Kimlik en az bir noktalıdır (`<ad>.<kural>`), noktasız yorum (`# contract: C2 service`) bağ sayılmaz; kod değeri literal değilse (`Field(500)`, `None`) değer karşılaştırılmaz, kimlik yine denetlenir. Frontend (TypeScript) uygulamalarında da çalışır. Aynı kimlik uygulamanın ve kökün sözleşmesinde varsa hata.
+**Ne denetler.** `arch/contracts/<ad>.yaml` varsa (uygulamanın kendi `arch/contracts/` klasörü ve depo kökündeki ürün düzeyi olan): koddaki `# contract: <ad>.<kural>` (TypeScript'te `// contract: …`) bağları sözleşmenin `rules` satırlarıyla uyuşmalı. **Hata:** sözleşme dosyası okunamıyor ya da `rules` eşleme değil, dosyadaki `contract:` adı dosya adından farklı, bağdaki kimlik sözleşmede yok, aynı satırdaki sabitin değeri kuraldan farklı (`LIMIT = 2000  # contract: feed.members.limit`); `lib/credentials`, `lib/passwords`, `lib/pricing`, `lib/tenancy` veya `lib/money` varken `arch/contracts/<ad>.yaml` yok. **Uyarı:** uygulamanın kendi sözleşmesindeki bir kuralın kodda bağı yok. Sözleşme yoksa (hassas lib dışında) denetim yoktur. Kimlik en az bir noktalıdır (`<ad>.<kural>`), noktasız yorum (`# contract: C2 service`) bağ sayılmaz; kod değeri literal değilse (`Field(500)`, `None`) değer karşılaştırılmaz, kimlik yine denetlenir. Frontend (TypeScript) uygulamalarında da çalışır. Aynı kimlik uygulamanın ve kökün sözleşmesinde varsa hata.
 
 **Neden.** Dış bir sistemin kuralı (satır sınırı, durum sayısı, tarih biçimi) çoğu zaman düzyazı belgede, karar kaydında ve kodda ayrı ayrı yaşar ve sessizce ayrışır. Kural tek yerde (kimlikli, makinece okunur) durur; kod ona bağlanır; değişiklik insan onayı ister.
 
@@ -1084,6 +1085,12 @@ hata  [CT] src/app/config/limits.py: satır 2: feed.members.limit kodda 500, sö
 ```
 
 **Düzeltme.** Kural gerçekten değiştiyse sözleşmeyi güncelleyin (`arch/contracts/` değişikliği `nightshift close`'da insan onayı ister); kod yanlışsa sabiti düzeltin; kimlik yanlışsa yazımı. `nightshift layout verify`, bu bağı feature'dan ulaşılabilen bir modülde görürse kimliği anan bir test ister (`sözleşme` satırı).
+
+### OB: kuyruk ve outbox iskeleti
+
+**Ne denetler.** Backend, eşlemesiz projede veri paketi envanterdeyse kuyruk ve outbox dosyalarına bakar. SQL: `infra/database/queue.py`, `publisher.py`, `repos/outbox.py`, `repos/jobs.py`, `repos/processed.py`. NoSQL: `infra/store/outbox.py`, `leases.py`. Eksik dosya **uyarıdır**; `layout init` bunları yazar.
+
+**Düzeltme.** Yeni projede `nightshift layout init`. Var olan projede dosyaları `standards/backend/profiles/sql/` ya da `nosql/` şablonundan ekleyin.
 
 ### DB: veritabanı motoru
 

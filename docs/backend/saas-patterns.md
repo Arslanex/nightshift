@@ -8,7 +8,8 @@ Her kalıp bir **tariftir**: standardın önerdiği tek yol. Tarifin dışına �
 
 ## Kimlik ve yetki
 
-- **Kimliğin sahibi tek feature'dır:** hesap, kişi ya da `identity` (proje hangisini seçtiyse; ad kararı `decisions.yaml`'a yazılır). Kayıt, giriş, parola, OAuth ve oturum/jeton doğrulama orada. Başka feature kullanıcı tablosuna dokunmaz (O1).
+- **Kimliğin sahibi tek feature'dır:** hesap, kişi ya da `identity` (proje hangisini seçtiyse; ad kararı `decisions.yaml`'a yazılır). Kayıt, giriş, parola, OAuth ve oturum/jeton doğrulama orada. Başka feature kullanıcı tablosuna dokunmaz (O1). `layout init` `identity` iskeletini hazır açar: kayıt, giriş, çıkış, `authenticate` ve `lib/credentials`.
+- **Kimlik büyüyünce alt paket açılır:** `registration/`, `sessions/`, `password/`, `profile/` (A3 alt paket kümesi). Kök `__init__.py` yalnız dışa aktarır. HTTP yine `routes/identity.py` dosyasındadır; uç `XIn` alır, servisi çağırır, `XOut` döner.
 - **Aktör tipi `core`'dadır** (`core/actor.py`): `Actor(id, tenant_id, roles)`. Feature'lar onu bağlam olarak alır (`*Actor`); kimlik feature'ının `*Out`'u değil bu tip dolaşır. Alan eklemek (ör. `scopes`) mimari karardır. Ayrıntı: [tenancy.md](tenancy.md).
 - **Yetki iki yerde:** yüzey kaba kapıyı tutar (`deps.py`'de `require_role("admin")`), servis metodu kesin kuralı bağlamdan doğrular (sahiplik, rol). Servis worker'dan ya da başka feature'dan çağrıldığında da kural geçerlidir; yetkisiz çağrının testi servis akışının bir dalıdır.
 

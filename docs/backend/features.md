@@ -32,7 +32,7 @@ Feature `core`, `config`, `infra` ve `lib` import eder (B1). `interface` feature
 
 ## Paket türleri
 
-`nightshift layout scaffold features <ad> [--kind flat|engine] [--position first|last]` ile açılır.
+`nightshift layout scaffold features <ad> [--kind flat|engine|identity] [--position first|last]` ile açılır. `layout init` `identity`'yi hazır getirir.
 
 ```text
 features/orders/               --kind flat
@@ -76,19 +76,21 @@ features/billing/              --kind engine (lib motorunu kullanan feature)
 
 ```python
 # features/orders/schema.py
-from pydantic import BaseModel
+from app.core.schema import FeatureIn, FeatureOut
 
 
-class OrderIn(BaseModel):
+class OrderIn(FeatureIn):
     sku: str
     quantity: int = 1
 
 
-class OrderOut(BaseModel):
+class OrderOut(FeatureOut):
     id: str
     status: str
     total: int
 ```
+
+`*In` `FeatureIn`'den türer: bilinmeyen alan reddedilir, örnek değişmez. `*Out` `FeatureOut`'tan türer: fazla alan reddedilir, zaman JSON'da `Z` ile yazılır. Taban `core/schema.py`'dedir.
 
 ✗ `class OrderDTO:` ya da `class OrderRow:` → C3.
 

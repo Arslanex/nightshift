@@ -70,7 +70,7 @@ Kullanım: konteyner sağlık denetimi `ready`'ye, yeniden başlatma kararı `li
 
 ## Kapanma ve eşzamanlılık
 
-Bu bölümdeki worker davranışı (SIGTERM, kira, `WORKER_CONCURRENCY`) **tariftir**: iskelet bunları getirmez ve `check` denetlemez; kuyruk ve worker çalışma zamanınız hangisini sağlıyorsa onu yazın.
+İskelet `python -m app.main worker` girişini getirir: SIGTERM/SIGINT yeni iş almayı keser, eldeki `drain` turu biter. Kira SQL'de `jobs.lease_until`, NoSQL'de `leases.py` iledir. `WORKER_CONCURRENCY` tariftir; tek süreç varsayılanı bir iştir.
 
 - **HTTP süreci** SIGTERM alınca yeni isteği keser, süren isteklerin bitmesini bekler (uvicorn varsayılanı).
 - **Worker** SIGTERM'de yeni iş almayı bırakır, elindeki işi bitirir ya da süre dolunca bırakır. Bırakılan iş kira süresi bitince yeniden alınır; bu yüzden her iş yeniden koşulabilir (idempotent) olmalıdır. Orkestratörün durdurma süresi (`stop_grace_period`) en uzun işten kısa olmamalıdır; uzun iş parçalanır.

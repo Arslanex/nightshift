@@ -94,7 +94,23 @@ def raw_check(project: Path) -> tuple[Cfg, list[Violation], list[Violation]]:
         # değildir: kapanış ana dalda yeniler; her test raporunda aynı satırı tekrarlamak gerçek uyarıları gölgeler.
         in_wt = work_worktree(cfg)
         w2 = w2 + [w for w in _lay().archfacts().drift(proj, am) if not (in_wt and w[0] == "AR")]
+        w2 = w2 + _queue_warnings(cfg)
     return cfg, errors, warns + w2
+
+
+def _queue_warnings(cfg) -> list[Violation]:
+    """OB: SQL kuyruk/outbox ve NoSQL outbox/leases iskelet dosyaları."""
+    if cfg.std != "backend" or cfg.mapped:
+        return []
+    sql = str(cfg.manifest.get("profile") or "") == "sql"
+    need = (("infra/database/queue.py", "infra/database/publisher.py", "infra/database/repos/outbox.py",
+             "infra/database/repos/jobs.py", "infra/database/repos/processed.py")
+            if sql else ("infra/store/outbox.py", "infra/store/leases.py"))
+    pkg = "infra/database" if sql else "infra/store"
+    if pkg.split("/")[1] not in cfg.inventory.get("infra", []):
+        return []
+    return [("OB", rel, "kuyruk/outbox iskeleti yok: nightshift layout init bunu yazar; var olan projede dosyayı standart şablondan ekle (uyarı)")
+            for rel in need if not (cfg.src / rel).exists()]
 
 
 def test_tree_warnings(cfg: Cfg) -> list[Violation]:

@@ -5,7 +5,7 @@ profile: nosql
 root: src/app
 inventory:
   infra: [store]
-  lib: [passwords]
+  lib: [credentials]
   features: [identity]
   interface: [http, api]
 owns:                   # her veri tek feature'ındır; başkası yalnız o feature'ın yüzeyinden ulaşır

@@ -119,6 +119,7 @@ class InitOnExistingProject(unittest.TestCase):
             self.assertIn("/nightshift:discover", str(ctx.exception))
             self.assertFalse((root / "arch").exists())                  # hiçbir şey yazılmadı
             self.assertFalse((root / "tests").exists())
+            self.assertFalse((root / ".claude/ownership.yaml").exists())
 
     def test_profile_is_a_decision_not_a_default(self):
         with tempfile.TemporaryDirectory() as d:
@@ -232,9 +233,49 @@ class InitOnExistingProject(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d:
                 made = lay.init(Path(d), "backend", prof, "src/app")
                 self.assertEqual(lay.check(Path(d))[0], [], prof)
+                self.assertFalse([w for w in lay.check(Path(d))[1] if w[0] == "OB"], prof)
                 need = "database" if prof == "sql" else "store"
                 self.assertEqual(lay.load(Path(d)).inventory["infra"], ["telemetry", need])
+                self.assertEqual(lay.load(Path(d)).inventory["features"], ["identity"])
+                self.assertEqual(lay.load(Path(d)).inventory["lib"], ["credentials"])
+                self.assertTrue((Path(d) / "src/app/features/identity/service.py").is_file())
+                self.assertTrue((Path(d) / "src/app/lib/credentials/hashing.py").is_file())
+                self.assertTrue((Path(d) / "src/app/interface/http/api/routes/identity.py").is_file())
+                if prof == "sql":
+                    self.assertTrue((Path(d) / "src/app/infra/database/repos/outbox.py").is_file())
+                    self.assertTrue((Path(d) / "src/app/worker/runtime/tenant.py").is_file())
+                else:
+                    self.assertTrue((Path(d) / "src/app/infra/store/outbox.py").is_file())
+                    self.assertTrue((Path(d) / "src/app/infra/store/leases.py").is_file())
                 self.assertIn("sonra: nightshift layout check", made[-1])
+                self.assertTrue((Path(d) / ".claude/ownership.yaml").is_file(), prof)
+                self.assertTrue((Path(d) / ".claude/rules/project.md").is_file(), prof)
+                own = lay.NIGHTSHIFT.parse_yaml((Path(d) / ".claude/ownership.yaml").read_text())
+                hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
+                self.assertEqual(hit("src/app/features/identity/service.py"), ["sensitive"])
+                self.assertIn("nightshift layout check", (Path(d) / ".claude/rules/project.md").read_text())
+
+    def test_init_keeps_handmade_ownership(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".claude").mkdir()
+            handmade = "version: 1\nareas:\n  code:\n    paths: [\"**\"]\n    risk: C0\nrisk:\n  C0: {review: false, approval: false}\n"
+            (root / ".claude/ownership.yaml").write_text(handmade)
+            made = lay.init(root, "backend", "sql", "src/app")
+            self.assertEqual((root / ".claude/ownership.yaml").read_text(), handmade)
+            self.assertTrue(any("zaten var" in m for m in made), made)
+
+    def test_missing_queue_skeleton_is_ob_warning(self):
+        with tempfile.TemporaryDirectory() as d:
+            lay.init(Path(d), "backend", "sql", "src/app")
+            (Path(d) / "src/app/infra/database/queue.py").unlink()
+            warns = lay.check(Path(d))[1]
+            self.assertTrue(any(w[0] == "OB" and w[1] == "infra/database/queue.py" for w in warns), warns)
+        with tempfile.TemporaryDirectory() as d:
+            lay.init(Path(d), "backend", "nosql", "src/app")
+            (Path(d) / "src/app/infra/store/outbox.py").unlink()
+            warns = lay.check(Path(d))[1]
+            self.assertTrue(any(w[0] == "OB" and w[1] == "infra/store/outbox.py" for w in warns), warns)
 
     def test_data_package_skeleton_follows_the_profile(self):
         with tempfile.TemporaryDirectory() as d:
@@ -242,6 +283,7 @@ class InitOnExistingProject(unittest.TestCase):
             made = lay.init(root, "backend", "sql", "src/app")
             for rel in ("engine.py", "uow.py", "base.py", "models/__init__.py", "repos/__init__.py"):
                 self.assertTrue((root / "src/app/infra/database" / rel).exists(), rel)
+            self.assertIn("make_session_factory", (root / "src/app/infra/database/__init__.py").read_text())
             self.assertFalse((root / "src/app/infra/database/migrations").exists())   # göçler src ile aynı seviyede
             self.assertTrue((root / "alembic.ini").exists())
             self.assertFalse((root / "src/app/infra/database/client.py").exists())
@@ -503,8 +545,9 @@ class CoreStandards(unittest.TestCase):
 
     def test_fresh_skeleton_is_clean_and_brings_core_standards(self):
         p = Proj(std="backend", profile="sql")
-        for f in ("core/clock.py", "core/ids.py", "core/context.py", "infra/telemetry/logs.py"):
+        for f in ("core/clock.py", "core/ids.py", "core/context.py", "core/schema.py", "infra/telemetry/logs.py"):
             self.assertTrue((p.root / "src/app" / f).is_file(), f)
+        self.assertIn("FeatureIn", (p.root / "src/app/features/identity/schema.py").read_text())
         self.assertIn("telemetry", lay.load(p.root).inventory["infra"])
         errors, warns = p.check()
         self.assertEqual(errors, [])
@@ -635,6 +678,8 @@ class CoreStandards(unittest.TestCase):
         self.assertIn("after_commit", text)
         self.assertIn("SET TRANSACTION READ ONLY", text)
         self.assertIn("set_config('app.tenant_id', :t, true)", text)
+        self.assertIn("set_config('app.publisher', :p, true)", text)
+        self.assertIn('connection.dialect.name != "postgresql"', text)
 
     def test_pagination_is_skeleton_and_cursor_roundtrips(self):
         p = Proj(std="backend", profile="sql")
@@ -938,9 +983,9 @@ class ClientShape(unittest.TestCase):
         self.assertEqual(lay.except_violations({"worker/app.py": logged})[0], [])
 
     def test_ph_rejects_sha256_password_hash_and_accepts_argon2(self):
-        red = {"lib/passwords/hashing.py": "import hashlib\ndef hash_password(p):\n    return hashlib.sha256(p.encode()).hexdigest()\n"}
+        red = {"lib/credentials/hashing.py": "import hashlib\ndef hash_password(p):\n    return hashlib.sha256(p.encode()).hexdigest()\n"}
         self.assertTrue(any(r == "PH" for r, _, _ in lay.password_violations(red)), red)
-        green = {"lib/passwords/hashing.py": "from argon2 import PasswordHasher\ndef hash_password(p):\n    return PasswordHasher().hash(p)\n"}
+        green = {"lib/credentials/hashing.py": "from argon2 import PasswordHasher\ndef hash_password(p):\n    return PasswordHasher().hash(p)\n"}
         self.assertEqual(lay.password_violations(green), [])
 
     def test_sql_concat_is_c1(self):
@@ -992,7 +1037,7 @@ class HttpKernel(unittest.TestCase):
         self.assertTrue((p.root / "src/app/interface/http/api/deps.py").is_file())
         lay.scaffold(p.root, "interface", "admin", None, "first")
         self.assertTrue((p.root / "src/app/interface/http/admin/deps.py").is_file())
-        p.scaffold("features", "identity", "flat")
+        self.assertTrue((p.root / "src/app/features/identity/service.py").is_file())
         imp = "from app.features.identity import IdentityService\n"
         p.write("src/app/interface/http/api/deps.py", imp)   # yüzey: serbest
         errors, warns = p.check()
@@ -1707,7 +1752,7 @@ class Scaffold(unittest.TestCase):
         p = Proj(std="backend", profile="nosql")
         p.scaffold("features", "chat", "flat")
         p.scaffold("features", "billing", "flat", "last")
-        self.assertEqual(lay.load(p.root).inventory["features"], ["chat", "billing"])
+        self.assertEqual(lay.load(p.root).inventory["features"], ["chat", "identity", "billing"])
         p.scaffold("features", "admin", "flat")
         self.assertEqual(lay.load(p.root).inventory["features"][0], "admin")
 
@@ -1773,6 +1818,11 @@ class AppsOwnArch(unittest.TestCase):
         self.assertFalse((self.root / "arch/architecture.yaml").exists())
         self.assertTrue((self.root / "backend/src/app").is_dir())
         self.assertFalse((self.root / "backend/backend").exists())
+        self.assertTrue((self.root / ".claude/ownership.yaml").is_file())
+        self.assertFalse((self.root / "backend/.claude/ownership.yaml").exists())
+        own = lay.NIGHTSHIFT.parse_yaml((self.root / ".claude/ownership.yaml").read_text())
+        hit = lambda path: lay.NIGHTSHIFT.areas_of(own["areas"], path)
+        self.assertEqual(hit("backend/src/app/features/identity/service.py"), ["sensitive"])
         res = self.run_in(".", "init", "backend", "--profile", "sql", "--root", "src/app", "--in", "services")
         self.assertEqual(res.returncode, 0)
         wrong = self.run_in(".", "init", "backend", "--profile", "sql", "--root", "api/src/app", "--in", "api")
@@ -2251,6 +2301,8 @@ class NosqlData(unittest.TestCase):
     def project(self, plan=None):
         p = Proj(std="backend", profile="nosql")
         p.scaffold("features", "applications")
+        for name in ("users", "sessions"):   # kimlik iskeleti bu kıyasın konusu değil
+            (p.root / f"src/app/infra/store/collections/{name}.py").unlink(missing_ok=True)
         p.write("src/app/infra/store/collections/applications.py", self.APP)
         p.write("src/app/infra/store/collections/students.py", self.STUDENT)
         p.write("src/app/infra/store/indexes.py", self.INDEXES)
@@ -2311,6 +2363,8 @@ class NosqlData(unittest.TestCase):
     def test_sql_tenant_unique_and_alembic_check_warning(self):
         p = Proj(std="backend", profile="sql")
         p.scaffold("features", "applications")
+        for name in ("users", "sessions", "jobs", "outbox", "processed_events", "event_actions"):
+            (p.root / f"src/app/infra/database/models/{name}.py").unlink(missing_ok=True)
         p.write("src/app/infra/database/models/student.py",
                 "from sqlalchemy import UniqueConstraint\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom ..base import Base\n\n"
                 "class Student(Base):\n    __tablename__ = 'students'\n    __table_args__ = (UniqueConstraint('tenant_id', 'email'),)\n"
@@ -2368,6 +2422,8 @@ class DataModel(unittest.TestCase):
         p = Proj(std="backend", profile="sql")
         p.scaffold("features", "applications")
         p.scaffold("features", "scoring")
+        for name in ("users", "sessions", "jobs", "outbox", "processed_events", "event_actions"):
+            (p.root / f"src/app/infra/database/models/{name}.py").unlink(missing_ok=True)
         p.write("src/app/infra/database/models/application.py", self.MODEL)
         p.write("src/app/infra/database/models/student.py", self.STUDENT)
         if plan is not None:
@@ -2597,6 +2653,8 @@ class DataModel(unittest.TestCase):
         for line in ("  application_repo: {feature: applications}", "  score: {feature: scoring}", "  score_repo: {feature: scoring}"):
             self.assertIn(line, data)   # her anahtar kendi varlığı: sahiplik kaybolmaz
         self.assertEqual(self.dm(p), ([], []))   # alanı olmayan varlık (score) kıyasa girmez
+        data = (p.root / "arch/data.yaml").read_text()
+        p.write("arch/data.yaml", data + "  users: {feature: identity}\n  sessions: {feature: identity}\n")
         p.write("src/app/features/applications/service.py", "from app.infra.database.repos.application_repo import Repo\n")
         self.assertFalse([e for e in p.check()[0] if e[0] == "O1"])   # repo modülü sahibini kaybetmedi
 

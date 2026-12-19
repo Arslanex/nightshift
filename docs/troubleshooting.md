@@ -89,13 +89,13 @@ nightshift deposuna `gh issue create` çalışmaz. `nightshift issue draft`, gö
 ### Guard reddi: dosya yazma
 
 ```text
-guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/passwords/, tests/unit/lib/passwords/); nightshift block yetki-yok ile dur
+guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/credentials/, tests/unit/lib/credentials/); nightshift block yetki-yok ile dur
 ```
 
 Dosya işin kapsamında değil. Gerçekten gerekliyse: plan görevine bağlı işte görev değiştiyse (`nightshift plan edit`) `nightshift rescope W-xxxx` kapsamı görevin dosyalarıyla eşitler (ana oturum). Plan dışı işte ana oturum dosyayı `nightshift rescope W-xxxx --file <yol> --why "<neden>"` ile ekler (çakışma ve sınıf denetlenir). Ajan işi iptal etmez, kapsam dışına yazmaz; plan görevindeyse `nightshift flag`, değilse `nightshift block W-xxxx yetki-yok` açar.
 
 ```text
-guard_scope: src/app/lib/passwords/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri nightshift layout scaffold ile aç, olmuyorsa nightshift block yetki-yok ile dur
+guard_scope: src/app/lib/credentials/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri nightshift layout scaffold ile aç, olmuyorsa nightshift block yetki-yok ile dur
 guard_scope: nightshift:tester dosya değiştiremez
 ```
 

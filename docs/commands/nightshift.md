@@ -48,8 +48,8 @@ owner: main-session
 area: sensitive
 risk: C3
 files:
-  - src/app/lib/passwords/
-  - tests/unit/lib/passwords/
+  - src/app/lib/credentials/
+  - tests/unit/lib/credentials/
   - src/app/__init__.py
   - src/app/lib/__init__.py
   - tests/__init__.py
@@ -1034,8 +1034,8 @@ W-0002 [blocked] P2-L01 Sıfırlama kodu
   base e4b15b5646fda0abd6f1d5320ab02d72a805c97c  dal nightshift/W-0002
   worktree <proje>-wt/W-0002
   dosyalar:
-    src/app/lib/passwords/
-    tests/unit/lib/passwords/
+    src/app/lib/credentials/
+    tests/unit/lib/credentials/
 …
   kapı lint: nightshift gate W-0002 lint  (nightshift layout check)
   kapı test: nightshift gate W-0002 test  (git diff --check HEAD~1)
@@ -1315,7 +1315,7 @@ nightshift next [<faz>] [--json]
 ```text
 $ nightshift next
 başlatılabilir (aynı anda):
-  P1-L01   todo     build lib/passwords              Parola özeti kütüphanesi
+  P1-L01   todo     build lib/credentials              Parola özeti kütüphanesi
 bekliyor:
   P1-F01   katman sırası: alt katman bitmedi (P1-L01)
   P1-F02   katman sırası: alt katman bitmedi (P1-L01); after: P1-F01
@@ -1415,7 +1415,7 @@ $ nightshift next --json
     {
       "id": "P1-L01",
       "touches": [
-        "lib/passwords"
+        "lib/credentials"
       ],
       "title": "Parola özeti kütüphanesi",
       "why": []
@@ -1523,10 +1523,10 @@ açık iş: 1
 ENGEL W-0002 (bagimlilik-bekliyor): P1-I01: kullanıcı tablosuna son_giris alanı gerekiyor
 engel sayıları: bagimlilik-bekliyor=1
 
-$ nightshift flag W-0002 lib/passwords "ileride parola politikası eklenebilir" --backlog --topic password-policy --severity quality
-birikime yazıldı: B1 lib/passwords password-policy (quality) — ileride parola politikası eklenebilir
+$ nightshift flag W-0002 lib/credentials "ileride parola politikası eklenebilir" --backlog --topic password-policy --severity quality
+birikime yazıldı: B1 lib/credentials password-policy (quality) — ileride parola politikası eklenebilir
 
-$ nightshift flag W-0005 lib/passwords "parola politikası yok" --backlog --topic password-policy --severity quality
+$ nightshift flag W-0005 lib/credentials "parola politikası yok" --backlog --topic password-policy --severity quality
 birikimde zaten vardı: B1 (2 iş, durum open; tekrar) — ileride parola politikası eklenebilir
 
 $ nightshift flag W-0002 nope "x"

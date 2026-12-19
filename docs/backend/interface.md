@@ -310,7 +310,7 @@ Kurallar:
 - Şekil yalnız yukarıdaki dosyalardır (A4); zincir dosyası `RUNTIME` listesinde kayıtlı olmalıdır (S2).
 - Akış girişleri: `job <tür>` `KINDS`'ta, `schedule <ad>` `SCHEDULES`'ta bulunmalı ve servisi çağırmalıdır (`nightshift layout verify`).
 - `kinds.py` ve `schedules.py` ortak kayıt dosyalarıdır (yalnız satır eklenir).
-- Kuyruk arka ucu proje kararıdır (SQL: `SKIP LOCKED` tablo; NoSQL: `leases.py` ile kira; ya da redis/kütüphane). `nightshift layout facts` bunu `arch/runtime.yaml`'a kanıtıyla yazar.
+- Kuyruk arka ucu iskelette gelir (SQL: `SKIP LOCKED` + `queue.py`; NoSQL: `leases.py`). Redis gibi başka arka uç mimari karardır. `nightshift layout facts` bunu `arch/runtime.yaml`'a kanıtıyla yazar.
 - Her iş kiracıyı ve istek kimliğini taşır; zincir işi koşmadan önce bağlamı kurar.
 - Geçici hata yeniden denenir, kalıcı iş hatası denenmez ve işaretlenir.
 - SIGTERM'de yeni iş almayı bırakır, elindeki işi bitirir; aynı anda en çok `WORKER_CONCURRENCY` iş koşar; her iş yeniden koşulabilir olmalıdır (kira bitince tekrar alınır).

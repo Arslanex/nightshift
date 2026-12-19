@@ -10,7 +10,7 @@ confine:
   redis: [infra]
 shapes:
   infra/database:
-    files: ["__init__.py", "engine.py", "uow.py", "rls.py", "base.py", "notify.py", "models/*.py", "repos/*.py", "migrations/*.py", "migrations/versions/*.py"]   # migrations/* eski yerdir: göçler src ile aynı seviyede migrations/ (docs/backend/health-and-ops.md)
+    files: ["__init__.py", "engine.py", "uow.py", "rls.py", "base.py", "notify.py", "queue.py", "publisher.py", "models/*.py", "repos/*.py", "migrations/*.py", "migrations/versions/*.py"]   # migrations/* eski yerdir: göçler src ile aynı seviyede migrations/ (docs/backend/health-and-ops.md)
     required: ["engine.py", "uow.py"]
 contract:
   context: [UnitOfWork]     # servis çağıranın işlem birimini parametre olarak alabilir

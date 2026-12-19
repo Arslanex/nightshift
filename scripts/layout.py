@@ -643,7 +643,8 @@ RLS_TEMPLATE = (STANDARDS / "backend" / "profiles" / "sql" / "rls.py").read_text
 SENSITIVE = re.compile(r"(auth|identity|session|permission|role|tenant|billing|payment|subscription|invoice|"
                        r"user|account|admin|secret|token|crypt|password|credential)", re.I)
 DATA_PKGS = {"store", "database", "db", "storage"}
-TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("lib", "engine"), ("lib", "pure"),
+TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("features", "identity"),
+                              ("lib", "engine"), ("lib", "pure"), ("lib", "credentials"), ("lib", "passwords"),
                               ("infra", "client"), ("infra", "store"), ("infra", "database"), ("infra", "telemetry"),
                               ("interface", "surface")]}
 
@@ -721,7 +722,7 @@ _take_engine(migrate_engine, 'migrate', 'surface_move', 'owns_move', 'apply_writ
 _take_engine(rules_engine, 'name_violations', 'placement_violations', 'exact_exists', 'py_imports', 'ts_imports', 'excepted', 'import_violations', 'migration_root', 'alembic_ini', 'walk_own', 'app_home', 'alembic_ini_text', 'inner_migration_dirs', 'outside_migrations', 'tenancy', 'migration_warnings', 'core_warnings', 'except_violations', 'except_warnings', 'password_violations', 'sql_concat_violations', 'sensitive_lib_contract_errors', 'api_schema_violations', 'git_toplevel', 'contract_rules', 'contract_binding_problems', 'production_gate_warnings', 'debug_gate_warnings', 'process_secret_warnings', 'client_roles', 'is_client', 'client_warnings', 'engine_warnings', 'code_only', 'content_violations', 'contract_violations', 'lib_violations', 'package_violations', 'docstring_violations', 'ts_docstring_violations')
 _take_engine(check_engine, 'norm', 'raw_check', 'test_tree_warnings', 'main_checkout', 'work_worktree', 'main_tests_run', 'main_baseline', 'baseline', 'baseline_list', 'path_problems')
 _take_engine(sctpl_engine, 'templates')
-_take_engine(scown_engine, 'unplanned_text', 'unplan', 'register', 'ownership_draft', 'declared_apps', 'local_app_dir', 'app_scopes', 'fill_gates', 'write_ownership', 'surface_home')
+_take_engine(scown_engine, 'unplanned_text', 'unplan', 'register', 'ownership_home', 'ownership_draft', 'declared_apps', 'local_app_dir', 'app_scopes', 'fill_gates', 'write_ownership', 'ensure_ownership', 'surface_home')
 _take_engine(scinit_engine, 'test_command', 'check_test_command', 'scaffold', 'init')
 _take_engine(apps_engine, 'app_standard', 'mapped_apps', 'plan_root', 'product_check', 'plan_choice', 'plan_choice_problem', 'app_roots', 'resolve_app', 'app_folder', 'repo_path', 'existing_code', 'arch_skeleton', 'discover')
 _take_engine(vgate_engine, '_flow_problems_at', 'gate_defer', 'defer_owner', 'deferred_flow', 'was_before', 'job_gate')

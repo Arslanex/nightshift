@@ -26,7 +26,7 @@ change_password:
     - {check: "row is None or not verify_password(data.old_password, row.password_hash)", raises: "bad_credentials"}
     - {check: "len(data.new_password) < 8", raises: "weak_password"}
     - {call: "UsersRepo.set_password_hash", uses: "infra/store:users", do: "yeni özeti yaz"}
-    - {call: "hash_password", uses: "lib/passwords", do: "yeni parolayı özetle"}
+    - {call: "hash_password", uses: "lib/credentials", do: "yeni parolayı özetle"}
   outcomes:
     ok:   {writes: [users], test: test_change_password_ok}
     bad:  {error: bad_credentials, test: test_change_password_bad_old}
@@ -50,7 +50,7 @@ akış identity.identity.change_password  (arch/flows/identity/identity.yaml:37;
      4. yeni özeti yaz
         call: UsersRepo.set_password_hash  uses: infra/store:users
      5. yeni parolayı özetle
-        call: hash_password  uses: lib/passwords
+        call: hash_password  uses: lib/credentials
   dallar
     ok                                   test test_change_password_ok  (testlerde yok)  writes: users
     bad   hata bad_credentials           test test_change_password_bad_old  (testlerde yok)
@@ -155,7 +155,7 @@ $ nightshift layout verify --all identity.identity.change_password
 verify: 0/1 akış tam
 ```
 
-`adımlar 2/2`: akışın bildirdiği iki paket (`infra/store:users`, `lib/passwords`) kodda gerçekten kullanılıyor. `sıra` satırındaki "kodda ayrıca 1 adım" kodun `check` içinde bir `verify_password` çağrısı yaptığını, ama bunun akış dosyasında ayrı bir adım olmadığını söyler. Bu bilgidir, hata değildir; bunu bir sonraki adımlarda `draft --sync` ile düzelteceğiz.
+`adımlar 2/2`: akışın bildirdiği iki paket (`infra/store:users`, `lib/credentials`) kodda gerçekten kullanılıyor. `sıra` satırındaki "kodda ayrıca 1 adım" kodun `check` içinde bir `verify_password` çağrısı yaptığını, ama bunun akış dosyasında ayrı bir adım olmadığını söyler. Bu bilgidir, hata değildir; bunu bir sonraki adımlarda `draft --sync` ile düzelteceğiz.
 
 ## 5. Giriş: rota ve HTTP durumu
 
@@ -247,7 +247,7 @@ dallar, giriş ve testler değişmedi; yeni adımlara 'do' yazmak isteğe bağl�
 Dosyaya şu satır eklendi:
 
 ```yaml
-    - {call: "verify_password", uses: "lib/passwords"}
+    - {call: "verify_password", uses: "lib/credentials"}
 ```
 
 Bu değişiklik onay gerektirir mi? `flow-diff` söyler:
@@ -276,7 +276,7 @@ uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda n
 uyarı  [AR] arch/auth.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 uyarı  [AR] arch/tests.yaml: kodla uyuşmuyor (5 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 uyarı  [AR] arch/packages/infra.store.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
-uyarı  [AR] arch/packages/lib.passwords.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
+uyarı  [AR] arch/packages/lib.credentials.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 uyarı  [AR] arch/packages/features.identity.yaml: kodla uyuşmuyor (3 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 layout: 0 hata, 6 uyarı
 ```
@@ -285,7 +285,7 @@ Hata yok: katman, ad, içerik ve şekil kuralları geçti. Altı `AR` uyarısı,
 
 ```
 $ nightshift layout facts
-facts: arch/entries.yaml, arch/auth.yaml, arch/tests.yaml, arch/packages/infra.store.yaml, arch/packages/lib.passwords.yaml, arch/packages/features.identity.yaml yenilendi
+facts: arch/entries.yaml, arch/auth.yaml, arch/tests.yaml, arch/packages/infra.store.yaml, arch/packages/lib.credentials.yaml, arch/packages/features.identity.yaml yenilendi
 
 $ nightshift layout check
 layout: 0 hata, 0 uyarı

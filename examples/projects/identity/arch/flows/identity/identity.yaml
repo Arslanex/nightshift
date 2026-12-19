@@ -7,7 +7,7 @@ register:
     - {call: "UsersRepo.find_by_email", uses: "infra/store:users", do: "e-posta kayıtlı mı bak"}
     - {check: "await self.users.find_by_email(data.email)", raises: "email_taken"}
     - {call: "UsersRepo.insert", uses: "infra/store:users", out: "row", do: "kullanıcıyı yaz"}
-    - {call: "hash_password", uses: "lib/passwords", do: "parolayı özetle"}
+    - {call: "hash_password", uses: "lib/credentials", do: "parolayı özetle"}
   outcomes:
     ok:    {returns: UserOut, writes: [users], test: test_register_ok}
     taken: {error: email_taken, test: test_register_email_taken}
@@ -17,7 +17,7 @@ login:
   service: IdentityService.login
   steps:
     - {call: "UsersRepo.find_by_email", uses: "infra/store:users", out: "row", do: "kullanıcıyı bul"}
-    - {call: "verify_password", uses: "lib/passwords", do: "parolayı doğrula"}
+    - {call: "verify_password", uses: "lib/credentials", do: "parolayı doğrula"}
     - {check: "row is None or not verify_password(data.password, row.password_hash)", raises: "bad_credentials"}
     - {call: "SessionsRepo.create", uses: "infra/store:sessions", out: "session", do: "oturum aç"}
   outcomes:

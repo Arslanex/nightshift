@@ -23,11 +23,11 @@ def _lay():
     return LAYOUT
 
 
-SENSITIVE_LIBS = {"passwords", "pricing", "tenancy", "money"}
+SENSITIVE_LIBS = {"credentials", "passwords", "pricing", "tenancy", "money"}
 
 
 def sensitive_lib_contract_errors(cfg: "Cfg", files: dict[str, str]) -> list[Violation]:
-    """CT hata: passwords/pricing/tenancy/money lib paketi varken arch/contracts/<ad>.yaml yok."""
+    """CT hata: credentials/passwords/pricing/tenancy/money lib paketi varken arch/contracts/<ad>.yaml yok."""
     libs = set(cfg.inventory.get("lib") or [])
     present = libs & SENSITIVE_LIBS
     if not present:

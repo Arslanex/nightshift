@@ -65,7 +65,7 @@ Her dosya `.claude/ownership.yaml` içindeki bir alana, her alan bir risk sını
 `C1` taslakta yoktur; istersen tabloya sen eklersin. Tabloda bulunmayan ya da alansız bir dosyanın sınıfı bilinmez ve bilinmeyen sınıf düşük sayılmaz: hem inceleme hem onay ister. `unowned` listesindeki dosyada iş açılmaz.
 
 ```bash
-nightshift area src/app/lib/passwords/hashing.py README.md
+nightshift area src/app/lib/credentials/hashing.py README.md
 ```
 
 Çıktının sonunda `"risk": "C3"` ve `"requires": {"review": true, "approval": true}` görürsün.

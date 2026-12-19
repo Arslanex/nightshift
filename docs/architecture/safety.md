@@ -56,10 +56,10 @@ Mesajın sonundaki ipucu role göredir: yazan roller (writer, deployer) için Ed
 **Neden.** İşin kapsamı kilidin dayanağıdır; kapsam dışı yazım başka işin kilidini çiğner.
 
 ```text
-guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/passwords/, tests/unit/lib/passwords/); nightshift block yetki-yok ile dur
-guard_scope: nightshift:writer yalnız iş worktree'sine yazar (.../<repo>-wt/W-xxxx), bu yol dışında: <proje>/src/app/lib/passwords/hashing.py
+guard_scope: src/app/features/identity/service.py W-0002 iş kaydında yok (izinli: src/app/lib/credentials/, tests/unit/lib/credentials/); nightshift block yetki-yok ile dur
+guard_scope: nightshift:writer yalnız iş worktree'sine yazar (.../<repo>-wt/W-xxxx), bu yol dışında: <proje>/src/app/lib/credentials/hashing.py
 guard_scope: nightshift:tester dosya değiştiremez
-guard_scope: src/app/lib/passwords/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri nightshift layout scaffold ile aç, olmuyorsa nightshift block yetki-yok ile dur
+guard_scope: src/app/lib/credentials/utils.py kapalı yerleşime uymuyor: [A2] yasak dosya adı 'utils': torba ad; yeri nightshift layout scaffold ile aç, olmuyorsa nightshift block yetki-yok ile dur
 ```
 
 **Nasıl düzeltilir.** Dosya gerçekten gerekiyorsa `nightshift block W-xxxx yetki-yok` (ya da plan görevinde `nightshift flag`) ile bildir; kapsam görevin bugünkü dosyalarına uymuyorsa sen `nightshift rescope W-xxxx` çalıştırırsın. Yeni paketi elle değil `nightshift layout scaffold` ile aç. **İstisna:** Bash ile yazılan dosyayı hook görmez; `nightshift close` ve CI (`nightshift scope`) yakalar.

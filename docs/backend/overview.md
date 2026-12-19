@@ -66,7 +66,7 @@ Katman içinde ek kurallar vardır:
 - **lib paketleri birbirini import etmez**, **interface yüzeyleri birbirini import etmez** (B2). Yüzeyler yalnız `interface/http` taşıma çekirdeğini kullanabilir; çekirdek hiçbir yüzeyi bilmez.
 - **Feature'lar sıralıdır** (B3): envanterde soldaki feature yalnız sağındakileri, yalnız paket kökünden (`from app.features.billing import BillingService`) import eder.
 - **Üçüncü taraf paketler hapsedilir** (B4): `httpx`, `requests`, `openai`, `stripe`… yalnız `infra`'da; `sqlalchemy` yalnız `infra/database`'te (SQL), `pymongo` yalnız `infra/store`'da (NoSQL).
-- **Her infra paketinin kullanıcısı olmalı** (B5): bir feature, worker ya da başka infra paketi kullanır; yalnız `bootstrap` kullanıyorsa hata. `nightshift layout init` iskeleti `worker/`'ı hep açar; yeni projede ilk `check` kullanıcısız `infra/database` için B5 uyarısı verir (beklenen). Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
+- **Her infra paketinin kullanıcısı olmalı** (B5): bir feature, worker ya da başka infra paketi kullanır; yalnız `bootstrap` kullanıyorsa hata. `nightshift layout init` kimlik feature'ını ve veri paketini birlikte açar; identity veritabanını kullandığı için ilk `check` B5 vermez. Worker `infra`'yı yalnız `exceptions` satırıyla import edebilir (B1).
 
 ## Bu kod nereye?
 
@@ -153,7 +153,7 @@ HATA   [A1] src/app/api/routes.py: 'api' bir katman değil (katmanlar: core, con
 HATA   [A2] src/app/features/identity/utils.py: yasak dosya adı 'utils': torba ad
 HATA   [B1] src/app/interface/api/routes/identity.py: interface -> infra import edemez: infra/store
 HATA   [C2] src/app/features/identity/service.py: IdentityService.peek:34 User dönüyor: servis yalnız *Out döner (model ya da dict dışarı çıkmaz)
-HATA   [L1] src/app/lib/passwords/clock.py: datetime.datetime.now:5 (saat): lib somut I/O yapmaz; değeri argümanla ya da motorun portuyla al (gerekçeli istisna: architecture.yaml exceptions)
+HATA   [L1] src/app/lib/credentials/clock.py: datetime.datetime.now:5 (saat): lib somut I/O yapmaz; değeri argümanla ya da motorun portuyla al (gerekçeli istisna: architecture.yaml exceptions)
 uyarı  [AR] arch/entries.yaml: kodla uyuşmuyor (4 satır farklı): ana dalda nightshift layout facts ile yenile (uyarı)
 layout: 12 hata, 6 uyarı
 ```
@@ -206,7 +206,7 @@ tests/
 
 **`main.py`** süreç girişidir.
 
-- `SURFACES = {"api": api.surface, ...}` tablosu hangi yüzeylerin hangi süreçte kalkacağını seçer. `python -m app.main http` bütün HTTP yüzeylerini, `python -m app.main http api` yalnız api'yi kaldırır. İskelet yalnız `http` girişini taşır; worker kuyruğa bağlanınca `worker` (ve gerekirse `cli`) girişi eklenir.
+- `SURFACES = {"api": api.surface, ...}` tablosu hangi yüzeylerin hangi süreçte kalkacağını seçer. `python -m app.main http` bütün HTTP yüzeylerini, `python -m app.main http api` yalnız api'yi, `python -m app.main worker` kuyruk ve outbox yayınını kaldırır.
 - Küçükken bütün HTTP yüzeyleri tek süreçte çalışır; büyüyünce yüzey başına süreç açılır. Kod değişmez, yalnız dağıtım.
 - İş mantığı taşımaz. Ortak kayıt dosyasıdır.
 

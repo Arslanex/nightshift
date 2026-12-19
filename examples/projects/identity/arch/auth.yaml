@@ -2,7 +2,7 @@
 # geçerli olduğu insan kararıdır ve arch/decisions.yaml'a yazılır.
 # özet: 3 HTTP ucu · koruyuculu 0 · açık 3 · isteğe bağlı oturum 0
 mechanism:
-  password-hash: ["src/app/lib/passwords/hashing.py:1"]
+  password-hash: ["src/app/lib/credentials/hashing.py:3"]
 guards: {}
 middleware:
   - {name: request_id, at: "src/app/interface/http/middleware/request_id.py:1", prefixes: []}
