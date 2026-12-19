@@ -2,6 +2,8 @@
 
 ## Yayımlanmadı
 
+- İndirici örneği `datetime.UTC` kullanmaz; `timezone.utc` 3.10'da da vardır.
+
 ## 1.35.0
 
 - İskelet `Page` 3.10 ve 3.11'de de yazılır: `class Page(Generic[T])`. `UnitOfWork.__enter__` `typing.Self` kullanmaz.

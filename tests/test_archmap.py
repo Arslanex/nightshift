@@ -1155,6 +1155,12 @@ class WorkerAndCalls(unittest.TestCase):
         self.assertIn("job download  worker/kinds.py:", res.stdout)
         self.assertIn("call: LibraryService dışa açık; kullanan: features/downloads", res.stdout)
 
+    def test_downloader_example_runs_on_this_interpreter(self):
+        """Örnek testleri PATH'teki python3'e değil, takımı koşan yorumlayıcıya bağlıdır (3.10'da datetime.UTC yok)."""
+        p = Downloader()
+        res = subprocess.run([sys.executable, "tests/runner.py", "tests"], cwd=p.root, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_unreachable_database_is_not_a_red_test(self):
         p = Downloader()
         p.edit("arch/architecture.yaml", 'run: "python3 tests/runner.py {ids}"',

@@ -1,9 +1,9 @@
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from app.lib.windows import ClockError, Degraded, LabelError, SinkError, WindowEngine, WindowRequest
 from app.lib.windows.testing import FixedClock
 
-AT = datetime(2020, 1, 1, tzinfo=UTC)
+AT = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
 
 class BoomClock:
