@@ -1,5 +1,5 @@
 """İskelet: envanter, planned ve sahiplik.
-Yalnız stdlib."""
+layout.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,20 +13,19 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+LAYOUT = None
 
 
 def bind(mod) -> None:
-    """scaffold kendi modülünü bağlar."""
-    global HOST
-    HOST = mod
+    """layout.py kendi modülünü bağlar."""
+    global LAYOUT
+    LAYOUT = mod
 
 
-def _host():
-    if HOST is None:
-        raise RuntimeError("bind(scaffold) çağrılmadı")
-    return HOST
+def _lay():
+    if LAYOUT is None:
+        raise RuntimeError("bind(layout) çağrılmadı")
+    return LAYOUT
 
 
 def unplanned_text(cfg: Cfg, layer: str, name: str) -> str | None:
@@ -34,10 +33,10 @@ def unplanned_text(cfg: Cfg, layer: str, name: str) -> str | None:
     LayoutError: scaffold bunu bir şey yazmadan önce sorar, bildirim yarım kalmaz."""
     if name not in cfg.planned.get(layer, []):
         return None
-    path = getattr(cfg, "manifest_file", None) or _host()._lay().manifest_path(cfg.project)
-    text = _host()._lay().edit_list(path.read_text(encoding="utf-8"), "planned", layer, lambda items: [i for i in items if i != name])
+    path = getattr(cfg, "manifest_file", None) or _lay().manifest_path(cfg.project)
+    text = _lay().edit_list(path.read_text(encoding="utf-8"), "planned", layer, lambda items: [i for i in items if i != name])
     if text is None:
-        raise _host()._lay().LayoutError(f"{_host()._lay().MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı (planned blok biçiminde olmalı: "
+        raise _lay().LayoutError(f"{_lay().MANIFEST} içinde 'planned.{layer}: [...]' satırı bulunamadı (planned blok biçiminde olmalı: "
                           f"'planned:' altında '  {layer}: [{name}]'; tek satır {{...}} biçimi düzenlenemez); hiçbir şey yazılmadı")
     return text
 
@@ -46,19 +45,19 @@ def unplan(cfg: Cfg, layer: str, name: str) -> bool:
     text = unplanned_text(cfg, layer, name)
     if text is None:
         return False
-    path = getattr(cfg, "manifest_file", None) or _host()._lay().manifest_path(cfg.project)
+    path = getattr(cfg, "manifest_file", None) or _lay().manifest_path(cfg.project)
     path.write_text(text, encoding="utf-8")
     cfg.planned[layer].remove(name)
     return True
 
 def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
-    path = getattr(cfg, "manifest_file", None) or _host()._lay().manifest_path(cfg.project)
+    path = getattr(cfg, "manifest_file", None) or _lay().manifest_path(cfg.project)
     text = path.read_text(encoding="utf-8")
     if name in (cfg.inventory.get(layer) or []):
         return False
-    new = _host()._lay().edit_list(text, "inventory", layer, lambda items: items if name in items else [name, *items] if position == "first" else [*items, name])
+    new = _lay().edit_list(text, "inventory", layer, lambda items: items if name in items else [name, *items] if position == "first" else [*items, name])
     if new is None:
-        raise _host()._lay().LayoutError(f"{_host()._lay().MANIFEST} içinde 'inventory.{layer}: [...]' satırı bulunamadı; adı elle ekle")
+        raise _lay().LayoutError(f"{_lay().MANIFEST} içinde 'inventory.{layer}: [...]' satırı bulunamadı; adı elle ekle")
     if new == text:
         return False
     path.write_text(new, encoding="utf-8")
@@ -67,18 +66,18 @@ def register(cfg: Cfg, layer: str, name: str, position: str) -> bool:
 def ownership_draft(project: Path) -> tuple[str, list[str], str]:
     """Haritadan risk alanları taslağı: (ownership.yaml metni, hassas paketler ve nedenleri, kural dosyası metni).
     Tahmin: ad, katman ve arch/data.yaml'da pii taşıyan varlığın sahibi özellik; insan gözden geçirir."""
-    cfg = _host()._lay().load(project)
-    files = _host()._lay().list_files(cfg)
+    cfg = _lay().load(project)
+    files = _lay().list_files(cfg)
     src = cfg.src.relative_to(project).as_posix()
     why: dict[str, str] = {}
     for layer, names in cfg.inventory.items():
         for pkg in names:
-            if layer == "infra" and pkg in _host().DATA_PKGS:
+            if layer == "infra" and pkg in _lay().DATA_PKGS:
                 why[f"{layer}/{pkg}"] = "veri modeli"
-            elif _host().SENSITIVE.search(pkg):
+            elif _lay().SENSITIVE.search(pkg):
                 why[f"{layer}/{pkg}"] = "kimlik, yetki ya da para"
     feats = cfg.inventory.get("features", []) + cfg.planned.get("features", [])
-    for spec in _host()._lay().datamodel().entities(cfg.data).values():   # kişisel veri taşıyan varlığın sahibi özellik (planlı dahil)
+    for spec in _lay().datamodel().entities(cfg.data).values():   # kişisel veri taşıyan varlığın sahibi özellik (planlı dahil)
         fields = spec.get("fields") if isinstance(spec.get("fields"), dict) else {}
         if spec.get("feature") in feats and any(isinstance(x, dict) and x.get("pii") is True for x in fields.values()):
             why.setdefault(f"features/{spec['feature']}", "kişisel veri")
@@ -87,29 +86,29 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
         if not cfg.mapped:   # eşlenmiş projede yol gerçek dosyalardan gelir; kodu olmayan paket yazılmaz
             paths.append(f"{src}/{key}/**")
             continue
-        mine = {cfg.real(r) for r in files if r.startswith(key + "/") or _host()._lay().strip_ext(r) == key}
+        mine = {cfg.real(r) for r in files if r.startswith(key + "/") or _lay().strip_ext(r) == key}
         rest = {cfg.real(r) for r in files} - mine
         for d in sorted({os.path.dirname(r) for r in mine}):   # klasörün tamamı bu paketinse klasörü, değilse dosyaları yaz
             inside = {r for r in mine if os.path.dirname(r) == d}
             shared = any(r.startswith(d + "/") for r in rest)
             paths += [f"{src}/{d}/**"] if d and not shared else sorted(f"{src}/{r}" for r in inside)
     locks = []
-    ini = (_host()._lay().app_home(cfg) / "alembic.ini").is_file()   # göç kökü henüz açılmamış olabilir (init yalnız alembic.ini yazar)
+    ini = (_lay().app_home(cfg) / "alembic.ini").is_file()   # göç kökü henüz açılmamış olabilir (init yalnız alembic.ini yazar)
     for name in ("migrations", "alembic"):
-        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in _host()._lay().walk_own(project)):
+        if (name == "migrations" and ini) or any(name in dirs for _, dirs, _ in _lay().walk_own(project)):
             paths.append(f"**/{name}/**")
             locks = ["migrations"]
     paths = list(dict.fromkeys(paths))
     tests = cfg.manifest.get("tests") or {}
-    troot = _host()._lay().NIGHTSHIFT.tests_root(cfg.manifest)   # frontend testleri widget klasöründe (kaynak ağacında)
-    run = _host()._lay().NIGHTSHIFT.app_test_command(cfg.project)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
+    troot = _lay().NIGHTSHIFT.tests_root(cfg.manifest)   # frontend testleri widget klasöründe (kaynak ağacında)
+    run = _lay().NIGHTSHIFT.app_test_command(cfg.project)   # kapı komutu; sahiplik dosyası onu `test: app` ile anar
     top = src.split("/")[0]
     q = lambda xs: "[" + ", ".join(f'"{x}"' for x in xs) + "]"
     side = _side_areas(project, {top, troot.split("/")[0]}, q, declared_apps(project))
     deps = ["pyproject.toml", "*.lock", "requirements*.txt", "alembic.ini", "package.json", "package-lock.json", "pnpm-lock.yaml",
             "tsconfig*.json"]
     config = deps + [".gitignore", "seed/**"]
-    apps = [_host()._lay().app_folder(src), *(ln.split(":")[0].strip() for ln in side if re.match(r"  \S", ln))]
+    apps = [_lay().app_folder(src), *(ln.split(":")[0].strip() for ln in side if re.match(r"  \S", ln))]
     for d in filter(None, apps):   # çok uygulamalı depo (issue #4): uygulama klasöründeki bağımlılık dosyası da yapılandırmadır
         config += [f"{d}/{x}" for x in deps]
     lint_cmds = ["nightshift layout check"]
@@ -123,25 +122,25 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
             lint_cmds.append("npm run typecheck")
         elif (project / "tsconfig.json").is_file():
             lint_cmds.append("npx tsc --noEmit")
-    common = [f"    rules: {_host().RULES_FILE}", f"    lint: {q(lint_cmds)}"] + ([f"    test: {_host()._lay().NIGHTSHIFT.APP_TEST}   # komut architecture.yaml tests.run'dan gelir"] if run else [])
+    common = [f"    rules: {_lay().RULES_FILE}", f"    lint: {q(lint_cmds)}"] + ([f"    test: {_lay().NIGHTSHIFT.APP_TEST}   # komut architecture.yaml tests.run'dan gelir"] if run else [])
     out = ["# nightshift layout ownership ile haritadan üretilen taslak. Hassas alan ad ve katmandan tahmin edildi: gözden geçir.",
            "version: 1", "max_rounds: 2", "budget_minutes: 60", "gate_timeout_minutes: 20", "areas:"]
     if paths:
         out += ["  sensitive:            # " + "; ".join(f"{k}: {v}" for k, v in why.items()),
                 f"    paths: {q(paths)}", "    risk: C3", *common] + ([f"    locks: {q(locks)}"] if locks else [])
     out += ["  arch:                 # mimari haritası, kurallar ve bu dosya: yapısal değişiklik",
-            '    paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]', "    risk: C3", f"    rules: {_host().RULES_FILE}",
+            '    paths: ["arch/**", ".claude/ownership.yaml", ".claude/rules/**"]', "    risk: C3", f"    rules: {_lay().RULES_FILE}",
             "  code:", f"    paths: {q(list(dict.fromkeys([top + '/**', troot + '/**'])))}"]
     if paths:
         out.append(f"    exclude: {q(paths)}")
     out += ["    risk: C2", *common,
             "  deploy:               # dağıtım dosyaları (nightshift:deployer yazar); container ve nginx -t kullanıcının ya da test komutunun",
-            '    paths: ["deploy/**", ".github/**", "**/Dockerfile*", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {_host().RULES_FILE}",
+            '    paths: ["deploy/**", ".github/**", "**/Dockerfile*", "**/.dockerignore", "**/.env.example"]', "    risk: C3", f"    rules: {_lay().RULES_FILE}",
             '    lint: ["nightshift layout check"]',
             *side,
             "  config:               # kök ve uygulama klasörü yapılandırması: bağımlılık ve araç ayarı",
-            f'    paths: {q(config)}', "    risk: C3", f"    rules: {_host().RULES_FILE}",
-            "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {_host().RULES_FILE}",
+            f'    paths: {q(config)}', "    risk: C3", f"    rules: {_lay().RULES_FILE}",
+            "  docs:", '    paths: ["docs/**", "*.md"]', '    exclude: ["arch/**", ".claude/**"]', "    risk: C0", f"    rules: {_lay().RULES_FILE}",
             "# Hiçbir alana girmeyen dosyalar: nightshift unowned listeler; alana ekle ya da buraya yaz.",
             "unowned: []",
             "risk:",
@@ -161,8 +160,8 @@ def ownership_draft(project: Path) -> tuple[str, list[str], str]:
 def declared_apps(project: Path) -> list[str]:
     """arch/system.yaml apps'teki bu depodaki uygulama klasörleri (repo'lu satır hariç); klasör henüz olmayabilir
     (kodu ilk göreviyle gelecek frontend). Dosya yoksa ya da okunamazsa boş: hatasını nightshift layout check söyler."""
-    sy = _host()._lay().system()
-    data, _ = sy.read(project, _host()._lay().NIGHTSHIFT.parse_yaml)
+    sy = _lay().system()
+    data, _ = sy.read(project, _lay().NIGHTSHIFT.parse_yaml)
     out: list[str] = []
     for spec in sy.section(data or {}, "apps").values():
         d = local_app_dir(spec)
@@ -173,12 +172,12 @@ def declared_apps(project: Path) -> list[str]:
 def app_scopes(project: Path) -> dict[str, str]:
     """Karar kapsamı olarak yazılabilen uygulama adları ve klasörleri -> klasör (arch/system.yaml apps ve kendi bildirimi olan klasörler)."""
     out: dict[str, str] = {}
-    data, _ = _host()._lay().system().read(project, _host()._lay().NIGHTSHIFT.parse_yaml)
-    for name, spec in _host()._lay().system().section(data or {}, "apps").items():
+    data, _ = _lay().system().read(project, _lay().NIGHTSHIFT.parse_yaml)
+    for name, spec in _lay().system().section(data or {}, "apps").items():
         d = local_app_dir(spec)
         if d:
             out[str(name)] = out[d] = d
-    for d in _host()._lay().app_roots(project):
+    for d in _lay().app_roots(project):
         rel = d.relative_to(project).as_posix()
         out.setdefault(rel, rel)
     return out
@@ -186,7 +185,7 @@ def app_scopes(project: Path) -> dict[str, str]:
 def local_app_dir(spec) -> str:
     """apps satırının bu depodaki klasörü; repo'lu, geçersiz ya da kök (boş/".") satır için boş."""
     d = str(spec.get("dir") or "").strip().strip("/") if isinstance(spec, dict) and not spec.get("repo") else ""
-    return d if d and _host()._lay().deploymap().app_dir_ok(d) else ""
+    return d if d and _lay().deploymap().app_dir_ok(d) else ""
 
 def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[str]:
     """Haritanın dışındaki uygulama klasörleri (ör. aynı depodaki frontend/): kökte kendi package.json'u olan her klasör ve
@@ -206,7 +205,7 @@ def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[
                else "arch/system.yaml'da bildirildi, package.json henüz yok: gelince: nightshift layout ownership --gates")
         out += [f"  {name}:" + " " * max(1, 21 - len(name)) + f"# haritanın dışında (nightshift layout check bakmaz); {why}",
                 f'    paths: ["{name}/**"]',
-                "    risk: C2", f"    rules: {_host().RULES_FILE}"]
+                "    risk: C2", f"    rules: {_lay().RULES_FILE}"]
         home = project / name
         lint_cmds: list[str] = []
         if scripts.get("lint"):
@@ -224,9 +223,9 @@ def _side_areas(project: Path, taken: set[str], q, declared: list[str]) -> list[
 def fill_gates(project: Path) -> list[str]:
     """Var olan ownership.yaml'da lint ve test satırı olmayan alana taslağın kapı satırlarını ekler (ör. ön yüzün package.json'u
     sonradan geldi). Başka satıra dokunmaz; elle yazılmış kapı korunur."""
-    dest = project / _host().OWNERSHIP
+    dest = project / _lay().OWNERSHIP
     if not dest.exists():
-        raise _host()._lay().LayoutError(f"{_host().OWNERSHIP} yok: nightshift layout ownership --write")
+        raise _lay().LayoutError(f"{_lay().OWNERSHIP} yok: nightshift layout ownership --write")
     def blocks(lines: list[str]) -> dict[str, list[int]]:   # areas altındaki alan adı -> [başlık satırı, blok sonu]
         out: dict[str, list[int]] = {}
         name, inside = None, False
@@ -255,22 +254,22 @@ def fill_gates(project: Path) -> list[str]:
     return [f"kapı eklendi: {x}" for x in sorted(added)] or ["eklenecek kapı yok (kapısız alanın taslakta da komutu yok)"]
 
 def write_ownership(project: Path) -> list[str]:
-    dest = project / _host().OWNERSHIP
+    dest = project / _lay().OWNERSHIP
     if dest.exists():
-        raise _host()._lay().LayoutError(f"{_host().OWNERSHIP} zaten var; taslağı görmek için: nightshift layout ownership")
+        raise _lay().LayoutError(f"{_lay().OWNERSHIP} zaten var; taslağı görmek için: nightshift layout ownership")
     text, why, rules = ownership_draft(project)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(text, encoding="utf-8")
-    made = [_host().OWNERSHIP]
-    rf = project / _host().RULES_FILE
+    made = [_lay().OWNERSHIP]
+    rf = project / _lay().RULES_FILE
     if not rf.exists():
         rf.parent.mkdir(parents=True, exist_ok=True)
         rf.write_text(rules, encoding="utf-8")
-        made.append(_host().RULES_FILE)
+        made.append(_lay().RULES_FILE)
     return made + [f"hassas (inceleme + onay): {', '.join(why) or 'yok: elle işaretle'}"]
 
 def surface_home(cfg: Cfg, layer: str, name: str) -> Path:
     """HTTP kapısı çekirdeğin altında açılır. cli, events ve çekirdeğin kendisi interface/<ad> kalır."""
-    if layer == "interface" and name in _host()._lay().HTTP_DOORS:
+    if layer == "interface" and name in _lay().HTTP_DOORS:
         return cfg.src / "interface" / "http" / name
     return cfg.src / layer / name

@@ -1,4 +1,6 @@
 """Belgeler kodla eşit mi: her komut ve kural kodu anlatılmış, her göreli bağlantı var olan bir dosyaya gidiyor."""
+import importlib.machinery
+import importlib.util
 import os
 import re
 import subprocess
@@ -137,18 +139,45 @@ class Docs(unittest.TestCase):
         missing = [h for h in heads if f"`{h}`" not in index]
         self.assertEqual(missing, [], "docs/commands/README.md layout komutunu saymıyor")
 
+    def defined_in(self, path: Path, name: str) -> bool:
+        body = path.read_text(encoding="utf-8") if path.exists() else ""
+        return bool(re.search(rf"^(?:async )?def {re.escape(name)}\b|^{re.escape(name)}\s*=", body, re.M))
+
     def test_cited_script_functions_exist(self):
-        """Belgedeki `scripts/x.py` `fn` ve `bin/nightshift` `fn` işaretleri o dosyada tanımlı olmalı."""
+        """Belgedeki `scripts/x.py` `fn` ve `bin/nightshift` `fn` işaretleri tanım dosyasında olmalı."""
         cite = re.compile(r"`((?:scripts/[a-z0-9_]+\.py)|bin/nightshift)` `([A-Za-z_][A-Za-z0-9_]*)`")
         missing = []
         for doc in [ROOT / "README.md", *DOCS.rglob("*.md")]:
             text = doc.read_text(encoding="utf-8")
             for rel, name in cite.findall(text):
                 path = ROOT / rel
-                body = path.read_text(encoding="utf-8") if path.exists() else ""
-                if not re.search(rf"^(?:async )?def {re.escape(name)}\b|^{re.escape(name)}\s*=", body, re.M):
-                    missing.append(f"{doc.relative_to(ROOT)} → {rel} `{name}`")
-        self.assertEqual(missing, [], "belgedeki işlev işareti kaynak dosyada yok")
+                if self.defined_in(path, name):
+                    continue
+                missing.append(f"{doc.relative_to(ROOT)} → {rel} `{name}`")
+        self.assertEqual(missing, [], "belgedeki işlev işareti tanım dosyasında yok")
+
+    def test_extracts_have_a_facade(self):
+        """Her extract ve iç içe cephe engines haritasında bir yükleyene bağlıdır."""
+        loader = importlib.machinery.SourceFileLoader("nightshift_engines", str(ROOT / "scripts" / "engines.py"))
+        spec = importlib.util.spec_from_loader("nightshift_engines", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        loose = [row["file"] for row in mod.inventory()["rows"]
+                 if row["kind"] in {"extract", "iç içe cephe"} and not row["loaded_by"]]
+        self.assertEqual(loose, [], "yükleyeni olmayan extract")
+
+    def test_rule_sources_contain_their_codes(self):
+        """rules.md girişindeki `scripts/x.py` (KOD) işaretinin kodu o dosyada geçer."""
+        text = (DOCS / "backend" / "rules.md").read_text(encoding="utf-8").split("## Özet tablo", 1)[0]
+        cited = re.findall(r"`scripts/([a-z0-9_]+)\.py`\s*\(([^)]+)\)", text)
+        self.assertTrue(cited, "rules.md kural kaynağı taraması bozuldu")
+        missing = []
+        for name, codes in cited:
+            body = (ROOT / "scripts" / f"{name}.py").read_text(encoding="utf-8")
+            for code in re.findall(r"[A-Z]{1,2}\d{0,2}", codes):
+                if code not in body:
+                    missing.append(f"{name}.py içinde {code} yok")
+        self.assertEqual(missing, [], "kural belgesi kodu tanım dosyasında yok")
 
     def test_internals_lists_scripts_and_unit_tests(self):
         text = (DOCS / "architecture" / "internals.md").read_text(encoding="utf-8")
@@ -157,6 +186,13 @@ class Docs(unittest.TestCase):
         self.assertEqual(scripts, [], "docs/architecture/internals.md scripts/ dosyasını saymıyor")
         self.assertEqual(tests, [], "docs/architecture/internals.md test dosyasını saymıyor")
         self.assertIn("3.10, 3.11 ve 3.13", text)
+
+    def test_engines_map_lists_every_script_and_matches_code(self):
+        text = (DOCS / "architecture" / "engines.md").read_text(encoding="utf-8")
+        scripts = sorted(p.name for p in (ROOT / "scripts").glob("*.py") if f"`{p.name}`" not in text)
+        self.assertEqual(scripts, [], "docs/architecture/engines.md scripts/ dosyasını saymıyor")
+        res = subprocess.run([sys.executable, str(ROOT / "scripts" / "engines.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_plugin_sources_compile(self):
         res = subprocess.run([sys.executable, str(ROOT / "scripts" / "lint.py")], capture_output=True, text=True)

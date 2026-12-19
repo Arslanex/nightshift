@@ -72,49 +72,34 @@ def libmap():
     return _LM
 
 
-_SUBS: dict = {}
+def _hostbind():
+    import sys
+    name = "nightshift_hostbind"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = Path(__file__).with_name("hostbind.py")
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+_BIND = _hostbind().attach(__file__, globals(), "nightshift_archfacts", preset=True, writable=True)
+_HOST = _BIND.host
 
 
 def _sub(name: str):
     """scripts/<name>.py bir kez yüklenir."""
-    if name not in _SUBS:
-        path = Path(__file__).with_name(f"{name}.py")
-        loader = importlib.machinery.SourceFileLoader(f"nightshift_archfacts_{name}", str(path))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        mod = importlib.util.module_from_spec(spec)
-        mod.HOST = _HOST
-        loader.exec_module(mod)
-        _SUBS[name] = mod
-    return _SUBS[name]
+    return _BIND.sub(name)
 
 
 def _take(name: str, *attrs: str) -> None:
-    mod = _sub(name)
-    g = globals()
-    for attr in attrs:
-        g[attr] = getattr(mod, attr)
+    _BIND.take(name, *attrs)
 
 
-class _LiveHost:
-    def __getattribute__(self, name: str):
-        if name in {"__doc__", "__file__", "__name__"}:
-            try:
-                return globals()[name]
-            except KeyError as exc:
-                raise AttributeError(name) from exc
-        return object.__getattribute__(self, name)
-
-    def __getattr__(self, name: str):
-        try:
-            return globals()[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-    def __setattr__(self, name: str, value) -> None:
-        globals()[name] = value
-
-
-_HOST = _LiveHost()
 for _name in ('aftest', 'afentry', 'afauth', 'afsuite', 'afrun', 'afcard', 'afreview', 'afwrite'):
     _sub(_name).bind(_HOST)
 _take('aftest', '_segments', '_path_match', 'test_files', '_names', 'attr_types', '_helpers', '_test_funcs', 'op_tests', 'entry_tests')

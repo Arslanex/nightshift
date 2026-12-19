@@ -1,5 +1,5 @@
 """Taslak: giriş ve test tahmini.
-Yalnız stdlib."""
+archmap.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,19 +13,18 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+HOST = None
 
 
 def bind(mod) -> None:
-    """draft kendi modülünü bağlar."""
+    """archmap.py kendi modülünü bağlar."""
     global HOST
     HOST = mod
 
 
-def _host():
+def _am():
     if HOST is None:
-        raise RuntimeError("bind(draft) çağrılmadı")
+        raise RuntimeError("bind(archmap) çağrılmadı")
     return HOST
 
 
@@ -36,12 +35,12 @@ def _guess_entry(p: _am().Project, meth: str, others: list[str], cls: str = "") 
         return f"{r['method']} {(r['prefix'] or '') + r['path']}"
     for mod in p.idx.mods.values():
         if mod.path == "worker/kinds":  # iş tablosu (KINDS = {anahtar: servis metodu})
-            for node in (n.value for n in mod.tree.body if isinstance(n, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign)) and n.value is not None and any(
-                    isinstance(t, _host()._am().ast.Name) and t.id == "KINDS" for t in (n.targets if isinstance(n, _host()._am().ast.Assign) else [n.target]))):
-                if isinstance(node, _host()._am().ast.Dict):
+            for node in (n.value for n in mod.tree.body if isinstance(n, (_am().ast.Assign, _am().ast.AnnAssign)) and n.value is not None and any(
+                    isinstance(t, _am().ast.Name) and t.id == "KINDS" for t in (n.targets if isinstance(n, _am().ast.Assign) else [n.target]))):
+                if isinstance(node, _am().ast.Dict):
                     for k, v in zip(node.keys, node.values):
-                        if isinstance(k, _host()._am().ast.Constant) and v is not None and any(
-                                isinstance(x, _host()._am().ast.Attribute) and x.attr == meth for x in _host()._am().ast.walk(v)):
+                        if isinstance(k, _am().ast.Constant) and v is not None and any(
+                                isinstance(x, _am().ast.Attribute) and x.attr == meth for x in _am().ast.walk(v)):
                             return f"job {k.value}"
     if hits:
         return "TODO\n  # birden çok rota: " + ", ".join(f"{r['method']} {(r['prefix'] or '') + r['path']}" for r in hits)
@@ -53,14 +52,14 @@ def _test_words(p: _am().Project, tests: dict) -> dict[str, set[str]]:
     files = {h[0] for hits in tests.values() for h in hits}
     for rel in files:
         try:
-            tree = _host()._am().ast.parse((p.cfg.project / rel).read_text(encoding="utf-8"))
+            tree = _am().ast.parse((p.cfg.project / rel).read_text(encoding="utf-8"))
         except (OSError, SyntaxError):
             continue
-        for fn in _host()._am().ast.walk(tree):
-            if isinstance(fn, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)) and fn.name in tests:
+        for fn in _am().ast.walk(tree):
+            if isinstance(fn, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)) and fn.name in tests:
                 out.setdefault(fn.name, set()).update(
-                    {n.value for n in _host()._am().ast.walk(fn) if isinstance(n, _host()._am().ast.Constant) and isinstance(n.value, str)} |
-                    {n.attr for n in _host()._am().ast.walk(fn) if isinstance(n, _host()._am().ast.Attribute)})
+                    {n.value for n in _am().ast.walk(fn) if isinstance(n, _am().ast.Constant) and isinstance(n.value, str)} |
+                    {n.attr for n in _am().ast.walk(fn) if isinstance(n, _am().ast.Attribute)})
     return out
 
 def _code_entries(mod) -> list[tuple[str, str, str | None]]:
@@ -71,18 +70,18 @@ def _code_entries(mod) -> list[tuple[str, str, str | None]]:
 
     def take(stmts) -> None:
         for n in stmts:
-            t = n.targets[0] if isinstance(n, _host()._am().ast.Assign) and len(n.targets) == 1 else n.target if isinstance(n, _host()._am().ast.AnnAssign) else None
-            v = n.value if isinstance(n, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign)) else None
-            if not isinstance(t, _host()._am().ast.Name) or v is None:
+            t = n.targets[0] if isinstance(n, _am().ast.Assign) and len(n.targets) == 1 else n.target if isinstance(n, _am().ast.AnnAssign) else None
+            v = n.value if isinstance(n, (_am().ast.Assign, _am().ast.AnnAssign)) else None
+            if not isinstance(t, _am().ast.Name) or v is None:
                 continue
-            if isinstance(v, _host()._am().ast.Constant) and isinstance(v.value, str):
+            if isinstance(v, _am().ast.Constant) and isinstance(v.value, str):
                 out.append((t.id, v.value, None))
-            elif isinstance(v, _host()._am().ast.Call) and v.args and isinstance(v.args[0], _host()._am().ast.Constant) and isinstance(v.args[0].value, str):
+            elif isinstance(v, _am().ast.Call) and v.args and isinstance(v.args[0], _am().ast.Constant) and isinstance(v.args[0].value, str):
                 kind = v.args[1] if len(v.args) > 1 else next((k.value for k in v.keywords if k.arg == "kind"), None)
-                out.append((t.id, v.args[0].value, kind.attr if isinstance(kind, _host()._am().ast.Attribute) else None))
+                out.append((t.id, v.args[0].value, kind.attr if isinstance(kind, _am().ast.Attribute) else None))
 
     for n in mod.tree.body:
-        if isinstance(n, _host()._am().ast.ClassDef):
+        if isinstance(n, _am().ast.ClassDef):
             if n.name.endswith("Code"):
                 take(n.body)
         else:
@@ -110,7 +109,7 @@ def _code_values(idx: _am().Index, feature: str, anywhere: bool = False) -> dict
             out.setdefault(name, value)
     if anywhere:
         seen: dict[str, set[str]] = {}
-        for path in sorted(p for p in idx.by_path if _host()._am().re.fullmatch(r"features/[^/]+/errors", p)):
+        for path in sorted(p for p in idx.by_path if _am().re.fullmatch(r"features/[^/]+/errors", p)):
             for name, value, _ in _code_entries(idx.by_path[path]):
                 seen.setdefault(name, set()).add(value)
         out.update({n: next(iter(v)) for n, v in seen.items() if n not in out and len(v) == 1})

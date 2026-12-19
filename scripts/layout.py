@@ -344,38 +344,31 @@ def archfacts():
 _MODULES: dict[str, object] = {}
 
 
+def _hostbind():
+    name = "nightshift_hostbind"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = Path(__file__).resolve().parent / "hostbind.py"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+_HB = _hostbind()
+
+
 def _load(name: str):
     """scripts/<name>.py bir kez yüklenir."""
     if name not in _MODULES:
-        loader = importlib.machinery.SourceFileLoader(f"nightshift_{name}", str(PKG / "scripts" / f"{name}.py"))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(f"nightshift_{name}", loader))
-        loader.exec_module(mod)
-        _MODULES[name] = mod
+        _MODULES[name] = _HB.load_module(PKG / "scripts" / f"{name}.py", f"nightshift_{name}")
     return _MODULES[name]
 
 
-class _LiveHost:
-    """layout globals: testler modülü sys.modules'e koymadan yüklese de güncel adları verir."""
-
-    def __getattribute__(self, name: str):
-        if name in {"__doc__", "__file__", "__name__"}:
-            try:
-                return globals()[name]
-            except KeyError as exc:
-                raise AttributeError(name) from exc
-        return object.__getattribute__(self, name)
-
-    def __getattr__(self, name: str):
-        try:
-            return globals()[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-    def __setattr__(self, name: str, value) -> None:
-        globals()[name] = value
-
-
-_HOST = _LiveHost()
+_HOST = _HB.LiveHost(globals(), writable=True, dunder=True)
 
 
 def layout_host():
@@ -631,11 +624,47 @@ def check(project: Path) -> tuple[list[Violation], list[Violation]]:
 PURPOSE = "<amaç: bu paket ne yapar, tek cümle>"
 OWNERSHIP = ".claude/ownership.yaml"
 RULES_FILE = ".claude/rules/project.md"
+FLOWS_TEMPLATE = """\
+# Bu feature'ın akışları (niyet). Kod yazılmadan önce doldurulur; nightshift layout verify kodla karşılaştırır.
+# Feature başına tek klasör; dosya adı koddaki alt paketi izler: düz feature arch/flows/<feature>/<feature>.yaml,
+# alt paket <feature>/<kavram>/ ise <kavram>.yaml, iç içe <feature>/<kavram>/<alt>/ ise <kavram>.<alt>.yaml (alt klasör yok).
+# Bir dosyada en çok 12 akış. Kimlik = feature.dosya adı.ad (ör. billing.catalog.admin.create_plan ->
+# arch/flows/billing/catalog.admin.yaml#create_plan). Ad noktasızdır. Okumak için: nightshift layout flow <kimlik>.
+# <ad>:
+#   entry: POST /yol              # ya da: cli <ad> | job <ad> | schedule <ad> | ws <ad>
+#   service: Sınıf.metot
+#   steps:                        # sırayla; uses: infra|lib|features/<paket>[:veri]
+#     - {do: "e-postayı ara", uses: "infra/store:users"}
+#   outcomes:                     # ok zorunlu; diğer dallar error kodu ya da (sessiz dal) returns taşır; her dalın testi var
+#     ok:     {returns: Out, writes: [users], test: test_x_ok}
+#     taken:  {error: email_taken, test: test_x_taken}
+"""
+RLS_TEMPLATE = (STANDARDS / "backend" / "profiles" / "sql" / "rls.py").read_text(encoding="utf-8")
+SENSITIVE = re.compile(r"(auth|identity|session|permission|role|tenant|billing|payment|subscription|invoice|"
+                       r"user|account|admin|secret|token|crypt|password|credential)", re.I)
+DATA_PKGS = {"store", "database", "db", "storage"}
+TEMPLATE_KINDS = {"backend": [("features", "flat"), ("features", "engine"), ("lib", "engine"), ("lib", "pure"),
+                              ("infra", "client"), ("infra", "store"), ("infra", "database"), ("infra", "telemetry"),
+                              ("interface", "surface")]}
 
 
-def scaffold_engine():
-    """İskelet, init ve sahiplik taslağı (scripts/scaffold.py)."""
-    return _bind_engine("scaffold")
+def camel(name: str) -> str:
+    return "".join(p.capitalize() for p in re.split(r"[_-]", name))
+
+
+def sctpl_engine():
+    """İskelet şablonları (scripts/sctpl.py)."""
+    return _bind_engine("sctpl")
+
+
+def scown_engine():
+    """İskelet sahipliği (scripts/scown.py)."""
+    return _bind_engine("scown")
+
+
+def scinit_engine():
+    """Scaffold ve init (scripts/scinit.py)."""
+    return _bind_engine("scinit")
 
 
 def apps_engine():
@@ -645,11 +674,22 @@ def apps_engine():
 
 # ── Kod zekâsı komutları ───────────────────────────────────────────────────────────────────────
 DEFER_ENV = "NIGHTSHIFT_DEFER"
+MARK = {True: "✓", False: "✗", None: "?"}
 
 
-def verify_engine():
-    """Verify, iş kapısı ve kod komutları (scripts/verify.py)."""
-    return _bind_engine("verify")
+def vgate_engine():
+    """İş kapısı (scripts/vgate.py)."""
+    return _bind_engine("vgate")
+
+
+def vsurf_engine():
+    """Yüzey kapısı (scripts/vsurf.py)."""
+    return _bind_engine("vsurf")
+
+
+def vcode_engine():
+    """Kod komutları (scripts/vcode.py)."""
+    return _bind_engine("vcode")
 
 
 # ── Dağıtım ──────────────────────────────────────────────────────────────────────────────────
@@ -680,9 +720,13 @@ _take_engine(data_engine, 'deploy_source', 'resource_file', 'read_resources', 'r
 _take_engine(migrate_engine, 'migrate', 'surface_move', 'owns_move', 'apply_writes', 'migration_move', 'ini_get', 'ini_set')
 _take_engine(rules_engine, 'name_violations', 'placement_violations', 'exact_exists', 'py_imports', 'ts_imports', 'excepted', 'import_violations', 'migration_root', 'alembic_ini', 'walk_own', 'app_home', 'alembic_ini_text', 'inner_migration_dirs', 'outside_migrations', 'tenancy', 'migration_warnings', 'core_warnings', 'except_violations', 'except_warnings', 'password_violations', 'sql_concat_violations', 'sensitive_lib_contract_errors', 'api_schema_violations', 'git_toplevel', 'contract_rules', 'contract_binding_problems', 'production_gate_warnings', 'debug_gate_warnings', 'process_secret_warnings', 'client_roles', 'is_client', 'client_warnings', 'engine_warnings', 'code_only', 'content_violations', 'contract_violations', 'lib_violations', 'package_violations', 'docstring_violations', 'ts_docstring_violations')
 _take_engine(check_engine, 'norm', 'raw_check', 'test_tree_warnings', 'main_checkout', 'work_worktree', 'main_tests_run', 'main_baseline', 'baseline', 'baseline_list', 'path_problems')
-_take_engine(scaffold_engine, 'camel', 'templates', 'unplanned_text', 'unplan', 'register', 'test_command', 'check_test_command', 'ownership_draft', 'declared_apps', 'local_app_dir', 'app_scopes', 'fill_gates', 'write_ownership', 'surface_home', 'scaffold', 'init')
+_take_engine(sctpl_engine, 'templates')
+_take_engine(scown_engine, 'unplanned_text', 'unplan', 'register', 'ownership_draft', 'declared_apps', 'local_app_dir', 'app_scopes', 'fill_gates', 'write_ownership', 'surface_home')
+_take_engine(scinit_engine, 'test_command', 'check_test_command', 'scaffold', 'init')
 _take_engine(apps_engine, 'app_standard', 'mapped_apps', 'plan_root', 'product_check', 'plan_choice', 'plan_choice_problem', 'app_roots', 'resolve_app', 'app_folder', 'repo_path', 'existing_code', 'arch_skeleton', 'discover')
-_take_engine(verify_engine, 'gate_defer', 'defer_owner', 'deferred_flow', 'was_before', 'job_gate', 'surface_breaks', 'untested_surface', 'ui_gate', 'ui_command', 'code_command', 'env_hint', 'sync_flow', 'flow_diff')
+_take_engine(vgate_engine, '_flow_problems_at', 'gate_defer', 'defer_owner', 'deferred_flow', 'was_before', 'job_gate')
+_take_engine(vsurf_engine, 'surface_breaks', 'untested_surface', 'ui_gate', 'ui_command')
+_take_engine(vcode_engine, 'code_command', 'env_hint', 'sync_flow', 'flow_diff')
 _take_engine(deploy_engine, 'deploy_report', 'deploy_init', 'deploy_detect', 'scenario_notes')
 _take_engine(cli_engine, 'feature_view')
 

@@ -39,7 +39,8 @@ docs/
 │   ├── skills.md                Beceri mimarisi: beceri, ajan, CLI, hook
 │   ├── agents.md                Ajanlar ve yetkileri
 │   ├── safety.md                Hook'lar, guard'lar, gizlilik
-│   └── internals.md             Durum dosyaları, testler, sürüm düzeni
+│   ├── internals.md             Durum dosyaları, testler, sürüm düzeni
+│   └── engines.md               Motor yükleme haritası: cephe, gövde, tanım yeri
 │
 └── arch-files.md                Projendeki arch/ dosyalarının biçimi
 ```
@@ -100,5 +101,6 @@ docs/
 | [architecture/agents.md](architecture/agents.md) | Ajanlar, modelleri, rol başına izin tablosu |
 | [architecture/safety.md](architecture/safety.md) | Guard'lar, ana oturumun izin tablosu, gizlilik |
 | [architecture/internals.md](architecture/internals.md) | Durum dosyaları, klasör düzeni, testler, sürüm düzeni; katkı verecekler için |
+| [architecture/engines.md](architecture/engines.md) | Motor yükleme haritası: her script’in türü, cephesi ve alınan adın tanım yeri |
 
 Kökteki dosyalar: [README.md](../README.md) (tanıtım), [CHANGELOG.md](../CHANGELOG.md) (değişiklikler), [PRIVACY.md](../PRIVACY.md) (gizlilik).

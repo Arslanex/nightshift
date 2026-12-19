@@ -40,42 +40,35 @@ CARD_LINES = 40
 UNKNOWN_TIER = 9
 
 
-_SUBS: dict = {}
+def _hostbind():
+    import importlib.machinery
+    import importlib.util
+    name = "nightshift_hostbind"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = Path(__file__).with_name("hostbind.py")
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+_BIND = _hostbind().attach(__file__, globals(), "nightshift_plan", preset=True, writable=False, dunder=False)
+_HOST = _BIND.host
 
 
 def _sub(name: str):
     """scripts/<name>.py bir kez yüklenir."""
-    if name not in _SUBS:
-        import importlib.machinery
-        import importlib.util
-        path = Path(__file__).with_name(f"{name}.py")
-        loader = importlib.machinery.SourceFileLoader(f"nightshift_plan_{name}", str(path))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        mod = importlib.util.module_from_spec(spec)
-        mod.HOST = _HOST
-        loader.exec_module(mod)
-        _SUBS[name] = mod
-    return _SUBS[name]
+    return _BIND.sub(name)
 
 
 def _take(name: str, *attrs: str) -> None:
-    mod = _sub(name)
-    g = globals()
-    for attr in attrs:
-        g[attr] = getattr(mod, attr)
+    _BIND.take(name, *attrs)
 
 
-class _LiveHost:
-    """plan globals: testler modülü sys.modules'e koymadan yüklese de güncel adları verir."""
-
-    def __getattr__(self, name: str):
-        try:
-            return globals()[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-
-_HOST = _LiveHost()
 for _name in ('planwrite', 'plansurface', 'planstore', 'plantouch', 'plantask', 'planscope', 'plangaps', 'planboard', 'planview', 'plancard', 'plancheck', 'plancli', 'plansuite', 'plangate', 'planbacklog'):
     _sub(_name).bind(_HOST)
 _take('planwrite', 'word', 'emit', 'REVIEWS', 'STOPS', 'render_index', 'render_phase', 'write_atomic', 'approval', 'phase_no', 'flow_id', 'done_of')

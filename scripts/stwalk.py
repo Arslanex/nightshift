@@ -1,5 +1,5 @@
 """Adımlar: Steps.
-Yalnız stdlib."""
+archmap.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,26 +13,25 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+HOST = None
 
 
 def bind(mod) -> None:
-    """steps kendi modülünü bağlar."""
+    """archmap.py kendi modülünü bağlar."""
     global HOST
     HOST = mod
 
 
-def _host():
+def _am():
     if HOST is None:
-        raise RuntimeError("bind(steps) çağrılmadı")
+        raise RuntimeError("bind(archmap) çağrılmadı")
     return HOST
 
 
 # ── Sıralı adımlar: servis metodunun yaptıkları, kod sırasıyla ──────────────────────────────────────
 def _doc(node, limit: int = 160) -> str:
     """Açıklamanın ilk paragrafı tek satırda (cümle satır sonunda kesilmez); uzunsa sözcük sınırında kısaltılır."""
-    doc = _host()._am().ast.get_docstring(node) if isinstance(node, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef, _host()._am().ast.ClassDef)) else None
+    doc = _am().ast.get_docstring(node) if isinstance(node, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef, _am().ast.ClassDef)) else None
     para = " ".join((doc or "").strip().split("\n\n")[0].split())
     if len(para) <= limit:
         return para
@@ -50,7 +49,7 @@ class Steps:
 
     def __init__(self, idx: _am().Index, feature: str, max_depth: int = 5):
         self.idx, self.feature, self.max_depth = idx, feature, max_depth
-        self.ol = _host().Outline(idx, feature)
+        self.ol = _am().Outline(idx, feature)
         self.rows: list[dict] = []
         self.seen: set[tuple[str, str]] = set()
 
@@ -64,70 +63,70 @@ class Steps:
             return
         self.seen.add(key)
         fields, local = self.ol.scope(mod, fn, cls)
-        aliases = {s.targets[0].id: s.value.attr for s in _host()._am().ast.walk(fn)
-                   if isinstance(s, _host()._am().ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], _host()._am().ast.Name)
-                   and isinstance(s.value, _host()._am().ast.Attribute) and isinstance(s.value.value, _host()._am().ast.Name)}
+        aliases = {s.targets[0].id: s.value.attr for s in _am().ast.walk(fn)
+                   if isinstance(s, _am().ast.Assign) and len(s.targets) == 1 and isinstance(s.targets[0], _am().ast.Name)
+                   and isinstance(s.value, _am().ast.Attribute) and isinstance(s.value.value, _am().ast.Name)}
         ctx = {"mod": mod, "fields": fields, "local": local, "aliases": aliases, "in": where, "depth": depth}
         self._body(fn.body, ctx, None)
 
     def _body(self, stmts, ctx, cond: str | None) -> None:
         for st in stmts:
-            if isinstance(st, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef, _host()._am().ast.ClassDef)):
+            if isinstance(st, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef, _am().ast.ClassDef)):
                 continue
-            if isinstance(st, _host()._am().ast.If):
+            if isinstance(st, _am().ast.If):
                 self._calls(st.test, ctx, None)
-                test = _short(_host()._am().ast.unparse(st.test))
+                test = _short(_am().ast.unparse(st.test))
                 self._body(st.body, ctx, test)
                 self._body(st.orelse, ctx, f"not ({test})" if st.orelse else None)
-            elif isinstance(st, (_host()._am().ast.Try, getattr(_host()._am().ast, "TryStar", _host()._am().ast.Try))):
+            elif isinstance(st, (_am().ast.Try, getattr(_am().ast, "TryStar", _am().ast.Try))):
                 self._body(st.body, ctx, cond)
                 for h in st.handlers:
-                    self._body(h.body, ctx, f"except {_host()._am().ast.unparse(h.type)}" if h.type else "except")
+                    self._body(h.body, ctx, f"except {_am().ast.unparse(h.type)}" if h.type else "except")
                 self._body(st.orelse, ctx, cond)
                 self._body(st.finalbody, ctx, cond)
-            elif isinstance(st, (_host()._am().ast.For, _host()._am().ast.AsyncFor, _host()._am().ast.While)):
-                self._calls(st.iter if not isinstance(st, _host()._am().ast.While) else st.test, ctx, None)
+            elif isinstance(st, (_am().ast.For, _am().ast.AsyncFor, _am().ast.While)):
+                self._calls(st.iter if not isinstance(st, _am().ast.While) else st.test, ctx, None)
                 self._body(st.body, ctx, cond)
                 self._body(st.orelse, ctx, cond)
-            elif isinstance(st, (_host()._am().ast.With, _host()._am().ast.AsyncWith)):
+            elif isinstance(st, (_am().ast.With, _am().ast.AsyncWith)):
                 for item in st.items:
                     self._calls(item.context_expr, ctx, None)
                 self._body(st.body, ctx, cond)
-            elif isinstance(st, _host()._am().ast.Raise):
-                code = _host()._code_of(st.exc, ctx["aliases"]) if isinstance(st.exc, _host()._am().ast.Call) else None
+            elif isinstance(st, _am().ast.Raise):
+                code = _am()._code_of(st.exc, ctx["aliases"]) if isinstance(st.exc, _am().ast.Call) else None
                 if code:
                     self._calls(st.exc, ctx, None, skip=st.exc)
                     self._row(ctx, {"check": cond or "her zaman", "raises": code})
-            elif isinstance(st, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign, _host()._am().ast.AugAssign)):
-                targets = st.targets if isinstance(st, _host()._am().ast.Assign) else [st.target]
-                out = ", ".join(_host()._am().ast.unparse(t).strip("()") for t in targets)
+            elif isinstance(st, (_am().ast.Assign, _am().ast.AnnAssign, _am().ast.AugAssign)):
+                targets = st.targets if isinstance(st, _am().ast.Assign) else [st.target]
+                out = ", ".join(_am().ast.unparse(t).strip("()") for t in targets)
                 self._calls(st.value, ctx, out) if st.value is not None else None
-            elif isinstance(st, _host()._am().ast.Return) and st.value is not None:
+            elif isinstance(st, _am().ast.Return) and st.value is not None:
                 self._calls(st.value, ctx, None)
-            elif isinstance(st, _host()._am().ast.Expr):
+            elif isinstance(st, _am().ast.Expr):
                 self._calls(st.value, ctx, None)
 
     def _calls(self, expr, ctx, out: str | None, skip=None) -> None:
         if expr is None:
             return
-        calls = sorted((c for c in _host()._am().ast.walk(expr) if isinstance(c, _host()._am().ast.Call) and c is not skip),
+        calls = sorted((c for c in _am().ast.walk(expr) if isinstance(c, _am().ast.Call) and c is not skip),
                        key=lambda c: (c.lineno, c.col_offset))
-        top = expr.value if isinstance(expr, _host()._am().ast.Await) else expr
+        top = expr.value if isinstance(expr, _am().ast.Await) else expr
         for call in calls:
-            code = _host()._code_of(call, ctx["aliases"])
+            code = _am()._code_of(call, ctx["aliases"])
             if code and call is not top:
                 continue
             target = self.ol._callee(ctx["mod"], call.func, ctx["fields"], ctx["local"])
             if target is None or not target[1]:
                 continue
             path, name = target
-            if "." not in name and not isinstance(self.idx.definition(path, name)[1], (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)):
+            if "." not in name and not isinstance(self.idx.definition(path, name)[1], (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)):
                 continue  # sınıf ya da tip kurucusu (OrderRepo(s), CustomerId(x)): adım değil
             this_out = out if call is top else None
             if self.ol.own(path):
                 self._own(ctx, path, name, this_out)
                 continue
-            dep = _host()._am().dep_key(path)
+            dep = _am().dep_key(path)
             if not dep:
                 continue
             row = {"call": name, "uses": dep}
@@ -141,7 +140,7 @@ class Steps:
             return
         cls_name, _, meth = name.rpartition(".")
         cls = mod.classes.get(cls_name) if cls_name else None
-        fn = next((f for f in cls.body if isinstance(f, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)) and f.name == meth), None) \
+        fn = next((f for f in cls.body if isinstance(f, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)) and f.name == meth), None) \
             if cls else mod.funcs.get(name)
         if fn is None:
             return

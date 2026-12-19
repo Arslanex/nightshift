@@ -7,7 +7,7 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 | Klasör | İçerik |
 |---|---|
 | `bin/` | `nightshift` komutu: iş kaydı, atomik kilit, worktree, kapanış kapıları (cephe; gövde `scripts/ns*.py`, yalnız standart kütüphane) |
-| `scripts/` | Motorlar ve korumalar. `layout.py` (mimari denetimi), `archmap.py` (proje haritası ve akış doğrulaması), `testrun.py` (test koşusu ve ortam hatası), `graph.py` (kod satırı ve servis döngüsü), `flowload.py` (akış dosyası yükleme), `flowmigrate.py` (eski akış yerleşimini taşıma), `baseline.py` (taban listesi), `apischema.py` (API şema kırılması), `claims.py` (test iddiası), `steps.py` (Outline ve Steps), `stout.py` (Outline), `stwalk.py` (Steps), `stsync.py` (adım eşlemesi), `routes.py` (rota, test dizini ve sahiplik), `flowcheck.py` (akış şema denetimi), `anchor.py` (kavram haritası ve çapa), `flowview.py` (akış görünümü), `draft.py` (girişler ve akış taslağı), `dent.py` (kod girişleri), `dflow.py` (akış taslağı), `dguess.py` (giriş ve test tahmini), `amproj.py` (Project yöntemleri), `impact.py` (plan ve etki), `gates.py` (akış ve sözleşme kapıları), `lookup.py` (yüzey, arama ve hata kodu), `archfacts.py` (koddan türetilen dosyalar), `aftest.py` (test eşlemesi), `afentry.py` (girişler), `afauth.py` (kimlik doğrulama), `afsuite.py` (test takımı), `afrun.py` (çalışma zamanı), `afcard.py` (paket kartları), `afreview.py` (akış gözden geçirmesi), `afwrite.py` (üretim, yazma ve sapma), `archaudit.py` (harita denetimi), `libmap.py` (lib katmanı), `lmpure.py` (lib saflığı), `lmlayer.py` (lib katmanı ve döngü), `lmport.py` (lib port ve yüzey), `lmeng.py` (lib motor sözleşmesi), `libtree.py` (planlı lib ağacı), `uimap.py` (frontend sözleşmesi), `deploymap.py` (dağıtım standardı), `dmread.py` (dağıtım yürüyüşü), `dmspec.py` (dağıtım senaryosu), `dmsug.py` (dağıtım önerisi), `dmcheck.py` (dağıtım denetimi), `dmskel.py` (dağıtım iskeleti), `dmsvc.py` (compose servisleri), `datamodel.py` (veri modeli), `dmyaml.py` (data.yaml), `dmsql.py` (SQL şema), `dmnosql.py` (belge koleksiyonları), `dmdiff.py` (veri kıyası), `decisions.py` (karar kaydı), `requirements.py` (gereksinimler), `resources.py` (dış kaynaklar), `system.py` (kök mimari), `plan.py` (fazlar ve görevler), `planwrite.py` (plan yazımı), `plansurface.py` (plan yüzeyi), `planstore.py` (plan dosyaları), `plantouch.py` (plan dokunuşu), `plantask.py` (plan görevi), `planscope.py` (plan kapsamı), `plangaps.py` (plan boşlukları), `planboard.py` (plan dağıtımı), `planview.py` (plan görünümü), `plancard.py` (plan kartı), `plancheck.py` (plan denetimi), `plancli.py` (plan komut satırı), `plansuite.py` (plan takımı), `plangate.py` (plan kapısı), `planbacklog.py` (plan birikimi), `nsyaml.py` (mini YAML), `nsproject.py` (proje, git ve kilit), `nsrisk.py` (iş sınıfı ve risk), `nsopen.py` (iş açma ve kapsam), `nslife.py` (tur, rapor ve onay), `nsclose.py` (kapanış ve birleştirme), `nsdecide.py` (karar, gösterim ve durum), `nsgate.py` (kapı, kapsam ve alan), `nsengine.py` (layout, discover, env, issue ve shape), `nsplan.py` (plan bağları), `nsnext.py` (sıradaki görev, alma ve bayrak), `nsdigest.py` (sabah raporu), `nsarchive.py` (faz özeti ve arşiv), `nscli.py` (komut satırı), `discover.py` (var olan projeyi okuma), `discoio.py` (keşif notları), `discodec.py` (keşif kararları), `discoroots.py` (S0 kök), `discoinv.py` (S1 envanter), `discograph.py` (S2 graf), `discoroles.py` (S3 rol), `discogroups.py` (S4 grup), `discoasis.py` (S5 mimari), `discomap.py` (S6 eşleme), `discoreport.py` (keşif raporu), `discocli.py` (keşif komut satırı), `shape.py` (kaynak doğrulama), `mutate.py` (mutasyon koşusu), `openapi.py` (OpenAPI bileşenleri), `reqs.py` (gereksinim ve kanıt), `migrate.py` (eski yerleri taşıma), `scaffold.py` (iskelet, init ve sahiplik), `sctpl.py` (iskelet şablonları), `scown.py` (iskelet sahipliği), `scinit.py` (scaffold ve init), `deploy.py` (dağıtım raporu ve iskelet), `check.py` (check, baseline ve yol denetimi), `rules.py` (kural cephesi), `placement.py` (yerleşim ve adlar), `imports.py` (import kuralları), `migrations.py` (göç ve RLS), `contracts.py` (sözleşme, kapı ve sır), `content.py` (çekirdek, yakalama, parola, SQL ve içerik), `client.py` (istemci şekli), `surface.py` (sözleşme yüzeyi, lib, paket ve docstring), `verify.py` (verify, iş kapısı ve kod komutları), `vgate.py` (iş kapısı), `vsurf.py` (yüzey kapısı), `vcode.py` (kod komutları), `data.py` (veri, kaynak ve karar yardımcıları), `cli.py` (komut satırı), `apps.py` (uygulama kökü, plan klasörü ve koddan bildirim), `lint.py` (kaynak derlemesi ve biçim), `issue.py` (nightshift issue), `envfile.py` (`nightshift env`), `guard_bash.py` (Bash koruması), `gbsplit.py` (segment ve sarmalayıcı), `gbsecret.py` (sır ve grep), `gbenv.py` (ortam, git yazma ve compose), `gbdeploy.py` (deployer), `gbrun.py` (yorumlayıcı ve yazar git), `gbseg.py` (segment denetimi), `gbdecide.py` (karar), `gbtest.py` (Bash öz-testi), `guard_scope.py`, `guard_read.py` (koruma hook'ları), `session_context.py` (SessionStart) |
+| `scripts/` | Motorlar ve korumalar. Cephe ve gövde aşağıdaki tabloda; tanım yeri [engines.md](engines.md) |
 | `hooks/` | `hooks.json`: hook tanımları ([safety.md](safety.md)) |
 | `skills/` | `/nightshift:` becerileri: `discover`, `shape`, `start`, `work`, `health`, `describe`, `issue` (her biri `SKILL.md`) |
 | `agents/` | Rol dosyaları: `writer`, `tester`, `reviewer`, `deployer`, `outsider`, `scout` ([agents.md](agents.md)) |
@@ -18,7 +18,24 @@ Bu belge nightshift'e katkı verecekler içindir: paketin iki parçası, durum d
 | `examples/` | Örnek sahiplik dosyası, kural dosyaları, CI adımı, örnek mimari dosyaları ve üç örnek proje (`projects/`: kimlik servisi, indirici, React arayüzü) |
 | `.claude-plugin/` | `plugin.json` (sürüm, depo adresi) ve `marketplace.json` |
 | `.mcp.json` | Context7 doküman sunucusu |
-| `docs/` | Bu belgeler |
+| `docs/` | Bu belgeler; motor yükleme haritası [engines.md](engines.md) |
+
+Motor dosyasının türü, yükleyen cephesi ve alınan adın tanım yeri [engines.md](engines.md) belgesindedir. Harita `python3 scripts/engines.py --write` ile üretilir; `python3 scripts/engines.py --check` sapmayı yakalar. Yeni extract bu harita güncellenmeden açılmaz. Kural belgesindeki işlev işareti tanım dosyasını gösterir; cephe komut yüzeyidir. Büyük bağımsız motorlar (`uimap.py`, `issue.py`, `system.py`, `archaudit.py`) tek dosyada kalır; `layout.py` bölünmez.
+
+| Cephe | Gövde |
+|---|---|
+| `bin/nightshift` | `nsyaml.py`, `nsproject.py`, `nsrisk.py`, `nsopen.py`, `nslife.py`, `nsclose.py`, `nsdecide.py`, `nsgate.py`, `nsengine.py`, `nsplan.py`, `nsnext.py`, `nsdigest.py`, `nsarchive.py`, `nscli.py`; komutlar `layout.py`, `plan.py` |
+| `layout.py` | `apps.py`, `archaudit.py`, `archfacts.py`, `archmap.py`, `check.py`, `cli.py`, `data.py`, `datamodel.py`, `decisions.py`, `deploy.py`, `deploymap.py`, `libmap.py`, `libtree.py`, `migrate.py`, `mutate.py`, `openapi.py`, `reqs.py`, `requirements.py`, `resources.py`, `rules.py`, `sctpl.py`, `scown.py`, `scinit.py`, `system.py`, `uimap.py`, `vgate.py`, `vsurf.py`, `vcode.py` |
+| `archmap.py` | `amproj.py`, `anchor.py`, `apischema.py`, `baseline.py`, `claims.py`, `dent.py`, `dflow.py`, `dguess.py`, `flowcheck.py`, `flowload.py`, `flowmigrate.py`, `flowview.py`, `gates.py`, `graph.py`, `impact.py`, `lookup.py`, `routes.py`, `stout.py`, `stwalk.py`, `stsync.py`, `testrun.py` |
+| `rules.py` | `placement.py`, `imports.py`, `migrations.py`, `contracts.py`, `content.py`, `client.py`, `surface.py` |
+| `archfacts.py` | `aftest.py`, `afentry.py`, `afauth.py`, `afsuite.py`, `afrun.py`, `afcard.py`, `afreview.py`, `afwrite.py` |
+| `libmap.py` | `lmpure.py`, `lmlayer.py`, `lmport.py`, `lmeng.py` |
+| `deploymap.py` | `dmread.py`, `dmspec.py`, `dmsug.py`, `dmcheck.py`, `dmskel.py`, `dmsvc.py` |
+| `datamodel.py` | `dmyaml.py`, `dmsql.py`, `dmnosql.py`, `dmdiff.py` |
+| `plan.py` | `planwrite.py`, `plansurface.py`, `planstore.py`, `plantouch.py`, `plantask.py`, `planscope.py`, `plangaps.py`, `planboard.py`, `planview.py`, `plancard.py`, `plancheck.py`, `plancli.py`, `plansuite.py`, `plangate.py`, `planbacklog.py` |
+| `discover.py` | `discoio.py`, `discodec.py`, `discoroots.py`, `discoinv.py`, `discograph.py`, `discoroles.py`, `discogroups.py`, `discoasis.py`, `discomap.py`, `discoreport.py`, `discocli.py` |
+| `guard_bash.py` | `gbsplit.py`, `gbsecret.py`, `gbenv.py`, `gbdeploy.py`, `gbrun.py`, `gbseg.py`, `gbdecide.py`, `gbtest.py` |
+| bağımsız | `lint.py`, `engines.py`, `hostbind.py`, `issue.py`, `envfile.py`, `shape.py`, `guard_scope.py`, `guard_read.py`, `session_context.py` |
 
 ## İki parça
 
@@ -199,7 +216,7 @@ Fazlı işin tek yeri `.claude/plan/`: `index.yaml` (faz başına tek satır), `
 
 ## Dağıtım standardı
 
-`deploy/` kapalı yerleşimdir ve senaryosu `deploy:` bloğundadır (`arch/system.yaml` varsa orada, yoksa `arch/architecture.yaml` içinde; `single`, `local-prod`, `staged`; ortamlar, kenar: nginx/cloudflare, izleme, uygulamalar). Dosya adları her senaryoda aynıdır; senaryo hangilerinin zorunlu olduğunu söyler. `scripts/deploymap.py` (cephe; gövde `scripts/dm*.py`) zorunlu dosyaları, izinli yerleri, taşıma önerilerini ve doğrulama komutlarını türetir; `nightshift layout check` P0–P11 kodlarıyla denetler (taban listesine girmez), `nightshift layout deploy` haritayı basar, `nightshift layout deploy-init` bloğu ve eksik iskeletleri yazar (var olan ve taşınınca gelecek dosyaya dokunmaz). Senaryo bir mimari karardır: `/nightshift:shape` sorar, `arch/decisions.yaml`'a yazılır. Ayrıntı: `standards/deploy/README.md`.
+`deploy/` kapalı yerleşimdir ve senaryosu `deploy:` bloğundadır (`arch/system.yaml` varsa orada, yoksa `arch/architecture.yaml` içinde; `single`, `local-prod`, `staged`; ortamlar, kenar: nginx/cloudflare, izleme, uygulamalar). Dosya adları her senaryoda aynıdır; senaryo hangilerinin zorunlu olduğunu söyler. `scripts/deploymap.py` (cephe; gövde `scripts/dmread.py`, `scripts/dmspec.py`, `scripts/dmsug.py`, `scripts/dmcheck.py`, `scripts/dmskel.py`, `scripts/dmsvc.py`) zorunlu dosyaları, izinli yerleri, taşıma önerilerini ve doğrulama komutlarını türetir; `nightshift layout check` P0–P11 kodlarıyla denetler (taban listesine girmez), `nightshift layout deploy` haritayı basar, `nightshift layout deploy-init` bloğu ve eksik iskeletleri yazar (var olan ve taşınınca gelecek dosyaya dokunmaz). Senaryo bir mimari karardır: `/nightshift:shape` sorar, `arch/decisions.yaml`'a yazılır. Ayrıntı: `standards/deploy/README.md`.
 
 ## Testler
 
@@ -209,6 +226,7 @@ Testler yalnız standart kütüphane ve geçici git depoları kullanır; ağ ve 
 python3 -m unittest discover -s tests          # bütün birim testleri
 python3 -m unittest tests.test_session_context # tek modül
 python3 scripts/lint.py                        # bin/, scripts/, tests/, standards/, examples/ derleme ve biçim
+python3 scripts/engines.py --check             # motor haritası kodla aynı mı
 python3 scripts/guard_bash.py --self-test      # Bash koruması öz-testi
 python3 scripts/guard_scope.py --self-test     # yazma kapsamı öz-testi
 python3 scripts/guard_read.py --self-test      # okuma sınırı öz-testi
@@ -223,7 +241,7 @@ claude plugin validate .                       # eklenti bildirimi
 | `tests/test_archmap.py` | Proje haritası, akış doğrulaması, giriş yüzeyleri (yüzey şablonları FastAPI yoksa atlanır) |
 | `tests/test_flow_standard.py` | Akış dosyası standardı uçtan uca; ayrıca beceri, ajan, belge ve örneklerin eski akış düzenini öğretmediğini denetler |
 | `tests/test_discover.py` | `nightshift discover` |
-| `tests/test_docs.py` | Belgeler kodla eşit: her komut ve kural kodu anlatılmış, her göreli bağlantı var |
+| `tests/test_docs.py` | Belgeler kodla eşit: her komut ve kural kodu anlatılmış, her göreli bağlantı var, motor haritası güncel |
 | `tests/test_deploy.py` | Dağıtım standardı (P kodları) |
 | `tests/test_uimap.py` | Frontend sözleşmesi (U kodları) |
 | `tests/test_env.py` | `nightshift env` |

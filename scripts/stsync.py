@@ -1,5 +1,5 @@
 """Adımlar: eşleme ve senkron.
-Yalnız stdlib."""
+archmap.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,19 +13,18 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+HOST = None
 
 
 def bind(mod) -> None:
-    """steps kendi modülünü bağlar."""
+    """archmap.py kendi modülünü bağlar."""
     global HOST
     HOST = mod
 
 
-def _host():
+def _am():
     if HOST is None:
-        raise RuntimeError("bind(steps) çağrılmadı")
+        raise RuntimeError("bind(archmap) çağrılmadı")
     return HOST
 
 
@@ -67,7 +66,7 @@ def synced_steps(have: list, want: list) -> list[dict]:
     keep = {k: have[i] for i, k in enumerate(pairs) if k is not None and isinstance(have[i], dict)}
     rows = []
     for k, w in enumerate(want):
-        row = {x: w[x] for x in _host().STEP_KEYS if x in w and x not in ("do", "note", "writes")}
+        row = {x: w[x] for x in _am().STEP_KEYS if x in w and x not in ("do", "note", "writes")}
         old = keep.get(k, {})
         if old.get("out") and not row.get("out"):
             row["out"] = old["out"]
@@ -80,11 +79,11 @@ def synced_steps(have: list, want: list) -> list[dict]:
 def sync_flow_text(text: str, key: str, rows: list[dict]) -> str:
     """Akış dosyasının metninde yalnız 'key' akışının steps bloğunu değiştirir; yorumlar ve diğer alanlar kalır."""
     lines = text.split("\n")
-    start = next((i for i, ln in enumerate(lines) if _host()._am().re.match(rf"^{_host()._am().re.escape(key)}\s*:", ln)), None)
+    start = next((i for i, ln in enumerate(lines) if _am().re.match(rf"^{_am().re.escape(key)}\s*:", ln)), None)
     if start is None:
         raise ValueError(f"akış dosyada yok: {key}")
     end = next((i for i in range(start + 1, len(lines)) if lines[i] and not lines[i].startswith((" ", "#"))), len(lines))
-    st = next((i for i in range(start + 1, end) if _host()._am().re.match(r"^  steps\s*:", lines[i])), None)
+    st = next((i for i in range(start + 1, end) if _am().re.match(r"^  steps\s*:", lines[i])), None)
     if st is None:
         raise ValueError(f"{key}: steps bloğu yok")
     stop = st + 1
@@ -95,10 +94,10 @@ def sync_flow_text(text: str, key: str, rows: list[dict]) -> str:
 
 def step_text(row: dict) -> str:
     parts = []
-    for k in _host().STEP_KEYS:
+    for k in _am().STEP_KEYS:
         if k in row:
             v = row[k]
-            parts.append(f"{k}: {_host()._am().json.dumps(v, ensure_ascii=False) if isinstance(v, str) else '[' + ', '.join(v) + ']'}")
+            parts.append(f"{k}: {_am().json.dumps(v, ensure_ascii=False) if isinstance(v, str) else '[' + ', '.join(v) + ']'}")
     return "{" + ", ".join(parts) + "}"
 
 def find_method(idx: _am().Index, feature: str, service: str, concept: list[str] | None = None):
@@ -113,17 +112,17 @@ def find_method(idx: _am().Index, feature: str, service: str, concept: list[str]
         if cls is None:
             continue
         for f in cls.body:
-            if isinstance(f, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)) and f.name == meth:
+            if isinstance(f, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)) and f.name == meth:
                 if concept is None:
                     return mod, cls, f
                 hits.append((mod, cls, f))
     if concept is not None:
-        return next((h for h in hits if _host()._am()._concept(h[0], feature) == concept), hits[0] if hits else (None, None, None))
+        return next((h for h in hits if _am()._concept(h[0], feature) == concept), hits[0] if hits else (None, None, None))
     return None, None, None
 
 def flow_code_concept(flow: dict) -> list[str]:
     """Akış dosyasının yolundan servisin olması gereken alt paket ([] = feature kökü)."""
-    parts = _host()._am().flow_file_parts(flow["file"])
+    parts = _am().flow_file_parts(flow["file"])
     if not parts:
         return []
     return [] if parts[1] == [flow["feature"]] else parts[1]

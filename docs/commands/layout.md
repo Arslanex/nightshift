@@ -164,7 +164,7 @@ test komutu test koşamadı: No module named pytest. Kod değil komut ya da orta
 
 (Çıkış kodu 1.)
 
-Testler veritabanı ya da kuyruk gibi bir servise bağlanamadığı için koşamazsa da dallar ne geçti ne kaldı sayılır ve `ortam hazır değil: testler bağlanamadı ...` ipucu yazılır (kod: `scripts/verify.py`; bu çalışmada koşulmadı). Olmayan akış kimliği 2 ile çıkar:
+Testler veritabanı ya da kuyruk gibi bir servise bağlanamadığı için koşamazsa da dallar ne geçti ne kaldı sayılır ve `ortam hazır değil: testler bağlanamadı ...` ipucu yazılır (kod: `scripts/vcode.py` `env_hint`; cephe `scripts/layout.py`; bu çalışmada koşulmadı). Olmayan akış kimliği 2 ile çıkar:
 
 ```text
 $ nightshift layout verify nope.x.y

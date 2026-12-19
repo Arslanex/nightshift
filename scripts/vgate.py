@@ -1,5 +1,5 @@
 """Verify: erteleme ve iş kapısı.
-Yalnız stdlib."""
+layout.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,20 +13,19 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+LAYOUT = None
 
 
 def bind(mod) -> None:
-    """verify kendi modülünü bağlar."""
-    global HOST
-    HOST = mod
+    """layout.py kendi modülünü bağlar."""
+    global LAYOUT
+    LAYOUT = mod
 
 
-def _host():
-    if HOST is None:
-        raise RuntimeError("bind(verify) çağrılmadı")
-    return HOST
+def _lay():
+    if LAYOUT is None:
+        raise RuntimeError("bind(layout) çağrılmadı")
+    return LAYOUT
 
 
 def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = None) -> set[tuple[str, str, str]]:
@@ -34,14 +33,14 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = 
     run verilirse dal testleri de orada koşulur (yalnız çağıranın verdiği akışlar için)."""
     tmp = Path(tempfile.mkdtemp(prefix="nightshift-base-"))
     root = cfg.project
-    top = str(_host()._lay().git_toplevel(root) or "")
+    top = str(_lay().git_toplevel(root) or "")
     sub = root.resolve().relative_to(Path(top).resolve()) if top else Path(".")
     out: set[tuple[str, str, str]] = set()
     try:
         if subprocess.run(["git", "worktree", "add", "--detach", "-q", str(tmp / "b"), base], cwd=root, capture_output=True).returncode != 0:
             return out
-        bcfg = _host()._lay().load(tmp / "b" / sub)
-        bproj = _host()._lay().archmap().Project(bcfg, _host()._lay().list_files(bcfg))
+        bcfg = _lay().load(tmp / "b" / sub)
+        bproj = _lay().archmap().Project(bcfg, _lay().list_files(bcfg))
         for ident in idents:
             f = bproj.flow(ident)
             if f is None:
@@ -49,7 +48,7 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = 
             for label, ok, detail in bproj.evaluate(f, run):
                 if ok is False:
                     out.add((ident, label, re.sub(r":\d+\b", "", detail)))
-    except (_host()._lay().LayoutError, OSError, ValueError):
+    except (_lay().LayoutError, OSError, ValueError):
         pass
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(tmp / "b")], cwd=root, capture_output=True)
@@ -59,7 +58,7 @@ def _flow_problems_at(cfg: Cfg, base: str, idents: list[str], run: str | None = 
 def gate_defer() -> dict[str, str]:
     """nightshift gate'in kapı komutuna verdiği ertelemeler: görevin eksiği -> onu teslim edecek görev (close aynısını uygular)."""
     try:
-        got = json.loads(os.environ.get(_host().DEFER_ENV) or "{}")
+        got = json.loads(os.environ.get(_lay().DEFER_ENV) or "{}")
     except ValueError:
         return {}
     return got if isinstance(got, dict) else {}
@@ -72,7 +71,7 @@ def defer_owner(ident: str, label: str, defer: dict[str, str]) -> str | None:
 def deferred_flow(path: str, defer: dict[str, str]) -> str | None:
     """F8 ihlali (arch/flows/<feature>/<kavram>.yaml#<ad>) girişi ertelenmiş bir akışa aitse girişi yazacak görev."""
     file, _, name = path.rpartition("#")
-    return defer_owner(".".join([*file.removeprefix(f"{_host()._lay().FLOWS_DIR}/").removesuffix(".yaml").split("/"), name]), "giriş", defer)
+    return defer_owner(".".join([*file.removeprefix(f"{_lay().FLOWS_DIR}/").removesuffix(".yaml").split("/"), name]), "giriş", defer)
 
 def was_before(ident: str, label: str, detail: str, old: set[tuple[str, str, str]]) -> bool:
     """Etkilenen akışın eksiği base'de de var mıydı. Satır sayıları yok sayılır; ad listeli satırda ("…: a, b (…)")
@@ -98,11 +97,11 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
              strict: bool = False, need: str | None = None) -> tuple[list[str], list[str]]:
     """nightshift close için: işin akışları tam mı (niyet = kod = test), hangi sözleşme değişiklikleri onay ister.
     `need`: işin bağlı olduğu bayrak önerisinin türü (surface beyanı koddan denetlenir)."""
-    cfg = _host()._lay().load(project)
+    cfg = _lay().load(project)
     if cfg.ts:
-        return _host().ui_gate(cfg, flows, base)
-    am = _host()._lay().archmap()
-    proj = am.Project(cfg, _host()._lay().list_files(cfg))
+        return _lay().ui_gate(cfg, flows, base)
+    am = _lay().archmap()
+    proj = am.Project(cfg, _lay().list_files(cfg))
     problems = []
     affected: list[str] = []
     files: list[str] = []
@@ -134,8 +133,8 @@ def job_gate(project: Path, flows: list[str], base: str | None, defer: dict[str,
     try:
         reasons = am.contract_changes(cfg, proj, base, strict) if base else []
         if base:   # testlerin silinmesi ya da zayıflaması onay ister, iddiasız ve yüzeyi testsiz iş yazara döner
-            problems += _host().untested_surface(cfg, proj, am, base, files)
-            reasons += _host().surface_breaks(cfg, proj, am, base, files) if need == "surface" else []
+            problems += _lay().untested_surface(cfg, proj, am, base, files)
+            reasons += _lay().surface_breaks(cfg, proj, am, base, files) if need == "surface" else []
             weak, why = am.test_changes(cfg, base, files)
             problems += weak
             reasons += why

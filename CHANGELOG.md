@@ -1,11 +1,17 @@
 # Değişiklik günlüğü
 
-## Yayımlanmadı
+## 1.36.0
 
-- İndirici örneği `datetime.UTC` kullanmaz; `timezone.utc` 3.10'da da vardır.
+- Motor yükleme haritası `docs/architecture/engines.md` dosyasındadır; `python3 scripts/engines.py --check` haritayı kodla karşılaştırır.
+- İç yapı belgesi scriptleri cepheye göre gruplar; kural işaretleri tanım dosyasını gösterir (`amproj.py`, `vcode.py`, `dmcheck.py`, `afwrite.py`).
+- Outline, taslak, verify ve iskelet gövdeleri üst cepheye bağlanır; `_host()._am()` ve `_host()._lay()` kalkar.
+- İnce ara cepheler kalktı: `steps.py`, `draft.py`, `verify.py`, `scaffold.py`. Sabitler `archmap.py` ve `layout.py` üzerindedir; `layout init` ve `archmap.find_method` aynı adları verir.
+- Canlı konak, extract yükleme ve `_take` `scripts/hostbind.py` dosyasındadır; cepheler aynı adları verir.
+- Büyük bağımsız motorlar tek parça kalır: `uimap.py`, `issue.py`, `system.py`, `archaudit.py`. `layout.py` bölünmez.
 
 ## 1.35.0
 
+- İndirici örneği `datetime.UTC` kullanmaz; `timezone.utc` 3.10'da da vardır.
 - İskelet `Page` 3.10 ve 3.11'de de yazılır: `class Page(Generic[T])`. `UnitOfWork.__enter__` `typing.Self` kullanmaz.
 - `python3 scripts/lint.py` kaynakları derler; ayrıca satır sonu boşluğu, sekme, CR ve eksik son satır sonunu denetler. Şablon ve örnek Python dosyaları da derlenir.
 - Dağıtım haritası `scripts/dmread.py`, `scripts/dmspec.py`, `scripts/dmsug.py`, `scripts/dmcheck.py`, `scripts/dmskel.py`, `scripts/dmsvc.py` dosyasına alındı; `deploymap.py` aynı adları verir.

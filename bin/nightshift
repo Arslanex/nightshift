@@ -52,46 +52,34 @@ class Refuse(Exception):
 PRODUCT_ARCH = ("arch/decisions.yaml", "arch/system.yaml", "arch/data.yaml", "arch/requirements.yaml")   # değişikliği insan onayı ister
 
 
-_SUBS: dict = {}
+def _hostbind():
+    name = "nightshift_hostbind"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = _SCRIPTS / "hostbind.py"
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+_SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+_BIND = _hostbind().attach(__file__, globals(), "nightshift", preset=True, writable=False, scripts=_SCRIPTS)
+_HOST = _BIND.host
 
 
 def _sub(name: str):
     """scripts/<name>.py bir kez yüklenir."""
-    if name not in _SUBS:
-        path = Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py"
-        loader = importlib.machinery.SourceFileLoader(f"nightshift_{name}", str(path))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        mod = importlib.util.module_from_spec(spec)
-        mod.HOST = _HOST
-        loader.exec_module(mod)
-        _SUBS[name] = mod
-    return _SUBS[name]
+    return _BIND.sub(name)
 
 
 def _take(name: str, *attrs: str) -> None:
-    mod = _sub(name)
-    g = globals()
-    for attr in attrs:
-        g[attr] = getattr(mod, attr)
+    _BIND.take(name, *attrs)
 
 
-class _LiveHost:
-    def __getattribute__(self, name: str):
-        if name in {"__doc__", "__file__", "__name__"}:
-            try:
-                return globals()[name]
-            except KeyError as exc:
-                raise AttributeError(name) from exc
-        return object.__getattribute__(self, name)
-
-    def __getattr__(self, name: str):
-        try:
-            return globals()[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-
-_HOST = _LiveHost()
 for _name in ('nsyaml', 'nsproject', 'nsrisk', 'nsopen', 'nslife', 'nsclose', 'nsdecide', 'nsgate', 'nsengine', 'nsplan', 'nsnext', 'nsdigest', 'nsarchive', 'nscli'):
     _sub(_name).bind(_HOST)
 _take('nsyaml', '_KV', '_strip_comment', '_split_flow', '_scalar', '_entries', '_block', '_seq', '_map', 'parse_yaml', '_PLAIN', '_emit_scalar', 'dump_yaml')

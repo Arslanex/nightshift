@@ -1,5 +1,5 @@
 """Taslak: kod girişleri.
-Yalnız stdlib."""
+archmap.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,19 +13,18 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+HOST = None
 
 
 def bind(mod) -> None:
-    """draft kendi modülünü bağlar."""
+    """archmap.py kendi modülünü bağlar."""
     global HOST
     HOST = mod
 
 
-def _host():
+def _am():
     if HOST is None:
-        raise RuntimeError("bind(draft) çağrılmadı")
+        raise RuntimeError("bind(archmap) çağrılmadı")
     return HOST
 
 
@@ -44,7 +43,7 @@ def _follow_depends(idx: "Index", mod: "Module", fn, ol: "Outline", depth: int =
         if hit is None:
             continue
         dmod, node = idx.definition(*hit)
-        if not isinstance(node, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)) or (dmod.path, node.name) in seen:
+        if not isinstance(node, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)) or (dmod.path, node.name) in seen:
             continue
         seen.add((dmod.path, node.name))
         ol.walk_function(dmod, node, None)
@@ -53,11 +52,11 @@ def _follow_depends(idx: "Index", mod: "Module", fn, ol: "Outline", depth: int =
 def _depends_names(node) -> list[str]:
     """Bir ifadedeki Depends(f) / Security(f) çağrılarının f adları."""
     out = []
-    for c in _host()._am().ast.walk(node) if node is not None else ():
-        if isinstance(c, _host()._am().ast.Call) and isinstance(c.func, (_host()._am().ast.Name, _host()._am().ast.Attribute)) and \
-                (c.func.id if isinstance(c.func, _host()._am().ast.Name) else c.func.attr) in ("Depends", "Security") and c.args:
+    for c in _am().ast.walk(node) if node is not None else ():
+        if isinstance(c, _am().ast.Call) and isinstance(c.func, (_am().ast.Name, _am().ast.Attribute)) and \
+                (c.func.id if isinstance(c.func, _am().ast.Name) else c.func.attr) in ("Depends", "Security") and c.args:
             f = c.args[0]
-            name = f.id if isinstance(f, _host()._am().ast.Name) else f.attr if isinstance(f, _host()._am().ast.Attribute) else None
+            name = f.id if isinstance(f, _am().ast.Name) else f.attr if isinstance(f, _am().ast.Attribute) else None
             if name:
                 out.append(name)
     return out
@@ -67,8 +66,8 @@ def _alias_depends(idx: "Index", mod: "Module", name: str, depth: int = 0) -> li
     if depth > 3:
         return []
     for n in mod.tree.body:
-        if isinstance(n, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign)) and n.value is not None and any(
-                isinstance(t, _host()._am().ast.Name) and t.id == name for t in (n.targets if isinstance(n, _host()._am().ast.Assign) else [n.target])):
+        if isinstance(n, (_am().ast.Assign, _am().ast.AnnAssign)) and n.value is not None and any(
+                isinstance(t, _am().ast.Name) and t.id == name for t in (n.targets if isinstance(n, _am().ast.Assign) else [n.target])):
             return _depends_names(n.value)
     hit = idx.lookup(mod, name)
     if hit and hit[1]:
@@ -85,17 +84,17 @@ def _guards(idx: "Index", mod: "Module", fn, dec) -> list[str]:
     for a in args:
         ann = a.annotation
         out += _depends_names(ann)
-        if isinstance(ann, _host()._am().ast.Name):
+        if isinstance(ann, _am().ast.Name):
             out += _alias_depends(idx, mod, ann.id)
     for d in defaults:
         out += _depends_names(d)
     for kw in dec.keywords:
         if kw.arg == "dependencies":
             out += _depends_names(kw.value)
-    router = dec.func.value.id if isinstance(dec.func.value, _host()._am().ast.Name) else None
+    router = dec.func.value.id if isinstance(dec.func.value, _am().ast.Name) else None
     for n in mod.tree.body:
-        if router and isinstance(n, _host()._am().ast.Assign) and any(isinstance(t, _host()._am().ast.Name) and t.id == router for t in n.targets) \
-                and isinstance(n.value, _host()._am().ast.Call):
+        if router and isinstance(n, _am().ast.Assign) and any(isinstance(t, _am().ast.Name) and t.id == router for t in n.targets) \
+                and isinstance(n.value, _am().ast.Call):
             for kw in n.value.keywords:
                 if kw.arg == "dependencies":
                     out += _depends_names(kw.value)
@@ -103,7 +102,7 @@ def _guards(idx: "Index", mod: "Module", fn, dec) -> list[str]:
 
 def _targets(p: "Project", mod: "Module", fn, cls=None) -> dict[str, str]:
     """Fonksiyonun çağırdığı Sınıf.metot'lar -> tanım modülü."""
-    ol = _host()._am().Outline(p.idx, "")
+    ol = _am().Outline(p.idx, "")
     ol.targets, ol.where = set(), {}
     ol.walk_function(mod, fn, cls)
     return dict(ol.where)
@@ -114,31 +113,31 @@ def cli_entries(p: "Project") -> list[dict]:
     for mod in sorted(p.idx.mods.values(), key=lambda m: m.rel):
         if not mod.path.startswith("interface/"):
             continue
-        funcs = {f.name: f for f in mod.tree.body if isinstance(f, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef))}
+        funcs = {f.name: f for f in mod.tree.body if isinstance(f, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef))}
         for fn in funcs.values():
             for dec in fn.decorator_list:  # @app.command("ad") / @click.command()
-                call = dec if isinstance(dec, _host()._am().ast.Call) else None
+                call = dec if isinstance(dec, _am().ast.Call) else None
                 attr = (call.func if call else dec)
-                if isinstance(attr, _host()._am().ast.Attribute) and attr.attr == "command":
-                    name = call.args[0].value if call and call.args and isinstance(call.args[0], _host()._am().ast.Constant) else fn.name.replace("_", "-")
+                if isinstance(attr, _am().ast.Attribute) and attr.attr == "command":
+                    name = call.args[0].value if call and call.args and isinstance(call.args[0], _am().ast.Constant) else fn.name.replace("_", "-")
                     out.append({"kind": "cli", "name": str(name), "file": mod.rel, "line": fn.lineno, "func": fn.name,
                                 "where": _targets(p, mod, fn)})
             parsers: dict[str, tuple[str | None, str]] = {}   # değişken -> (üst değişken, komut adı)
             subs: dict[str, str | None] = {}                  # add_subparsers değişkeni -> sahibi parser değişkeni
-            for n in _host()._am().ast.walk(fn):
-                if isinstance(n, _host()._am().ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], _host()._am().ast.Name) and isinstance(n.value, _host()._am().ast.Call):
+            for n in _am().ast.walk(fn):
+                if isinstance(n, _am().ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], _am().ast.Name) and isinstance(n.value, _am().ast.Call):
                     f = n.value.func
-                    if isinstance(f, _host()._am().ast.Attribute) and isinstance(f.value, _host()._am().ast.Name):
-                        if f.attr == "add_parser" and n.value.args and isinstance(n.value.args[0], _host()._am().ast.Constant):
+                    if isinstance(f, _am().ast.Attribute) and isinstance(f.value, _am().ast.Name):
+                        if f.attr == "add_parser" and n.value.args and isinstance(n.value.args[0], _am().ast.Constant):
                             parsers[n.targets[0].id] = (f.value.id, str(n.value.args[0].value))
                         elif f.attr == "add_subparsers":
                             subs[n.targets[0].id] = f.value.id
-            for n in _host()._am().ast.walk(fn):
-                if not (isinstance(n, _host()._am().ast.Call) and isinstance(n.func, _host()._am().ast.Attribute) and n.func.attr == "set_defaults"
-                        and isinstance(n.func.value, _host()._am().ast.Name) and n.func.value.id in parsers):
+            for n in _am().ast.walk(fn):
+                if not (isinstance(n, _am().ast.Call) and isinstance(n.func, _am().ast.Attribute) and n.func.attr == "set_defaults"
+                        and isinstance(n.func.value, _am().ast.Name) and n.func.value.id in parsers):
                     continue
                 handler = next((k.value for k in n.keywords if k.arg in ("handler", "func", "run")), None)
-                hname = handler.id if isinstance(handler, _host()._am().ast.Name) else None
+                hname = handler.id if isinstance(handler, _am().ast.Name) else None
                 if hname not in funcs:
                     continue
                 words, var = [], n.func.value.id
@@ -164,15 +163,15 @@ def worker_entries(p: "Project") -> list[dict]:
         if not mod.path.startswith("worker/"):
             continue
         for n in mod.tree.body:  # standart tablo: KINDS = {"ad": lambda c, r: c.<feature>.<metot>(r)}
-            if not (isinstance(n, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign)) and isinstance(n.value, _host()._am().ast.Dict)):
+            if not (isinstance(n, (_am().ast.Assign, _am().ast.AnnAssign)) and isinstance(n.value, _am().ast.Dict)):
                 continue
-            table = next((t.id for t in (n.targets if isinstance(n, _host()._am().ast.Assign) else [n.target]) if isinstance(t, _host()._am().ast.Name)), "")
-            kind = "schedule" if _host()._am().re.search(r"schedul|cron", table, _host()._am().re.I) else "job"
+            table = next((t.id for t in (n.targets if isinstance(n, _am().ast.Assign) else [n.target]) if isinstance(t, _am().ast.Name)), "")
+            kind = "schedule" if _am().re.search(r"schedul|cron", table, _am().re.I) else "job"
             for k, v in zip(n.value.keys, n.value.values):
-                if not (isinstance(k, _host()._am().ast.Constant) and isinstance(k.value, str)) or v is None:
+                if not (isinstance(k, _am().ast.Constant) and isinstance(k.value, str)) or v is None:
                     continue
-                for c in _host()._am().ast.walk(v):
-                    chain = _host()._am()._chain(c.func) if isinstance(c, _host()._am().ast.Call) else None
+                for c in _am().ast.walk(v):
+                    chain = _am()._chain(c.func) if isinstance(c, _am().ast.Call) else None
                     feat = next((x for x in (chain or [])[:-1] if x in feats), None)
                     if not feat:
                         continue
@@ -181,24 +180,24 @@ def worker_entries(p: "Project") -> list[dict]:
                         out.append({"kind": kind, "name": k.value, "file": mod.rel, "line": k.lineno, "func": table,
                                     "where": {hit[1]: hit[0]}})
                         break
-        for fn in [n for n in _host()._am().ast.walk(mod.tree) if isinstance(n, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef))]:
-            ol = _host()._am().Outline(p.idx, "")
+        for fn in [n for n in _am().ast.walk(mod.tree) if isinstance(n, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef))]:
+            ol = _am().Outline(p.idx, "")
             fields, local = ol.scope(mod, fn, None)
-            for c in _host()._am().ast.walk(fn):
-                if not isinstance(c, _host()._am().ast.Call):
+            for c in _am().ast.walk(fn):
+                if not isinstance(c, _am().ast.Call):
                     continue
-                cname = c.func.id if isinstance(c.func, _host()._am().ast.Name) else c.func.attr if isinstance(c.func, _host()._am().ast.Attribute) else ""
+                cname = c.func.id if isinstance(c.func, _am().ast.Name) else c.func.attr if isinstance(c.func, _am().ast.Attribute) else ""
                 if not cname[:1].isupper():
                     continue
                 kw = {k.arg: k.value for k in c.keywords if k.arg}
                 label = kw.get("name") or (c.args[0] if c.args else None)
-                if not (isinstance(label, _host()._am().ast.Constant) and isinstance(label.value, str)):
+                if not (isinstance(label, _am().ast.Constant) and isinstance(label.value, str)):
                     continue
-                refs = ([kw["run"]] if "run" in kw else []) + [v for v in [*c.args[1:], *kw.values()] if isinstance(v, _host()._am().ast.Attribute)]
+                refs = ([kw["run"]] if "run" in kw else []) + [v for v in [*c.args[1:], *kw.values()] if isinstance(v, _am().ast.Attribute)]
                 for ref in refs:
                     t = ol._callee(mod, ref, fields, local)
                     if t and t[1] and "." in t[1]:
-                        kind = "schedule" if _host()._am().re.search(r"schedul|cron|periodic", cname, _host()._am().re.I) else "job"
+                        kind = "schedule" if _am().re.search(r"schedul|cron|periodic", cname, _am().re.I) else "job"
                         out.append({"kind": kind, "name": label.value, "file": mod.rel, "line": c.lineno,
                                     "func": cname, "where": {t[1]: t[0]}})
                         break
@@ -217,14 +216,14 @@ def unit_entries(p: "Project") -> list[dict]:
                 continue
             provider = mod.path.rsplit("/", 1)[1]
             for n in mod.tree.body:
-                if not (isinstance(n, (_host()._am().ast.Assign, _host()._am().ast.AnnAssign)) and isinstance(n.value, _host()._am().ast.Dict) and any(
-                        isinstance(t, _host()._am().ast.Name) and t.id == u["table"] for t in (n.targets if isinstance(n, _host()._am().ast.Assign) else [n.target]))):
+                if not (isinstance(n, (_am().ast.Assign, _am().ast.AnnAssign)) and isinstance(n.value, _am().ast.Dict) and any(
+                        isinstance(t, _am().ast.Name) and t.id == u["table"] for t in (n.targets if isinstance(n, _am().ast.Assign) else [n.target]))):
                     continue
                 for k, v in zip(n.value.keys, n.value.values):
-                    if not (isinstance(k, _host()._am().ast.Constant) and isinstance(k.value, str)) or v is None:
+                    if not (isinstance(k, _am().ast.Constant) and isinstance(k.value, str)) or v is None:
                         continue
-                    for c in _host()._am().ast.walk(v):
-                        chain = _host()._am()._chain(c.func) if isinstance(c, _host()._am().ast.Call) else None
+                    for c in _am().ast.walk(v):
+                        chain = _am()._chain(c.func) if isinstance(c, _am().ast.Call) else None
                         feat = next((x for x in (chain or [])[:-1] if x in feats), None)
                         hit = find_service_method(p.idx, feat, chain[-1]) if feat else None
                         if hit:
@@ -238,7 +237,7 @@ def find_service_method(idx: "Index", feature: str, meth: str) -> tuple[str, str
     """Feature'da bu adlı metodu olan tek sınıf (önce *Service): (modül, Sınıf.metot)."""
     hits = [(m.path, f"{c.name}.{meth}") for m in idx.mods.values()
             if m.path == f"features/{feature}" or m.path.startswith(f"features/{feature}/")
-            for c in m.classes.values() if any(isinstance(f, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef)) and f.name == meth for f in c.body)]
+            for c in m.classes.values() if any(isinstance(f, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef)) and f.name == meth for f in c.body)]
     hits = sorted(set(hits))
     svc = [h for h in hits if h[1].split(".")[0].endswith("Service")]
     return (svc or hits)[0] if len(svc or hits) == 1 else None

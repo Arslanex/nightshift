@@ -1,5 +1,5 @@
 """Taslak: akış dosyaları.
-Yalnız stdlib."""
+archmap.py yükler; doğrudan çalıştırılmaz. Yalnız stdlib."""
 from __future__ import annotations
 
 import ast
@@ -13,19 +13,18 @@ import tempfile
 from pathlib import Path
 
 
-if "HOST" not in globals():
-    HOST = None
+HOST = None
 
 
 def bind(mod) -> None:
-    """draft kendi modülünü bağlar."""
+    """archmap.py kendi modülünü bağlar."""
     global HOST
     HOST = mod
 
 
-def _host():
+def _am():
     if HOST is None:
-        raise RuntimeError("bind(draft) çağrılmadı")
+        raise RuntimeError("bind(archmap) çağrılmadı")
     return HOST
 
 
@@ -58,17 +57,17 @@ def draft_files(p: _am().Project, feature: str) -> dict[str, str]:
     known = {(str(f["spec"].get("entry")), str(f["spec"].get("service"))) for f in p.flows if isinstance(f["spec"], dict)}
     usable = _branch_tests(p.tests)
     tests = {name: hits for name, hits in usable.items() if any(f"/features/{feature}/" in "/" + h[0] for h in hits)}
-    if _host()._am()._mapped(p.cfg):  # testler aynalı değil: feature'ın gerçek modüllerini import eden test dosyaları
+    if _am()._mapped(p.cfg):  # testler aynalı değil: feature'ın gerçek modüllerini import eden test dosyaları
         tests = {name: hits for name, hits in usable.items() if any(_tests_feature(p, h[0], feature) for h in hits)}
-    words = _host()._test_words(p, tests)
-    values = _host()._code_values(p.idx, feature)
-    own = _host()._am().owners(p.cfg)
+    words = _am()._test_words(p, tests)
+    values = _am()._code_values(p.idx, feature)
+    own = _am().owners(p.cfg)
     mine = None if own is None else {t for t, o in own.items() if o in (feature, "shared")}
     blocks: dict[str, list[str]] = {}   # kavram yolu + kısa ad (noktalı) -> satırlar
     served: set[str] = set()
     assigned: dict[str, str] = {}   # test -> akış anahtarı (aynı test iki akışa verilmez)
-    for e in _host().entries(p):
-        for service, feat in _host().entry_feature(e).items():
+    for e in _am().entries(p):
+        for service, feat in _am().entry_feature(e).items():
             if feat != feature:
                 continue
             served.add(service)
@@ -76,7 +75,7 @@ def draft_files(p: _am().Project, feature: str) -> dict[str, str]:
             if (entry, service) in known:
                 continue
             home = p.idx.by_path.get(e["where"].get(service, ""))
-            mod, cls, fn = _host()._am().find_method(p.idx, feature, service, _concept(home, feature) if home else None)
+            mod, cls, fn = _am().find_method(p.idx, feature, service, _concept(home, feature) if home else None)
             if fn is None:
                 continue
             concept = _concept(mod, feature)
@@ -85,7 +84,7 @@ def draft_files(p: _am().Project, feature: str) -> dict[str, str]:
             while ".".join([*where, short]) in blocks:
                 short, n = f"{fn.name}_{n}", n + 1
             key = ".".join([*where, short])
-            ol = _host()._am().Outline(p.idx, feature)
+            ol = _am().Outline(p.idx, feature)
             ol.walk_function(mod, fn, cls)
             near = tests
             if concept:  # önce servisin kendi alt kavramının aynası
@@ -96,17 +95,17 @@ def draft_files(p: _am().Project, feature: str) -> dict[str, str]:
     skipped = sorted(f"{c.name}.{f.name}" for mod in p.idx.mods.values()
                      if mod.path == f"features/{feature}" or mod.path.startswith(f"features/{feature}/")
                      for c in mod.classes.values() if c.name.endswith(("Service", "Runner"))
-                     for f in c.body if isinstance(f, (_host()._am().ast.FunctionDef, _host()._am().ast.AsyncFunctionDef))
+                     for f in c.body if isinstance(f, (_am().ast.FunctionDef, _am().ast.AsyncFunctionDef))
                      and not f.name.startswith("_") and f"{c.name}.{f.name}" not in served)
     if not blocks:
         return {}
     by_file: dict[str, list[str]] = {}
     for key in sorted(blocks):
-        by_file.setdefault(_host()._am().flow_file_of(f"{feature}.{key}"), []).append(key)
+        by_file.setdefault(_am().flow_file_of(f"{feature}.{key}"), []).append(key)
     out = {}
     for rel, keys in by_file.items():
         missing = sum(line.count("test: TODO") for k in keys for line in blocks[k])
-        lines = [f"# {feature}/{rel[len(_host()._am().FLOWS_DIR) + len(feature) + 2:-5]}: {len(keys)} akış (her biri bir girişten), "
+        lines = [f"# {feature}/{rel[len(_am().FLOWS_DIR) + len(feature) + 2:-5]}: {len(keys)} akış (her biri bir girişten), "
                  f"testi bulunamayan dal: {missing}",
                  "# writes: depo metodunun adından tahmin (add/create/update/delete...); returns: servis imzasından."]
         if rel == next(iter(by_file)):
@@ -120,7 +119,7 @@ def draft_files(p: _am().Project, feature: str) -> dict[str, str]:
 def _all_test_words(p: _am().Project) -> dict[str, set[str]]:
     cache = p.__dict__.get("_all_test_words")
     if cache is None:
-        cache = p.__dict__["_all_test_words"] = _host()._test_words(p, p.tests)
+        cache = p.__dict__["_all_test_words"] = _am()._test_words(p, p.tests)
     return cache
 
 def _path_tests(p: _am().Project, entry: str) -> dict[str, set[str]]:
@@ -145,7 +144,7 @@ def _branch_tests(tests: dict) -> dict:
     """Dal testi adayı olabilecek testler: canlı ortam isteyen gruplardaki dosyalar düşer."""
     out = {}
     for name, hits in tests.items():
-        keep = [h for h in hits if not (set(str(h[0]).split("/")[:-1]) & _host().LIVE_GROUPS)]
+        keep = [h for h in hits if not (set(str(h[0]).split("/")[:-1]) & _am().LIVE_GROUPS)]
         if keep:
             out[name] = keep
     return out
@@ -162,29 +161,29 @@ def _pick(names: list[str], meth: str) -> tuple[str, str]:
 def _draft_flow(p, tests, words, values, ol, fn, key, entry, service, mine, assigned, by_path=None) -> list[str]:
     """Tek akış bloğu: giriş, servis, adımlar ve dallar (tahmini testlerle)."""
     meth = fn.name
-    mod, cls, _ = _host()._am().find_method(p.idx, ol.feature, service)
-    rows = _host()._am().Steps(p.idx, ol.feature).run(mod, fn, cls)
+    mod, cls, _ = _am().find_method(p.idx, ol.feature, service)
+    rows = _am().Steps(p.idx, ol.feature).run(mod, fn, cls)
     writes = []
     for r in rows:
         data = str(r.get("uses", "")).partition(":")[2]
         if data and (mine is None or data in mine) and any(
-                c.strip().rpartition(".")[2].split("_")[0] in _host().WRITE_VERBS for c in str(r.get("call", "")).split(",")):
+                c.strip().rpartition(".")[2].split("_")[0] in _am().WRITE_VERBS for c in str(r.get("call", "")).split(",")):
             r["writes"] = [data]
             writes.append(data)
     writes = list(dict.fromkeys(writes))
     lines = [f"{key}:", f"  entry: {entry}", f"  service: {service}"]
-    doc = _host()._am()._doc(fn)
+    doc = _am()._doc(fn)
     if doc:
         lines.append(f"  # {doc}")
-    lines += ["  steps:", *[f"    - {_host()._am().step_text(r)}" for r in rows]] if rows else ["  steps: []"]
-    ret = _host()._am().ast.unparse(fn.returns) if fn.returns is not None else ""
+    lines += ["  steps:", *[f"    - {_am().step_text(r)}" for r in rows]] if rows else ["  steps: []"]
+    ret = _am().ast.unparse(fn.returns) if fn.returns is not None else ""
     ret = "" if ret in ("None", "'None'") else ret
     lines.append("  outcomes:")
     code_words = {w for c in ol.codes for w in (c, c.lower(), values.get(c)) if w}
     branch = {}
     by_path = {t: w for t, w in (by_path or {}).items() if t not in assigned}
     for code in ol.codes:
-        test, hint = _host()._guess_test(tests, meth, code, set(assigned), words=words, value=values.get(code))
+        test, hint = _am()._guess_test(tests, meth, code, set(assigned), words=words, value=values.get(code))
         if test == "TODO" and by_path:  # uç yolunu çağıran ve bu hata kodunu söyleyen test
             marks = {code, code.lower(), values.get(code)} - {None}
             test, more = _pick([t for t, w in by_path.items() if w & marks], meth)
@@ -192,12 +191,12 @@ def _draft_flow(p, tests, words, values, ol, fn, key, entry, service, mine, assi
         branch[code] = (test, hint)
     taken = set(assigned) | {v[0] for v in branch.values() if v[0] != "TODO"} | \
         {t for t in tests if words.get(t, set()) & code_words}   # hata kodu geçen test ok dalının testi olamaz
-    taken |= {t for t in set(tests) | set(by_path) if _host().NEGATIVE.search(t)}   # adı hata söyleyen test ok dalının testi değil
-    ok = _host()._guess_test(tests, meth, None, taken, words=words)
+    taken |= {t for t in set(tests) | set(by_path) if _am().NEGATIVE.search(t)}   # adı hata söyleyen test ok dalının testi değil
+    ok = _am()._guess_test(tests, meth, None, taken, words=words)
     if ok[0] == "TODO" and by_path:  # uç yolunu çağıran ve hiçbir hata kodu söylemeyen test
         ok = _pick([t for t, w in by_path.items() if t not in taken and not (w & code_words)], meth)
     if ok[0] == "TODO" and ok[1]:  # birden çok olumlu aday: hepsi ok davranışını sınar; ilki yazılır, diğerleri not olur
-        names = sorted(ok[1].split(", "), key=lambda n: bool(_host().SILENT.search(n)))   # sessiz dal adayları sona
+        names = sorted(ok[1].split(", "), key=lambda n: bool(_am().SILENT.search(n)))   # sessiz dal adayları sona
         ok = (names[0], "diğer ok adayları: " + ", ".join(names[1:]) if names[1:] else "")
     for bname, code, (test, hint) in [("ok", None, ok), *[(c.lower(), c, branch[c]) for c in ol.codes]]:
         if test != "TODO":
@@ -209,7 +208,7 @@ def _draft_flow(p, tests, words, values, ol, fn, key, entry, service, mine, assi
         if code:
             parts.append(f"error: {code}")
         if bname == "ok" and ret:
-            parts.append(f"returns: {_host()._am().json.dumps(ret)}")
+            parts.append(f"returns: {_am().json.dumps(ret)}")
         if bname == "ok" and writes:
             parts.append(f"writes: [{', '.join(writes)}]")
         parts.append(f"test: {test}")
@@ -224,15 +223,15 @@ def _tests_feature(p: _am().Project, rel: str, feature: str) -> bool:
     cache = p.__dict__.setdefault("_test_imports", {})
     if rel not in cache:
         try:
-            tree = _host()._am().ast.parse((p.cfg.project / rel).read_text(encoding="utf-8", errors="replace"))
+            tree = _am().ast.parse((p.cfg.project / rel).read_text(encoding="utf-8", errors="replace"))
         except (OSError, SyntaxError):
             tree = None
         mods = set()
-        for n in _host()._am().ast.walk(tree) if tree else ():
-            if isinstance(n, _host()._am().ast.ImportFrom) and n.module and not n.level:
+        for n in _am().ast.walk(tree) if tree else ():
+            if isinstance(n, _am().ast.ImportFrom) and n.module and not n.level:
                 mods.add(n.module)
-            elif isinstance(n, _host()._am().ast.Import):
+            elif isinstance(n, _am().ast.Import):
                 mods |= {a.name for a in n.names}
         pkg = p.cfg.pkgname
-        cache[rel] = {_host()._am()._module(p.cfg, "/".join(m.split(".")[1:])) for m in mods if m.split(".")[0] == pkg}
+        cache[rel] = {_am()._module(p.cfg, "/".join(m.split(".")[1:])) for m in mods if m.split(".")[0] == pkg}
     return any(m == f"features/{feature}" or m.startswith(f"features/{feature}/") for m in cache[rel])

@@ -20,6 +20,15 @@ BASELINE = "arch/baseline.json"
 FLOWS_DIR = "arch/flows"      # akışlar: <proje>/arch/flows/<feature>/<kavram yolu>.yaml; kimlik = yol + anahtar
 FLOW_FILE_CAP = 12            # bir akış dosyasında bundan çok akış: kavramı böl (uyarı)
 INTENT = {"problem", "who", "success", "out_of_scope"}   # akışın isteğe bağlı niyet başlığı
+STEP_KEYS = ("in", "call", "check", "raises", "uses", "out", "writes", "do", "note")
+WRITE_VERBS = ("add", "create", "insert", "save", "update", "delete", "remove", "upsert", "put", "set", "mark",
+               "record", "store", "append", "write", "bump", "increment", "touch", "revoke", "replace", "clear", "purge")
+NEGATIVE = re.compile(r"(^|_)(rejects?|rejected|errors?|fails?|failed|invalid|denied|denies|forbidden|unauthori[sz]ed|conflicts?|"
+                      r"missing|not_found|unknown|raises|refuses?|blocked|expired|too_|"
+                      r"flood(ed|s)?|throttled?|rate_limit(ed)?|limited|locked|exceed(s|ed)?|[45]\d\d)(_|$)")
+# Çalışan sunucu ya da yük isteyen test grupları: akış dalının testi olamaz (olağan koşuda çalışmazlar).
+LIVE_GROUPS = {"smoke", "load", "perf", "performance", "bench", "benchmark", "stress"}
+SILENT = re.compile(r"(^|_)(skips?|skipped|ignores?|noop|nothing|without|already|existing|unchanged|idempotent|again|twice)(_|$)")
 
 
 def _mapped(cfg) -> bool:
@@ -43,28 +52,34 @@ def first_line(text: str | None) -> str:
 
 
 
-_SUBS: dict = {}
+def _hostbind():
+    import importlib.machinery
+    import importlib.util
+    import sys
+    name = "nightshift_hostbind"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = Path(__file__).with_name("hostbind.py")
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+_BIND = _hostbind().attach(__file__, globals(), "nightshift_archmap", preset=False, writable=False, dunder=False)
+_HOST = _BIND.host
 
 
 def _sub(name: str):
     """scripts/<name>.py bir kez yüklenir."""
-    if name not in _SUBS:
-        import importlib.machinery
-        import importlib.util
-        path = Path(__file__).with_name(f"{name}.py")
-        loader = importlib.machinery.SourceFileLoader(f"nightshift_archmap_{name}", str(path))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-        _SUBS[name] = mod
-    return _SUBS[name]
+    return _BIND.sub(name)
 
 
 def _take(name: str, *attrs: str) -> None:
-    mod = _sub(name)
-    g = globals()
-    for attr in attrs:
-        g[attr] = getattr(mod, attr)
+    _BIND.take(name, *attrs)
 
 
 _take("testrun", "ENV_DOWN", "SECTION", "ASSERTED", "_env_line", "env_down", "ENDPOINT", "SOURCE_EXT",
@@ -311,25 +326,18 @@ class Project:
         return _sub('amproj').boundary(self, pkg)
 
 
-class _LiveHost:
-    """archmap globals: testler modülü sys.modules'e koymadan yüklese de güncel adları verir."""
-
-    def __getattr__(self, name: str):
-        try:
-            return globals()[name]
-        except KeyError as exc:
-            raise AttributeError(name) from exc
-
-
-_HOST = _LiveHost()
-for _name in ("steps", "routes", "flowcheck", "anchor", "flowview", "draft", "impact", "gates", "lookup", "amproj"):
+for _name in ("stout", "stwalk", "stsync", "routes", "flowcheck", "anchor", "flowview", "dent", "dflow", "dguess", "impact", "gates", "lookup", "amproj"):
     _sub(_name).bind(_HOST)
-_take('steps', '_ann_type', '_ann_type_raw', '_class_fields', '_chain', '_code_of', 'step_target', 'Outline', '_doc', '_short', 'Steps', 'STEP_KEYS', '_calls', 'step_matches', 'match_steps', 'synced_steps', 'sync_flow_text', 'step_text', 'find_method', 'flow_code_concept')
+_take('stout', '_ann_type', '_ann_type_raw', '_class_fields', '_chain', '_code_of', 'step_target', 'Outline')
+_take('stwalk', '_doc', '_short', 'Steps')
+_take('stsync', '_calls', 'step_matches', 'match_steps', 'synced_steps', 'sync_flow_text', 'step_text', 'find_method', 'flow_code_concept')
 _take('routes', 'module_const', 'routes', 'match_route', 'test_index', 'tests_root', 'node_id', 'mirror_dirs', 'error_codes', 'owners', 'owns_violations')
 _take('flowcheck', 'flow_place_warnings', '_no_descriptions', 'schema_problems', 'covered', 'present', 'full_entry_owned')
 _take('anchor', 'chain_order', 'entry_map', 'FLOW_CAP', '_infra_kinds', 'concept_map', '_max_lines', 'concept_lines', 'anchor', 'lib_anchor', 'am_self')
 _take('flowview', 'FLOW_PARTS', '_flat', 'flow_view')
-_take('draft', '_follow_depends', '_depends_names', '_alias_depends', '_guards', '_targets', 'cli_entries', 'worker_entries', 'unit_entries', 'find_service_method', 'entries', 'entry_feature', 'WRITE_VERBS', '_do_text', '_concept', 'draft', 'draft_files', '_all_test_words', '_path_tests', 'NEGATIVE', 'LIVE_GROUPS', '_branch_tests', 'SILENT', '_pick', '_draft_flow', '_tests_feature', '_guess_entry', '_test_words', '_code_entries', 'entry_errors', 'served_errors', '_code_values', 'branch_values', '_guess_test')
+_take('dent', '_follow_depends', '_depends_names', '_alias_depends', '_guards', '_targets', 'cli_entries', 'worker_entries', 'unit_entries', 'find_service_method', 'entries', 'entry_feature')
+_take('dflow', '_do_text', '_concept', 'draft', 'draft_files', '_all_test_words', '_path_tests', '_branch_tests', '_pick', '_draft_flow', '_tests_feature')
+_take('dguess', '_guess_entry', '_test_words', '_code_entries', 'entry_errors', 'served_errors', '_code_values', 'branch_values', '_guess_test')
 _take('impact', 'ORDER', 'plan', 'changed_files', '_signatures', '_class_shape', '_arrow', 'base_index', 'op_signatures', 'base_reader', 'base_rels', 'src_pkgs', 'impact', '_whole_suite', '_dedupe')
 _take('gates', 'flow_changes', '_AF', '_archfacts', 'newly_bound', 'contract_changes')
 _take('lookup', '_sig', '_named', '_class_lines', 'CAP', 'api', '_api', 'find', 'errors_of')
