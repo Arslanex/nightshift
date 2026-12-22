@@ -30,3 +30,6 @@ benchmarks/runs/
 .env
 .env.*
 *.log
+
+# Üçüncü taraf referans kopyası: kendi deposu var (github.com/DietrichGebert/ponytail, MIT)
+ponytail/
