@@ -1,6 +1,6 @@
 # nightshift skill planı — Mode 1
 
-*Tarih: 2026-12-23. Sürüm 4: iş başına yalnız ilgili testler; tam denetim ve inceleme faz sonunda; ajanlar arası revize döngüsü yok; üretilen dosyaları araç yeniler; tek çalışma ağacı; kişisiz çalışma denemesi öne alındı; erken parçalar ertelendi. Durum: plan; henüz hiçbir adım uygulanmadı.*
+*Tarih: 2026-12-23. Sürüm 5: ilgili test tanımı genişledi; makine kırmızısı bağımlı fazı durdurur; tipler sunucusuz üretilir; ilk iki deneme yapıldı. Sürüm 4: iş başına yalnız ilgili testler; tam denetim ve inceleme faz sonunda; ajanlar arası revize döngüsü yok; üretilen dosyaları araç yeniler; tek çalışma ağacı; kişisiz çalışma denemesi öne alındı; erken parçalar ertelendi. Durum: plan; Adım 1'in ilk denemesi dışında hiçbir adım uygulanmadı.*
 
 ## Amaç
 
@@ -626,6 +626,20 @@ Bakılacaklar:
 - [ ] Koşunun token ve süre bilgisi okunabiliyor; sabah raporu bunu nereden alacak, belli.
 - [ ] Çözümü olmayan bir ret varsa plan burada durdu ve kişiye soruldu.
 
+İlk deneme (2026-12-23, Claude Code 2.1.356, boş bir deneme deposu, kişisiz ve otomatik izin modu):
+
+| İşlem | Sonuç |
+|---|---|
+| Dosya yazma | Geçti |
+| Test çalıştırma | Geçti |
+| Sanal ortam ve bağımlılık kurma | Geçti |
+| Kapsayıcı başlatma | Geçti |
+| Commit | Geçti; ama ajan istenmeden yeni bir dal açtı |
+| Alt ajan başlatma | Geçti |
+| Veritabanına bağlanma | Denenmedi |
+
+Altı işlem tek koşuda, 31 saniyede, sıfır retle bitti; koşunun süresi, tur sayısı, token ve maliyet bilgisi JSON çıktısında geliyor. Kalanlar: veritabanı bağlantısı, tur ve bütçe sınırında durma, uzun koşu. Çıkan ders: dalı ajan seçmemeli; gecenin dalını `ns.py` açar ve commit'i `ns done` atar.
+
 ### Adım 2 — Arka uç iskeleti
 
 Yapılacaklar:
@@ -867,9 +881,12 @@ Doğrulanan:
 - Vite'ın ortam dosyalarını başka bir dizinden okuyabildiği ve tarayıcıya yalnız `VITE_` önekli anahtarları verdiği kendi belgesinden okundu.
 - Ponytail'in mekanizmaları kendi dosyalarından okundu; ölçüm rakamları yeniden koşulmadı.
 
+- Tiplerin sunucusuz üretimi denendi: `create_app().openapi()` veritabanı olmadan 0,9 saniyede şemayı verdi; `openapi-typescript` bunu `schema.d.ts`'e çevirdi (araç başlatmasıyla 3,4 saniye). "Bir saniyenin altı" hedefi Python tarafı için tutuyor, çeviri için tutmuyor; Adım 3'te çevirinin yerel kurulumla süresi ölçülür.
+- Kişisiz çalışmanın ilk denemesi yapıldı; sonuç Adım 1'de.
+
 Doğrulanmayan:
 
-- Bu plandaki hiçbir dosya henüz yazılmadı ve hiçbir adım denenmedi.
+- Bu plandaki hiçbir skill dosyası henüz yazılmadı; yukarıdaki iki deneme dışında hiçbir adım denenmedi.
 - Ön yüz ve dağıtım için mimari belge henüz yok; bu plandaki düzen onların taslağıdır.
 - Arka uç denetimi yalnız sahte ağaçta ve sahte araçlarla denendi.
 - Kart boyutu, bütçe değerleri, "üç deneme" eşiği, soru sınırı ve inceleme sıklığı tahmindir; gerçek projelerde sayılarak düzeltilir.
