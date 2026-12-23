@@ -1,6 +1,36 @@
 # nightshift skill planı — Mode 1
 
-*Tarih: 2026-12-23. Sürüm 5: ilgili test tanımı genişledi; makine kırmızısı bağımlı fazı durdurur; tipler sunucusuz üretilir; ilk iki deneme yapıldı. Sürüm 4: iş başına yalnız ilgili testler; tam denetim ve inceleme faz sonunda; ajanlar arası revize döngüsü yok; üretilen dosyaları araç yeniler; tek çalışma ağacı; kişisiz çalışma denemesi öne alındı; erken parçalar ertelendi. Durum: plan; Adım 1'in ilk denemesi dışında hiçbir adım uygulanmadı.*
+*Tarih: 2026-12-23. Sürüm 6: Mode 1 için ilk çalışan sürüm yazıldı ve denendi; ayrıntı "Durum" bölümünde. Gerçek bir projede henüz kullanılmadı.*
+
+## Durum
+
+İlk çalışan sürüm yazıldı. Aşağıdaki her satır, sonucu görülerek yazıldı.
+
+| Adım | Durum | Kanıt |
+|---|---|---|
+| 0 Zemin ve belgeler | Yapıldı | `architecture/mode1.md` iskeletle eşitlendi; `mode1-frontend.md` ve `deploy.md` yazıldı; sürüm `2.0.0-dev` |
+| 1 Kişisiz çalışma | Yapıldı | Otomatik izin modunda dosya yazma, test, bağımlılık, Docker, commit, alt ajan: sıfır ret |
+| 2 Arka uç iskeleti | Yapıldı | Gerçek PostgreSQL ile 25 test; tam denetim 3,6 sn; 14 kasıtlı ihlalin 14'ü ayrı ayrı kırmızı |
+| 3 Ön yüz iskeleti | Yapıldı | 11 test; tam denetim 5 sn; 13 kasıtlı ihlalin 13'ü kırmızı; arka uçta alan adı değişince tip denetimi kırmızı |
+| 4 Dağıtım iskeleti | Yapıldı | Canlı düzen yerelde ayağa kalktı (22 sn); 12 kasıtlı ihlalin 12'si kırmızı |
+| 5 Kural kartları | Yapıldı | Üç kart, her biri 2 KB'ın altında |
+| 6 Enjeksiyon | Yapıldı | Gerçek oturumda etkin işin kartı bağlama eklendi |
+| 7 Koruma | Yapıldı | Gerçek oturumda korunan dosyaya ve kapsam dışına yazma reddedildi; kapsam içi yazma geçti |
+| 8 Durum aracı | Yapıldı | `tests/test_ns.py`: 30 test |
+| 9 Yazar, inceleyici, plan | Kısmen | Yazar ve inceleyici gece koşularında çalıştı. Plan skill'i iki fikirle kişisiz denendi: bülten ve etiket planı denetimi geçti (108 sn), rollü CRM "Mode 1'e sığmıyor" cevabını aldı ve hiçbir dosya yazılmadı. Kişiyle karşılıklı bir plan oturumu yapılmadı |
+| 10 Gece döngüsü | Kısmen | İki kişisiz koşu. Birincisi (4 deneme işi): 2 iş bitti, imkânsız iş engellendi, bağlı iş atlandı; 83 sn, 0,47 dolar. İkincisi (plan skill'inin çıkardığı etiket özelliği, 5 iş, 2 faz): 5 iş bitti, inceleme yapıldı; 4 dk, 1,19 dolar; bağımsız doğrulamada 50 arka uç ve 20 ön yüz testi yeşil. Faz sonu denetimi, deneme ortamındaki bayat test veritabanı yüzünden kırmızı kapandı; düzeltme işi nedeni doğru teşhis edip engellendi. Uzun gece ve bütçe tavanında durma denenmedi |
+| 11 Gerçek projeler | Başlanmadı | |
+
+Plandan bilerek sapılan yerler:
+
+- **Araç komutları:** `init`, `plan-check`, `approve`, `next`, `done`, `phase`, `review`, `block`, `report`, `night`. Onay ve inceleme sonucu ayrı komut oldu; `night` geceyi kişisiz başlatır ve maliyeti rapora yazar.
+- **İlgili test eşlemesi** dizinle değil dosya adıyla yapılır: arka uçta `features/<ad>/` ↔ `tests/**/test_<ad>*.py`, ön yüzde `features/<ad>/` ↔ `tests/features/<ad>/`, `pages/<ad>.tsx` ↔ `tests/pages/<ad>.test.tsx`.
+- **Ön yüzde sayfa `app`'i import etmez.** Yerleşimi `router.tsx` seçer; böylece `app ↔ pages` döngüsü oluşmaz.
+- **Out'un alan listesi** korunan sözleşme testinde değil, feature'ın kendi testinde sabitlenir; yoksa planlı bir alan ekleme işi korunan dosyaya takılır.
+- **Arka uç yapı aramaları hâlâ metin araması.** Kodu ayrıştıran denetime taşınmadı; yorum satırındaki eşleşme de ihlal sayılır.
+- **Her işte test zorunluluğu makineyle denetlenir:** `tests` alanı dolu bir iş hiç test dosyasına dokunmadıysa `ns done` kırmızı verir.
+
+Denemelerde bulunup düzeltilen hatalar: aracın kendi günlük dosyası çalışma ağacını kirli gösterip geceyi durduruyordu; değişen dosya adlarının ilk harfi kırpılıyordu; düzeltme işi bittikten sonra faz "açık bulgu" görünüyordu; plan aşamasında değişen `.env.example` onayla birlikte commit'lenmiyordu; şablonun `.env.example` dosyası git tarafından yok sayılıyordu; aynı makinedeki iki proje aynı veritabanı kapsayıcısını paylaşıyordu (artık `DEPLOY_PROJECT` ile ayrılır); bayat bir test veritabanı testleri düşürüyordu (artık her test oturumu şemayı sıfırdan kurar).
 
 ## Amaç
 
@@ -126,9 +156,9 @@ Kim kimi import eder:
 
 | Katman | Import edebilir |
 |---|---|
-| `pages` | `features`, `ui`, `app/shell` |
-| `features` | `ui`, `api` |
-| `app` | `pages`, `ui` |
+| `app` | `pages`, `ui`, `styles` |
+| `pages` | `features`, `ui`, `api` |
+| `features` | `ui`, `api`; yalnız kendi feature'ı |
 | `ui` | Yalnız `styles` |
 | `api` | Hiçbiri |
 
@@ -141,7 +171,7 @@ Kurallar:
 - Her veri gösteren sayfa dört durumu gösterir: yükleniyor, boş, hata, dolu. Durum görünümleri `ui/` içindedir.
 - Yeni bağımlılık, planda yazılı değilse eklenmez.
 
-Ön yüzün teknoloji seçimi "Açık kararlar"dadır. Mimari belgesi `architecture/mode1-frontend.md` olarak Adım 0'da yazılır; kart oradan türer.
+Teknoloji: React, TypeScript, Vite, düz CSS. Ayrıntı: `architecture/mode1-frontend.md`.
 
 ### Üretilen dosyalar
 
@@ -165,7 +195,7 @@ Kurallar:
 - Migration ayrı bir adımdır; uygulama açılırken kendiliğinden çalışmaz.
 - Gece dağıtım yapılmaz. Dağıtım dosyaları yazılır ve yerelde doğrulanır; sunucuya göndermek kişinin kararıdır.
 
-Dağıtım belgesi `architecture/deploy.md` olarak Adım 0'da yazılır.
+Ayrıntı: `architecture/deploy.md`.
 
 ## Plan aşamasında bilgi toplama
 
@@ -344,7 +374,7 @@ Gece, fazlar halinde yürür. Bir faz, birlikte anlam taşıyan işlerin kümesi
 2. Dokunulan kaynak dosyanın **var olan** testleri: bir feature dosyasına dokunulduysa o feature'ın bütün testleri. Yazar `service.py`'yi değiştirip eski test dosyasına dokunmasa da o testler koşar.
 3. Dokunulan dosya ortak bir katmandaysa (`domain`, `core`, `infra`, `ui`, `api`, `app/shell`) o alanın bütün testleri; çünkü herkes ona bağlıdır.
 
-Eşleme dizin adından yapılır: `features/<ad>/` ↔ `tests/features/<ad>/`. İskelet bu düzeni verir; eşlemesi bulunamayan dosya için alanın bütün testleri koşar.
+Eşleme dosya adından yapılır: arka uçta `features/<ad>/` ↔ `tests/**/test_<ad>*.py`, ön yüzde `features/<ad>/` ↔ `tests/features/<ad>/` ve `pages/<ad>.tsx` ↔ `tests/pages/<ad>.test.tsx`. Eşlemesi bulunamayan dosya için alanın bütün testleri koşar.
 
 İş sonu:
 
@@ -404,7 +434,8 @@ nightshift/
 │   └── guard.py                  # korunan dosyalara yazmayı reddeder
 │
 ├── scripts/
-│   └── ns.py                     # init, plan-check, next, done, phase, block, report
+│   └── ns.py                     # init, plan-check, approve, next, done, phase, review, block, report, night
+├── bin/ns                        # aracın kısa adı; eklenti yüklenince yolda olur
 │
 ├── templates/
 │   └── mode1/                    # çalışan iskelet
@@ -849,13 +880,13 @@ Uygulamaya başlamadan önce kişinin cevabı gereken noktalar. Her birinde öne
 
 | Karar | Öneri | Diğer seçenek |
 |---|---|---|
-| Ön yüz teknolojisi | React, TypeScript ve Vite; yönlendirme için tek kütüphane; stil için düz CSS ve değişkenler | Hazır bileşen kütüphanesi veya yardımcı sınıf tabanlı stil |
-| Bileşen kütüphanesi | Yok; `ui/` içinde az sayıda kendi bileşenimiz | Hazır bir kütüphane; hızlı başlar ama görünümü örnek ekrana uydurmak zorlaşır |
 | Hook ve araç dili | Python standart kütüphanesi | Node, Ponytail gibi |
 | Eklenti adı | `nightshift` kalır, sürüm 2.0.0 | Geliştirme süresince farklı ad |
 | Eski sürümün kodu | Geri yüklenmez; gerekirse geçmişten bakılır | Parçaları yeniden kullanılır |
 | Faz büyüklüğü | Bir feature bir faz | Daha büyük fazlar (daha hızlı, hata daha geç görülür) |
 | Bütçe tavanı | Kişi planda verir; varsayılanı ölçümden sonra belirlenir | Sabit varsayılan |
+
+Öneriyle ilerlenen ve kişinin değiştirebileceği kararlar: ön yüz React, TypeScript, Vite ve düz CSS ile yazıldı; hazır bileşen kütüphanesi yok.
 
 Verilmiş kararlar: işler tek çalışma ağacında, gece başına tek dalda, iş başına bir commit ile yürür. Üretilen dosyaları yalnız `ns.py` yeniler. İş sonunda yalnız ilgili testler koşar; tam denetim ve inceleme faz sonunda bir kez yapılır; revize döngüsü yoktur.
 
@@ -886,7 +917,10 @@ Doğrulanan:
 
 Doğrulanmayan:
 
-- Bu plandaki hiçbir skill dosyası henüz yazılmadı; yukarıdaki iki deneme dışında hiçbir adım denenmedi.
-- Ön yüz ve dağıtım için mimari belge henüz yok; bu plandaki düzen onların taslağıdır.
-- Arka uç denetimi yalnız sahte ağaçta ve sahte araçlarla denendi.
-- Kart boyutu, bütçe değerleri, "üç deneme" eşiği, soru sınırı ve inceleme sıklığı tahmindir; gerçek projelerde sayılarak düzeltilir.
+- Gerçek bir ürün bu akışla baştan sona yapılmadı. Deneme planı dört küçük işti.
+- Plan skill'i kişiyle karşılıklı bir oturumda denenmedi.
+- Saatler süren bir gece, bağlamın dolması ve yöneticinin kaldığı yerden devam etmesi denenmedi.
+- Bütçe ve süre tavanında durma gerçek koşuda denenmedi.
+- `.github/workflows/tests.yml` yeniden yazıldı ama GitHub üzerinde koşturulmadı.
+- Görünümün kalitesi makineyle denetlenmiyor; önizleme ve sayfa görüntüleri ertelendi.
+- Kart boyutu, "üç deneme" eşiği, soru sınırı ve faz büyüklüğü tahmindir; gerçek projelerde sayılarak düzeltilir.

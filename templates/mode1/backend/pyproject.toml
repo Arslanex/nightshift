@@ -1,0 +1,87 @@
+[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic-settings>=2.3",
+    "email-validator>=2.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "import-linter>=2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Katman yönü"
+type = "layers"
+containers = ["app"]
+layers = [
+    "main",
+    "interface",
+    "features | infra",
+    "domain",
+    "core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Feature'lar birbirini görmez"
+type = "independence"
+modules = ["app.features.*"]
+
+[[tool.importlinter.contracts]]
+name = "infra ve config yalnız main'den kurulur"
+type = "forbidden"
+source_modules = ["app.interface", "app.features", "app.domain", "app.core"]
+forbidden_modules = ["app.infra", "app.config"]
+
+[[tool.importlinter.contracts]]
+name = "infra config görmez"
+type = "forbidden"
+source_modules = ["app.infra"]
+forbidden_modules = ["app.config"]
+
+[[tool.importlinter.contracts]]
+name = "config uygulamadan hiçbir şey görmez"
+type = "forbidden"
+source_modules = ["app.config"]
+forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.core"]
+
+[[tool.importlinter.contracts]]
+name = "domain framework görmez"
+type = "forbidden"
+source_modules = ["app.domain"]
+forbidden_modules = ["sqlalchemy", "fastapi", "pydantic"]
+
+[[tool.importlinter.contracts]]
+name = "core yalnız şema tabanı için pydantic görür"
+type = "forbidden"
+source_modules = ["app.core"]
+forbidden_modules = ["sqlalchemy", "fastapi"]
+
+[[tool.importlinter.contracts]]
+name = "features ve interface veritabanı kütüphanesi görmez"
+type = "forbidden"
+source_modules = ["app.features", "app.interface"]
+forbidden_modules = ["sqlalchemy"]

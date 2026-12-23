@@ -6,27 +6,46 @@ on:
 permissions:
   contents: read
 jobs:
-  unit:
+  tool:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.10", "3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
       - name: git kimliği (testler geçici depo açar)
         run: |
           git config --global user.email "ci@example.invalid"
           git config --global user.name "ci"
           git config --global init.defaultBranch main
-      - name: kaynak denetimi
-        run: python3 scripts/lint.py
-      - name: birim testleri
+      - name: aracın testleri
         run: python3 -m unittest discover tests
-      - name: koruma öz-testleri
+      - name: kart boyutu (en çok 2 KB)
         run: |
-          python3 scripts/guard_bash.py --self-test
-          python3 scripts/guard_scope.py --self-test
-          python3 scripts/guard_read.py --self-test
+          for f in rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
+
+  skeleton:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: templates/mode1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: ortam ve yardımcı servisler
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait
+      - name: arka uç
+        run: |
+          (cd backend && uv sync --quiet)
+          ./backend/scripts/check.sh
+      - name: ön yüz
+        run: |
+          (cd frontend && npm ci)
+          ./frontend/scripts/check.sh
+      - name: dağıtım
+        run: ./deploy/scripts/check.sh

@@ -1,0 +1,29 @@
+# Yerel geliştirme: yalnız yardımcı servisler. Arka uç ve ön yüz yerelde doğrudan çalışır.
+#   docker compose --env-file .env -f deploy/compose.dev.yml up -d
+name: ${DEPLOY_PROJECT}-dev
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${DEPLOY_DB_USER}
+      POSTGRES_PASSWORD: ${DEPLOY_DB_PASSWORD}
+      POSTGRES_DB: ${DEPLOY_DB_NAME}
+    ports:
+      - "127.0.0.1:${DEPLOY_DB_PORT}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEPLOY_DB_USER} -d ${DEPLOY_DB_NAME}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mail:  # sahte posta kutusu: http://localhost:8025
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  db-data:

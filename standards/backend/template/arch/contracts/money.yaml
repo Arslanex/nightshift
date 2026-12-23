@@ -1,3 +1,0 @@
-contract: money
-rules:
-  rounding: half_up

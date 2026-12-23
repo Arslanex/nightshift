@@ -114,17 +114,20 @@ Her katman aynı altı soruyla anlatılır: nedir, ne zaman dokunulur, içinde n
 
 **Ne zaman dokunulur.** Ortama göre değişen bir değer gerekince: adres, anahtar, süre, klasör yolu.
 
-**İçinde ne durur.** `settings.py` içinde tek bir `Settings` sınıfı. Başlangıç alanları: `database_url`, SMTP ayarları, `from_email`, `editor_token`, log seviyesi.
+**İçinde ne durur.** `settings.py` içinde tek bir `Settings` sınıfı. Başlangıç alanları: `database_url`, SMTP ayarları, `from_email`, `editor_token`, `site_url`, log seviyesi.
+
+Ortam dosyası tektir ve proje kökündedir (`<proje>/.env`); `backend/` altında `.env` olmaz. Bir ayarın tek adı vardır: alan öneksiz ve küçük harfli, ortam anahtarı `APP_` önekli ve büyük harflidir (`database_url` ↔ `APP_DATABASE_URL`). Eşleme `Settings` içinde bir kez tanımlanır (`env_prefix="APP_"`). Kök `.env` kuralları: [deploy.md](deploy.md).
 
 **Nasıl eklenir.**
 
 1. Alan, tipi ve varsayılanıyla `Settings`'e yazılır.
-2. Aynı ad `.env.example` dosyasına örnek değerle eklenir.
+2. Aynı ad, `APP_` önekiyle kök `.env.example` dosyasına örnek değerle eklenir.
 3. `main.py` değeri okur ve ihtiyacı olan adaptöre parametre olarak verir.
 
 **Kurallar.**
 
-- `Settings` süreç başında bir kez, `main.py` içinde kurulur. `config`'i yalnız `main.py` import eder.
+- `Settings` süreç başında bir kez, `main.py` içinde kurulur. `config`'i yalnız `main.py` import eder. Tek istisna migration sürecinin giriş noktasıdır: `infra/database/migrations/env.py`, `main.py` gibi ayarı kendisi okur.
+- `config` uygulamadan hiçbir şey import etmez; bu bir sözleşmeyle denetlenir.
 - Koda gömülü adres, anahtar veya klasör yolu olmaz.
 - Secret'ın varsayılanı olmaz; eksikse uygulama açılmaz. Secret loglanmaz.
 
@@ -356,6 +359,8 @@ Uçlar:
 
 **İçinde ne durur.** `create_app(settings=None, mailer=None)`: `Settings` okunur, engine ve mailer bir kez oluşturulur, UoW fabrikası `app.state` üzerine konur, router'lar eklenir. Süreç `uvicorn app.main:create_app --factory` ile başlar.
 
+`create_app()` çağrıldığında hiçbir bağlantı açılmaz; veritabanı bağlantısı ilk sorguda kurulur. Böylece API sözleşmesi (`create_app().openapi()`) sunucu ve veritabanı olmadan üretilebilir; ön yüzün tipleri buradan gelir.
+
 **Nasıl eklenir.** Adaptör burada ayarıyla birlikte kurulur ve ihtiyacı olan kapıya `app.state` üzerinden verilir.
 
 **Kurallar.**
@@ -363,7 +368,7 @@ Uçlar:
 - `infra` ve `config`'i yalnız `main.py` import eder.
 - `settings` verilmezse ortamdan okunur. Test aynı fabrikayı kendi ayarı ve sahte mailer ile çağırır.
 - İstek verisi süreç ömürlü nesnede tutulmaz. UoW her istek için yeniden üretilir.
-- Başlangıçta `send_pending` bir kez çalışır; yarıda kalmış gönderim böylece tamamlanır.
+- Başlangıçta (uygulamanın `lifespan` adımında) `send_pending` bir kez çalışır; yarıda kalmış gönderim böylece tamamlanır. Çalışamazsa loglanır ve satırlar `pending` kalır.
 
 **Örnek.**
 
@@ -455,7 +460,7 @@ Bilinen sınırlar:
 
 - Dışarıdan gelen her veri In şemasında doğrulanır ve normalize edilir.
 - Abone olma ucu, adres zaten kayıtlı olsa da aynı cevabı döner. Aksi halde uç, bir adresin abone olup olmadığını herkese söyler.
-- Editör uçları `editor_token` ayarıyla korunur; karşılaştırma `secrets.compare_digest` ile yapılır. Kullanıcı tablosu ve rol yoktur.
+- Editör uçları `editor_token` ayarıyla korunur. Belirteç `Authorization: Bearer <belirteç>` başlığıyla gelir; karşılaştırma `secrets.compare_digest` ile yapılır. Kullanıcı tablosu ve rol yoktur.
 - Abonelikten çıkış e-posta adresiyle değil, aboneye özel rastgele `unsubscribe_token` ile yapılır. Aksi halde herkes herkesi çıkarabilir.
 - Out şeması yalnız gösterilecek alanı taşır. Abone e-postası ve belirteç herkese açık cevapta yer almaz.
 - Taslak bülten ziyaretçiye "bulunamadı" olarak döner; varlığı belli edilmez.
@@ -563,7 +568,8 @@ Her kuralın denetlendiği bir yer vardır:
 | Import yönü, feature izolasyonu, framework yasağı | `import-linter` sözleşmesi | `backend/pyproject.toml` |
 | Açılmayan adlar, ortam değişkeni, HTTP durumu, şema tabanı, commit yeri | Metin araması | `backend/scripts/check.sh` |
 | Migration geçmişi tek uçlu | `alembic heads` | `backend/scripts/check.sh` |
-| In/Out sözleşmesi, gizli alan, hata biçimi | Test | `tests/api/test_contract.py` |
+| Her feature için geçerli sözleşme: fazla alan reddi, hata biçimi, gizli alan | Test | `tests/api/test_contract.py` |
+| Bir Out'un alan listesi | Test | `tests/api/test_<feature>.py` |
 | Editör koruması, taslağın görünmemesi, tekrar gönderilmeme | Test | `tests/api/` |
 | Domain kuralları | Test | `tests/rules/` |
 | Veritabanı değişmezleri | Kısıt | `infra/database/migrations/` |
@@ -590,8 +596,7 @@ containers = ["app"]
 layers = [
     "main",
     "interface",
-    "features",
-    "infra",
+    "features | infra",
     "domain",
     "core",
 ]
@@ -612,6 +617,12 @@ name = "infra config görmez"
 type = "forbidden"
 source_modules = ["app.infra"]
 forbidden_modules = ["app.config"]
+
+[[tool.importlinter.contracts]]
+name = "config uygulamadan hiçbir şey görmez"
+type = "forbidden"
+source_modules = ["app.config"]
+forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.core"]
 
 [[tool.importlinter.contracts]]
 name = "domain framework görmez"
@@ -636,48 +647,18 @@ forbidden_modules = ["sqlalchemy"]
 
 Bütün denetimler tek dosyadadır: `backend/scripts/check.sh`. Yazan kişi veya ajan işi bitirmeden önce bunu çalıştırır; CI aynı dosyayı çağırır. Ayrı bir CI kuralı yazılmaz.
 
-```bash
-#!/usr/bin/env bash
-# Mimari denetim: tek komut. Yerelde ve CI'da aynı dosya çalışır.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+Betik üç biçimde çalışır:
 
-fail=0
-none() {  # arama sonuç dönerse kural ihlalidir
-  local ad="$1"; shift
-  local rc=0
-  "$@" || rc=$?
-  case "$rc" in
-    0) echo "İHLAL: $ad"; fail=1 ;;
-    1) ;;
-    *) echo "HATA: '$ad' denetimi çalışmadı"; fail=1 ;;
-  esac
-}
-py() { grep -rnE --include='*.py' "$@"; }
+| Komut | Ne yapar |
+|---|---|
+| `scripts/check.sh` | Tam denetim: import sözleşmeleri, yapı aramaları, migration geçmişi, bütün testler |
+| `scripts/check.sh --static` | Yalnız mimari denetim; veritabanı gerekmez, bir saniyenin altında |
+| `scripts/check.sh <test...>` | Mimari denetim ve yalnız verilen testler |
 
-lint-imports
+Betiğin kendisi iskelettedir: `templates/mode1/backend/scripts/check.sh`. Yapı aramaları şunlardır: ortam değişkeni `config` dışında okunmaz; açılmayan adlar yoktur; HTTP durumu `interface` dışında seçilmez; şema ortak tabandan türer; commit UoW ve servis dışında çağrılmaz; `backend/` altında `.env` yoktur; migration geçmişi tek uçludur (`alembic heads`).
 
-none "ortam değişkeni config dışında okunuyor" \
-  py "os\.environ|getenv" src/app --exclude-dir=config
-none "açılmayan ad kullanılmış" \
-  bash -c 'find src/app \( -name utils.py -o -name helpers.py -o -name "*_service.py" \
-    -o -type d \( -name helpers -o -name common -o -name shared -o -name lib \) \) | grep .'
-none "HTTP durumu interface dışında seçiliyor" \
-  py "HTTPException|status_code" src/app/features src/app/domain
-none "şema ortak tabandan türemiyor" \
-  py "BaseModel" src/app/features src/app/interface
-none "commit UoW ve servis dışında çağrılıyor" \
-  py "\.commit\(" src/app/infra/database/repos.py src/app/interface
 
-if [ "$(alembic heads | wc -l)" -ne 1 ]; then
-  echo "İHLAL: migration geçmişi tek uçlu değil"; fail=1
-fi
-
-[ "$fail" -eq 0 ] || exit 1
-pytest
-```
-
-Betik yalnız `grep` ve `find` kullanır; ek araç gerektirmez. Bir arama çalışamazsa (örneğin dizin yoksa) sessizce geçmez, hata sayılır.
+Yapı aramaları yalnız `grep` ve `find` kullanır. Bir arama çalışamazsa (örneğin dizin yoksa) sessizce geçmez, hata sayılır. Aramalar metne bakar: yorum satırındaki bir eşleşme de ihlal sayılır.
 
 Yeni bir kural eklenince önce bu tabloya ve betiğe yazılır. Makineyle denetlenemeyen kural, incelemede bakılacaklar listesine eklenir; belgede öylece bırakılmaz.
 
@@ -697,7 +678,7 @@ backend/
 ├── alembic.ini                          # migration aracının ayarı
 ├── scripts/
 │   └── check.sh                         # bütün mimari denetimler ve testler; tek komut
-├── .env.example                         # Settings'teki her alanın adı ve örnek değeri
+├── Dockerfile
 │
 ├── src/
 │   └── app/
@@ -732,7 +713,7 @@ backend/
 │       │   │   ├── repos.py             # SqlIssueRepository, SqlSubscriberRepository, SqlDeliveryRepository
 │       │   │   ├── uow.py               # SqlUnitOfWork
 │       │   │   └── migrations/
-│       │   │       ├── env.py
+│       │   │       ├── env.py           # migration sürecinin giriş noktası; ayarı kendisi okur
 │       │   │       └── versions/
 │       │   │           └── 0001_init.py # issues, subscribers, deliveries ve tekillik kısıtları
 │       │   └── email/
@@ -771,9 +752,11 @@ backend/
         ├── test_issues.py               # taslak görünmez, editör koruması, liste sınırı
         ├── test_subscribers.py          # aynı cevap, tek satır, belirteçle çıkış
         ├── test_delivery.py             # yalnız aktif aboneye, tekrar çalışınca tekrar göndermez
-        └── test_contract.py             # fazla alan reddi, hata biçimi, cevapta gizli alan yok
+        └── test_contract.py             # her feature için geçerli: fazla alan reddi, hata biçimi, gizli alan yok
 ```
 
 Sayım: `__init__.py` ve migration dosyaları hariç 22 uygulama dosyası, 7 test dosyası.
+
+Bu ağacın çalışan hali `templates/mode1/backend/` altındadır; bu belgedeki kod örnekleri oradan alınır. Ortam dosyası (`.env`, `.env.example`) `backend/` altında değil, proje kökündedir.
 
 Bu ağaçta bilerek olmayanlar: `workers/`, `modules/`, `interface/cli/`, `interface/http/webhooks/`, `interface/http/ws/`, `bootstrap.py`, `infra/storage/`, feature içinde `deps.py`, `errors.py`, `rules.py`, `ports.py`. Her birinin tetikleyicisi [Ne zaman ne eklenir](#ne-zaman-ne-eklenir) tablosundadır.

@@ -8,7 +8,7 @@
     {
       "name": "nightshift",
       "source": "./",
-      "description": "Şekillendir, planla, yaz, doğrula: fazlı plan, mimari haritası ve rol tabanlı iş akışı."
+      "description": "Akşam planla, gece yazdır, sabah raporu oku (Mode 1)."
     }
   ]
 }

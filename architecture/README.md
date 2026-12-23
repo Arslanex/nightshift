@@ -103,5 +103,7 @@ Her modda aynı olanlar:
 | Durum | Dosya |
 |---|---|
 | Tek ürün, az iş | [mode1.md](mode1.md) |
+| Mode 1 ön yüzü | [mode1-frontend.md](mode1-frontend.md) |
+| Proje düzeni, kök `.env`, dağıtım | [deploy.md](deploy.md) |
 | Müşteri / kurum başına ayrı yapı | [mode2.md](mode2.md) |
 | Tüm müşteriler aynı yapıda | [mode3.md](mode3.md) |

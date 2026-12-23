@@ -1,0 +1,340 @@
+"""ns.py: sıra, kapılar ve plan denetimi. Gerçek denetimler yerine sahte sonuçlar kullanılır."""
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import ns  # noqa: E402
+
+JOB = "id: {id}\narea: {area}\nphase: {phase}\n{extra}scenario: diğer\ntouches: {area}/src/\ntests: {tests}\n\n## Amaç\nDeneme.\n"
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.old = Path.cwd()
+        os.chdir(self.root)
+        ns.cmd_init(Namespace(dir=str(self.root), no_install=True))
+        for name, pairs in {
+            "project.md": {"TODO: ne yapar, kim kullanır, hangi işler var": "Bülten.", "TODO: giriş yapan kullanıcı, rol veya birden fazla kurum var mı? Varsa Mode 1'e sığmaz.": "Yok.", "TODO: arayüz dili ve hitap biçimi": "Türkçe."},
+            "data.md": {"TODO: her kayıt için alanlar, durumlar ve kurallar": "Issue."},
+            "design/design.md": {"TODO: tek-sutun, ust-gezinme veya yan-menu; ziyaretçi ve yönetim için ayrı olabilir": "tek-sutun", "TODO: en çok beş madde; örnek ekranlardan alınanlar dahil": "- sade"},
+        }.items():
+            path = self.root / ".nightshift" / name
+            text = path.read_text()
+            for a, b in pairs.items():
+                self.assertIn(a, text)
+                text = text.replace(a, b)
+            path.write_text(text)
+        self.results = {"static": (0, ""), "tests": (0, ""), "full": (0, "")}
+        self.ran = []
+        ns.regenerate = lambda root: (0, "")
+        ns.ensure_db = lambda root: None
+        ns.run_static = lambda root, area: self.results["static"]
+        ns.run_tests = lambda root, area, tests: (self.ran.append((area, tests)), self.results["tests"])[1]
+        ns.run_full = lambda root, area, smoke: self.results["full"]
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.tmp.cleanup()
+
+    def job(self, jid, area="backend", phase="a", depends="", tests="bir test", extra=""):
+        extra += f"depends: {depends}\n" if depends else ""
+        (self.root / ".nightshift/jobs" / f"{jid}-is.md").write_text(JOB.format(id=jid, area=area, phase=phase, extra=extra, tests=tests))
+
+    def run_ns(self, fn, **kwargs):
+        out, code = io.StringIO(), 0
+        with contextlib.redirect_stdout(out):
+            try:
+                fn(Namespace(**kwargs))
+            except SystemExit as exc:
+                code = exc.code or 0
+        return code, out.getvalue()
+
+    def approve(self):
+        code, out = self.run_ns(ns.cmd_approve)
+        self.assertEqual(code, 0, out)
+
+    def write(self, rel, text="x\n"):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def work(self, area="backend", name="a"):
+        ext = "py" if area == "backend" else "tsx"
+        self.write(f"{area}/src/{name}.{ext}")
+        self.write(f"{area}/tests/test_{name}.py" if area == "backend" else f"{area}/tests/{name}.test.tsx")
+
+    def status(self, jid):
+        return ns.load_state(self.root)["jobs"][jid]["status"]
+
+
+class PlanCheck(Project):
+    def test_bos_form_eksikleri_adiyla_soyler(self):
+        root = Path(tempfile.mkdtemp()).resolve()
+        with contextlib.redirect_stdout(io.StringIO()):
+            ns.cmd_init(Namespace(dir=str(root), no_install=True))
+        problems = ns.plan_problems(root)
+        self.assertIn("project.md: 'Ürün' bölümü boş", problems)
+        self.assertIn("jobs/: hiç iş yok", problems)
+
+    def test_tam_plan_gecer(self):
+        self.job("01")
+        self.assertEqual(ns.plan_problems(self.root), [])
+
+    def test_is_kaydi_eksikleri(self):
+        self.job("01", depends="09")
+        (self.root / ".nightshift/jobs/02-is.md").write_text("id: 02\narea: mobil\n\nTODO\n")
+        problems = "\n".join(ns.plan_problems(self.root))
+        for expected in ("depends '09' diye bir iş yok", "area 'mobil' geçersiz", "'touches' alanı yok", "'tests' alanı yok", "iş tanımı boş"):
+            self.assertIn(expected, problems)
+
+    def test_dongulu_bagimlilik(self):
+        self.job("01", depends="02")
+        self.job("02", depends="01")
+        self.assertIn("bağımlılık döngüsü", "\n".join(ns.plan_problems(self.root)))
+
+    def test_sayfa_kaydi_eksikleri(self):
+        self.job("01")
+        self.write(".nightshift/design/pages/x.md", "route: /x\naudience: ziyaretçi\nlayout: iki-sutun\nfeature: x\ndata: GET /x → XOut\nshared: Hero\n\n## Amaç\nx\n")
+        problems = "\n".join(ns.plan_problems(self.root))
+        for expected in ("layout 'iki-sutun' geçersiz", "'GET /x' ucu ne iskelette var", "'Hero' ortak bileşen listesinde", "bu sayfayı yazan bir iş yok"):
+            self.assertIn(expected, problems)
+
+    def test_iskeletteki_uc_ve_bilesen_kabul_edilir(self):
+        self.job("01", area="frontend", extra="reads: design/pages/x.md\n")
+        self.write(".nightshift/design/pages/x.md", "route: /x\naudience: ziyaretçi\nlayout: tek-sutun\nfeature: issues\ndata: GET /issues → IssueListOut\nshared: PageHeader\n\n## Amaç\nx\n")
+        self.assertEqual(ns.plan_problems(self.root), [])
+
+    def test_ornegi_olmayan_ortam_anahtari(self):
+        self.job("01", extra="waits: APP_YOK\n")
+        self.assertIn("waits 'APP_YOK', .env.example içinde yok", "\n".join(ns.plan_problems(self.root)))
+
+    def test_onaysiz_plan_gece_baslatmaz(self):
+        self.job("01")
+        code, out = self.run_ns(ns.cmd_next)
+        self.assertEqual(code, 1)
+        self.assertIn("NOT_APPROVED", out)
+
+    def test_eksik_plan_onaylanmaz(self):
+        self.assertEqual(self.run_ns(ns.cmd_approve)[0], 1)
+
+
+class Queue(Project):
+    def test_is_yesil_kapanir_ve_commit_atilir(self):
+        self.job("01")
+        self.approve()
+        self.assertIn("JOB 01", self.run_ns(ns.cmd_next)[1])
+        self.assertTrue(ns.git(self.root, "branch", "--show-current").startswith("nightshift/"))
+        self.work()
+        code, out = self.run_ns(ns.cmd_done, id="01")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.status("01"), "bitti")
+        self.assertIn("01: is", ns.git(self.root, "log", "--oneline", "-1"))
+        self.assertEqual(ns.changed_files(self.root), [])
+
+    def test_kirli_agacta_gece_baslamaz(self):
+        self.job("01")
+        self.approve()
+        self.write("yabanci.txt")
+        code, out = self.run_ns(ns.cmd_next)
+        self.assertEqual(code, 1)
+        self.assertIn("temiz değil", out)
+
+    def test_yarida_kalan_is_yeniden_gelir(self):
+        self.job("01")
+        self.job("02")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.assertIn("JOB 01", self.run_ns(ns.cmd_next)[1])
+
+    def test_kapsam_disi_korunan_ve_testsiz_is_kirmizi(self):
+        self.job("01")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.write("backend/src/a.py")
+        self.write("frontend/src/b.tsx")
+        self.write("backend/scripts/check.sh", "# gevşet\n")
+        code, out = self.run_ns(ns.cmd_done, id="01")
+        self.assertEqual(code, 1)
+        self.assertIn("frontend/src/b.tsx → işin yazma alanı dışında", out)
+        self.assertIn("backend/scripts/check.sh → korunan dosya", out)
+        self.assertIn("TEST: bu iş test yazmadı", out)
+
+    def test_uretilen_dosyaya_elle_yazilmaz(self):
+        self.assertIn("üretilen", ns.protected_reason("frontend/src/api/schema.d.ts"))
+        self.assertIn("korunan", ns.protected_reason(".nightshift/design/tokens.json"))
+        self.assertIsNone(ns.protected_reason("backend/src/app/main.py"))
+
+    def test_uc_denemede_engel_ve_geri_alma(self):
+        self.job("01")
+        self.job("02", depends="01")
+        self.job("03", phase="b")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.results["tests"] = (1, "FAILED test_a")
+        for attempt in (1, 2, 3):
+            self.work()
+            code, out = self.run_ns(ns.cmd_done, id="01")
+            self.assertEqual(code, 1)
+            self.assertIn("BLOCKED" if attempt == 3 else "RED", out)
+        self.assertEqual(self.status("01"), "engelli")
+        self.assertEqual(ns.changed_files(self.root), [])  # yarım değişiklik geri alındı
+        self.assertIn("JOB 03", self.run_ns(ns.cmd_next)[1])  # bağımsız faz devam eder
+        self.assertEqual(self.status("02"), "atlandı")
+
+    def test_degeri_olmayan_anahtar_isi_bekletir(self):
+        with (self.root / ".env.example").open("a") as f:
+            f.write("APP_STORAGE_KEY=\n")
+        self.job("01", extra="waits: APP_STORAGE_KEY\n")
+        self.job("02", phase="b")
+        self.approve()
+        self.assertIn("JOB 02", self.run_ns(ns.cmd_next)[1])
+        self.assertEqual(self.status("01"), "kişiyi bekliyor")
+
+    def test_durum_yalniz_ileri_gider(self):
+        self.job("01")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.work()
+        self.run_ns(ns.cmd_done, id="01")
+        self.assertEqual(self.run_ns(ns.cmd_done, id="01")[0], 1)  # biten iş yeniden kapatılamaz
+
+
+class RelatedTests(Project):
+    def touch(self, *paths):
+        for p in paths:
+            self.write(p)
+
+    def test_feature_dosyasi_o_featurein_var_olan_testlerini_kosar(self):
+        self.touch("backend/tests/api/test_issues.py", "backend/tests/api/test_subscribers.py")
+        picked = ns.related_tests(self.root, "backend", ["backend/src/app/features/issues/service.py"])
+        self.assertEqual(picked, ["tests/api/test_issues.py"])
+
+    def test_ortak_katman_alanin_butun_testlerini_kosar(self):
+        for path in ("backend/src/app/domain/issue.py", "backend/src/app/infra/database/repos.py", "backend/tests/conftest.py"):
+            self.assertIsNone(ns.related_tests(self.root, "backend", [path]))
+        self.assertIsNone(ns.related_tests(self.root, "frontend", ["frontend/src/ui/Button.tsx"]))
+
+    def test_yeni_test_dosyasi_ve_esleme(self):
+        self.touch("frontend/tests/pages/issue-list.test.tsx", "frontend/tests/features/issues/x.test.tsx")
+        self.assertEqual(ns.related_tests(self.root, "frontend", ["frontend/src/pages/issue-list.tsx"]), ["tests/pages/issue-list.test.tsx"])
+        self.assertEqual(ns.related_tests(self.root, "frontend", ["frontend/src/features/issues/api.ts"]), ["tests/features/issues/x.test.tsx"])
+
+    def test_eslemesi_olmayan_dosya_butun_testleri_kosar(self):
+        self.assertIsNone(ns.related_tests(self.root, "frontend", ["frontend/src/pages/yeni.tsx"]))
+
+    def test_baska_alanin_dosyasi_sayilmaz(self):
+        self.assertEqual(ns.related_tests(self.root, "backend", ["frontend/src/pages/yeni.tsx"]), [])
+
+
+class Phases(Project):
+    def finish(self, jid, area="backend", name=None):
+        self.assertIn(f"JOB {jid}", self.run_ns(ns.cmd_next)[1])
+        self.work(area, name or f"f{jid}")
+        code, out = self.run_ns(ns.cmd_done, id=jid)
+        self.assertEqual(code, 0, out)
+
+    def test_yesil_faz_bir_kez_incelenir_ve_bulgu_tek_duzeltme_isi_olur(self):
+        self.job("01")
+        self.job("02", area="frontend", phase="b", depends="01")
+        self.approve()
+        self.finish("01")
+        self.assertIn("PHASE_END a", self.run_ns(ns.cmd_next)[1])
+        self.assertIn("REVIEW a", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+        findings = self.root / "bulgu.txt"
+        findings.write_text("1. a.py:1 — boş girdi → hata.")
+        self.assertIn("FIX 03", self.run_ns(ns.cmd_review, phase="a", findings=str(findings))[1])
+        findings.unlink()
+        self.finish("03", name="duzeltme")
+        self.assertIn("PHASE_END a", self.run_ns(ns.cmd_next)[1])
+        out = self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1]
+        self.assertIn("CLOSED a: yeşil", out)  # ikinci inceleme yok
+        self.assertNotIn("REVIEW", out)
+        self.assertIn("JOB 02", self.run_ns(ns.cmd_next)[1])  # bağlı faz başlar
+
+    def test_bulgusuz_inceleme_fazi_kapatir(self):
+        self.job("01")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_phase, phase="a", no_review=False)
+        self.assertIn("CLOSED a: yeşil", self.run_ns(ns.cmd_review, phase="a", findings="yok")[1])
+        self.assertIn("DONE", self.run_ns(ns.cmd_next)[1])
+
+    def test_kirmizi_faz_bagli_fazi_durdurur_bagimsizi_durdurmaz(self):
+        self.job("01")
+        self.job("02", area="frontend", phase="b", depends="01")
+        self.job("03", phase="c")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.results["full"] = (1, "test_baska FAILED")
+        self.assertIn("FIX 04", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+        self.finish("04", name="duzeltme")
+        self.run_ns(ns.cmd_next)
+        self.assertIn("CLOSED a: kırmızı", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+        self.assertIn("JOB 03", self.run_ns(ns.cmd_next)[1])
+        self.assertEqual(self.status("02"), "atlandı")
+
+    def test_rapor_depoyla_ortusur(self):
+        self.job("01")
+        self.job("02", phase="b")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_phase, phase="a", no_review=True)
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_block, id="02", reason="tanım çelişkili")
+        report = self.run_ns(ns.cmd_report)[1]
+        commit = ns.load_state(self.root)["jobs"]["01"]["commit"]
+        self.assertIn("1 iş bitti, 1 engelli", report)
+        self.assertIn(commit, report)
+        self.assertIn(commit, ns.git(self.root, "log", "--oneline"))
+        self.assertIn("tanım çelişkili", report)
+
+
+class Hooks(Project):
+    def hook(self, name, event):
+        p = subprocess.run([sys.executable, str(ns.PLUGIN / "hooks" / name)], input=__import__("json").dumps(event), capture_output=True, text=True)
+        return p.stdout
+
+    def test_nightshift_olmayan_projede_hicbir_sey_eklenmez(self):
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(self.hook("inject.py", {"cwd": empty, "hook_event_name": "SessionStart"}), "")
+            self.assertEqual(self.hook("guard.py", {"cwd": empty, "tool_input": {"file_path": f"{empty}/a.py"}}), "")
+
+    def test_etkin_isin_alanina_gore_kart_gelir(self):
+        self.job("01", area="frontend")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        out = self.hook("inject.py", {"cwd": str(self.root), "hook_event_name": "SubagentStart"})
+        self.assertIn("Ön yüz kartı", out)
+        self.assertNotIn("Arka uç kartı", out)
+
+    def test_etkin_is_yokken_yazma_engellenmez_varken_kapsam_korunur(self):
+        self.job("01")
+        target = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / "backend/scripts/check.sh")}}
+        self.assertEqual(self.hook("guard.py", target), "")  # plan aşaması: kişi değiştirebilir
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.assertIn('"deny"', self.hook("guard.py", target))
+        outside = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / "frontend/src/x.tsx")}}
+        self.assertIn("yazma alanı dışında", self.hook("guard.py", outside))
+        inside = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / "backend/src/app/x.py")}}
+        self.assertEqual(self.hook("guard.py", inside), "")
+
+    def test_kartlar_iki_kb_gecmez(self):
+        for card in (ns.PLUGIN / "rules").glob("*.md"):
+            self.assertLessEqual(len(card.read_bytes()), 2048, card.name)
+
+
+if __name__ == "__main__":
+    unittest.main()
