@@ -156,13 +156,13 @@ Her tablo bu iki türden biridir; üçüncü tür yoktur.
 | Tür | Tablolar | Koruma |
 |---|---|---|
 | **Tenant tablosu** | `contacts`, `deals`, `tasks` ve ürüne eklenen her iş tablosu | `tenant_id` zorunlu; RLS açık ve zorlanmış; politika var |
-| **Platform tablosu** | `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs` | RLS yok. Tenant bilinmeden okunmaları gerekir. |
+| **Platform tablosu** | `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `login_attempts`, `email_links` | RLS yok. Tenant bilinmeden okunmaları gerekir. |
 
 Platform tablolarının listesi kapalıdır ve `tests/isolation/test_rls_catalog.py` içinde adıyla yazılıdır. Listede olmayan her tablo RLS taşımak zorundadır; test bunu veritabanı kataloğundan okur. Yeni bir tabloyu platform listesine eklemek incelemede ayrıca sorulan bir karardır.
 
 Platform tablolarında üçüncü kapı yoktur. Bunun için iki kural vardır:
 
-- Platform tablosunun repo'sunda parametresiz liste metodu olmaz. Her metot bir anahtar alır: `user_id`, `token_hash` veya `tenant_id`.
+- Platform tablosunun repo'sunda parametresiz liste metodu olmaz. Her metot bir anahtar alır: `user_id`, `token_hash` veya `tenant_id`. İki istisna yalnız kurum listesidir ve HTTP'ye açılmaz: worker için `list_active_ids`, komut satırı için `list_all`.
 - Bu yüzden platform tablosunun deposu `Repository[M]`'tan değil, `PlatformRepository[M]`'tan türer. O tabanda dışarıya açık `get`, `list`, `count` yoktur; yalnız `add`, `delete` ve alt sınıfın kullandığı korumalı `_first(*where)`, `_list(*where)` vardır. Koşulsuz okuma yazılamaz; her açık metot anahtarını kendisi ister. `Repository[M]` yalnız RLS taşıyan tenant tablolarında kullanılır; orada koşulsuz okumayı politika süzer.
 - Tenant içinden kullanılan platform repo'su (`uow.members`, `uow.invitations`) tenant kimliğini çağrıdan değil, UoW kurulurken alır. Servis başka tenant'ın kimliğini veremez.
 
@@ -231,7 +231,7 @@ await session.execute(
 | `UnitOfWork` | Bir tenant | Tenant içindeki bütün use case'ler | Tenant tabloları; o tenant'a bağlı platform repo'ları (`tenant`, `members`, `invitations`); `jobs.add` |
 | `PlatformUnitOfWork` | Yok | Tenant bilinmeden çalışan az sayıda use case | Yalnız platform tabloları. Tenant tablosu repo'su taşımaz. |
 
-`PlatformUnitOfWork` alabilen use case'ler sayılıdır: `features/auth`, `features/tenants` ve `features/members` içindekiler. Onu üretip verenler de sayılıdır: `interface/http/deps.py`, `interface/cli/` ve `workers/loop.py`. Liste `scripts/check.sh` içinde denetlenir.
+`PlatformUnitOfWork` alabilen use case'ler sayılıdır: `features/auth`, `features/tenants`, `features/members` ve kuyruğun bakımını yapan `features/jobs` içindekiler. Onu üretip verenler de sayılıdır: `interface/http/deps.py`, `interface/cli/` ve `workers/loop.py`. Liste `scripts/check.sh` içinde denetlenir.
 
 Servis UoW'yu kendisi kurmaz ve tenant seçmez. Kapı, `Actor`'daki tenant ile kurulmuş UoW'yu verir:
 
@@ -347,9 +347,9 @@ Her katman aynı altı soruyla anlatılır: nedir, ne zaman dokunulur, içinde n
 
 | Dosya | İçerik |
 |---|---|
-| `tenant.py` | `Tenant` (`id`, `name`, `status`: `active` / `suspended` / `closed`); `TenantRepository` |
-| `user.py` | `User` (`id`, `email`, `name`, `password_hash`, `active`, `email_verified_at`), `Session` (`id`, `user_id`, `tenant_id`, `token_hash`, `expires_at`); `UserRepository`, `SessionRepository` |
-| `membership.py` | `Membership` (`id`, `tenant_id`, `user_id`, `role`, `version`), `Role` (`sales`, `manager`, `admin`), `Invitation` (`id`, `tenant_id`, `email`, `role`, `token_hash`, `expires_at`, `accepted_at`); `MembershipRepository`, `InvitationRepository` |
+| `tenant.py` | `Tenant` (`id`, `name`, `status`: `active` / `suspended`); `TenantRepository` |
+| `user.py` | `User` (`id`, `email`, `name`, `password_hash`, `created_at`), `Session` (`user_id`, `tenant_id`, `token_hash`, `expires_at`); `UserRepository`, `SessionRepository` |
+| `membership.py` | `Membership` (`id`, `tenant_id`, `user_id`, `role`, `version`), `Role` (`sales`, `manager`, `admin`), `Invitation` (`id`, `tenant_id`, `email`, `role`, `created_at`, `sent_at`); `MembershipRepository`, `InvitationRepository` |
 | `contact.py` | `Contact` (`id`, `tenant_id`, `name`, `email`, `owner_id`, `archived_at`, `version`); `ContactRepository` |
 | `deal.py` | `Deal` (`id`, `tenant_id`, `contact_id`, `owner_id`, `stage`, `amount`, `currency`, `version`), `Stage`, geçiş tablosu, `StageTotal`; `DealRepository` |
 | `task.py` | `Task` (`id`, `tenant_id`, `title`, `assignee_id`, `due_at`, `done_at`, `reminded_at`, `version`); `TaskRepository` |
@@ -396,7 +396,7 @@ class Deal(TenantMixin, Base):
 - Her model sınıfının aynı dosyada depo sınıfı vardır.
 - `tenant_id` kaydın parçasıdır; `access.py` onu kayıttan okur. Tenant tablosunun kaydı `TenantMixin`'den türer; sütun boş olamaz.
 - Kayıtlar birbirini kimlikle gösterir. İç içe nesne taşımaz.
-- Hata fırlatmayan metot yazılmaz. Yalnız bir alan atanacaksa servis atar: `invitation.accepted_at = utcnow()`.
+- Hata fırlatmayan metot yazılmaz. Yalnız bir alan atanacaksa servis atar: `invitation.sent_at = utcnow()`.
 - Kayıt ikinci bir sınıfta yeniden tanımlanmaz.
 - Tablo olmayan değer (`StageTotal`) düz sınıf olarak durur.
 - `access.py` saf fonksiyonlardan oluşur ve aynı kayıt sınıflarını okur.
@@ -508,10 +508,9 @@ Dış servis için sözleşme `ports.py`'ye, gerçek uygulaması `infra/<teknolo
 
 | Tür | Feature | Use case'ler | UoW |
 |---|---|---|---|
-| Platform | `auth` | `register`, `verify_email`, `login`, `logout`, `resolve_user`, `resolve_actor`, `switch_tenant` | `PlatformUnitOfWork` |
-| Platform | `tenants` | `create`, `list_mine`, `suspend`, `resume` | `PlatformUnitOfWork` |
-| | | `get`, `rename` | `UnitOfWork` |
-| Platform | `members` | `accept_invitation` | `PlatformUnitOfWork` |
+| Platform | `auth` | `request_link`, `complete_signup`, `reset_by_link`, `login`, `logout`, `change_password`, `resolve_user`, `resolve_actor`, `switch_tenant` | `PlatformUnitOfWork` |
+| Platform | `tenants` | `create`, `list_mine`, `list_all`, `set_status` | `PlatformUnitOfWork` |
+| Platform | `members` | `list_my_invitations`, `accept_invitation` | `PlatformUnitOfWork` |
 | | | `invite`, `list`, `set_role`, `remove` | `UnitOfWork` |
 | Ürün | `contacts` | `create`, `update`, `archive`, `get`, `list` | `UnitOfWork` |
 | Ürün | `deals` | `create`, `change_stage`, `reassign`, `get`, `list` | `UnitOfWork` |
@@ -543,19 +542,18 @@ Tenant bilinmeden çalışan use case `Actor` almaz; `user_id` ve `PlatformUnitO
 
 ```python
 async def accept_invitation(
-    data: AcceptInvitationIn, user_id: str, uow: PlatformUnitOfWork
-) -> MembershipOut:
+    invitation_id: str, user_id: str, uow: PlatformUnitOfWork
+) -> None:
     async with uow:
         user = await uow.users.get(user_id)
-        invitation = await uow.invitations.by_token_hash(token_hash(data.token))
-        if invitation is None or not invitation.usable_by(user.email, utcnow()):
-            raise InvitationInvalid()
-        membership = uow.memberships.add(
+        invitation = await uow.invitations.lock_for_email(invitation_id, user.email)
+        if invitation is None or not invitation.is_valid(utcnow()):
+            raise InvitationNotFound()  # başkasının daveti ile olmayan davet aynı cevabı verir
+        await uow.memberships.add_if_new(
             Membership(id=new_id(), tenant_id=invitation.tenant_id, user_id=user.id, role=invitation.role)
         )
-        invitation.accepted_at = utcnow()
+        await uow.invitations.delete(invitation)
         await uow.commit()
-    return MembershipOut.model_validate(membership)
 ```
 
 **Nasıl eklenir.** Yeni bir use case için:
@@ -615,8 +613,8 @@ API uçları üç düzeydedir ve her ucun düzeyi bellidir:
 
 | Düzey | Ne ister | Uçlar | UoW |
 |---|---|---|---|
-| Açık | Hiçbir şey | `POST /auth/register`, `POST /auth/verify`, `POST /auth/login` | `PlatformUnitOfWork` |
-| Kullanıcı | Geçerli oturum | `POST /auth/logout`, `POST /auth/switch-tenant`, `GET /tenants/mine`, `POST /tenants`, `POST /invitations/accept` | `PlatformUnitOfWork` |
+| Açık | Hiçbir şey | `POST /auth/register`, `POST /auth/signup`, `POST /auth/login`, `POST /auth/forgot-password`, `POST /auth/reset-password` | `PlatformUnitOfWork` |
+| Kullanıcı | Geçerli oturum | `GET /auth/session`, `POST /auth/logout`, `POST /auth/password`, `POST /auth/switch-tenant`, `GET /tenants`, `POST /tenants`, `GET /my-invitations`, `POST /my-invitations/{id}/accept` | `PlatformUnitOfWork` |
 | Tenant | Oturum, seçili tenant, geçerli üyelik, aktif kurum | Geri kalan her şey | `UnitOfWork` |
 
 Varsayılan düzey tenant'tır. Açık ve kullanıcı düzeyindeki uçlar `deps.py` içinde iki listede adıyla durur; listede olmayan uç tenant düzeyindedir.
@@ -650,7 +648,7 @@ Varsayılan düzey tenant'tır. Açık ve kullanıcı düzeyindeki uçlar `deps.
 
 **`cli/`**
 
-- Komutlar platformu işleten kişi içindir: `suspend-tenant`, `resume-tenant`.
+- Komutlar platformu işleten kişi içindir: `list-tenants`, `suspend-tenant`, `resume-tenant`.
 - Komut `python -m app.main <komut>` ile çalışır.
 - Tenant içinde iş yapan komut, tenant'ı argüman olarak alır, `Actor.system(tenant_id)` üretir ve o tenant'ın UoW'su ile use case'i çağırır.
 - Veritabanına doğrudan yazan komut yazılmaz. Komut da çalışma rolüyle bağlanır.
@@ -850,12 +848,13 @@ Bütün hatalar aynı biçimde döner: `{"code": "deal_not_found", "message": ".
 | `invalid` | 422 | `validation_error`, `stage_transition_not_allowed`, `invitation_invalid` |
 | `unauthorized` | 401 | `session_invalid` |
 | `forbidden` | 403 | `forbidden`, `tenant_not_selected`, `tenant_suspended` |
+| `throttled` | 429 | `too_many_attempts` |
 | `not_found` | 404 | `deal_not_found` |
 | `conflict` | 409 | `stale_record`, `email_taken`, `last_admin` |
 | beklenmeyen hata | 500 | `internal_error` |
 
 - In doğrulama hatası da bu biçime çevrilir ve hatalı alanları ekler.
-- Kayıt, giriş ve davet uçları bir e-postanın sistemde kayıtlı olup olmadığını belli etmez. `POST /auth/register` her zaman 202 döner; sonuç e-postayla bildirilir.
+- Kayıt, giriş ve davet uçları bir e-postanın sistemde kayıtlı olup olmadığını belli etmez. `POST /auth/register` her zaman 204 döner; sonuç e-postayla bildirilir.
 - Hata mesajı başka tenant'a ait bir değeri taşımaz. `email_taken` yalnız aynı kurum içindeki çakışmada döner.
 - Beklenmeyen hatanın ayrıntısı loglanır; cevaba yazılmaz.
 - `code` istemcinin dallandığı sabittir, değiştirilmez.
@@ -1382,7 +1381,7 @@ pytest
 
 Aramalar `grep` ve `find` kullanır. Bir arama çalışamazsa sessizce geçmez, hata sayılır.
 
-`scripts/check_domain.py` `domain/` dosyalarını ayrıştırır: her modelin aynı dosyada depo sınıfı var; adı `Repository` ile biten sınıf tabandan türer; sorgu yalnız depo sınıfında; modelde async metot yok; depoda `raise` yok; metodu olan modelin testi var; `features` ve `interface` içinde `*Repository` adı yok. Betik bugün yalnız `Repository[...]` tanır; Mode 3'te `PlatformRepository[...]` de depo sayılacak ve `workers/` de taranacak şekilde genişletilir.
+`scripts/check_domain.py` `domain/` dosyalarını ayrıştırır: her modelin aynı dosyada depo sınıfı var; adı `Repository` ile biten sınıf tabandan türer; sorgu yalnız depo sınıfında; modelde async metot yok; depoda `raise` yok; metodu olan modelin testi var; `features` ve `interface` içinde `*Repository` adı yok. Mode 3'te `PlatformRepository[...]` ve `BoundRepository[...]` de depo sayılır; `workers/` de taranır.
 
 `PlatformUnitOfWork` kullanabilen feature'ların listesi bu betikte durur. Listeye ad eklemek, o feature'a tenant sınırının dışında çalışma izni vermektir ve incelemede ayrıca sorulur.
 
@@ -1390,7 +1389,7 @@ Yeni bir kural eklenince önce bu tabloya ve betiğe yazılır. Makineyle denetl
 
 ## Bilinen sınırlar
 
-- **Platform tablolarında veritabanı kapısı yoktur.** `users`, `sessions`, `tenants`, `memberships`, `invitations` ve `jobs` RLS taşımaz. Koruma repo kuralları ve API izolasyon testidir. Liste bu yüzden kısa tutulur.
+- **Platform tablolarında veritabanı kapısı yoktur.** `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `login_attempts` ve `email_links` RLS taşımaz. Koruma repo kuralları ve API izolasyon testidir. Liste bu yüzden kısa tutulur.
 - **Liste sorgularında tenant süzgeci yalnız RLS'tir.** Repo ikinci bir süzgeç yazmaz. Bu yüzden katalog ve rol testleri zorunludur; biri kaldırılırsa izolasyonun kanıtı kalmaz.
 - **Bütün kurumlar aynı veritabanını ve aynı worker'ı paylaşır.** Bir kurumun yükü diğerlerini etkileyebilir. Sınırlar ölçülünce eklenir.
 - **Migration bütün kurumları aynı anda etkiler.** Kuruma göre aşamalı şema değişikliği yoktur.
@@ -1400,6 +1399,24 @@ Yeni bir kural eklenince önce bu tabloya ve betiğe yazılır. Makineyle denetl
 Mode 3'ün özü: bir ürün, birçok kurum, üç kapı. Kimlik ve üyelik kapıda çözülür, yetki tek dosyada durur, veritabanı her satırı tenant'a göre süzer. Tenant kapsamı tek yerde yazılır ve servis onu seçemez. Her iş tek tenant'ın transaction'ında çalışır. Feature'lar birbirini görmez; tetikleyicisi oluşmayan parça yazılmaz.
 
 ---
+
+## İskeletin durumu
+
+Çalışan hali `templates/mode3/` altındadır; Mode 2 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `tenants`, `members`, `contacts`, `jobs`; `list-tenants`, `suspend-tenant`, `resume-tenant` ve `retry-failed-jobs` komutları; ön yüzde hesap açma, kurum seçme, davet ve üye sayfaları. `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
+
+İskelet, aşağıdaki örnek ağaçtan şu noktalarda ayrılır; geçerli olan iskelettir:
+
+| Konu | İskelette |
+|---|---|
+| Hesap açma | `POST /auth/register` yalnız adres alır ve bağlantı gönderir; hesap, bağlantı açılınca `POST /auth/signup` ile oluşur. Doğrulanmamış hesap diye bir durum yoktur. Parola yenileme aynı `email_links` tablosunu kullanır. |
+| Davet | Belirteç taşımaz. Davet edilen adresle giriş yapan kişi davetini `GET /my-invitations` ile görür ve kabul eder; adres zaten doğrulanmıştır. |
+| Platform tabloları | Yukarıdaki altı tabloya ek olarak `login_attempts` ve `email_links`. |
+| Kuruma bağlı platform deposu | `BoundRepository[M]`: her sorguyu UoW'nun kurumuyla süzer, her yeni kayda onu yazar. |
+| Kurum koruması | Migration, `migrations/rls.py` içindeki `protect_tenant_table("tablo")` fonksiyonunu çağırır. Kimlikler `String(32)`'dir; politika `uuid` çevirimi yapmaz. |
+| Roller | Çalışma rolü `app_runtime`'dır ve veritabanı ilk açılırken `deploy/docker/roles.sh` ile kurulur. Sahip rolün adresi `DEPLOY_DB_OWNER_URL`'dir; `api` ve `worker` kapsayıcılarına verilmez. |
+| Yeni tablonun testi | `tests/isolation/` tabloları veritabanından, uçları uygulamadan okur. Yeni kurum tablosu için `tests/isolation/records.py`'ye bir satır yazılır; yazılmazsa test kırmızıdır. |
+| Ayrılan üye | Kaydı olan üye, devralacak üye seçilmeden çıkarılamaz (`successor_required`). |
+| Seçili kurum | Oturumdadır; bir tarayıcının bütün sekmeleri aynı kurumdadır. Sekme öne gelince ön yüz oturumu yeniden okur ve kurum değiştiyse sayfayı baştan kurar. |
 
 ## Örnek dosya ağacı
 

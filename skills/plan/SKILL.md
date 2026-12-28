@@ -31,12 +31,12 @@ Anlatımdan şunların cevabını çıkar; çıkmayanı sor:
 | Müşteri ayrımı ve giriş yapan kullanıcı yok | `mode1` | Hazır |
 | Tek kurum, kullanıcılar ve roller | `mode2` | Hazır |
 | Aynısı, ama her müşterinin kendi sunucusuna kurulur (on-prem) | `mode2-onprem` | Hazır; `mode2` ile aynı kod, ek olarak internetsiz kurulum paketi |
-| Bütün müşteriler aynı sistemde (multitenant) | `mode3` | İskeleti henüz yok |
+| Bütün müşteriler aynı sistemde (multitenant) | `mode3` | Hazır |
 | Kişinin kendi yapısı veya var olan deposu | `ozel` | Hazır; yapıyı kişiyle birlikte kurarsın |
 
-Seçimini nedeniyle söyle ve onay al. `mode3` çıkarsa açıkça söyle: "Bu ürünün mimarisi belli ama hazır iskeleti henüz yok." Seçenek sun: kapsamı `mode1` veya `mode2`'ye daralt, kendi yapısını `ozel` ile ver, veya dur. Kişinin yerine karar verme. Mode 1 iskeletine kullanıcı ve rol, Mode 2 iskeletine kurum ayrımı eklemeye çalışma. `mode2-onprem` seçildiyse kişiye müşteri sunucusunun işlemcisini (amd64 veya arm64), HTTPS ve e-posta sunucusu olup olmadığını sor; cevapları `deploy.md`'ye yaz.
+Seçimini nedeniyle söyle ve onay al. Mode 1 iskeletine kullanıcı ve rol, Mode 2 iskeletine kurum ayrımı eklemeye çalışma; doğru modu baştan kur. `mode3` seçildiyse her kaydın kuruma ait olup olmadığını `data.md`'ye yaz (varsayılan: kuruma ait) ve üye kurumdan çıkarılınca o kayda ne olacağını sor. `mode2-onprem` seçildiyse kişiye müşteri sunucusunun işlemcisini (amd64 veya arm64), HTTPS ve e-posta sunucusu olup olmadığını sor; cevapları `deploy.md`'ye yaz.
 
-Sonra kur: `ns init . --mode <mode1|mode2|mode2-onprem|ozel>`. Seçimi ve nedenini `project.md` Mod bölümüne yaz.
+Sonra kur: `ns init . --mode <mode1|mode2|mode2-onprem|mode3|ozel>`. Seçimi ve nedenini `project.md` Mod bölümüne yaz.
 
 **Kişinin kuralları.** Şunu sor: "Klasör yapısında veya kurallarda değiştirmek istediğiniz bir şey var mı?" Yoksa geç. Varsa veya mod `ozel` ise [arch.md](arch.md) dosyasını oku ve uygula. Kural yazıda kalmaz: makineyle denetlenebilen her kuralın denetimi ve bilerek ihlal denemesi olur. `ns arch-check` yeşil olunca kişiye üç satırla göster: ne değişti, hangi kuralı makine tutuyor, hangisini yalnız inceleyici görüyor.
 

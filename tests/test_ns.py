@@ -464,13 +464,12 @@ class Architecture(Project):
         self.job("01")
         self.approve()
 
-    def test_iskeleti_olmayan_mod_kurulmaz(self):
-        for mode, text in (("mode3", "iskeleti henüz yok"), ("mode9", "diye bir mod yok")):
-            with tempfile.TemporaryDirectory() as empty:
-                code, out = self.run_ns(ns.cmd_init, dir=empty, mode=mode, no_install=True)
-                self.assertEqual(code, 2)
-                self.assertIn(text, out)
-                self.assertEqual(os.listdir(empty), [])
+    def test_olmayan_mod_kurulmaz(self):
+        with tempfile.TemporaryDirectory() as empty:
+            code, out = self.run_ns(ns.cmd_init, dir=empty, mode="mode9", no_install=True)
+            self.assertEqual(code, 2)
+            self.assertIn("diye bir mod yok", out)
+            self.assertEqual(os.listdir(empty), [])
 
     def test_degisen_mimari_denenmeden_onaylanmaz(self):
         self.job("01")
@@ -528,13 +527,14 @@ class Architecture(Project):
 
 class Mode2(unittest.TestCase):
     """Mode 2, Mode 1'in üstüne biner; yalnız farkını taşır."""
+    mode = "mode2"
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.tmp.name).resolve() / "p"
         with contextlib.redirect_stdout(io.StringIO()):
-            ns.cmd_init(Namespace(dir=str(cls.root), mode="mode2", no_install=True))
+            ns.cmd_init(Namespace(dir=str(cls.root), mode=cls.mode, no_install=True))
 
     @classmethod
     def tearDownClass(cls):
@@ -543,9 +543,9 @@ class Mode2(unittest.TestCase):
     def test_mimarisi_tam_ve_yollari_gercek(self):
         self.assertEqual(ns.arch_problems(self.root), [])
         arch = ns.load_arch(self.root)
-        self.assertEqual(arch["mode"], "mode2")
+        self.assertEqual(arch["mode"], self.mode)
         for path in [p for group in arch["scenarios"].values() for p in group] + arch["protected"] + arch["generated"]:
-            self.assertTrue((self.root / path.split("*")[0]).exists(), path)
+            self.assertTrue(list(self.root.glob(path.rstrip("/"))), path)
 
     def test_mode1_ornekleri_kalmaz(self):
         text = subprocess.run(["grep", "-rniE", "editor|issue|subscriber|bülten", ".", "--include=*.py", "--include=*.ts",
@@ -570,6 +570,25 @@ class Mode2(unittest.TestCase):
             self.assertTrue((root / "backend/src/app/workers/loop.py").exists())
             self.assertFalse((root / "backend/src/app/domain/issue.py").exists())
             self.assertTrue(os.access(root / "deploy/scripts/onprem-manage.sh", os.X_OK))
+
+
+class Mode3(Mode2):
+    """Mode 3, Mode 2'nin üstüne biner."""
+    mode = "mode3"
+    test_katman_tabanla_ayni_dosyayi_tasimaz = test_onprem_mode2nin_uzerine_biner = None  # Mode2 hepsine bakar
+
+    def test_mode2_kullanicilari_kalmaz(self):
+        text = subprocess.run(["grep", "-rnE", r"features/users|features\.users|password_reset|can_manage_users|Mode 2|mode2\b|create-user",
+                               ".", "--exclude-dir=.git", "--exclude=boundaries.mjs", "--exclude=project.md"], cwd=self.root, capture_output=True, text=True).stdout
+        self.assertEqual(text, "")
+
+    def test_uygulama_ve_migration_ayri_rolle_baglanir(self):
+        env = ns.env_keys(self.root / ".env")
+        app, owner = env["APP_DATABASE_URL"], env["DEPLOY_DB_OWNER_URL"]
+        self.assertIn(f"//app_runtime:{env['DEPLOY_DB_RUNTIME_PASSWORD']}@", app)
+        self.assertNotIn("app_runtime", owner)
+        self.assertEqual(app.split("@")[1], owner.split("@")[1])  # port ikisinde birden değişir
+        self.assertIn(f":{env['DEPLOY_DB_PORT']}/", owner)
 
 
 CUSTOM = {

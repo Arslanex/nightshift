@@ -9,7 +9,7 @@ Planlama aşaması projenin mimarisini seçer:
 | `mode1` | Giriş yapan kullanıcısı olmayan küçük siteler ve araçlar | Hazır |
 | `mode2` | Tek kurum, kullanıcılar ve roller | Hazır: giriş, parola sıfırlama, roller, yetki, arka plan işleri |
 | `mode2-onprem` | Aynı ürünün müşterinin kendi sunucusuna kurulan hali | Hazır: internetsiz kurulum paketi, yükseltme, yedek, geri dönüş |
-| `mode3` | Bütün müşteriler aynı sistemde (multitenant) | Belgesi var, iskeleti yok |
+| `mode3` | Bütün müşteriler aynı sistemde (multitenant) | Hazır: hesap açma, kurum, üyelik, davet; her kurumun verisi veritabanında ayrılır |
 | `ozel` | Kendi klasör yapınız, diliniz ve kurallarınız; var olan depoya da kurulur | Hazır |
 
 Mimari projenin içine, `.nightshift/arch/` altına kopyalanır; hazır modda bile klasör yapısını ve kuralları değiştirebilirsiniz ([arch.md](skills/plan/arch.md)). `ns arch-check` değişikliği dener: denetimler temiz projede yeşil olmalı, bilerek yapılan her ihlal yakalanmalı. Bu geçmeden gece başlamaz.

@@ -908,7 +908,7 @@ Kapsam genişledi: bütün modlar ve projeye özel mimari. Tek nightshift kalır
 - **On-prem ayrı mod değildir.** Mode 2 kodunun müşteri başına kurulan dağıtım ekidir.
 - **Değiştirilemeyenler `ns.py` ve ajan metinlerindedir:** gece dağıtım ve uzak depoya gönderme yok; `.nightshift/` gece kapalı.
 
-Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mode 2 iskeleti ve on-prem eki, (4) Mode 3 iskeleti ve izolasyon testleri. 1 ve 2 yapıldı. 3'ün ilk aşaması (kullanıcı, oturum, yetki) yapıldı ve deneme gecesiyle sınandı; kalan aşamalar: arka plan işleri, on-prem eki.
+Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mode 2 iskeleti ve on-prem eki, (4) Mode 3 iskeleti ve izolasyon testleri. 1 ve 2 yapıldı. 3'ün ilk aşaması (kullanıcı, oturum, yetki) yapıldı ve deneme gecesiyle sınandı; kalanlar aşağıdaki tablodadır.
 
 Deneme gecesi: Mode 1 projesine `reports/` katmanı ve dört yazılı kural eklendi; `ns arch-check` 8 ihlali yakaladı. İki iş 1 dakika 14 saniyede, 1,22 dolara, ilk denemede bitti; yazar yeni katmana ve adlandırma kuralına uydu. Plan skill'inin mod sorusu kişiyle karşılıklı denenmedi.
 
@@ -921,7 +921,7 @@ Her faz aynı kapıdan geçer: iskeletin tam denetimi, korumaları tek tek bozan
 | 1. Parola sıfırlama | Yönetici ekrandan yeni parola verir; `reset-password` komutu giremeyen yönetici içindir | Eski oturumlar kapanır, giriş kilidi kalkar, yetkisiz kişi yapamaz | Yapıldı |
 | 2. Arka plan işleri | `jobs` tablosu, `workers/`, worker servisi, zamanlanmış temizlik; örnek kullanım "parolamı unuttum" e-postası | Worker işin ortasında ölünce iş kaybolmaz; iki worker aynı işi almaz; tekrar gelen iş ikinci kez zarar vermez | Yapıldı; gece 3 iş, 6 dakika, 2,48 dolar |
 | 3. On-prem eki | Sürümlü paket, internetsiz kurulum, yükseltme, yedek ve geri dönüş | Ağ kapalıyken kurulur; eski sürümden veriyle yükselir; bozuk yükseltmede eski sürüm ve veri geri gelir | Yapıldı; `smoke-onprem.sh` baştan sona dener. Gerçek müşteri sunucusunda denenmedi |
-| 4. Mode 3 iskeleti | Kurum, üyelik, davet, kurum süzgeci; veritabanında satır düzeyi koruma | Süzgeci unutan sorgu bile başka kurumun verisini döndürmez; her uç iki kurumla denenir | Bekliyor |
+| 4. Mode 3 iskeleti | Kurum, üyelik, davet, kurum süzgeci; veritabanında satır düzeyi koruma | Süzgeci unutan sorgu bile başka kurumun verisini döndürmez; her uç iki kurumla denenir | Yapıldı; gece yeni bir kurum tablosu ve kurum başına zamanlanmış iş yazıldı: 3 iş, 8 dakika, 2,96 dolar |
 | 5. Bütünün sınanması | Plan sohbetinde mod seçimi, boş taslaktan özel mimari gecesi, 8-10 işlik gerçek boyda gece | Elle mimari düzeltme gerekmeden biter | Bekliyor |
 | 6. Yayın | Uzak depoya gönderme, GitHub testleri, sürüm numarası | Kişinin onayı gerekir; depo herkese açıktır | Onay bekler |
 

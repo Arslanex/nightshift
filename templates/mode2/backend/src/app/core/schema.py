@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 
 
 class InModel(BaseModel):
@@ -27,3 +27,6 @@ class PageIn(InModel):
 # Parola kırpılmaz (boşluk parolanın parçasıdır) ve nesnenin yazılı halinde görünmez.
 Password = Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=128), Field(repr=False)]
 NewPassword = Annotated[str, StringConstraints(strip_whitespace=False, min_length=12, max_length=128), Field(repr=False)]
+
+# Adres küçük harfle saklanır ve aranır.
+Email = Annotated[EmailStr, Field(max_length=254), AfterValidator(str.lower)]

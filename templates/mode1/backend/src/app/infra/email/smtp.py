@@ -12,7 +12,7 @@ class SmtpMailer(Mailer):
 
     async def send(self, to: str, subject: str, body: str) -> None:
         message = EmailMessage()
-        message["From"], message["To"], message["Subject"] = self._from, to, subject
+        message["From"], message["To"], message["Subject"] = self._from, to, " ".join(subject.split())  # başlık satır sonu kabul etmez
         message.set_content(body)
         await asyncio.to_thread(self._send, message)  # smtplib senkron; olay döngüsünü bloklamaz
 

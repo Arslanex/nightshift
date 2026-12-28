@@ -1,25 +1,15 @@
-from pydantic import EmailStr, Field, field_validator
+from pydantic import Field
 
-from app.core.schema import InModel, NewPassword, OutModel, Password
+from app.core.schema import Email, InModel, NewPassword, OutModel, Password
 
 
 class LoginIn(InModel):
-    email: EmailStr = Field(max_length=254)
+    email: Email
     password: Password
-
-    @field_validator("email")
-    @classmethod
-    def _lower(cls, value: str) -> str:
-        return value.lower()
 
 
 class ForgotPasswordIn(InModel):
-    email: EmailStr = Field(max_length=254)
-
-    @field_validator("email")
-    @classmethod
-    def _lower(cls, value: str) -> str:
-        return value.lower()
+    email: Email
 
 
 class ResetByLinkIn(InModel):

@@ -1,19 +1,14 @@
-from pydantic import EmailStr, Field, field_validator
+from pydantic import Field
 
-from app.core.schema import InModel, NewPassword, OutModel, PageIn, VersionIn
+from app.core.schema import Email, InModel, NewPassword, OutModel, PageIn, VersionIn
 from app.domain.user import Role
 
 
 class CreateUserIn(InModel):
-    email: EmailStr = Field(max_length=254)
+    email: Email
     name: str = Field(min_length=1, max_length=120)
     role: Role
     password: NewPassword
-
-    @field_validator("email")
-    @classmethod
-    def _lower(cls, value: str) -> str:
-        return value.lower()
 
 
 class SetRoleIn(VersionIn):
@@ -27,13 +22,8 @@ class ResetPasswordIn(VersionIn):
 class RecoverPasswordIn(InModel):
     """Komut satırı içindir; oradaki kişi kaydın kimliğini ve sürümünü bilmez."""
 
-    email: EmailStr = Field(max_length=254)
+    email: Email
     password: NewPassword
-
-    @field_validator("email")
-    @classmethod
-    def _lower(cls, value: str) -> str:
-        return value.lower()
 
 
 class ListUsersIn(PageIn):

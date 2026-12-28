@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """nightshift durum aracı. Sıra, durum ve kapılar burada; modelin belleğinde değil.
 
-  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | mode2 | mode2-onprem | ozel)
+  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | mode2 | mode2-onprem | mode3 | ozel)
   ns arch-check              projenin mimarisini dener: denetimler yeşil mi, bilerek yapılan ihlal yakalanıyor mu
   ns plan-check              planın eksiğini adıyla söyler
   ns approve                 kişinin onayını kaydeder (plan-check yeşilse)
@@ -32,8 +32,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 DEFAULT_MODE = "mode1"
-MODES = ("mode1", "mode2", "mode2-onprem", "ozel")
-PLANNED_MODES = ("mode3",)  # belgesi var, çalışan iskeleti yok
+MODES = ("mode1", "mode2", "mode2-onprem", "mode3", "ozel")
 MAX_ATTEMPTS = 3
 CARD_BYTES = 2048
 
@@ -404,8 +403,6 @@ Görüntü verilmedi: hazır tema kullanılır (varsayılan).
 
 def cmd_init(args) -> None:
     target, mode = Path(args.dir).resolve(), args.mode
-    if mode in PLANNED_MODES:
-        die(f"HATA: {mode} iskeleti henüz yok; şu an kurulabilenler: {', '.join(MODES)}")
     if mode not in MODES:
         die(f"HATA: '{mode}' diye bir mod yok ({', '.join(MODES)})")
     own = mode == "ozel"  # kişinin kendi mimarisi: iskelet kopyalanmaz, var olan depoya da kurulabilir
