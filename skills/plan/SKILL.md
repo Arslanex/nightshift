@@ -29,13 +29,14 @@ Anlatımdan şunların cevabını çıkar; çıkmayanı sor:
 | Cevap | Mimari | Durum |
 |---|---|---|
 | Müşteri ayrımı ve giriş yapan kullanıcı yok | `mode1` | Hazır |
-| Tek kurum, kullanıcılar ve roller; veya her müşteriye ayrı kurulum (on-prem) | `mode2` | Hazır; arka plan işleri ve on-prem kurulum eki henüz yok |
+| Tek kurum, kullanıcılar ve roller | `mode2` | Hazır |
+| Aynısı, ama her müşterinin kendi sunucusuna kurulur (on-prem) | `mode2-onprem` | Hazır; `mode2` ile aynı kod, ek olarak internetsiz kurulum paketi |
 | Bütün müşteriler aynı sistemde (multitenant) | `mode3` | İskeleti henüz yok |
 | Kişinin kendi yapısı veya var olan deposu | `ozel` | Hazır; yapıyı kişiyle birlikte kurarsın |
 
-Seçimini nedeniyle söyle ve onay al. `mode3` çıkarsa açıkça söyle: "Bu ürünün mimarisi belli ama hazır iskeleti henüz yok." Seçenek sun: kapsamı `mode1` veya `mode2`'ye daralt, kendi yapısını `ozel` ile ver, veya dur. Kişinin yerine karar verme. Mode 1 iskeletine kullanıcı ve rol, Mode 2 iskeletine kurum ayrımı eklemeye çalışma. `mode2` üründe zamanlanmış iş, toplu e-posta, internetsiz kurulum veya sürüm yükseltme gerekiyorsa bunun iskelette hazır olmadığını söyle; o işler ilk sürümün dışında kalır.
+Seçimini nedeniyle söyle ve onay al. `mode3` çıkarsa açıkça söyle: "Bu ürünün mimarisi belli ama hazır iskeleti henüz yok." Seçenek sun: kapsamı `mode1` veya `mode2`'ye daralt, kendi yapısını `ozel` ile ver, veya dur. Kişinin yerine karar verme. Mode 1 iskeletine kullanıcı ve rol, Mode 2 iskeletine kurum ayrımı eklemeye çalışma. `mode2-onprem` seçildiyse kişiye müşteri sunucusunun işlemcisini (amd64 veya arm64), HTTPS ve e-posta sunucusu olup olmadığını sor; cevapları `deploy.md`'ye yaz.
 
-Sonra kur: `ns init . --mode <mode1|mode2|ozel>`. Seçimi ve nedenini `project.md` Mod bölümüne yaz.
+Sonra kur: `ns init . --mode <mode1|mode2|mode2-onprem|ozel>`. Seçimi ve nedenini `project.md` Mod bölümüne yaz.
 
 **Kişinin kuralları.** Şunu sor: "Klasör yapısında veya kurallarda değiştirmek istediğiniz bir şey var mı?" Yoksa geç. Varsa veya mod `ozel` ise [arch.md](arch.md) dosyasını oku ve uygula. Kural yazıda kalmaz: makineyle denetlenebilen her kuralın denetimi ve bilerek ihlal denemesi olur. `ns arch-check` yeşil olunca kişiye üç satırla göster: ne değişti, hangi kuralı makine tutuyor, hangisini yalnız inceleyici görüyor.
 
@@ -80,7 +81,7 @@ Her iş bir yazarın tek oturumda bitirebileceği kadar küçük olur: bir uç g
 2. **Feature fazları:** her feature bir faz. Önce arka uç işleri, sonra o feature'ın sayfaları. Sayfa işi, verisini üreten arka uç işine `depends` ile bağlanır.
 3. **Dağıtım fazı** (`dagitim`): yalnız iskeletteki dağıtım dosyaları değişecekse.
 
-İskelette zaten olanı yeniden yazdırma. Mode 1'de: bülten listesi, abonelik, üç yerleşim, temel bileşenler. Mode 2'de: giriş, parola değiştirme, kullanıcı yönetimi, roller, sayfalama; kişiler (`contacts`) örnek feature'dır. Ürün örnek feature'ı kullanmıyorsa onu kaldıran bir iş konur; yenisi yazılırken bakılacak örnek olduğu için Mode 2'de bu iş son faza konur.
+İskelette zaten olanı yeniden yazdırma. Mode 1'de: bülten listesi, abonelik, üç yerleşim, temel bileşenler. Mode 2'de: giriş, parola değiştirme ve sıfırlama, kullanıcı yönetimi, roller, sayfalama, arka plan işleri (`jobs`, `workers/`); kişiler (`contacts`) örnek feature'dır. Ürün örnek feature'ı kullanmıyorsa onu kaldıran bir iş konur; yenisi yazılırken bakılacak örnek olduğu için Mode 2'de bu iş son faza konur.
 
 Mode 2'de roller ilk iştir: ürünün rolleri `sales`, `manager`, `admin` değilse ilk faza `yetki değişikliği` senaryosuyla bir iş koy. Her kayıt için kim görür, kim değiştirir, kim siler sorusunu kişiye sor ve iş kaydına yaz; yazarın tahminine bırakma.
 

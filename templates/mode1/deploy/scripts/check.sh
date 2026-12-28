@@ -59,4 +59,4 @@ open=$(docker compose --env-file .env.example -f deploy/compose.yml config --for
 
 [ "$fail" -eq 0 ] || exit 1
 [ "${1:-}" = "--static" ] && exit 0
-./deploy/scripts/smoke.sh
+for smoke in deploy/scripts/smoke*.sh; do "./$smoke"; done

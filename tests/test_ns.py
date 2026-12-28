@@ -555,10 +555,21 @@ class Mode2(unittest.TestCase):
         self.assertFalse((self.root / "overlay.json").exists())
 
     def test_katman_tabanla_ayni_dosyayi_tasimaz(self):
-        for path in (ns.TEMPLATES / "mode2").rglob("*"):
-            below = TEMPLATE / path.relative_to(ns.TEMPLATES / "mode2")
-            if path.is_file() and path.read_bytes() and below.is_file():
-                self.assertNotEqual(path.read_bytes(), below.read_bytes(), path)
+        for overlay in ns.TEMPLATES.glob("*/overlay.json"):
+            base = ns.TEMPLATES / json.loads(overlay.read_text())["base"]
+            for path in overlay.parent.rglob("*"):
+                below = base / path.relative_to(overlay.parent)
+                if path.name != "overlay.json" and path.is_file() and path.read_bytes() and below.is_file():
+                    self.assertNotEqual(path.read_bytes(), below.read_bytes(), path)
+
+    def test_onprem_mode2nin_uzerine_biner(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp).resolve() / "p"
+            ns.cmd_init(Namespace(dir=str(root), mode="mode2-onprem", no_install=True))
+            self.assertEqual(ns.arch_problems(root), [])
+            self.assertTrue((root / "backend/src/app/workers/loop.py").exists())
+            self.assertFalse((root / "backend/src/app/domain/issue.py").exists())
+            self.assertTrue(os.access(root / "deploy/scripts/onprem-manage.sh", os.X_OK))
 
 
 CUSTOM = {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """nightshift durum aracı. Sıra, durum ve kapılar burada; modelin belleğinde değil.
 
-  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | mode2 | ozel)
+  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | mode2 | mode2-onprem | ozel)
   ns arch-check              projenin mimarisini dener: denetimler yeşil mi, bilerek yapılan ihlal yakalanıyor mu
   ns plan-check              planın eksiğini adıyla söyler
   ns approve                 kişinin onayını kaydeder (plan-check yeşilse)
@@ -32,7 +32,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 DEFAULT_MODE = "mode1"
-MODES = ("mode1", "mode2", "ozel")
+MODES = ("mode1", "mode2", "mode2-onprem", "ozel")
 PLANNED_MODES = ("mode3",)  # belgesi var, çalışan iskeleti yok
 MAX_ATTEMPTS = 3
 CARD_BYTES = 2048

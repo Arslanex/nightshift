@@ -63,6 +63,7 @@ docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait
 | `web` | `nginx`; ön yüzün derlenmiş dosyalarını sunar, `/api` yolunu `api`'ye iletir | Evet; tek açık servis |
 | `api` | Arka uç | Hayır |
 | `db` | PostgreSQL | Hayır |
+| `worker` | Arka plan işleri; yalnız Mode 2 | Hayır |
 | `migrate` | Tek seferlik: `alembic upgrade head` | Hayır; yalnız istenince çalışır |
 
 Kurallar:
@@ -71,6 +72,26 @@ Kurallar:
 - Migration ayrı adımdır (`deploy/scripts/migrate.sh`). Uygulama açılırken kendiliğinden çalışmaz.
 - Kapsayıcı kök kullanıcıyla çalışmaz.
 - Sertifika ve alan adı bu düzenin dışındadır; sunucunun önündeki katmanda çözülür.
+
+## Müşteri sunucusuna kurulum (on-prem)
+
+Ayrı mod değildir; Mode 2 kodunun dağıtım ekidir (`ns init . --mode mode2-onprem`). Müşteri sunucusunda hiçbir şey indirilmez ve derlenmez.
+
+| Dosya | Ne yapar |
+|---|---|
+| `deploy/scripts/onprem-package.sh <sürüm>` | Tek dosyalık paketi üretir: imajlar, ayar örneği, betik, anlatım, özet listesi. İnternet yalnız burada gerekir |
+| `deploy/scripts/onprem-manage.sh` | Pakete `manage.sh` adıyla girer: kurulum, başlatma, yükseltme, yedek, geri dönüş |
+| `deploy/onprem/compose.yml` | Müşterideki düzen; her servis `pull_policy: never` taşır |
+| `deploy/onprem/KURULUM.md` | Müşterinin okuduğu anlatım |
+| `deploy/scripts/smoke-onprem.sh` | Tam denetimde hepsini baştan sona dener |
+
+Kurallar:
+
+- **Yükseltme canlı veritabanına dokunmaz.** Uygulama durdurulur, yedek alınır, migration veritabanının kopyasında çalışır. Sağlamsa iki veritabanının adı tek transaction'da değişir ve uygulama denenir; değilse eski ad geri verilir. Bedeli: veritabanı kadar boş disk ve birkaç dakikalık kesinti.
+- **Yarıda kalan işlem kendini toparlar.** Kenara konan veritabanının adı, ondan sonra gelecek sürümü taşır. O sürüm geçerli değilse sıradaki komut eskisini yerine koyar.
+- Eski sürüme inilmez; yedeğe dönülür. Eski sürümün yedeği, dönüşte bugünkü sürüme taşınır.
+- PostgreSQL ana sürümü yerinde yükseltilmez; betik reddeder.
+- Yedekler silinmez ve sunucudan başka yere kopyalanmaz; ikisi de müşterinin işidir ve `KURULUM.md` söyler.
 
 ## Dağıtımı kim yapar
 

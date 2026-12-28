@@ -1,0 +1,58 @@
+# Müşteri sunucusundaki düzen. İmajlar paketten yüklenir; hiçbir şey internetten çekilmez, sunucuda derlenmez.
+# Doğrudan değil manage.sh ile çalıştırılır; DEPLOY_HOME ve DEPLOY_VERSION değerlerini o verir.
+name: ${DEPLOY_PROJECT}
+x-backend: &backend
+  image: ${DEPLOY_PROJECT}-api:${DEPLOY_VERSION}
+  pull_policy: never
+  env_file: ${DEPLOY_HOME}/.env
+  environment:
+    APP_DATABASE_URL: postgresql+asyncpg://${DEPLOY_DB_USER}:${DEPLOY_DB_PASSWORD}@db:5432/${DEPLOY_DB_NAME}
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: ${DEPLOY_PROJECT}-db:${DEPLOY_VERSION}
+    pull_policy: never
+    environment:
+      POSTGRES_USER: ${DEPLOY_DB_USER}
+      POSTGRES_PASSWORD: ${DEPLOY_DB_PASSWORD}
+      POSTGRES_DB: ${DEPLOY_DB_NAME}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEPLOY_DB_USER} -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.main", "worker"]
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    profiles: ["migrate"]
+
+  web:
+    image: ${DEPLOY_PROJECT}-web:${DEPLOY_VERSION}
+    pull_policy: never
+    ports:
+      - "${DEPLOY_HTTP_PORT}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  db-data:
