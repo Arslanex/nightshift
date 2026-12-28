@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """nightshift durum aracı. Sıra, durum ve kapılar burada; modelin belleğinde değil.
 
-  ns init <dizin>            iskeleti kopyalar, bağımlılıkları kurar, plan formunu açar
+  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | ozel)
+  ns arch-check              projenin mimarisini dener: denetimler yeşil mi, bilerek yapılan ihlal yakalanıyor mu
   ns plan-check              planın eksiğini adıyla söyler
   ns approve                 kişinin onayını kaydeder (plan-check yeşilse)
   ns next                    sıradaki işi, faz sonunu veya bitişi söyler
@@ -18,8 +19,10 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,44 +30,17 @@ import time
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
-TEMPLATE = PLUGIN / "templates" / "mode1"
-AREAS = ("backend", "frontend", "deploy")
-LAYOUTS = ("tek-sutun", "ust-gezinme", "yan-menu")
+TEMPLATES = PLUGIN / "templates"
+DEFAULT_MODE = "mode1"
+MODES = ("mode1", "ozel")
+PLANNED_MODES = ("mode2", "mode3")  # belgesi var, çalışan iskeleti yok
 MAX_ATTEMPTS = 3
+CARD_BYTES = 2048
 
-GENERATED = ("frontend/src/api/schema.d.ts", "frontend/src/styles/tokens.css")
-
-# Gece ajanı bunlara yazamaz. Kişi, etkin iş yokken (plan aşamasında) değiştirebilir.
-PROTECTED = (
-    "backend/scripts/*", "frontend/scripts/*", "deploy/scripts/*",
-    "backend/tests/api/test_contract.py", "backend/tests/conftest.py", "backend/alembic.ini",
-    # ortak tabanlar: tek tablonun ihtiyacıyla büyütülmez
-    "backend/src/app/infra/database/base.py",
-    "frontend/tsconfig.json", "frontend/vite.config.ts", "frontend/tests/setup.ts",
-    ".nightshift/*", *GENERATED,
-)
-
-# Senaryonun her zaman dokunduğu bağlantı dosyaları; iş kaydında ayrıca yazılmaz.
-IMPLICIT = {
-    "yeni sayfa": ("frontend/src/app/router.tsx",),
-    "yeni ortak bileşen": ("frontend/src/ui/index.ts", "frontend/src/ui/ui.css"),
-    "yeni feature": (
-        "backend/src/app/main.py", "backend/src/app/infra/database/uow.py",
-        "backend/migrations/versions/*",
-    ),
-    "yeni iş": (
-        "backend/src/app/domain/*", "backend/src/app/interface/http/api/*",
-        "backend/src/app/main.py",
-    ),
-    "yeni ayar": (".env.example", "backend/src/app/config/settings.py", "backend/src/app/main.py",
-                  "backend/src/app/ports.py"),
-}
-# Koşucuların gerçekten topladığı test dosyaları; başka adla yazılan test hiç çalışmaz.
-TEST_FILES = {"backend": r"backend/tests/(.*/)?test_[^/]*\.py", "frontend": r"frontend/tests/.*\.test\.tsx?"}
+# Mimariden bağımsız: plan, durum ve mimarinin kendisi gece hiçbir projede değiştirilemez.
+ALWAYS_PROTECTED = (".nightshift/*",)
 ENTRY_WITHOUT_PAGE = ("menü", "dış")  # sayfa kaydındaki `from`: menüden veya site dışından
 SITE_NAME_PLACEHOLDER = "Site"  # iskeletteki ad; plan ürünün adını yazar
-SHARED_BACKEND = ("domain", "core", "infra", "config", "main.py", "ports.py")
-SHARED_FRONTEND = ("ui", "api", "app", "styles", "main.tsx")
 
 TOKEN_KEYS = {"color": ("bg", "surface", "text", "muted", "border", "primary", "primary-text", "danger"),
               "font": ("family", "size-base"), "space": ("1", "2", "3", "4"), "radius": ("base",),
@@ -207,6 +183,156 @@ def changed_files(root: Path) -> list[str]:
     return files
 
 
+# ---------------------------------------------------------------- mimari
+
+class ArchError(Exception):
+    """Projenin arch.json dosyası okunamıyor."""
+
+
+def arch_dir(root: Path) -> Path:
+    """Projenin kendi mimarisi. Eski projelerde yoktur; onlar Mode 1 ile sürer."""
+    own = root / ".nightshift" / "arch"
+    return own if own.is_dir() else TEMPLATES / DEFAULT_MODE / ".nightshift" / "arch"
+
+
+def load_arch(root: Path) -> dict:
+    path = arch_dir(root) / "arch.json"
+    try:
+        arch = json.loads(path.read_text())
+        if not isinstance(arch, dict):
+            raise ValueError("nesne değil")
+    except (OSError, ValueError) as exc:
+        raise ArchError(f"{path} okunamadı: {exc}") from exc
+    for key, empty in (("areas", {}), ("scenarios", {}), ("protected", []), ("generated", []), ("regenerate", {}),
+                       ("ui", {}), ("env_prefixes", []), ("setup", []), ("view", []), ("probes", [])):
+        arch.setdefault(key, empty)
+    return arch
+
+
+def cards(root: Path, areas: list[str]) -> list[str]:
+    """Alanların kural kartları; varsa projenin kendi kuralları en sonda gelir ve öncekileri geçersiz kılar."""
+    folder = arch_dir(root)
+    paths = [*(folder / "rules" / f"{a}.md" for a in areas), folder / "proje.md"]
+    return [p.read_text() for p in paths if p.exists()]
+
+
+def arch_problems(root: Path) -> list[str]:
+    arch, folder, problems = load_arch(root), arch_dir(root), []
+    if not filled(arch.get("summary")):
+        problems.append("arch.json: 'summary' boş")
+    if not arch["areas"]:
+        problems.append("arch.json: 'areas' boş; en az bir alan gerekir")
+    for name, area in arch["areas"].items():
+        for key in ("dir", "paths", "tests_dir", "static", "full"):
+            if not area.get(key):
+                problems.append(f"arch.json: areas.{name}.{key} yok")
+        if bool(area.get("test")) != bool(area.get("test_files")):
+            problems.append(f"arch.json: areas.{name}: 'test' ve 'test_files' birlikte verilir")
+        if area.get("test") and "{tests}" not in area["test"]:
+            problems.append(f"arch.json: areas.{name}.test içinde {{tests}} yok")
+        for pattern in (area.get("test_files"), (area.get("names") or {}).get("pattern"),
+                        *(rule.get("files") for rule in area.get("related", []))):
+            try:
+                re.compile(pattern or "")
+            except re.error as exc:
+                problems.append(f"arch.json: areas.{name}: düzenli ifade bozuk ({pattern}): {exc}")
+        if not (folder / "rules" / f"{name}.md").exists():
+            problems.append(f"arch/rules/{name}.md: '{name}' alanının kural kartı yok")
+        if not any(probe.get("area") == name for probe in arch["probes"]):
+            problems.append(f"arch.json: '{name}' alanı için ihlal denemesi (probes) yok")
+        for script in command_files(root, area):
+            if not matches(script, arch["protected"]):
+                problems.append(f"arch.json: {script} denetimde çalışıyor ama 'protected' içinde değil; gece gevşetilebilir")
+    for probe in arch["probes"]:
+        missing = [k for k in ("rule", "area", "file", "append", "expect") if not probe.get(k)]
+        if missing or probe.get("area") not in arch["areas"]:
+            problems.append(f"arch.json: ihlal denemesi eksik ({probe.get('rule', '?')}): {', '.join(missing) or 'alan bilinmiyor'}")
+    for path in (*sorted((folder / "rules").glob("*.md")), folder / "proje.md"):
+        if path.exists() and len(path.read_bytes()) > CARD_BYTES:
+            problems.append(f"arch/{path.relative_to(folder)}: {len(path.read_bytes())} bayt; en çok {CARD_BYTES}")
+    if not filled((folder / "review.md").read_text() if (folder / "review.md").exists() else ""):
+        problems.append("arch/review.md: inceleme listesi boş")
+    return problems
+
+
+def command_files(root: Path, area: dict) -> list[str]:
+    """Alanın denetim komutlarında adı geçen proje dosyaları (kurulan paketler hariç)."""
+    found = set()
+    for key in ("static", "full", "test"):
+        for word in shlex.split(area.get(key, "")):
+            for base in (root, root / area.get("dir", ".")):
+                path = (base / word).resolve()
+                if path.is_file() and root in path.parents and not {"node_modules", ".venv"} & set(path.parts):
+                    found.add(str(path.relative_to(root)))
+    return sorted(found)
+
+
+def arch_hash(root: Path) -> str:
+    """arch.json ve korunan denetim dosyalarının özeti. Yazılı kurallar (.md) girmez; onların denenecek bir şeyi yoktur."""
+    arch, digest = load_arch(root), hashlib.sha256()
+    for name in sorted(set(git(root, "-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard").splitlines())):
+        path = root / name
+        if path.is_file() and (name == ".nightshift/arch/arch.json"
+                               or matches(name, arch["protected"]) and name not in arch["generated"]):
+            digest.update(name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def try_probe(root: Path, probe: dict) -> str | None:
+    """İhlali yazar, denetimi koşar, dosyayı eski haline getirir. Yakalandıysa None, yoksa nedeni."""
+    path = (root / probe["file"]).resolve()
+    if root not in path.parents:
+        return "dosya proje dışında"
+    before = path.read_bytes() if path.exists() else None
+    made = [p for p in path.parents if root in p.parents and not p.exists()]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((before or b"") + probe["append"].encode())
+        rc, out = run_static(root, probe["area"])
+    finally:
+        if before is None:
+            path.unlink(missing_ok=True)
+            for folder in made:
+                folder.rmdir()
+        else:
+            path.write_bytes(before)
+    if rc == 0:
+        return "denetim yeşil kaldı; kural yalnız yazıda"
+    return None if probe["expect"] in out else f"denetim kırmızı ama beklenen satır yok: '{probe['expect']}'\n{tail(out, 8)}"
+
+
+def cmd_arch_check(_) -> None:
+    root = root_or_die()
+    state = load_state(root)
+    if state.get("active"):
+        die("HATA: etkin iş varken mimari denenmez", 1)
+    arch, red = load_arch(root), arch_problems(root)
+    if not red:
+        for area in arch["areas"]:
+            rc, out = run_static(root, area)
+            print(f"{area}: hızlı denetim {'yeşil' if rc == 0 else 'KIRMIZI'}")
+            if rc:
+                red.append(f"{area}: hızlı denetim temiz projede kırmızı\n{tail(out, 20)}")
+    if not red:
+        for probe in arch["probes"]:
+            reason = try_probe(root, probe)
+            print(f"{'yakalandı' if reason is None else 'YAKALANMADI'}: {probe['rule']}")
+            if reason:
+                red.append(f"{probe['rule']}: {reason}")
+    if not red:
+        for area in arch["areas"]:
+            rc, out = run_full(root, area)
+            print(f"{area}: tam denetim {'yeşil' if rc == 0 else 'KIRMIZI'}")
+            if rc:
+                red.append(f"{area}: tam denetim kırmızı\n{tail(out, 20)}")
+    if red:
+        print(f"mimari hazır değil: {len(red)} sorun")
+        die("\n".join(f"- {r}" for r in red), 1)
+    state["arch_checked"] = arch_hash(root)
+    save_state(root, state)
+    print(f"mimari tamam: {len(arch['areas'])} alan, {len(arch['probes'])} ihlal denemesi yakalandı")
+
+
 # ---------------------------------------------------------------- init
 
 FORMS = {
@@ -216,7 +342,7 @@ FORMS = {
 TODO: ne yapar, kim kullanır, hangi işler var
 
 ## Mod
-TODO: giriş yapan kullanıcı, rol veya birden fazla kurum var mı? Varsa Mode 1'e sığmaz.
+TODO: hangi mimari (mode1 veya ozel) ve neden
 
 ## Dil ve ton
 TODO: arayüz dili ve hitap biçimi
@@ -277,20 +403,60 @@ Görüntü verilmedi: hazır tema kullanılır (varsayılan).
 
 
 def cmd_init(args) -> None:
-    target = Path(args.dir).resolve()
-    if (target / "backend").exists() or (target / ".nightshift").exists():
+    target, mode = Path(args.dir).resolve(), args.mode
+    if mode in PLANNED_MODES:
+        die(f"HATA: {mode} iskeleti henüz yok; şu an kurulabilenler: {', '.join(MODES)}")
+    if mode not in MODES:
+        die(f"HATA: '{mode}' diye bir mod yok ({', '.join(MODES)})")
+    own = mode == "ozel"  # kişinin kendi mimarisi: iskelet kopyalanmaz, var olan depoya da kurulabilir
+    if (target / ".nightshift").exists() or (not own and (target / "backend").exists()):
         die(f"HATA: {target} içinde zaten backend/ veya .nightshift/ var. Üzerine yazılmaz.")
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(TEMPLATE, target, dirs_exist_ok=True,
+    if not (target / ".git").exists():
+        sh(["git", "init", "-q", "-b", "main"], target)
+    elif own and changed_files(target):
+        die("HATA: depoda commit'lenmemiş değişiklik var; önce onları commit'leyin. Onay adımı çalışma ağacını commit'ler.")
+    shutil.copytree(TEMPLATES / mode, target, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("node_modules", ".venv", "dist", "__pycache__", ".pytest_cache", ".env"))
+    arch = load_arch(target)
     ns = target / ".nightshift"
     for name, text in FORMS.items():
+        if name.startswith("design/") and not arch["ui"]:
+            continue
         path = ns / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     for folder in ("jobs", "design/pages"):
         (ns / folder).mkdir(parents=True, exist_ok=True)
         (ns / folder / ".gitkeep").touch()
+    ignore_state_files(target)
+    if (target / ".env.example").exists() and not (target / ".env").exists() and not own:
+        write_env(target)
+    print(f"{'mimari taslağı' if own else 'iskelet'} kopyalandı: {target} ({mode})")
+    if not args.no_install:
+        for label, cmd in arch["setup"]:
+            rc, out = sh(cmd, target)
+            print(f"{label}: {'tamam' if rc == 0 else 'OLMADI'}")
+            if rc:
+                print(tail(out, 15))
+    if not own:  # hazır iskeletin denemeleri nightshift deposunda yapıldı; değişmedikçe yeniden istenmez
+        state = load_state(target)
+        state["arch_checked"] = arch_hash(target)
+        save_state(target, state)
+    sh(["git", "add", *([".nightshift", ".gitignore"] if own else ["-A"])], target)
+    sh(["git", "commit", "-q", "-m", f"iskelet: nightshift {mode}"], target)
+    print("sıradaki: bu dizinde /nightshift:plan")
+
+
+def ignore_state_files(target: Path) -> None:
+    path = target / ".gitignore"
+    text = path.read_text() if path.exists() else ""
+    missing = [n for n in (".nightshift/state.json", ".nightshift/report.md", ".nightshift/night.log") if n not in text.splitlines()]
+    if missing:
+        path.write_text(text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(missing) + "\n")
+
+
+def write_env(target: Path) -> None:
     slug = re.sub(r"[^a-z0-9]+", "-", target.name.lower()).strip("-") or "app"
     env = (target / ".env.example").read_text().replace("DEPLOY_PROJECT=app", f"DEPLOY_PROJECT={slug}")
     # Varsayılan portlar başka bir projede kullanılıyorsa boş olan ilk porta geçilir; .env.example değişmez.
@@ -302,29 +468,13 @@ def cmd_init(args) -> None:
     if (db, smtp, ui) != (5432, 1025, 8025):
         print(f"varsayılan port dolu; .env içinde şunlar kullanıldı: veritabanı {db}, posta {smtp}, posta arayüzü {ui}")
     (target / ".env").write_text(env)  # kapsayıcı adları projeye özgü olur; iki proje birbirinin veritabanını görmez
-    if not (target / ".git").exists():
-        sh(["git", "init", "-q", "-b", "main"], target)
-    print(f"iskelet kopyalandı: {target}")
-    if not args.no_install:
-        for label, cmd, cwd in (
-            ("arka uç bağımlılıkları", ["uv", "sync", "--quiet"], target / "backend"),
-            ("ön yüz bağımlılıkları", ["npm", "ci", "--silent"], target / "frontend"),
-            ("veritabanı", ["docker", "compose", "--env-file", ".env", "-f", "deploy/compose.dev.yml", "up", "-d", "--wait"], target),
-        ):
-            rc, out = sh(cmd, cwd)
-            print(f"{label}: {'tamam' if rc == 0 else 'OLMADI'}")
-            if rc:
-                print(tail(out, 15))
-    sh(["git", "add", "-A"], target)
-    sh(["git", "commit", "-q", "-m", "iskelet: nightshift mode 1"], target)
-    print("sıradaki: bu dizinde /nightshift:plan")
 
 
 # ---------------------------------------------------------------- plan-check
 
 def plan_problems(root: Path) -> list[str]:
-    ns = root / ".nightshift"
-    problems: list[str] = []
+    ns, arch = root / ".nightshift", load_arch(root)
+    ui, problems = arch["ui"], arch_problems(root) if (root / ".nightshift/arch").is_dir() else []
 
     def need(file: str, headings: tuple[str, ...]) -> str:
         path = ns / file
@@ -336,25 +486,25 @@ def plan_problems(root: Path) -> list[str]:
 
     need("project.md", ("Ürün", "Mod", "Dil ve ton"))
     need("data.md", ("Kayıtlar",))
-    design = need("design/design.md", ("Yerleşim", "İlkeler", "Ortak bileşenler"))
-    shared = set(re.findall(r"^- (\w+):", section(design, "Ortak bileşenler") or "", re.M))
+    shared: set[str] = set()
+    if ui:
+        design = need("design/design.md", ("Yerleşim", "İlkeler", "Ortak bileşenler"))
+        shared = set(re.findall(r"^- (\w+):", section(design, "Ortak bileşenler") or "", re.M))
 
-    try:
-        tokens = json.loads((ns / "design" / "tokens.json").read_text())
-        for group, keys in TOKEN_KEYS.items():
-            for key in keys:
-                if not str(tokens.get(group, {}).get(key, "")).strip():
-                    problems.append(f"design/tokens.json: {group}.{key} yok")
-    except (OSError, ValueError) as exc:
-        problems.append(f"design/tokens.json okunamadı: {exc}")
+        try:
+            tokens = json.loads((ns / "design" / "tokens.json").read_text())
+            for group, keys in TOKEN_KEYS.items():
+                for key in keys:
+                    if not str(tokens.get(group, {}).get(key, "")).strip():
+                        problems.append(f"design/tokens.json: {group}.{key} yok")
+        except (OSError, ValueError) as exc:
+            problems.append(f"design/tokens.json okunamadı: {exc}")
 
     jobs = load_jobs(root)
-    ui_index = root / "frontend/src/ui/index.ts"
-    exported = set(re.findall(r"\b([A-Z]\w+)\b", ui_index.read_text())) if ui_index.exists() else set()
-    schema = root / "frontend/src/api/schema.d.ts"
-    known_paths = set(re.findall(r'^\s+"(/[^"]*)":', schema.read_text(), re.M)) if schema.exists() else set()
-    router = root / "frontend/src/app/router.tsx"
-    routed = router.read_text() if router.exists() else ""
+    source = lambda key: (root / ui[key]).read_text() if ui.get(key) and (root / ui[key]).exists() else ""  # noqa: E731
+    exported = set(re.findall(r"\b([A-Z]\w+)\b", source("components")))
+    known_paths = set(re.findall(r'^\s+"(/[^"]*)":', source("endpoints"), re.M))
+    routed = source("router")
     job_text = {jid: (j["_path"].read_text()) for jid, j in jobs.items()}
 
     records = sorted((ns / "design" / "pages").glob("*.md"))
@@ -364,20 +514,20 @@ def plan_problems(root: Path) -> list[str]:
         for key in ("route", "audience", "layout", "feature", "data", "from"):
             if not page.get(key):
                 problems.append(f"{name}: '{key}' alanı yok")
-        if page.get("layout") and page["layout"] not in LAYOUTS:
-            problems.append(f"{name}: layout '{page['layout']}' geçersiz ({', '.join(LAYOUTS)})")
+        if page.get("layout") and page["layout"] not in ui.get("layouts", ()):
+            problems.append(f"{name}: layout '{page['layout']}' geçersiz ({', '.join(ui.get('layouts', ()))})")
         for endpoint in items(page.get("data")):
             m = re.match(r"(GET|POST|PUT|PATCH|DELETE) (/\S*)", endpoint)
             if not m:
                 problems.append(f"{name}: data '{endpoint}' biçimi 'GET /yol → Out' olmalı")
             elif m.group(2) not in known_paths and not any(
-                    j.get("area") == "backend" and f"{m.group(1)} {m.group(2)}" in job_text[jid] for jid, j in jobs.items()):
+                    ui.get("area") not in items(j.get("area")) and f"{m.group(1)} {m.group(2)}" in job_text[jid] for jid, j in jobs.items()):
                 problems.append(f"{name}: '{m.group(1)} {m.group(2)}' ucu ne iskelette var ne de bir arka uç işinde")
-        for source in items(page.get("from")):
-            if source in ENTRY_WITHOUT_PAGE:
+        for origin in items(page.get("from")):
+            if origin in ENTRY_WITHOUT_PAGE:
                 continue
-            if source == page.get("route") or (source not in page_routes and f'"{source}"' not in routed):
-                problems.append(f"{name}: from '{source}' başka bir sayfanın rotası, 'menü' veya 'dış' olmalı")
+            if origin == page.get("route") or (origin not in page_routes and f'"{origin}"' not in routed):
+                problems.append(f"{name}: from '{origin}' başka bir sayfanın rotası, 'menü' veya 'dış' olmalı")
         for component in items(page.get("shared")):
             if component not in shared:
                 problems.append(f"{name}: '{component}' ortak bileşen listesinde (design.md) yok")
@@ -399,10 +549,10 @@ def plan_problems(root: Path) -> list[str]:
             if not job.get(key):
                 problems.append(f"{name}: '{key}' alanı yok")
         for area in items(job.get("area")):
-            if area not in AREAS:
-                problems.append(f"{name}: area '{area}' geçersiz ({', '.join(AREAS)})")
-        if job.get("scenario") and job["scenario"] not in (*IMPLICIT, "düzeltme", "diğer"):
-            problems.append(f"{name}: scenario '{job['scenario']}' bilinmiyor ({', '.join((*IMPLICIT, 'diğer'))})")
+            if area not in arch["areas"]:
+                problems.append(f"{name}: area '{area}' geçersiz ({', '.join(arch['areas'])})")
+        if job.get("scenario") and job["scenario"] not in (*arch["scenarios"], "düzeltme", "diğer"):
+            problems.append(f"{name}: scenario '{job['scenario']}' bilinmiyor ({', '.join((*arch['scenarios'], 'diğer'))})")
         for dep in items(job.get("depends")):
             if dep not in jobs:
                 problems.append(f"{name}: depends '{dep}' diye bir iş yok")
@@ -429,8 +579,8 @@ def plan_problems(root: Path) -> list[str]:
             if key not in example:
                 problems.append(f"jobs/{job['_path'].name}: waits '{key}', .env.example içinde yok")
     for key in example:
-        if not key.startswith(("APP_", "VITE_", "DEPLOY_")):
-            problems.append(f".env.example: {key} öneksiz (APP_, VITE_ veya DEPLOY_)")
+        if arch["env_prefixes"] and not key.startswith(tuple(arch["env_prefixes"])):
+            problems.append(f".env.example: {key} öneksiz ({', '.join(arch['env_prefixes'])})")
     if example.get("VITE_SITE_NAME") == SITE_NAME_PLACEHOLDER:
         problems.append(".env.example: VITE_SITE_NAME hâlâ iskelet değeri; ürünün adını yaz")
     return problems
@@ -460,6 +610,8 @@ def cmd_approve(_) -> None:
     if plan_problems(root):
         die("HATA: plan eksik; önce ns plan-check yeşil olmalı", 1)
     state = load_state(root)
+    if (root / ".nightshift/arch").is_dir() and state.get("arch_checked") != arch_hash(root):
+        die("HATA: mimari dosyaları değişti veya hiç denenmedi; önce: ns arch-check", 1)
     state["approved"] = True
     state["approved_at"] = time.strftime("%Y-%m-%d %H:%M")
     save_state(root, state)
@@ -531,10 +683,11 @@ def cmd_next(_) -> None:
         if dirty:
             die("STOP: çalışma ağacı temiz değil; gece başlamaz:\n" + "\n".join(dirty[:10]), 1)
         branch = f"nightshift/{time.strftime('%Y-%m-%d-%H%M')}"
+        base = git(root, "branch", "--show-current")
         rc, out = sh(["git", "switch", "-c", branch], root)
         if rc:
             die(f"STOP: dal açılamadı: {out}", 1)
-        state.update(branch=branch, started=time.time())
+        state.update(branch=branch, base=base, started=time.time())
 
     settle(root, state, jobs)
     active = state.get("active")
@@ -576,89 +729,74 @@ def print_job(root: Path, job: dict, state: dict) -> None:
 
 # ---------------------------------------------------------------- iş sonu kapısı
 
-def scope_of(job: dict) -> tuple[str, ...]:
-    areas = items(job.get("area"))
+def scope_of(arch: dict, job: dict) -> tuple[str, ...]:
+    areas = [arch["areas"][a] for a in items(job.get("area")) if a in arch["areas"]]
     if job.get("scenario") == "düzeltme":
-        return tuple(f"{a}/" for a in areas) + (".env.example",)
-    return (*items(job.get("touches")), *IMPLICIT.get(job.get("scenario", ""), ()), *(f"{a}/tests/" for a in areas))
+        return (*(p for a in areas for p in a["paths"]), ".env.example")
+    return (*items(job.get("touches")), *arch["scenarios"].get(job.get("scenario", ""), ()), *(a["tests_dir"] for a in areas))
 
 
-def protected_reason(path: str) -> str | None:
-    if path in GENERATED:
+def protected_reason(arch: dict, path: str) -> str | None:
+    if path in arch["generated"]:
         return "üretilen dosya; elle yazılmaz, `ns done` yeniler"
-    if matches(path, PROTECTED):
+    if matches(path, (*ALWAYS_PROTECTED, *arch["protected"])):
         return "korunan dosya; gece değiştirilmez"
     return None
 
 
 def regenerate(root: Path) -> tuple[int, str]:
-    front = root / "frontend"
-    if not (front / "node_modules").exists():
+    step = load_arch(root)["regenerate"]
+    if not step.get("run") or (step.get("needs") and not (root / step["needs"]).exists()):
         return 0, ""
-    rc, out = sh(["node", "scripts/gen-tokens.mjs"], front)
-    if rc == 0:
-        rc, out = sh(["./scripts/gen-api.sh"], front)
-    return rc, out
+    return sh(step["run"], root)
 
 
 def related_tests(root: Path, area: str, files: list[str]) -> list[str] | None:
-    """İlgili testler. None: alanın bütün testleri."""
-    base = root / area
-    picked: set[str] = set()
+    """İlgili testler, alanın dizinine göre. None: alanın bütün testleri (eşlemesi olmayan dosya herkesi etkiler sayılır)."""
+    spec = load_arch(root)["areas"][area]
+    base, picked = root / spec["dir"], set()
     for f in files:
-        if not f.startswith(f"{area}/"):
+        if not matches(f, spec["paths"]):
             continue
-        rel = f[len(area) + 1:]
-        parts = rel.split("/")
-        if parts[0] == "tests":
-            if re.search(r"(test_\w+\.py|\.test\.tsx?)$", rel):
-                picked.add(rel)
-            elif (base / rel).is_file():
-                return None  # conftest, helpers: herkesi etkiler
+        if spec.get("test_files") and re.fullmatch(spec["test_files"], f):
+            picked.add(root / f)
             continue
-        if area == "backend":
-            inner = rel.removeprefix("src/app/").split("/")
-            if inner[0] in SHARED_BACKEND:
-                return None
-            name = inner[1] if inner[0] == "features" and len(inner) > 1 else Path(rel).stem
-            found = [str(p.relative_to(base)) for p in (base / "tests").rglob(f"test_{name}*.py")]
+        if matches(f, [spec["tests_dir"]]) and not (root / f).is_file():
+            continue  # silinen yardımcı dosya
+        for rule in spec.get("related", []):
+            match = re.fullmatch(rule["files"], f)
+            if match:
+                found = set(root.glob(rule["tests"].format(*match.groups())))
+                break
         else:
-            inner = rel.removeprefix("src/").split("/")
-            if inner[0] in SHARED_FRONTEND:
-                return None
-            if inner[0] == "features" and len(inner) > 1:
-                folder = base / "tests" / "features" / inner[1]
-                found = [str(p.relative_to(base)) for p in folder.rglob("*.test.ts*")] if folder.exists() else []
-            else:
-                found = [str(p.relative_to(base)) for p in (base / "tests").rglob(f"{Path(rel).stem}.test.ts*")]
+            return None
         if not found:
-            return None  # eşlemesi bulunamadı
-        picked.update(found)
-    return sorted(p for p in picked if (base / p).exists())
+            return None
+        picked |= found
+    return sorted(str(p.relative_to(base)) for p in picked if p.exists())
 
 
-def ensure_db(root: Path) -> None:
-    sh(["docker", "compose", "--env-file", ".env", "-f", "deploy/compose.dev.yml", "up", "-d", "--wait"], root, 180)
+def prepare(root: Path, area: str) -> None:
+    command = load_arch(root)["areas"][area].get("prepare")
+    if command:
+        sh(command, root, 180)
 
 
 def run_static(root: Path, area: str) -> tuple[int, str]:
-    return sh([f"./{area}/scripts/check.sh", "--static"], root)
+    return sh(load_arch(root)["areas"][area]["static"], root)
 
 
 def run_tests(root: Path, area: str, tests: list[str] | None) -> tuple[int, str]:
-    if area == "deploy" or tests == []:
+    command = load_arch(root)["areas"][area].get("test")
+    if not command or tests == []:
         return 0, ""
-    if area == "backend":
-        ensure_db(root)
-        return sh(["uv", "run", "--quiet", "pytest", "-q", "--no-header", *(tests or [])], root / "backend")
-    return sh(["./node_modules/.bin/vitest", "run", "--reporter=dot", *(tests or [])], root / "frontend")
+    prepare(root, area)
+    return sh(command.replace("{tests}", shlex.join(tests or [])), root)
 
 
-def run_full(root: Path, area: str, smoke: bool) -> tuple[int, str]:
-    if area == "backend":
-        ensure_db(root)
-    cmd = [f"./{area}/scripts/check.sh"] + (["--static"] if area == "deploy" and not smoke else [])
-    return sh(cmd, root)
+def run_full(root: Path, area: str) -> tuple[int, str]:
+    prepare(root, area)
+    return sh(load_arch(root)["areas"][area]["full"], root)
 
 
 def revert(root: Path) -> None:
@@ -686,21 +824,24 @@ def cmd_done(args) -> None:
     if js["status"] != "yazılıyor":
         die(f"HATA: {job['id']} işi '{js['status']}' durumunda; önce ns next", 1)
 
-    red: list[str] = []
+    arch, red = load_arch(root), []
     files = changed_files(root)  # ajanın değiştirdikleri; ns'in üretecekleri bundan sonra gelir
-    scope = scope_of(job)
+    scope = scope_of(arch, job)
     for f in files:
-        reason = protected_reason(f)
+        reason = protected_reason(arch, f)
         if reason:
             red.append(f"KAPSAM: {f} → {reason}")
         elif not matches(f, scope):
             red.append(f"KAPSAM: {f} → işin yazma alanı dışında (touches: {job.get('touches')})")
     areas = items(job.get("area"))
-    wants_tests = job.get("scenario") != "düzeltme" and items(job.get("tests")) and set(areas) & {"backend", "frontend"}
-    collected = [f for f in files if any(re.fullmatch(p, f) for p in TEST_FILES.values())]
+    tested = {name: a for name, a in arch["areas"].items() if a.get("test_files")}
+    wants_tests = job.get("scenario") != "düzeltme" and items(job.get("tests")) and set(areas) & set(tested)
+    collected = [f for f in files if any(re.fullmatch(a["test_files"], f) for a in tested.values())]
     for f in files:
-        if re.match(r"(backend|frontend)/tests/", f) and re.search(r"(_test\.py|\.spec\.[jt]sx?|\.test\.jsx?)$", f):
-            red.append(f"TEST: {f} koşulmaz; arka uçta test_<ad>.py, ön yüzde <ad>.test.ts(x) olmalı")
+        for a in tested.values():
+            if (matches(f, [a["tests_dir"]]) and not re.fullmatch(a["test_files"], f)
+                    and re.search(r"(_test\.\w+|\.spec\.\w+|\.test\.\w+)$", f)):
+                red.append(f"TEST: {f} koşulmaz; doğru ad: {a.get('test_hint') or a['test_files']}")
     if wants_tests and not collected:
         red.append(f"TEST: bu iş test yazmadı. Beklenen: {job.get('tests')}")
     if not files:
@@ -723,14 +864,15 @@ def cmd_done(args) -> None:
             rc, out = run_tests(root, area, related_tests(root, area, files))
             if rc:
                 red.append(f"TEST ({area}):\n" + tail(out, 60))
-    if not red and "backend" in areas and "frontend" not in areas and GENERATED[0] in changed_files(root):
-        rc, out = sh(["./node_modules/.bin/tsc", "--noEmit"], root / "frontend")
+    consumer = arch["regenerate"].get("consumer")
+    if (not red and consumer and consumer not in areas and set(arch["generated"]) & set(changed_files(root))):
+        rc, out = sh(arch["regenerate"]["consumer_check"], root)
         if rc:
             notes.append(tail(out, 20))
 
     if red:
         if regenerated:  # ns'in yazdığı ağaçta kalırsa sonraki deneme onu yazarın değişikliği sanır
-            for path in GENERATED:
+            for path in arch["generated"]:
                 sh(["git", "checkout", "-q", "HEAD", "--", path], root)
         js["attempts"] += 1
         if js["attempts"] >= MAX_ATTEMPTS:
@@ -743,17 +885,17 @@ def cmd_done(args) -> None:
         die(f"RED {job['id']} (deneme {js['attempts']}/{MAX_ATTEMPTS}). Yalnız aşağıdakileri düzelt, sonra yeniden: ns done {job['id']}\n\n" + "\n\n".join(red), 1)
 
     if notes:  # yenilenen tipler ön yüzü kırdı: arka uç işi engellenmez, düzeltme ön yüze yazılır
-        text = "Arka uç sözleşmesi değişti ve şu ön yüz dosyaları kırıldı; bu işte düzelt:\n\n```\n" + notes[0] + "\n```"
-        target = next((j for j in jobs.values() if j.get("phase") == job.get("phase") and "frontend" in items(j.get("area"))
+        text = f"Üretilen tipler değişti ve {consumer} alanında şu dosyalar kırıldı; bu işte düzelt:\n\n```\n" + notes[0] + "\n```"
+        target = next((j for j in jobs.values() if j.get("phase") == job.get("phase") and consumer in items(j.get("area"))
                        and job_state(state, j["id"])["status"] == "bekliyor"), None)
         if target:
             add_note(target, f"{job['id']} işinden", text)
-            print(f"not: ön yüz tipleri kırıldı; düzeltme {target['id']} işine yazıldı")
+            print(f"not: {consumer} tipleri kırıldı; düzeltme {target['id']} işine yazıldı")
         else:
             fix = new_job(root, jobs, f"{job['phase']}-tip-duzeltme",
-                          {"area": "frontend", "phase": job["phase"], "depends": job["id"], "scenario": "düzeltme",
-                           "touches": "frontend/", "tests": "yok"}, "## Amaç\n\n" + text)
-            print(f"not: ön yüz tipleri kırıldı; düzeltme işi açıldı: {fix}")
+                          {"area": consumer, "phase": job["phase"], "depends": job["id"], "scenario": "düzeltme",
+                           "touches": ", ".join(arch["areas"][consumer]["paths"]), "tests": "yok"}, "## Amaç\n\n" + text)
+            print(f"not: {consumer} tipleri kırıldı; düzeltme işi açıldı: {fix}")
 
     sh(["git", "add", "-A"], root)
     rc, out = sh(["git", "commit", "-q", "-m", f"{job['id']}: {job['title']}"], root)
@@ -794,7 +936,7 @@ def cmd_phase(args) -> None:
     areas = sorted({a for j in members for a in items(j.get("area")) if job_state(state, j["id"])["status"] == "bitti"})
     red = []
     for area in areas:
-        rc, out = run_full(root, area, smoke=(area == "deploy"))
+        rc, out = run_full(root, area)
         if rc:
             red.append(f"### {area}\n\n```\n{tail(out, 60)}\n```")
     incomplete = [f"{j['id']} ({job_state(state, j['id'])['status']})" for j in members
@@ -804,7 +946,7 @@ def cmd_phase(args) -> None:
     if red and ps["round"] == 1:
         fix = new_job(root, jobs, f"{phase}-duzeltme",
                       {"area": ", ".join(areas), "phase": phase, "scenario": "düzeltme",
-                       "touches": ", ".join(f"{a}/" for a in areas), "tests": "yok"},
+                       "touches": ", ".join(p for a in areas for p in load_arch(root)["areas"][a]["paths"]), "tests": "yok"},
                       "## Amaç\n\nFaz sonu denetimi kırmızı. Yalnız aşağıdakileri düzelt; yeni özellik ekleme.\n\n" + "\n\n".join(red))
         ps["fix"] = fix
         sh(["git", "add", "-A", ".nightshift"], root)
@@ -821,7 +963,7 @@ def cmd_phase(args) -> None:
     if "findings" not in ps and not args.no_review:
         ps["awaiting_review"] = True
         save_state(root, state)
-        base = git(root, "merge-base", "HEAD", "main") or "HEAD~1"
+        base = git(root, "merge-base", "HEAD", state.get("base") or "main") or "HEAD~1"
         commits = " ".join(job_state(state, j["id"]).get("commit", "") for j in members)
         return print(f"REVIEW {phase}: makine denetimi yeşil.\ncommit'ler: {commits}\ntaban: {base}\n"
                      f"sıradaki: inceleyici ajanı bu fazla başlat; sonra bulgu yoksa `ns review {phase} yok`, varsa bulguları stdin ile `ns review {phase} -`")
@@ -850,7 +992,7 @@ def cmd_review(args) -> None:
     areas = sorted({a for j in members for a in items(j.get("area"))})
     fix = new_job(root, jobs, f"{phase}-duzeltme",
                   {"area": ", ".join(areas), "phase": phase, "scenario": "düzeltme",
-                   "touches": ", ".join(f"{a}/" for a in areas), "tests": "yok"},
+                   "touches": ", ".join(p for a in areas for p in load_arch(root)["areas"][a]["paths"]), "tests": "yok"},
                   "## Amaç\n\nİnceleyicinin bulguları. Her bulguyu düzelt veya neden düzeltmediğini raporla; yeni özellik ekleme.\n\n" + findings)
     ps.update(findings=findings, fix=fix)
     sh(["git", "add", "-A", ".nightshift"], root)
@@ -887,12 +1029,15 @@ def cmd_report(_) -> None:
     waiting = [(j, job_state(state, j["id"])) for j in jobs.values() if job_state(state, j["id"])["status"] == "kişiyi bekliyor"]
     if waiting:
         lines += ["", "## Sizi bekleyenler", ""] + [f"- {j['id']} {j['title']}: {js['reason']} (kök `.env`)" for j, js in waiting]
-    shortcuts = sh("grep -rn 'shortcut:' backend/src frontend/src deploy 2>/dev/null | head -30", root)[1]
+    arch = load_arch(root)
+    sources = [p for a in arch["areas"].values() for p in a.get("src", a["paths"])]
+    shortcuts = sh("grep -rn --exclude-dir=node_modules --exclude-dir=.venv 'shortcut:' "
+                   + shlex.join(sources) + " 2>/dev/null | head -30", root)[1]
     if shortcuts:
         lines += ["", "## Kısayollar", "", "```", shortcuts, "```"]
-    lines += ["", "## Görmek için", "", "```", "docker compose --env-file .env -f deploy/compose.dev.yml up -d",
-              "(cd backend && uv run alembic upgrade head && PYTHONPATH=src uv run uvicorn app.main:create_app --factory --port 8000) &",
-              "(cd frontend && npm run dev)", "```", "", "Birleştirme ve dağıtım kararı sizindir."]
+    if arch["view"]:
+        lines += ["", "## Görmek için", "", "```", *arch["view"], "```"]
+    lines += ["", "Birleştirme ve dağıtım kararı sizindir."]
     (root / ".nightshift" / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
@@ -931,23 +1076,16 @@ def required_links(root: Path, job: dict) -> list[str]:
 
 def shared_names(root: Path, area: str) -> list[str]:
     """Var olan ortak adlar, dosya başına bir satır. Yazar aynısını ikinci kez yazmasın."""
-    patterns = {
-        "frontend": (("frontend/src/ui", "frontend/src/features"), ("*.ts", "*.tsx"),
-                     r"^export (?:async )?(?:function|const|type|class) (\w+)"),
-        "backend": (("backend/src/app/core", "backend/src/app/features"), ("*.py",),
-                    r"^(?:(?:async )?def |class )?([A-Z]\w+|(?<=def )[a-z]\w+)(?=\s*[=(:])"),
-    }
-    if area not in patterns:
+    spec = load_arch(root)["areas"].get(area, {}).get("names")
+    if not spec:
         return []
-    folders, globs, pattern = patterns[area]
     lines = []
-    for folder in folders:
-        for path in sorted(p for g in globs for p in (root / folder).rglob(g)):
-            if path.name in ("service.py", "__init__.py"):
-                continue
-            names = re.findall(pattern, path.read_text(), re.M)
-            if names:
-                lines.append(f"{path.relative_to(root)}: {', '.join(names)}")
+    for path in sorted({p for g in spec["in"] for p in root.glob(g)}):
+        if path.name in spec.get("skip", ()):
+            continue
+        names = re.findall(spec["pattern"], path.read_text(), re.M)
+        if names:
+            lines.append(f"{path.relative_to(root)}: {', '.join(names)}")
     return lines
 
 
@@ -973,7 +1111,8 @@ def cmd_current(_) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="ns", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("init"); p.add_argument("dir"); p.add_argument("--no-install", action="store_true"); p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("init"); p.add_argument("dir"); p.add_argument("--mode", default=DEFAULT_MODE); p.add_argument("--no-install", action="store_true"); p.set_defaults(fn=cmd_init)
+    sub.add_parser("arch-check").set_defaults(fn=cmd_arch_check)
     sub.add_parser("plan-check").set_defaults(fn=cmd_plan_check)
     sub.add_parser("approve").set_defaults(fn=cmd_approve)
     sub.add_parser("next").set_defaults(fn=cmd_next)
@@ -986,7 +1125,10 @@ def main() -> None:
     p = sub.add_parser("brief"); p.add_argument("id"); p.set_defaults(fn=cmd_brief)
     sub.add_parser("current").set_defaults(fn=cmd_current)
     args = parser.parse_args()
-    args.fn(args)
+    try:
+        args.fn(args)
+    except ArchError as exc:
+        die(f"HATA: {exc}")
 
 
 if __name__ == "__main__":

@@ -11,16 +11,35 @@ Biçimler ve örnekler: bu dizindeki [formats.md](formats.md). Kayıt yazmadan �
 
 ## 0. Zemin
 
-- Dizinde `.nightshift/` yoksa: `ns init .` çalıştır. İskeleti kopyalar, bağımlılıkları kurar, veritabanını açar.
-- Varsa: `.nightshift/project.md` dosyasını oku ve kaldığın yerden devam et.
+- Dizinde `.nightshift/` varsa: `.nightshift/project.md` dosyasını oku ve kaldığın yerden devam et.
+- Yoksa önce konuş (1), mimariyi seç (2), sonra kur. Kurulum moda bağlıdır.
 
 ## 1. Serbest anlatım
 
 Kişiden ürünü kendi cümleleriyle anlatmasını iste: ne yapar, kim kullanır, hangi sayfalar var. Varsa beğendiği ekranların görüntülerini istediğini söyle. Araya girme.
 
-## 2. Mod kontrolü
+## 2. Mimariyi seç
 
-Şunlardan biri varsa ürün Mode 1'e sığmaz: giriş yapan kullanıcılar, roller, birden fazla kurum veya çalışma alanı, ödeme. Açıkça söyle: "Bu ürün Mode 1'e sığmıyor; şu an yalnız Mode 1 destekleniyor." Sonra seçenek sun: kapsamı daralt (tek editör belirteci, herkese açık sayfalar) veya dur. Kişinin yerine karar verme.
+Anlatımdan şunların cevabını çıkar; çıkmayanı sor:
+
+1. Yeni bir müşteri gelince ne olacak: ayrı kurulum mu, aynı sisteme giriş mi, yoksa böyle bir ayrım yok mu?
+2. Giriş yapan kullanıcı veya rol var mı?
+3. Kişinin uyulmasını istediği kendi klasör yapısı, mimarisi veya var olan bir deposu var mı?
+
+| Cevap | Mimari | Durum |
+|---|---|---|
+| Müşteri ayrımı ve giriş yapan kullanıcı yok | `mode1` | Hazır |
+| Tek kurum, kullanıcılar ve roller; veya her müşteriye ayrı kurulum (on-prem) | `mode2` | İskeleti henüz yok |
+| Bütün müşteriler aynı sistemde (multitenant) | `mode3` | İskeleti henüz yok |
+| Kişinin kendi yapısı veya var olan deposu | `ozel` | Hazır; yapıyı kişiyle birlikte kurarsın |
+
+Seçimini nedeniyle söyle ve onay al. `mode2` veya `mode3` çıkarsa açıkça söyle: "Bu ürünün mimarisi belli ama hazır iskeleti henüz yok." Seçenek sun: kapsamı `mode1`'e daralt, kendi yapısını `ozel` ile ver, veya dur. Kişinin yerine karar verme. Mode 1 iskeletine kullanıcı, rol veya kurum ayrımı eklemeye çalışma.
+
+Sonra kur: `ns init . --mode <mode1|ozel>`. Seçimi ve nedenini `project.md` Mod bölümüne yaz.
+
+**Kişinin kuralları.** Şunu sor: "Klasör yapısında veya kurallarda değiştirmek istediğiniz bir şey var mı?" Yoksa geç. Varsa veya mod `ozel` ise [arch.md](arch.md) dosyasını oku ve uygula. Kural yazıda kalmaz: makineyle denetlenebilen her kuralın denetimi ve bilerek ihlal denemesi olur. `ns arch-check` yeşil olunca kişiye üç satırla göster: ne değişti, hangi kuralı makine tutuyor, hangisini yalnız inceleyici görüyor.
+
+Kişi isterse bile değişmeyenler: gece dağıtım yapılmaz, uzak depoya gönderilmez, ajan kendi kurallarını ve denetimini değiştiremez.
 
 ## 3. Formu doldur, yalnız eksikleri sor
 
@@ -30,9 +49,9 @@ Anlatımdan çıkarabildiğin her şeyi yaz, sonra yalnız boş veya belirsiz ka
 |---|---|---|
 | `project.md` | Ürün, Mod, Dil ve ton, Kararlar, Bekleyenler | Evet |
 | `data.md` | Kayıtlar: alanlar, durumlar, kurallar | Evet |
-| `design/design.md` | Yerleşim, İlkeler, Ortak bileşenler | Evet |
+| `design/design.md` | Yerleşim, İlkeler, Ortak bileşenler | `arch.json` içinde `ui` varsa |
 | `design/tokens.json` | Renk, yazı, boşluk | Varsayılan var |
-| `design/pages/<ad>.md` | Sayfa başına bir kayıt | Evet |
+| `design/pages/<ad>.md` | Sayfa başına bir kayıt | `ui` varsa |
 | `design/refs/` | Ekran görüntüleri ve `refs.md` | Hayır |
 | `env.md` ve kök `.env.example` | Dış servis anahtarları | Varsa |
 | `deploy.md` | Hedef, alan adı | Varsayılan var |
@@ -53,6 +72,8 @@ Sessizce varsayma. Bilmediğin şeyi ya sor ya da `project.md` içindeki Kararla
 
 ## 4. İşleri çıkar
 
+Alan ve senaryo adları projenin `.nightshift/arch/arch.json` dosyasındadır; aşağıdaki sıra Mode 1 içindir, `ozel` projede fazları kişinin yapısına göre kur.
+
 Her iş bir yazarın tek oturumda bitirebileceği kadar küçük olur: bir uç grubu, bir bileşen, bir sayfa. Sıra:
 
 1. **Ortak ön yüz fazı** (`ortak`): iskelette olmayan her ortak bileşen için bir iş.
@@ -67,7 +88,7 @@ Her iş kaydı yazarın tek başına anlayacağı kadar açık olur: amaç, kabu
 
 1. `ns plan-check` çalıştır. Kırmızıysa eksikleri gider; gerekirse kişiye sor. Yeşil olana kadar tekrarla.
 2. Kişiye iş listesini göster: her iş bir cümle, alanı, fazı, neye bağlı olduğu. Ayrıca kişiyi bekleyen değerleri ve kendi yazdığın varsayılanları göster.
-3. Kişi açıkça onaylarsa `ns approve` çalıştır. Onaylamazsa düzelt ve yeniden göster.
+3. Kişi açıkça onaylarsa `ns approve` çalıştır. "mimari dosyaları değişti" derse önce `ns arch-check` yeşil olmalı. Onaylamazsa düzelt ve yeniden göster.
 4. Geceyi nasıl başlatacağını söyle: bu oturumda `/nightshift:run`, veya terminalde `ns night --hours 8 --budget 25`.
 
 Kişi onaylamadan `ns approve` çalıştırma ve kod yazmaya başlama.

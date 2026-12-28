@@ -22,7 +22,7 @@ jobs:
         run: python3 -m unittest discover tests
       - name: kart boyutu (en çok 2 KB)
         run: |
-          for f in rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
+          for f in templates/mode1/.nightshift/arch/rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
 
   skeleton:
     runs-on: ubuntu-latest

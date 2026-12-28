@@ -1,7 +1,9 @@
 """ns.py: sıra, kapılar ve plan denetimi. Gerçek denetimler yerine sahte sonuçlar kullanılır."""
 import contextlib
 import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import ns  # noqa: E402
 
+TEMPLATE = ns.TEMPLATES / "mode1"
+ARCH = ns.load_arch(TEMPLATE)
+REAL = {name: getattr(ns, name) for name in ("regenerate", "prepare", "run_static", "run_tests", "run_full")}
+
 JOB = "id: {id}\narea: {area}\nphase: {phase}\n{extra}scenario: diğer\ntouches: {area}/src/\ntests: {tests}\n\n## Amaç\nDeneme.\n"
 
 
@@ -21,9 +27,9 @@ class Project(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.old = Path.cwd()
         os.chdir(self.root)
-        ns.cmd_init(Namespace(dir=str(self.root), no_install=True))
+        ns.cmd_init(Namespace(dir=str(self.root), mode="mode1", no_install=True))
         for name, pairs in {
-            "project.md": {"TODO: ne yapar, kim kullanır, hangi işler var": "Bülten.", "TODO: giriş yapan kullanıcı, rol veya birden fazla kurum var mı? Varsa Mode 1'e sığmaz.": "Yok.", "TODO: arayüz dili ve hitap biçimi": "Türkçe."},
+            "project.md": {"TODO: ne yapar, kim kullanır, hangi işler var": "Bülten.", "TODO: hangi mimari (mode1 veya ozel) ve neden": "Yok.", "TODO: arayüz dili ve hitap biçimi": "Türkçe."},
             "data.md": {"TODO: her kayıt için alanlar, durumlar ve kurallar": "Issue."},
             "design/design.md": {"TODO: tek-sutun, ust-gezinme veya yan-menu; ziyaretçi ve yönetim için ayrı olabilir": "tek-sutun", "TODO: en çok beş madde; örnek ekranlardan alınanlar dahil": "- sade"},
         }.items():
@@ -38,12 +44,14 @@ class Project(unittest.TestCase):
         self.results = {"static": (0, ""), "tests": (0, ""), "full": (0, "")}
         self.ran = []
         ns.regenerate = lambda root: (0, "")
-        ns.ensure_db = lambda root: None
+        ns.prepare = lambda root, area: None
         ns.run_static = lambda root, area: self.results["static"]
         ns.run_tests = lambda root, area, tests: (self.ran.append((area, tests)), self.results["tests"])[1]
-        ns.run_full = lambda root, area, smoke: self.results["full"]
+        ns.run_full = lambda root, area: self.results["full"]
 
     def tearDown(self):
+        for name, fn in REAL.items():
+            setattr(ns, name, fn)
         os.chdir(self.old)
         self.tmp.cleanup()
 
@@ -82,7 +90,7 @@ class PlanCheck(Project):
     def test_bos_form_eksikleri_adiyla_soyler(self):
         root = Path(tempfile.mkdtemp()).resolve()
         with contextlib.redirect_stdout(io.StringIO()):
-            ns.cmd_init(Namespace(dir=str(root), no_install=True))
+            ns.cmd_init(Namespace(dir=str(root), mode="mode1", no_install=True))
         problems = ns.plan_problems(root)
         self.assertIn("project.md: 'Ürün' bölümü boş", problems)
         self.assertIn("jobs/: hiç iş yok", problems)
@@ -220,7 +228,7 @@ class Queue(Project):
         self.job("01")
         self.approve()
         self.run_ns(ns.cmd_next)
-        generated = self.root / ns.GENERATED[0]
+        generated = self.root / ns.load_arch(self.root)["generated"][0]
         before = generated.read_text()
         ns.regenerate = lambda root: (generated.write_text(before + "// yeni\n"), (0, ""))[1]
         self.work()
@@ -231,9 +239,9 @@ class Queue(Project):
         self.assertIn("GREEN", self.run_ns(ns.cmd_done, id="01")[1])
 
     def test_uretilen_dosyaya_elle_yazilmaz(self):
-        self.assertIn("üretilen", ns.protected_reason("frontend/src/api/schema.d.ts"))
-        self.assertIn("korunan", ns.protected_reason(".nightshift/design/tokens.json"))
-        self.assertIsNone(ns.protected_reason("backend/src/app/main.py"))
+        self.assertIn("üretilen", ns.protected_reason(ARCH, "frontend/src/api/schema.d.ts"))
+        self.assertIn("korunan", ns.protected_reason(ARCH, ".nightshift/design/tokens.json"))
+        self.assertIsNone(ns.protected_reason(ARCH, "backend/src/app/main.py"))
 
     def test_uc_denemede_engel_ve_geri_alma(self):
         self.job("01")
@@ -380,26 +388,26 @@ class Scope(unittest.TestCase):
     """Kapsam tabloları iskeletle aynı dili konuşmalı; iskelet değişince bayat yol kalmamalı."""
 
     def test_izin_ve_koruma_tablolarindaki_her_yol_iskelette_var(self):
-        paths = [p for group in ns.IMPLICIT.values() for p in group] + list(ns.PROTECTED)
+        paths = [p for group in ARCH["scenarios"].values() for p in group] + ARCH["protected"] + ARCH["generated"]
         for path in paths:
             if "*" in path:
-                self.assertTrue((ns.TEMPLATE / path.split("*")[0]).exists(), path)
+                self.assertTrue((TEMPLATE / path.split("*")[0]).exists(), path)
             else:
-                self.assertTrue((ns.TEMPLATE / path).is_file(), path)
+                self.assertTrue((TEMPLATE / path).is_file(), path)
 
     def test_ortak_tabanlar_gece_degismez(self):
-        self.assertIsNotNone(ns.protected_reason("backend/src/app/infra/database/base.py"))
+        self.assertIsNotNone(ns.protected_reason(ARCH, "backend/src/app/infra/database/base.py"))
         for path in ("backend/src/app/domain/issue.py", "backend/src/app/ports.py"):
-            self.assertIsNone(ns.protected_reason(path), path)
+            self.assertIsNone(ns.protected_reason(ARCH, path), path)
 
     def test_senaryo_izinleri(self):
-        feature = ns.scope_of({"area": "backend", "scenario": "yeni feature", "touches": "backend/src/app/domain/note.py"})
+        feature = ns.scope_of(ARCH, {"area": "backend", "scenario": "yeni feature", "touches": "backend/src/app/domain/note.py"})
         for path in ("backend/src/app/domain/note.py", "backend/src/app/infra/database/uow.py",
                      "backend/src/app/main.py", "backend/tests/"):
             self.assertIn(path, feature)
         self.assertNotIn("backend/src/app/ports.py", feature)  # dış servis ayrı senaryodur
-        self.assertIn("backend/src/app/ports.py", ns.scope_of({"area": "backend", "scenario": "yeni ayar"}))
-        job = ns.scope_of({"area": "backend", "scenario": "yeni iş", "touches": "backend/src/app/features/issues/"})
+        self.assertIn("backend/src/app/ports.py", ns.scope_of(ARCH, {"area": "backend", "scenario": "yeni ayar"}))
+        job = ns.scope_of(ARCH, {"area": "backend", "scenario": "yeni iş", "touches": "backend/src/app/features/issues/"})
         self.assertIn("backend/src/app/main.py", job)  # yeni uç grubu burada bağlanır
         self.assertIn("backend/src/app/domain/*", job)  # sorgu kaydın dosyasındaki depoya yazılır
 
@@ -438,8 +446,160 @@ class Hooks(Project):
         self.assertEqual(self.hook("guard.py", inside), "")
 
     def test_kartlar_iki_kb_gecmez(self):
-        for card in (ns.PLUGIN / "rules").glob("*.md"):
+        for card in (TEMPLATE / ".nightshift/arch/rules").glob("*.md"):
             self.assertLessEqual(len(card.read_bytes()), 2048, card.name)
+
+
+class Architecture(Project):
+    """Mimari projenin içindedir: değiştirilebilir, ama değişiklik denenmeden gece başlamaz."""
+
+    def edit(self, change):
+        path = self.root / ".nightshift/arch/arch.json"
+        arch = json.loads(path.read_text())
+        change(arch)
+        path.write_text(json.dumps(arch, ensure_ascii=False))
+
+    def test_hazir_iskeletin_mimarisi_tamdir_ve_yeniden_denenmez(self):
+        self.assertEqual(ns.arch_problems(self.root), [])
+        self.job("01")
+        self.approve()
+
+    def test_iskeleti_olmayan_mod_kurulmaz(self):
+        for mode, text in (("mode2", "iskeleti henüz yok"), ("mode9", "diye bir mod yok")):
+            with tempfile.TemporaryDirectory() as empty:
+                code, out = self.run_ns(ns.cmd_init, dir=empty, mode=mode, no_install=True)
+                self.assertEqual(code, 2)
+                self.assertIn(text, out)
+                self.assertEqual(os.listdir(empty), [])
+
+    def test_degisen_mimari_denenmeden_onaylanmaz(self):
+        self.job("01")
+        self.edit(lambda a: a["scenarios"].update({"yeni rapor": ["backend/src/app/reports/*"]}))
+        code, out = self.run_ns(ns.cmd_approve)
+        self.assertEqual(code, 1)
+        self.assertIn("ns arch-check", out)
+
+    def test_gevsetilen_denetim_betigi_de_yeniden_denetim_ister(self):
+        self.job("01")
+        self.write("backend/scripts/check.sh", "exit 0\n")
+        self.assertIn("ns arch-check", self.run_ns(ns.cmd_approve)[1])
+
+    def test_yazili_proje_kurali_yazara_gider_ve_deneme_istemez(self):
+        self.write(".nightshift/arch/proje.md", "# Bu projenin kuralları\n- Tutarlar kuruş olarak saklanır.\n")
+        self.job("01")
+        self.approve()
+        self.assertIn("kuruş", ns.cards(self.root, ["backend"])[-1])
+
+    def test_yakalanmayan_ihlal_mimariyi_reddeder_ve_dosyayi_geri_alir(self):
+        before, dirty = (self.root / "backend/src/app/domain/issue.py").read_text(), ns.changed_files(self.root)
+        code, out = self.run_ns(ns.cmd_arch_check)  # sahte denetim her şeye yeşil der
+        self.assertEqual(code, 1)
+        self.assertIn("kural yalnız yazıda", out)
+        self.assertEqual((self.root / "backend/src/app/domain/issue.py").read_text(), before)
+        self.assertEqual(ns.changed_files(self.root), dirty)
+
+    def test_korunmayan_denetim_betigi_ve_uzun_kart_bildirilir(self):
+        self.edit(lambda a: a["protected"].remove("backend/scripts/*"))
+        self.write(".nightshift/arch/proje.md", "x" * 2049)
+        problems = "\n".join(ns.plan_problems(self.root))
+        self.assertIn("backend/scripts/check.sh denetimde çalışıyor ama", problems)
+        self.assertIn("proje.md: 2049 bayt", problems)
+
+    def test_bozuk_mimari_dosyasi_anlasilir_hata_verir(self):
+        self.write(".nightshift/arch/arch.json", "{")
+        with self.assertRaises(ns.ArchError):
+            ns.load_arch(self.root)
+
+    def test_gece_ajani_mimariyi_degistiremez(self):
+        self.job("01")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.work()
+        self.edit(lambda a: a.update(protected=[]))
+        self.assertIn(".nightshift/arch/arch.json → korunan dosya", self.run_ns(ns.cmd_done, id="01")[1])
+
+    def test_mimarisi_olmayan_eski_proje_mode1_ile_surer(self):
+        shutil.rmtree(self.root / ".nightshift/arch")
+        self.job("01")
+        self.assertEqual(ns.plan_problems(self.root), [])
+        self.approve()
+        self.assertEqual(ns.load_arch(self.root)["mode"], "mode1")
+
+
+CUSTOM = {
+    "mode": "ozel", "summary": "Tek paket: lib/ ve spec/.",
+    "areas": {"kod": {
+        "dir": ".", "paths": ["lib/", "spec/"], "tests_dir": "spec/", "test_files": r"spec/.*_spec\.sh",
+        "static": "sh tools/check.sh", "full": "sh tools/check.sh && sh spec/all.sh", "test": "sh spec/all.sh {tests}",
+        "related": [{"files": r"lib/([^/]+)\.sh", "tests": "spec/{0}_spec.sh"}]}},
+    "scenarios": {"yeni modül": ["lib/index.txt"]}, "protected": ["tools/*", "spec/all.sh"],
+    "probes": [{"rule": "lib içinde eval yok", "area": "kod", "file": "lib/probe.sh", "append": "eval x\n", "expect": "eval kullanılmış"}],
+}
+
+
+class OwnArchitecture(unittest.TestCase):
+    """Var olan bir depo, kendi klasörleri ve kendi komutlarıyla. Hiçbir denetim sahte değildir."""
+    setUp_files = {
+        "tools/check.sh": "if grep -rn eval lib; then echo 'eval kullanılmış'; exit 1; fi\n",
+        "spec/all.sh": 'for f in "${@:-spec/a_spec.sh}"; do sh "$f" || exit 1; done\n',
+        "lib/a.sh": "echo a\n", "spec/a_spec.sh": "sh lib/a.sh | grep -q a\n",
+    }
+    run_ns = Project.run_ns
+    write = Project.write
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        self.old = Path.cwd()
+        os.chdir(self.root)
+        for name, text in self.setUp_files.items():
+            self.write(name, text)
+        for args in (["init", "-q", "-b", "trunk"], ["add", "-A"], ["commit", "-q", "-m", "ilk"]):
+            ns.git(self.root, *args)
+
+    tearDown = Project.tearDown
+
+    def install(self):
+        return self.run_ns(ns.cmd_init, dir=str(self.root), mode="ozel", no_install=True)
+
+    def test_kirli_depoya_kurulmaz(self):
+        self.write("lib/b.sh")
+        code, out = self.install()
+        self.assertEqual(code, 2)
+        self.assertIn("commit'lenmemiş", out)
+        self.assertFalse((self.root / ".nightshift").exists())
+
+    def test_bos_taslak_mimari_denetimden_gecmez(self):
+        self.install()
+        self.assertEqual(self.run_ns(ns.cmd_arch_check)[0], 1)
+
+    def test_kendi_duzeniyle_bastan_sona_bir_is(self):
+        self.assertEqual(self.install()[0], 0)
+        self.write(".nightshift/arch/arch.json", json.dumps(CUSTOM))
+        self.write(".nightshift/arch/rules/kod.md", "# Kod kartı\n")
+        self.write(".nightshift/arch/review.md", "- lib sade mi?\n")
+        self.write(".nightshift/project.md", "# P\n\n## Ürün\nx\n\n## Mod\nozel\n\n## Dil ve ton\nx\n")
+        self.write(".nightshift/data.md", "# K\n\n## Kayıtlar\nyok\n")
+        self.write(".nightshift/jobs/01-b.md", "id: 01\narea: kod\nphase: a\nscenario: yeni modül\ntouches: lib/b.sh\ntests: b\n\n## Amaç\nb\n")
+        self.assertEqual(self.run_ns(ns.cmd_plan_check), (0, "plan tamam: 1 iş, 1 faz\n"))
+        self.assertIn("ns arch-check", self.run_ns(ns.cmd_approve)[1])
+        code, out = self.run_ns(ns.cmd_arch_check)
+        self.assertEqual(code, 0, out)
+        self.assertIn("yakalandı: lib içinde eval yok", out)
+        self.assertEqual(self.run_ns(ns.cmd_approve)[0], 0)
+        self.run_ns(ns.cmd_next)
+        self.write("lib/b.sh", "eval 'echo b'\n")
+        self.write("spec/b_spec.sh", "sh lib/b.sh | grep -q b\n")
+        self.write("tools/check.sh", "exit 0\n")
+        self.assertIn("tools/check.sh → korunan dosya", self.run_ns(ns.cmd_done, id="01")[1])
+        ns.git(self.root, "checkout", "tools/check.sh")
+        self.assertIn("eval kullanılmış", self.run_ns(ns.cmd_done, id="01")[1])
+        self.write("lib/b.sh", "echo b\n")
+        self.assertEqual(ns.related_tests(self.root, "kod", ["lib/b.sh"]), ["spec/b_spec.sh"])
+        self.assertIn("GREEN 01", self.run_ns(ns.cmd_done, id="01")[1])
+        self.run_ns(ns.cmd_next)
+        review = self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1]
+        self.assertIn(f"taban: {ns.git(self.root, 'rev-parse', 'trunk')}", review)
 
 
 if __name__ == "__main__":

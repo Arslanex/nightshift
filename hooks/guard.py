@@ -34,11 +34,11 @@ def main() -> None:
     job = jobs.get(state.get("active", ""))
     if job is None:
         return
-    rel = str(path.relative_to(root))
-    reason = ns.protected_reason(rel)
+    rel, arch = str(path.relative_to(root)), ns.load_arch(root)
+    reason = ns.protected_reason(arch, rel)
     if reason:
         return deny(f"nightshift: {rel} → {reason}. İşine devam et; bu dosya gerekiyorsa raporuna yaz.")
-    scope = ns.scope_of(job)
+    scope = ns.scope_of(arch, job)
     if not ns.matches(rel, scope):
         deny(f"nightshift: {rel} bu işin yazma alanı dışında. İzinli: {', '.join(scope)}. "
              "Gerçekten gerekiyorsa yazma; nedenini raporla.")

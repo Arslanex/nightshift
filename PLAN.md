@@ -433,7 +433,7 @@ nightshift/
 │   ├── writer.md                 # tek işi yazar; işin alanına göre kart alır
 │   └── reviewer.md               # taze göz; yalnız okur, kanıtlı bulgu verir
 │
-├── rules/
+├── templates/mode1/.nightshift/arch/rules/
 │   ├── backend.md                # arka uç kartı, en çok 2 KB
 │   ├── frontend.md               # ön yüz kartı, en çok 2 KB
 │   └── deploy.md                 # dağıtım kartı, en çok 2 KB
@@ -466,7 +466,7 @@ Hook'lar ve `ns.py` yalnız Python standart kütüphanesini kullanır.
 ## Ne neye bağlı
 
 ```
-architecture/*.md ──→ templates/mode1 (iskelet) ──→ rules/*.md (kartlar)
+architecture/*.md ──→ templates/mode1 (iskelet) ──→ .nightshift/arch/rules/*.md (kartlar)
                               │                          │
                               ▼                          ▼
                     backend ve frontend check.sh    hooks/inject.py ──→ her oturum ve alt ajan
@@ -899,6 +899,18 @@ Uygulamaya başlamadan önce kişinin cevabı gereken noktalar. Her birinde öne
 Öneriyle ilerlenen ve kişinin değiştirebileceği kararlar: ön yüz React, TypeScript, Vite ve düz CSS ile yazıldı; hazır bileşen kütüphanesi yok.
 
 Verilmiş kararlar: işler tek çalışma ağacında, gece başına tek dalda, iş başına bir commit ile yürür. Üretilen dosyaları yalnız `ns.py` yeniler. İş sonunda yalnız ilgili testler koşar; tam denetim ve inceleme faz sonunda bir kez yapılır; revize döngüsü yoktur.
+
+## Mimari paketleri (2026-12-28)
+
+Kapsam genişledi: bütün modlar ve projeye özel mimari. Tek nightshift kalır; mod başına ayrı sürüm yapılmaz, çünkü sıra, kapılar, inceleme ve rapor her modda aynıdır. Moda özgü her şey projeye kopyalanan `.nightshift/arch/` içindedir: `arch.json`, kural kartları, inceleme listesi. `ns.py` hiçbir klasör adı bilmez.
+
+- **Kural çalıştırılır, projenin kendi kuralı da.** `arch.json` veya korunan denetim dosyası değişirse `ns arch-check` yeşil olmadan plan onaylanmaz. Yazılı kurallar (`proje.md`, kartlar) deneme istemez.
+- **On-prem ayrı mod değildir.** Mode 2 kodunun müşteri başına kurulan dağıtım ekidir.
+- **Değiştirilemeyenler `ns.py` ve ajan metinlerindedir:** gece dağıtım ve uzak depoya gönderme yok; `.nightshift/` gece kapalı.
+
+Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mode 2 iskeleti ve on-prem eki, (4) Mode 3 iskeleti ve izolasyon testleri. 1 ve 2 yapıldı.
+
+Deneme gecesi: Mode 1 projesine `reports/` katmanı ve dört yazılı kural eklendi; `ns arch-check` 8 ihlali yakaladı. İki iş 1 dakika 14 saniyede, 1,22 dolara, ilk denemede bitti; yazar yeni katmana ve adlandırma kuralına uydu. Plan skill'inin mod sorusu kişiyle karşılıklı denenmedi.
 
 ## Riskler
 

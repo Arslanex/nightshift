@@ -1,8 +1,19 @@
 # nightshift
 
-Akşam planla, gece yazdır, sabah raporu oku. Küçük ürünler için bir Claude Code eklentisi.
+Akşam planla, gece yazdır, sabah raporu oku. Bir Claude Code eklentisi.
 
-Şu an yalnız **Mode 1** desteklenir: giriş yapan kullanıcısı ve rolü olmayan, tek ürünlü küçük projeler (bülten sitesi, küçük içerik sitesi, dar bir iç araç). Üretilen proje üç parçadır: `backend/` (FastAPI, SQLAlchemy, PostgreSQL), `frontend/` (React, TypeScript, Vite) ve `deploy/` (Docker Compose, nginx); üçü de kökteki tek `.env` ile çalışır.
+Planlama aşaması projenin mimarisini seçer:
+
+| Mimari | Ne için | Durum |
+|---|---|---|
+| `mode1` | Giriş yapan kullanıcısı olmayan küçük siteler ve araçlar | Hazır |
+| `mode2` | Tek kurum, kullanıcılar ve roller; müşteri başına ayrı kurulum (on-prem) | Belgesi var, iskeleti yok |
+| `mode3` | Bütün müşteriler aynı sistemde (multitenant) | Belgesi var, iskeleti yok |
+| `ozel` | Kendi klasör yapınız, diliniz ve kurallarınız; var olan depoya da kurulur | Hazır |
+
+Mimari projenin içine, `.nightshift/arch/` altına kopyalanır; hazır modda bile klasör yapısını ve kuralları değiştirebilirsiniz ([arch.md](skills/plan/arch.md)). `ns arch-check` değişikliği dener: denetimler temiz projede yeşil olmalı, bilerek yapılan her ihlal yakalanmalı. Bu geçmeden gece başlamaz.
+
+Mode 1 projesi üç parçadır: `backend/` (FastAPI, SQLAlchemy, PostgreSQL), `frontend/` (React, TypeScript, Vite) ve `deploy/` (Docker Compose, nginx); üçü de kökteki tek `.env` ile çalışır.
 
 ## Gerekenler
 
@@ -35,9 +46,9 @@ Gece hiçbir koşulda yapılmayanlar: dağıtım, uzak depoya gönderme, ana dal
 
 - **İskelet kopyalanır, üretilmez.** `templates/mode1/` çalışan ve denetimleri yeşil bir projedir; ajan onun üzerine yazar.
 - **Kural çalıştırılır.** Her parçanın tek komutluk denetimi vardır: `backend/scripts/check.sh`, `frontend/scripts/check.sh`, `deploy/scripts/check.sh`.
-- **Ajan her işte en çok 2 KB kural okur.** Alan başına bir kart: `rules/backend.md`, `rules/frontend.md`, `rules/deploy.md`.
+- **Ajan her işte en çok 2 KB kural okur.** Alan başına bir kart (`.nightshift/arch/rules/`), istenirse projenin kendi kuralları için bir kart daha (`proje.md`).
 - **Sıra ve durum diskte.** `scripts/ns.py` sıradaki işi, kapıları ve raporu yönetir; plan ve durum projenin `.nightshift/` dizinindedir.
-- **Ajan denetimi gevşetemez.** Denetim betikleri, sözleşme testi ve üretilen dosyalar gece yazmaya kapalıdır.
+- **Ajan denetimi gevşetemez.** Mimari dosyaları, denetim betikleri ve üretilen dosyalar gece yazmaya kapalıdır.
 
 ## Dizin
 
@@ -45,10 +56,10 @@ Gece hiçbir koşulda yapılmayanlar: dağıtım, uzak depoya gönderme, ana dal
 |---|---|
 | `skills/` | `plan`, `run`, `status` |
 | `agents/` | `writer` (tek işi yazar), `reviewer` (faz sonunda taze göz) |
-| `rules/` | Alan başına kural kartı |
 | `hooks/` | Kartı bağlama ekleyen ve korunan dosyalara yazmayı reddeden hook'lar |
 | `scripts/ns.py`, `bin/ns` | Durum aracı |
-| `templates/mode1/` | Çalışan iskelet |
+| `templates/mode1/` | Çalışan iskelet; mimarisi `.nightshift/arch/` içinde |
+| `templates/ozel/` | Boş mimari taslağı |
 | `architecture/` | Kuralların kaynağı olan mimari belgeler |
 | `tests/` | Aracın kendi testleri |
 | `PLAN.md` | Tasarım kararları ve yol haritası |

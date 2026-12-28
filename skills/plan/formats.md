@@ -62,7 +62,7 @@ Bir etikete ait yayınlanmış bültenleri listeleyen sayfa.
 | Alan | Anlamı |
 |---|---|
 | `id` | İki haneli sıra. Dosya adının başıyla aynı. |
-| `area` | `backend`, `frontend` veya `deploy`. Tek alan; iki alana dokunan iş ikiye bölünür. |
+| `area` | `arch.json` içindeki alanlardan biri; Mode 1'de `backend`, `frontend` veya `deploy`. Tek alan; iki alana dokunan iş ikiye bölünür. |
 | `phase` | Fazın adı. Feature fazı feature'ın adını taşır. |
 | `depends` | Bu işten önce bitmesi gereken işler. Yoksa alanı yazma. |
 | `scenario` | Aşağıdaki tablodan biri. Bağlantı dosyalarına yazma iznini bu belirler. |
@@ -72,7 +72,7 @@ Bir etikete ait yayınlanmış bültenleri listeleyen sayfa.
 | `tests` | Yazılacak testler, noktalı virgülle. Dağıtım işinde `yok`. |
 | `waits` | Değeri kök `.env` içinde olmadan başlamayacak anahtarlar. |
 
-Senaryolar ve kendiliğinden izinli bağlantı dosyaları:
+Senaryolar ve kendiliğinden izinli bağlantı dosyaları (Mode 1; projenin geçerli listesi `.nightshift/arch/arch.json` içindeki `scenarios`):
 
 | `scenario` | Ne zaman | İzinli bağlantı dosyaları |
 |---|---|---|

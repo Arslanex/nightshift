@@ -27,13 +27,11 @@ def main() -> None:
     if job is None:
         if name != "SessionStart":
             return
-        text = ("Bu proje nightshift Mode 1 düzeninde: backend/, frontend/, deploy/, kök .env, plan .nightshift/ içinde. "
+        text = (ns.load_arch(root).get("summary", "") + " Mimari kurallar: .nightshift/arch/. "
                 "Akış: /nightshift:plan (akşam), /nightshift:run (gece), /nightshift:status (sabah).")
     else:
-        cards = [(PLUGIN / "rules" / f"{area}.md").read_text() for area in ns.items(job.get("area"))
-                 if (PLUGIN / "rules" / f"{area}.md").exists()]
         text = (f"nightshift etkin iş: {job['id']} ({job['_path'].relative_to(root)}), alan: {job.get('area')}.\n\n"
-                + "\n\n".join(cards))
+                + "\n\n".join(ns.cards(root, ns.items(job.get("area")))))
     print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, ensure_ascii=False))
 
 

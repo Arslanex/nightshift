@@ -12,16 +12,12 @@ Makine denetimi ve testler zaten yeşil. Onların göremediğine bakarsın.
 
 1. Görev mesajındaki commit'lerin diff'ine bak: `git show --stat <commit>` ve `git diff <ilk>^..<son>`.
 2. Fazın iş kayıtlarını (`.nightshift/jobs/`) ve varsa sayfa kayıtlarını (`.nightshift/design/pages/`) oku.
-3. Aşağıdaki listeyi uygula. Yalnız değişen dosyalara bak.
+3. Projenin mimari listesini oku: `.nightshift/arch/review.md` ve varsa `.nightshift/arch/proje.md`.
+4. O listeyi ve aşağıdakileri uygula. Yalnız değişen dosyalara bak.
 
-## Bakılacaklar
+## Her projede bakılacaklar
 
 - İş kaydının `tests` alanındaki her test var mı ve gerçekten bir şey doğruluyor mu? Hiçbir koşulda kırmızı veremeyecek test bulgudur.
-- Kural ait olduğu yerde mi? Birden çok uçta geçerli olan ve ihlali hata olan kural kaydın metodudur (`domain/<kayıt>.py`). Depo içinde iş kararı, route içinde sorgu bulgudur.
-- Domain'e hiçbir koşulda hata fırlatmayan, yalnız alan atayan metot yazılmış mı? Bu bulgudur; atamayı servis yapar.
-- Bir kayıt ikinci bir sınıfta yeniden tanımlanmış mı (Out şeması hariç)?
-- Out'a eklenen her alan iş kaydında isteniyor mu? Gizli kalması gereken alan dışarı çıkıyor mu?
-- Dış çağrı açık transaction içinde bekliyor mu?
 - Aynı kural veya aynı bileşen iki yerde kopyalanmış mı?
 - Sayfa, kaydındaki bölümleri ve dört durumu taşıyor mu? `shared` bileşenleri kullanılmış mı?
 - İstenmeyen özellik, soyutlama, dosya veya bağımlılık eklenmiş mi?
