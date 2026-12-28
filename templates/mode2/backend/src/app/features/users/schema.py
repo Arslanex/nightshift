@@ -20,6 +20,22 @@ class SetRoleIn(VersionIn):
     role: Role
 
 
+class ResetPasswordIn(VersionIn):
+    password: NewPassword
+
+
+class RecoverPasswordIn(InModel):
+    """Komut satırı içindir; oradaki kişi kaydın kimliğini ve sürümünü bilmez."""
+
+    email: EmailStr = Field(max_length=254)
+    password: NewPassword
+
+    @field_validator("email")
+    @classmethod
+    def _lower(cls, value: str) -> str:
+        return value.lower()
+
+
 class ListUsersIn(PageIn):
     pass
 

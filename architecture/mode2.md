@@ -348,7 +348,7 @@ Yeni bir dış servis için:
 | Feature | Use case'ler |
 |---|---|
 | `auth` | `login`, `logout`, `resolve_session`, `current`, `change_password` |
-| `users` | `create`, `set_role`, `deactivate`, `activate`, `list_users` |
+| `users` | `create`, `set_role`, `deactivate`, `activate`, `reset_password`, `recover_password`, `list_users` |
 | `contacts` | `create`, `update`, `archive`, `get`, `list` |
 | `deals` | `create`, `change_stage`, `reassign`, `get`, `list` |
 | `tasks` | `create`, `assign`, `complete`, `list`, `send_due_reminders` |
@@ -837,6 +837,7 @@ Kurallar:
 - Girişte adres yok, parola yanlış ve hesap kapalı aynı cevabı verir; adres yokken de özet hesaplanır, süre adresi ele vermez.
 - Son etkin yönetici kaldırılamaz. Yönetici sayısını değiştiren işler yönetici satırlarını kilitler; iki yönetici aynı anda birbirini kaldıramaz.
 - Giriş denemeleri adres başına sınırlanır: 15 dakikada 10. Deneme, parolaya bakılmadan önce tek sorguda sayılır; aynı anda gelen istekler sınırı aşamaz. Bilinen sınır: başkasının adresini bilen kişi o adresin girişini 15 dakika durdurabilir.
+- Yöneticinin verdiği yeni parola eski oturumları kapatır ve giriş kilidini kaldırır; kapalı hesabı açmaz. Yöneticinin kendisi giremiyorsa sunucuda `reset-password` komutu çalıştırılır.
 - Dışarıdan gelen her veri In şemasında doğrulanır.
 - Kimliği olmayan istek servise ulaşmaz. Kimliği olan istek, yetki kontrolünden geçmeden kayda ulaşmaz.
 
@@ -1195,7 +1196,7 @@ Mode 1 ön yüzünün ([mode1-frontend.md](mode1-frontend.md)) kuralları geçer
 
 ## İskeletin durumu
 
-Çalışan hali `templates/mode2/` altındadır; Mode 1 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `users`, `contacts`, `create-user` komutu. Henüz olmayan: `jobs` tablosu ve `workers/`, on-prem kurulum eki. `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
+Çalışan hali `templates/mode2/` altındadır; Mode 1 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `users`, `contacts`, `create-user` ve `reset-password` komutları. Henüz olmayan: `jobs` tablosu ve `workers/`, on-prem kurulum eki. `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
 
 ## Örnek dosya ağacı
 

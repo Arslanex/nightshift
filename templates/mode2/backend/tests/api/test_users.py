@@ -12,6 +12,7 @@ async def test_kullanici_islemleri_yalniz_yoneticiye_aciktir(sign_in):
             await c.post(f"/users/{c.user.id}/role", json={"role": "admin", "version": 1}),
             await c.post(f"/users/{c.user.id}/deactivate", json={"version": 1}),
             await c.post(f"/users/{c.user.id}/activate", json={"version": 1}),
+            await c.post(f"/users/{c.user.id}/password", json={"version": 1, "password": "yeni-uzun-parola"}),
         ):
             assert r.status_code == 403 and r.json()["code"] == "forbidden"
 
@@ -76,3 +77,28 @@ async def test_iki_yonetici_ayni_anda_birbirini_kaldiramaz(sign_in, db):
         )
         assert await db("SELECT count(*) FROM users WHERE role = 'admin'") == [(1,)]
         await db("UPDATE users SET role = 'admin', version = 1")
+
+
+async def test_yonetici_parola_sifirlar_eski_oturum_biter_giris_kilidi_kalkar(sign_in, client):
+    admin, sales = await sign_in("admin"), await sign_in("sales")
+    path, new = f"/users/{sales.user.id}/password", "yepyeni uzun parola "
+    login = {"email": sales.user.email}
+    for _ in range(11):
+        last = await client.post("/auth/login", json={**login, "password": "yanlis"})
+    assert last.status_code == 429
+    r = await admin.post(path, json={"version": 1, "password": new})
+    assert r.status_code == 200 and r.json()["version"] == 2 and new not in r.text
+    assert (await sales.get("/contacts")).status_code == 401
+    assert (await client.post("/auth/login", json={**login, "password": "dogru-at-pil-zimba"})).status_code == 401
+    assert (await client.post("/auth/login", json={**login, "password": new})).status_code == 200
+    assert (await admin.post(path, json={"version": 1, "password": new})).json()["code"] == "stale_record"
+    assert (await admin.post(path, json={"version": 2, "password": "kisa"})).status_code == 422
+
+
+async def test_parola_sifirlama_kapali_hesabi_acmaz(sign_in, client):
+    admin, sales = await sign_in("admin"), await sign_in("sales")
+    await admin.post(f"/users/{sales.user.id}/deactivate", json={"version": 1})
+    r = await admin.post(f"/users/{sales.user.id}/password", json={"version": 2, "password": "yeni-uzun-parola"})
+    assert r.status_code == 200 and r.json()["active"] is False
+    r = await client.post("/auth/login", json={"email": sales.user.email, "password": "yeni-uzun-parola"})
+    assert r.status_code == 401

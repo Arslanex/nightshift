@@ -912,6 +912,19 @@ Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mo
 
 Deneme gecesi: Mode 1 projesine `reports/` katmanı ve dört yazılı kural eklendi; `ns arch-check` 8 ihlali yakaladı. İki iş 1 dakika 14 saniyede, 1,22 dolara, ilk denemede bitti; yazar yeni katmana ve adlandırma kuralına uydu. Plan skill'inin mod sorusu kişiyle karşılıklı denenmedi.
 
+### Kalan fazlar
+
+Her faz aynı kapıdan geçer: iskeletin tam denetimi, korumaları tek tek bozan deneme, `ns arch-check`, küçük bir deneme gecesi, belge, commit. Biri kırmızıyken sonrakine geçilmez.
+
+| Faz | İçerik | Bitti sayılması için | Durum |
+|---|---|---|---|
+| 1. Parola sıfırlama | Yönetici ekrandan yeni parola verir; `reset-password` komutu giremeyen yönetici içindir | Eski oturumlar kapanır, giriş kilidi kalkar, yetkisiz kişi yapamaz | Yapıldı |
+| 2. Arka plan işleri | `jobs` tablosu, `workers/`, worker servisi, zamanlanmış temizlik; örnek kullanım "parolamı unuttum" e-postası | Worker işin ortasında ölünce iş kaybolmaz; iki worker aynı işi almaz; tekrar gelen iş ikinci kez zarar vermez | Bekliyor |
+| 3. On-prem eki | Sürümlü paket, internetsiz kurulum, yükseltme, yedek ve geri dönüş | Ağ kapalıyken kurulur; eski sürümden veriyle yükselir; bozuk yükseltme yedekten döner | Bekliyor |
+| 4. Mode 3 iskeleti | Kurum, üyelik, davet, kurum süzgeci; veritabanında satır düzeyi koruma | Süzgeci unutan sorgu bile başka kurumun verisini döndürmez; her uç iki kurumla denenir | Bekliyor |
+| 5. Bütünün sınanması | Plan sohbetinde mod seçimi, boş taslaktan özel mimari gecesi, 8-10 işlik gerçek boyda gece | Elle mimari düzeltme gerekmeden biter | Bekliyor |
+| 6. Yayın | Uzak depoya gönderme, GitHub testleri, sürüm numarası | Kişinin onayı gerekir; depo herkese açıktır | Onay bekler |
+
 ## Riskler
 
 - **İskelet belgeden ayrışır.** Belgedeki kod örnekleri iskeletten alınmazsa iki kaynak oluşur.

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ApiError } from "../../api/client";
 import { Button, ErrorState, Select } from "../../ui";
 import { activateUser, deactivateUser, ROLES, setRole, type Role, type User } from "./api";
+import { ResetPassword } from "./ResetPassword";
 
 const MESSAGES: Record<string, string> = {
   last_admin: "Son etkin yönetici kaldırılamaz.",
@@ -44,6 +45,7 @@ export function UserRow({ user, onChanged }: { user: User; onChanged: () => void
       <Button disabled={busy} onClick={() => run(() => (user.active ? deactivateUser : activateUser)(user.id, version))}>
         {user.active ? "Devre dışı bırak" : "Yeniden aç"}
       </Button>
+      <ResetPassword user={user} onDone={onChanged} />
       {error && <ErrorState message={error} />}
     </article>
   );

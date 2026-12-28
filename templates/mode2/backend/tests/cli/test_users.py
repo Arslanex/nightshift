@@ -28,3 +28,15 @@ async def test_kayitli_adres_sifirdan_farkli_kod_doner(monkeypatch, runtime, cap
     await _run(monkeypatch, runtime)
     assert await _run(monkeypatch, runtime) == 1
     assert "kayıtlı" in capsys.readouterr().err
+
+
+async def test_iceride_kalan_yonetici_komutla_yeni_parola_alir(monkeypatch, runtime, sign_in, client, capsys):
+    admin = await sign_in("admin")
+    args = ["reset-password", "--email", admin.user.email.upper()]
+    assert await _run(monkeypatch, runtime, "yepyeni-uzun-parola", args) == 0
+    assert "yepyeni-uzun-parola" not in capsys.readouterr().out
+    assert (await admin.get("/users")).status_code == 401
+    r = await client.post("/auth/login", json={"email": admin.user.email, "password": "yepyeni-uzun-parola"})
+    assert r.status_code == 200
+    assert await _run(monkeypatch, runtime, args=["reset-password", "--email", "yok@example.com"]) == 1
+    assert "bulunamadı" in capsys.readouterr().err

@@ -5,7 +5,15 @@ from app.core.ids import new_id
 from app.core.schema import VersionIn
 from app.domain import access
 from app.domain.user import User, UserNotFound
-from app.features.users.schema import CreateUserIn, ListUsersIn, SetRoleIn, UserListOut, UserOut
+from app.features.users.schema import (
+    CreateUserIn,
+    ListUsersIn,
+    RecoverPasswordIn,
+    ResetPasswordIn,
+    SetRoleIn,
+    UserListOut,
+    UserOut,
+)
 from app.infra.database.uow import UnitOfWork
 from app.ports import PasswordHasher
 
@@ -67,6 +75,41 @@ async def activate(user_id: str, data: VersionIn, actor: Actor, uow: UnitOfWork)
         user.active = True
         await uow.commit()
     return UserOut.model_validate(user)
+
+
+async def reset_password(
+    user_id: str, data: ResetPasswordIn, actor: Actor, uow: UnitOfWork, hasher: PasswordHasher
+) -> UserOut:
+    if not access.can_manage_users(actor):
+        raise Forbidden()
+    hashed = await hasher.hash(data.password)
+    async with uow:
+        user, _ = await _load(user_id, data.version, actor, uow)
+        await _set_password(user, hashed, uow)
+        await uow.commit()
+    return UserOut.model_validate(user)
+
+
+async def recover_password(data: RecoverPasswordIn, actor: Actor, uow: UnitOfWork, hasher: PasswordHasher) -> UserOut:
+    """Yöneticinin kendisi içeride değilse sunucudan çalıştırılır."""
+    if not access.can_manage_users(actor):
+        raise Forbidden()
+    hashed = await hasher.hash(data.password)
+    async with uow:
+        found = await uow.users.get_by_email(data.email)
+        user = await uow.users.get(found.id, for_update=True) if found else None
+        if user is None:
+            raise UserNotFound()
+        await _set_password(user, hashed, uow)
+        await uow.commit()
+    return UserOut.model_validate(user)
+
+
+async def _set_password(user: User, hashed: str, uow: UnitOfWork) -> None:
+    """Eski parolayla açılmış oturumlar biter, giriş kilidi kalkar. Kapalı hesap kapalı kalır."""
+    user.password_hash = hashed
+    await uow.sessions.delete_for_user(user.id)
+    await uow.login_attempts.clear(user.email, utcnow())
 
 
 async def _load(user_id: str, version: int, actor: Actor, uow: UnitOfWork) -> tuple[User, int]:

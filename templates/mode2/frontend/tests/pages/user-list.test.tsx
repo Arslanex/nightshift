@@ -49,3 +49,19 @@ test("hata: liste yüklenemezse söyler", async () => {
   openApp("/users", "admin", { [LIST]: [500, { code: "internal_error", message: "x" }] });
   expect(await screen.findByRole("alert")).toHaveTextContent("Kullanıcılar yüklenemedi");
 });
+
+test("yönetici yeni parola verir; kısa parola alanında söylenir", async () => {
+  const calls = openApp("/users", "admin", {
+    [LIST]: [200, { items: [ada], total: 1 }],
+    "POST /users/u1/password": [[422, { code: "validation_error", message: "x", fields: [] }], [200, { ...ada, version: 4 }]],
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "Yeni parola ver" }));
+  const row = within(screen.getByRole("article", { name: "Ada" }));
+  await userEvent.type(row.getByLabelText("Yeni parola"), "kisa");
+  await userEvent.click(row.getByRole("button", { name: "Parolayı kaydet" }));
+  expect(await row.findByRole("alert")).toHaveTextContent("En az 12 karakter");
+  await userEvent.type(row.getByLabelText("Yeni parola"), "-artik-uzun");
+  await userEvent.click(row.getByRole("button", { name: "Parolayı kaydet" }));
+  expect(await screen.findByRole("button", { name: "Yeni parola ver" })).toBeInTheDocument();
+  expect(calls.at(-2)).toMatchObject({ key: "POST /users/u1/password", body: { version: 3, password: "kisa-artik-uzun" } });
+});
