@@ -12,6 +12,7 @@ feature: issues
 data: GET /issues/{issue_id} → IssueOut
 shared: PageHeader, ErrorState, LoadingState
 ref: yok
+from: /
 
 ## Amaç
 Yayınlanmış bir bülteni okutmak.
@@ -34,6 +35,7 @@ Düğme ve başlık metinleri, birebir.
 - `data`: virgülle ayrılmış uçlar, arka uçtaki yol biçimiyle (`{issue_id}`). Her uç ya iskelette vardır ya da bir arka uç işinin gövdesinde aynı yazımla geçer. Veri yoksa `yok`.
 - `shared`: `design.md` içindeki Ortak bileşenler listesinden adlar.
 - `ref`: `refs/<dosya>.png` veya `yok`.
+- `from`: sayfanın nereden açıldığı, virgülle: başka sayfaların rotası, `menü` veya `dış` (e-postadaki bağlantı, elle yazılan yönetim girişi). `ns` kaynak sayfayı yazan ajana bu bağlantıyı koymasını söyler.
 
 ## İş kaydı — `.nightshift/jobs/NN-<kisa-ad>.md`
 
@@ -74,9 +76,9 @@ Senaryolar ve kendiliğinden izinli bağlantı dosyaları:
 
 | `scenario` | Ne zaman | İzinli bağlantı dosyaları |
 |---|---|---|
-| `yeni feature` | Arka uçta yeni kayıt ve yeni feature | `main.py`, `domain/ports.py`, `infra/database/{uow,models,repos}.py`, yeni migration |
-| `yeni iş` | Var olan feature'a yeni use case veya uç | `domain/ports.py`, `infra/database/repos.py`, `interface/http/api/` |
-| `yeni ayar` | Yeni ortam anahtarı veya dış servis | kök `.env.example`, `config/settings.py`, `main.py` |
+| `yeni feature` | Arka uçta yeni kayıt ve yeni feature | `main.py`, `infra/database/uow.py`, yeni migration |
+| `yeni iş` | Var olan feature'a yeni use case veya uç | `main.py`, `domain/`, `interface/http/api/` |
+| `yeni ayar` | Yeni ortam anahtarı veya dış servis | kök `.env.example`, `config/settings.py`, `main.py`, `ports.py` |
 | `yeni sayfa` | Yeni rota | `frontend/src/app/router.tsx` |
 | `yeni ortak bileşen` | `ui/` altına yeni bileşen | `frontend/src/ui/index.ts`, `frontend/src/ui/ui.css` |
 | `diğer` | Hiçbiri uymuyorsa | Yok; her dosya `touches` içinde yazılır |
@@ -85,6 +87,10 @@ Her iş ayrıca kendi alanının `tests/` dizinine yazabilir.
 
 Arka uçta `yeni feature` işinin `touches` alanı tipik olarak şudur:
 `backend/src/app/domain/<kayıt>.py, backend/src/app/features/<ad>/, backend/src/app/interface/http/api/<ad>.py`
+
+Kayda alan ekleyen `yeni iş` işinin `touches` alanına `backend/src/app/domain/<kayıt>.py` ve `backend/migrations/versions/` yazılır. Kayıt tek sınıftır; ayrı tablo modeli ve arayüz dosyası yoktur.
+
+Kaydın depo sınıfı aynı `domain/<kayıt>.py` dosyasındadır. Hiçbir iş `infra/database/base.py` dosyasına dokunamaz; ortak taban korunur. Bir iş bunlara ihtiyaç duyuyorsa plan aşamasında kişiyle birlikte değiştirilir.
 
 ## Ortam anahtarı — `.nightshift/env.md`
 

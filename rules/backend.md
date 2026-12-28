@@ -2,27 +2,28 @@
 
 **Parça nereye gider** (ilk uyan satır):
 - Ortam değeri → `config/settings.py` + kök `.env.example` (`APP_` önekli)
-- Kayıt, durum, kural ve kuralın hatası → `domain/<kayıt>.py` (frozen dataclass; kural metot, yeni kayıt döner)
-- Saklama veya dış servis arayüzü → `domain/ports.py`
-- Tablo, sorgu, dış kütüphane → `infra/<teknoloji>/`; şema değişikliği yalnız migration ile
-- Kullanıcının başlattığı iş → `features/<ad>/service.py`; In ve Out → `features/<ad>/schema.py`
+- Kayıt → `domain/<kayıt>.py`: model sınıfı (alan, durum, kural, hata) ve altında `<Kayıt>Repository(Repository[Kayıt])`. Tabanlar `infra/database/base.py`.
+- Tablo olmayan değer (para, aralık) → `domain/` altında saf sınıf
+- Tabloya özel sorgu → o dosyadaki depo sınıfı
+- Dış servis sözleşmesi → `ports.py`; gerçek hali `infra/<teknoloji>/`
+- İşin adımları → `features/<ad>/service.py`; In ve Out → `schema.py`
 - Yol, HTTP durumu, koruma → `interface/http/api/<ad>.py`
-- Somut nesne kurulumu → `main.py`
 
-**Yazmadan önce sor:** Gerekli mi? Depoda var mı? Standart kütüphane veya kurulu paket yapıyor mu? Var olan dosyaya sığar mı? En az kodla nasıl olur? İstenmeyeni ekleme.
+**Önce sor:** Gerekli mi? Tabandaki `get/add/delete/first/list/count/exists` yetiyor mu? Var olana sığar mı?
 
 **Asla kesilmez:**
-- Dışarıdan gelen her veri `InModel`'den geçer; her metnin üst sınırı vardır. Dışarıya yalnız `OutModel` çıkar, alanları tek tek yazılır.
-- Değişmez veritabanında kısıt olarak da durur. Repo kısıt ihlalini domain hatasına çevirir.
-- Bir use case bir UoW açar; commit'i servis verir. Dış çağrı açık transaction içinde beklemez.
-- Hata `AppError` alt sınıfıdır (`code`, `kind`); HTTP durumunu yalnız `interface` seçer.
-- Editör uçları router düzeyinde korunur. Secret'ın varsayılanı olmaz, loglanmaz.
-- Her kuralın ve her ucun testi vardır: kural `tests/rules/`, uç `tests/api/test_<feature>.py` (gerçek PostgreSQL).
+- Dışarıdan gelen her veri `InModel`'den geçer; her metnin üst sınırı vardır. Dışarıya yalnız `OutModel` çıkar.
+- Değişmez veritabanında kısıt olarak da durur; şema yalnız migration ile değişir.
+- Bir use case bir `async with uow` açar; commit'i servis verir. Değişen kaydı commit yazar; "kaydet" yoktur. Dış çağrı açık transaction içinde beklemez.
+- Hata `AppError` alt sınıfıdır; HTTP durumunu yalnız `interface` seçer.
+- Metodu olan her kaydın `tests/rules/test_<kayıt>.py` testi, her ucun `tests/api/test_<feature>.py` testi vardır.
 
 **Yapma:**
-- Feature başka feature'ı, `features`/`interface` de `infra`, `config`, `sqlalchemy` import etmez.
-- `domain` framework import etmez. Servis içinde `if kayıt.status == ...` yazma; kural kayıttadır.
-- `utils.py`, `helpers/`, `common/`, `shared/`, `*_service.py` açma. `os.environ` okuma.
-- Kısayol aldıysan satıra `# shortcut: neden` yaz.
+- Domain'e hata fırlatmayan metot yazma; yalnız alan atanacaksa servis atar.
+- Kaydı ikinci sınıfa kopyalama; veritabanı için sözleşme (`ABC`) yazma.
+- Sorguyu depo sınıfı dışında yazma; model sınıfı veritabanı bilmez, depo kural yazmaz. `relationship` yok.
+- Feature başka feature'ı ya da `*Repository` sınıfını import etme (`uow.<ad>` kullan); `infra`'dan yalnız `UnitOfWork`.
+- `utils.py`, `helpers/`, `*_service.py` açma. `os.environ` okuma.
+- Kısayol: `# shortcut: neden`.
 
-**Bitiş:** yalnız kendi testlerini koş (`cd backend && uv run pytest tests/...`), sonra `ns done <id>`. Kırmızıysa yalnız kırmızı satırı düzelt.
+**Bitiş:** yalnız kendi testlerini koş (`cd backend && uv run pytest tests/...`), sonra `ns done <id>`.

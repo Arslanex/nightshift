@@ -26,4 +26,5 @@ test("geçersiz adres alanın altında hata olarak gösterilir ve form kalır", 
   const input = await screen.findByLabelText("E-posta");
   expect(input).toHaveAttribute("aria-invalid", "true");
   expect(input).toHaveAccessibleDescription("Geçerli bir e-posta adresi yazın.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Geçerli bir e-posta adresi yazın.");
 });

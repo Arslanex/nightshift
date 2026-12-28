@@ -38,6 +38,8 @@ GENERATED = ("frontend/src/api/schema.d.ts", "frontend/src/styles/tokens.css")
 PROTECTED = (
     "backend/scripts/*", "frontend/scripts/*", "deploy/scripts/*",
     "backend/tests/api/test_contract.py", "backend/tests/conftest.py", "backend/alembic.ini",
+    # ortak tabanlar: tek tablonun ihtiyacıyla büyütülmez
+    "backend/src/app/infra/database/base.py",
     "frontend/tsconfig.json", "frontend/vite.config.ts", "frontend/tests/setup.ts",
     ".nightshift/*", *GENERATED,
 )
@@ -47,17 +49,21 @@ IMPLICIT = {
     "yeni sayfa": ("frontend/src/app/router.tsx",),
     "yeni ortak bileşen": ("frontend/src/ui/index.ts", "frontend/src/ui/ui.css"),
     "yeni feature": (
-        "backend/src/app/main.py", "backend/src/app/domain/ports.py",
-        "backend/src/app/infra/database/uow.py", "backend/src/app/infra/database/models.py",
-        "backend/src/app/infra/database/repos.py", "backend/src/app/infra/database/migrations/versions/*",
+        "backend/src/app/main.py", "backend/src/app/infra/database/uow.py",
+        "backend/migrations/versions/*",
     ),
     "yeni iş": (
-        "backend/src/app/domain/ports.py", "backend/src/app/infra/database/repos.py",
-        "backend/src/app/interface/http/api/*",
+        "backend/src/app/domain/*", "backend/src/app/interface/http/api/*",
+        "backend/src/app/main.py",
     ),
-    "yeni ayar": (".env.example", "backend/src/app/config/settings.py", "backend/src/app/main.py"),
+    "yeni ayar": (".env.example", "backend/src/app/config/settings.py", "backend/src/app/main.py",
+                  "backend/src/app/ports.py"),
 }
-SHARED_BACKEND = ("domain", "core", "infra", "config", "main.py")
+# Koşucuların gerçekten topladığı test dosyaları; başka adla yazılan test hiç çalışmaz.
+TEST_FILES = {"backend": r"backend/tests/(.*/)?test_[^/]*\.py", "frontend": r"frontend/tests/.*\.test\.tsx?"}
+ENTRY_WITHOUT_PAGE = ("menü", "dış")  # sayfa kaydındaki `from`: menüden veya site dışından
+SITE_NAME_PLACEHOLDER = "Site"  # iskeletteki ad; plan ürünün adını yazar
+SHARED_BACKEND = ("domain", "core", "infra", "config", "main.py", "ports.py")
 SHARED_FRONTEND = ("ui", "api", "app", "styles", "main.tsx")
 
 TOKEN_KEYS = {"color": ("bg", "surface", "text", "muted", "border", "primary", "primary-text", "danger"),
@@ -95,6 +101,17 @@ def sh(cmd: list[str] | str, cwd: Path, timeout: int = 1800) -> tuple[int, str]:
         return 124, f"zaman aşımı: {cmd}"
     except FileNotFoundError as exc:
         return 127, f"komut bulunamadı: {exc}"
+
+
+def free_port(start: int) -> int:
+    """`start`tan başlayarak yerelde dinlenmeyen ilk port."""
+    import socket
+    for port in range(start, start + 200):
+        with socket.socket() as s:
+            s.settimeout(0.2)
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    return start
 
 
 def tail(text: str, lines: int = 60) -> str:
@@ -276,6 +293,14 @@ def cmd_init(args) -> None:
         (ns / folder / ".gitkeep").touch()
     slug = re.sub(r"[^a-z0-9]+", "-", target.name.lower()).strip("-") or "app"
     env = (target / ".env.example").read_text().replace("DEPLOY_PROJECT=app", f"DEPLOY_PROJECT={slug}")
+    # Varsayılan portlar başka bir projede kullanılıyorsa boş olan ilk porta geçilir; .env.example değişmez.
+    db, smtp, ui = free_port(5432), free_port(1025), free_port(8025)
+    for old, new in ((":5432/", f":{db}/"), ("DEPLOY_DB_PORT=5432", f"DEPLOY_DB_PORT={db}"),
+                     ("APP_SMTP_PORT=1025", f"APP_SMTP_PORT={smtp}"), ("DEPLOY_MAIL_PORT=1025", f"DEPLOY_MAIL_PORT={smtp}"),
+                     ("DEPLOY_MAIL_UI_PORT=8025", f"DEPLOY_MAIL_UI_PORT={ui}")):
+        env = env.replace(old, new)
+    if (db, smtp, ui) != (5432, 1025, 8025):
+        print(f"varsayılan port dolu; .env içinde şunlar kullanıldı: veritabanı {db}, posta {smtp}, posta arayüzü {ui}")
     (target / ".env").write_text(env)  # kapsayıcı adları projeye özgü olur; iki proje birbirinin veritabanını görmez
     if not (target / ".git").exists():
         sh(["git", "init", "-q", "-b", "main"], target)
@@ -332,9 +357,11 @@ def plan_problems(root: Path) -> list[str]:
     routed = router.read_text() if router.exists() else ""
     job_text = {jid: (j["_path"].read_text()) for jid, j in jobs.items()}
 
-    for path in sorted((ns / "design" / "pages").glob("*.md")):
+    records = sorted((ns / "design" / "pages").glob("*.md"))
+    page_routes = {parse_record(p).get("route") for p in records}
+    for path in records:
         page, name = parse_record(path), f"design/pages/{path.name}"
-        for key in ("route", "audience", "layout", "feature", "data"):
+        for key in ("route", "audience", "layout", "feature", "data", "from"):
             if not page.get(key):
                 problems.append(f"{name}: '{key}' alanı yok")
         if page.get("layout") and page["layout"] not in LAYOUTS:
@@ -346,6 +373,11 @@ def plan_problems(root: Path) -> list[str]:
             elif m.group(2) not in known_paths and not any(
                     j.get("area") == "backend" and f"{m.group(1)} {m.group(2)}" in job_text[jid] for jid, j in jobs.items()):
                 problems.append(f"{name}: '{m.group(1)} {m.group(2)}' ucu ne iskelette var ne de bir arka uç işinde")
+        for source in items(page.get("from")):
+            if source in ENTRY_WITHOUT_PAGE:
+                continue
+            if source == page.get("route") or (source not in page_routes and f'"{source}"' not in routed):
+                problems.append(f"{name}: from '{source}' başka bir sayfanın rotası, 'menü' veya 'dış' olmalı")
         for component in items(page.get("shared")):
             if component not in shared:
                 problems.append(f"{name}: '{component}' ortak bileşen listesinde (design.md) yok")
@@ -387,7 +419,7 @@ def plan_problems(root: Path) -> list[str]:
         if cyclic(jid, ()):
             problems.append(f"jobs/{jobs[jid]['_path'].name}: bağımlılık döngüsü")
 
-    example, env = env_keys(root / ".env.example"), env_keys(root / ".env")
+    example = env_keys(root / ".env.example")
     env_md = (ns / "env.md").read_text() if (ns / "env.md").exists() else ""
     for key in re.findall(r"^\| `?([A-Z][A-Z0-9_]+)`? \|", env_md, re.M):
         if key not in example:
@@ -399,7 +431,8 @@ def plan_problems(root: Path) -> list[str]:
     for key in example:
         if not key.startswith(("APP_", "VITE_", "DEPLOY_")):
             problems.append(f".env.example: {key} öneksiz (APP_, VITE_ veya DEPLOY_)")
-    del env
+    if example.get("VITE_SITE_NAME") == SITE_NAME_PLACEHOLDER:
+        problems.append(".env.example: VITE_SITE_NAME hâlâ iskelet değeri; ürünün adını yaz")
     return problems
 
 
@@ -415,6 +448,13 @@ def cmd_plan_check(_) -> None:
     print(f"plan tamam: {len(jobs)} iş, {len(phases_in_order(jobs))} faz")
 
 
+def sync_site_name(root: Path) -> None:
+    """.env kurulumda kopyalanır; kişi adı elle değiştirmediyse planda seçilen ad oraya da yazılır."""
+    path, name = root / ".env", env_keys(root / ".env.example").get("VITE_SITE_NAME")
+    if name and path.exists() and env_keys(path).get("VITE_SITE_NAME") == SITE_NAME_PLACEHOLDER:
+        path.write_text(re.sub(r"(?m)^VITE_SITE_NAME=.*$", lambda _: f"VITE_SITE_NAME={name}", path.read_text()))
+
+
 def cmd_approve(_) -> None:
     root = root_or_die()
     if plan_problems(root):
@@ -426,6 +466,7 @@ def cmd_approve(_) -> None:
     rc, out = regenerate(root)  # planda değişen görünüm değerleri tokens.css'e işlenir
     if rc:
         die("HATA: üretilen dosyalar yenilenemedi:\n" + tail(out, 20), 1)
+    sync_site_name(root)
     sh(["git", "add", "-A"], root)  # plan aşamasında değişen her şey (.env.example dahil) gece başlamadan commit'lenir
     sh(["git", "commit", "-q", "-m", "plan: onaylandı"], root)
     print("onay kaydedildi. Gece için: /nightshift:run  veya  ns night")
@@ -587,9 +628,9 @@ def related_tests(root: Path, area: str, files: list[str]) -> list[str] | None:
                 return None
             if inner[0] == "features" and len(inner) > 1:
                 folder = base / "tests" / "features" / inner[1]
-                found = [str(p.relative_to(base)) for p in folder.rglob("*.test.tsx")] if folder.exists() else []
+                found = [str(p.relative_to(base)) for p in folder.rglob("*.test.ts*")] if folder.exists() else []
             else:
-                found = [str(p.relative_to(base)) for p in (base / "tests").rglob(f"{Path(rel).stem}.test.tsx")]
+                found = [str(p.relative_to(base)) for p in (base / "tests").rglob(f"{Path(rel).stem}.test.ts*")]
         if not found:
             return None  # eşlemesi bulunamadı
         picked.update(found)
@@ -656,7 +697,11 @@ def cmd_done(args) -> None:
             red.append(f"KAPSAM: {f} → işin yazma alanı dışında (touches: {job.get('touches')})")
     areas = items(job.get("area"))
     wants_tests = job.get("scenario") != "düzeltme" and items(job.get("tests")) and set(areas) & {"backend", "frontend"}
-    if wants_tests and not any("/tests/" in f for f in files):
+    collected = [f for f in files if any(re.fullmatch(p, f) for p in TEST_FILES.values())]
+    for f in files:
+        if re.match(r"(backend|frontend)/tests/", f) and re.search(r"(_test\.py|\.spec\.[jt]sx?|\.test\.jsx?)$", f):
+            red.append(f"TEST: {f} koşulmaz; arka uçta test_<ad>.py, ön yüzde <ad>.test.ts(x) olmalı")
+    if wants_tests and not collected:
         red.append(f"TEST: bu iş test yazmadı. Beklenen: {job.get('tests')}")
     if not files:
         red.append("BOŞ: hiçbir dosya değişmedi")
@@ -769,7 +814,7 @@ def cmd_phase(args) -> None:
         save_state(root, state)
         return print(f"CLOSED {phase}: kırmızı ({reason}). Buna bağlı fazlar başlamaz.\nsıradaki: ns next")
 
-    if ps["round"] == 1 and not args.no_review:
+    if "findings" not in ps and not args.no_review:
         ps["awaiting_review"] = True
         save_state(root, state)
         base = git(root, "merge-base", "HEAD", "main") or "HEAD~1"
@@ -871,6 +916,48 @@ def cmd_night(args) -> None:
     cmd_report(args)
 
 
+def required_links(root: Path, job: dict) -> list[str]:
+    """Bu işin yazdığı sayfalardan açılması gereken rotalar; diğer sayfa kayıtlarının `from` alanından çıkar."""
+    records = [(p, parse_record(p)) for p in sorted((root / ".nightshift/design/pages").glob("*.md"))]
+    reads = items(job.get("reads"))
+    mine = {r.get("route") for p, r in records if f"design/pages/{p.name}" in reads}
+    return [f"{source} sayfasında {r.get('route')} bağlantısı olmalı"
+            for _, r in records for source in items(r.get("from")) if source in mine]
+
+
+def shared_names(root: Path, area: str) -> list[str]:
+    """Var olan ortak adlar, dosya başına bir satır. Yazar aynısını ikinci kez yazmasın."""
+    patterns = {
+        "frontend": (("frontend/src/ui", "frontend/src/features"), ("*.ts", "*.tsx"),
+                     r"^export (?:async )?(?:function|const|type|class) (\w+)"),
+        "backend": (("backend/src/app/core", "backend/src/app/features"), ("*.py",),
+                    r"^(?:(?:async )?def |class )?([A-Z]\w+|(?<=def )[a-z]\w+)(?=\s*[=(:])"),
+    }
+    if area not in patterns:
+        return []
+    folders, globs, pattern = patterns[area]
+    lines = []
+    for folder in folders:
+        for path in sorted(p for g in globs for p in (root / folder).rglob(g)):
+            if path.name in ("service.py", "__init__.py"):
+                continue
+            names = re.findall(pattern, path.read_text(), re.M)
+            if names:
+                lines.append(f"{path.relative_to(root)}: {', '.join(names)}")
+    return lines
+
+
+def cmd_brief(args) -> None:
+    root = root_or_die()
+    job = load_jobs(root).get(args.id)
+    if not job:
+        die(f"HATA: {args.id} diye bir iş yok")
+    for title, lines in (("Gerekli bağlantılar", required_links(root, job)),
+                         ("Var olan ortak adlar", [x for a in items(job.get("area")) for x in shared_names(root, a)])):
+        if lines:
+            print(f"## {title}", *lines, sep="\n")
+
+
 def cmd_current(_) -> None:
     root = find_root()
     if root:
@@ -892,6 +979,7 @@ def main() -> None:
     p = sub.add_parser("block"); p.add_argument("id"); p.add_argument("reason"); p.set_defaults(fn=cmd_block)
     sub.add_parser("report").set_defaults(fn=cmd_report)
     p = sub.add_parser("night"); p.add_argument("--hours", type=float, default=8); p.add_argument("--budget", type=float, default=25); p.set_defaults(fn=cmd_night)
+    p = sub.add_parser("brief"); p.add_argument("id"); p.set_defaults(fn=cmd_brief)
     sub.add_parser("current").set_defaults(fn=cmd_current)
     args = parser.parse_args()
     args.fn(args)

@@ -37,14 +37,18 @@ Anlatımdan çıkarabildiğin her şeyi yaz, sonra yalnız boş veya belirsiz ka
 | `env.md` ve kök `.env.example` | Dış servis anahtarları | Varsa |
 | `deploy.md` | Hedef, alan adı | Varsayılan var |
 
+Ürünün görünen adını kök `.env.example` içindeki `VITE_SITE_NAME` satırına yaz; üst çubuk ve sekme başlığı oradan gelir.
+
 Sessizce varsayma. Bilmediğin şeyi ya sor ya da `project.md` içindeki Kararlar bölümüne "varsayılan: ..." diye yaz.
+
+**Kayıt başına işlemler.** `data.md` içindeki her kayıt için listele, ekle, aç, düzenle ve geri çek işlemlerini tek tek geçir: kim yapar, hangi sayfada, oraya nereden gelinir. Yapılmayacak olanı `project.md` Kararlar bölümüne yaz. Yapılacak olanın sayfası, işi ve `from` alanı olur.
 
 **Görünüm sırası:**
 
 1. **Örnek ekranlar.** Kişi görüntü verdiyse her birini bir kez aç, `design/refs/` altına kopyala ve `refs.md` içine yaz: hangi sayfa için, yazılı tarif (yerleşim, yoğunluk, öne çıkan bileşenler), ne alınacak, ne alınmayacak. Kişiye "bundan şunu alıyorum, şunu almıyorum" de ve düzeltmesini bekle. Başka ürüne ait ekrandan marka, görsel ve metin alınmaz.
 2. **Renkler.** Ana rengi sor. Verildiyse `tokens.json` içindeki `color.primary` değerini değiştir; zemin ve yazı rengini ona göre öner. Verilmediyse hazır palet kalır ve "varsayılan" diye yazılır. `ns` yazı ile zemin arasındaki karşıtlığı denetlemez; okunmayacak bir çift önerme.
 3. **Yerleşim.** Üç stratejiden biri: `tek-sutun` (içerik siteleri), `ust-gezinme` (birkaç bölümlü siteler), `yan-menu` (yönetim ekranları). Ziyaretçi ve yönetim sayfaları farklı olabilir.
-4. **Ortak bileşenler.** Sayfaları yan yana koy. İki veya daha fazla sayfada geçen her yapıyı `design.md` içindeki listeye yaz. İskelette olmayan her biri için bir iş açacaksın.
+4. **Ortak bileşenler.** Sayfaları yan yana koy. İki veya daha fazla sayfada geçen her yapıyı `design.md` içindeki listeye yaz. İki feature'ın aynı etikete, biçimlendirmeye veya doğrulamaya ihtiyacı varsa (seviye adları, https adresi) onu da `ortak` fazda bir iş yap. İskelette olmayan her biri için bir iş açacaksın.
 5. **Görünüm özeti.** Kişiye yazıyla göster: her rengin adı, kodu ve nerede kullanılacağı; her sayfanın yerleşimi ve bölümleri. Onayını al.
 
 ## 4. İşleri çıkar

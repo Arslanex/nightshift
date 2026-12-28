@@ -1,6 +1,6 @@
 # nightshift skill planı — Mode 1
 
-*Tarih: 2026-12-23. Sürüm 6: Mode 1 için ilk çalışan sürüm yazıldı ve denendi; ayrıntı "Durum" bölümünde. Gerçek bir projede henüz kullanılmadı.*
+*Tarih: 2026-12-23. Sürüm 7: Mode 1 için ilk çalışan sürüm yazıldı ve denendi; arka uçta kayıt tek sınıfa indi; ayrıntı "Durum" bölümünde. Gerçek bir projede henüz kullanılmadı.*
 
 ## Durum
 
@@ -10,13 +10,13 @@
 |---|---|---|
 | 0 Zemin ve belgeler | Yapıldı | `architecture/mode1.md` iskeletle eşitlendi; `mode1-frontend.md` ve `deploy.md` yazıldı; sürüm `2.0.0-dev` |
 | 1 Kişisiz çalışma | Yapıldı | Otomatik izin modunda dosya yazma, test, bağımlılık, Docker, commit, alt ajan: sıfır ret |
-| 2 Arka uç iskeleti | Yapıldı | Gerçek PostgreSQL ile 25 test; tam denetim 3,6 sn; 14 kasıtlı ihlalin 14'ü ayrı ayrı kırmızı |
+| 2 Arka uç iskeleti | Yapıldı | Gerçek PostgreSQL ile 23 test (sürüm 7'de kuralsız iki test kaldırıldı); tam denetim 3,6 sn; sürüm 7 kurallarıyla 18 kasıtlı ihlalin 18'i ayrı ayrı kırmızı |
 | 3 Ön yüz iskeleti | Yapıldı | 11 test; tam denetim 5 sn; 13 kasıtlı ihlalin 13'ü kırmızı; arka uçta alan adı değişince tip denetimi kırmızı |
 | 4 Dağıtım iskeleti | Yapıldı | Canlı düzen yerelde ayağa kalktı (22 sn); 12 kasıtlı ihlalin 12'si kırmızı |
 | 5 Kural kartları | Yapıldı | Üç kart, her biri 2 KB'ın altında |
 | 6 Enjeksiyon | Yapıldı | Gerçek oturumda etkin işin kartı bağlama eklendi |
 | 7 Koruma | Yapıldı | Gerçek oturumda korunan dosyaya ve kapsam dışına yazma reddedildi; kapsam içi yazma geçti |
-| 8 Durum aracı | Yapıldı | `tests/test_ns.py`: 30 test |
+| 8 Durum aracı | Yapıldı | `tests/test_ns.py`: 33 test; kapsam ve koruma tablolarının iskeletle aynı yolları gösterdiği de sınanır |
 | 9 Yazar, inceleyici, plan | Kısmen | Yazar ve inceleyici gece koşularında çalıştı. Plan skill'i iki fikirle kişisiz denendi: bülten ve etiket planı denetimi geçti (108 sn), rollü CRM "Mode 1'e sığmıyor" cevabını aldı ve hiçbir dosya yazılmadı. Kişiyle karşılıklı bir plan oturumu yapılmadı |
 | 10 Gece döngüsü | Kısmen | İki kişisiz koşu. Birincisi (4 deneme işi): 2 iş bitti, imkânsız iş engellendi, bağlı iş atlandı; 83 sn, 0,47 dolar. İkincisi (plan skill'inin çıkardığı etiket özelliği, 5 iş, 2 faz): 5 iş bitti, inceleme yapıldı; 4 dk, 1,19 dolar; bağımsız doğrulamada 50 arka uç ve 20 ön yüz testi yeşil. Faz sonu denetimi, deneme ortamındaki bayat test veritabanı yüzünden kırmızı kapandı; düzeltme işi nedeni doğru teşhis edip engellendi. Uzun gece ve bütçe tavanında durma denenmedi |
 | 11 Gerçek projeler | Başlanmadı | |
@@ -29,6 +29,14 @@ Plandan bilerek sapılan yerler:
 - **Out'un alan listesi** korunan sözleşme testinde değil, feature'ın kendi testinde sabitlenir; yoksa planlı bir alan ekleme işi korunan dosyaya takılır.
 - **Arka uç yapı aramaları hâlâ metin araması.** Kodu ayrıştıran denetime taşınmadı; yorum satırındaki eşleşme de ihlal sayılır.
 - **Her işte test zorunluluğu makineyle denetlenir:** `tests` alanı dolu bir iş hiç test dosyasına dokunmadıysa `ns done` kırmızı verir.
+
+- **Arka uçta kayıt tek sınıf oldu (sürüm 7).** İlk iskelette her kayıt iki kez yazılıyordu (saf veri sınıfı ve tablo modeli) ve her tablo için soyut depo sözleşmesi vardı. Kullanım sırasında bunun fazlalık olduğu görüldü; incelenen gerçek projelerin (Polar, Netflix Dispatch, FastAPI resmi şablonu) hiçbiri böyle yapmıyor. Yeni düzen: kayıt `domain/<kayıt>.py` içinde tek sınıf (tablo modeli), kural onun metodu; depolar `Repository[M]` tabanından türer; `ports.py` yalnız dış servis sözleşmesi tutar; `UnitOfWork` somut sınıf. Ayrıntı `architecture/mode1.md` içinde. Üç mod belgesi de bu kurala göre güncellendi.
+
+AI News planıyla yapılan koşudan sonra (23 iş, 35 dakika) dört hata düzeltildi: denetimi kırmızı çıkıp düzelen faz incelenmeden kapanıyordu; var olan feature'a uç grubu ekleyen iş `main.py` yazamıyordu; ürün adı iskelet değerinde kalıyordu; boş ad varsayılana dönmüyordu. İki zayıflık için de ekleme yapıldı: sayfa kaydı `from` alanı taşır ve `ns brief <id>` yazara gerekli bağlantıları ve var olan ortak adları verir. Bunlar birim testleriyle sınandı, henüz bir gece koşusunda denenmedi. Gece sonu görsel kontrol (tarayıcıda sayfa gezme) karar bekliyor.
+
+Sonraki değişiklikler: migration klasörü `backend/migrations` altına alındı; depolar kayıt başına dosyaya ayrıldı (`repos/<kayıt>.py`, adı `domain/` ile aynı, denetim eşleşmeyi arar); tam denetime kayıt ile migration uyumu eklendi (eksik bir indeks tanımı böyle görüldü); koşulmayan adla yazılan test artık test sayılmıyor; `Field` hata metni ekran okuyucuya duyuruluyor.
+
+Son karar (yukarıdaki depo yerleşiminin yerine geçer): depo sınıfı kaydın `domain/<kayıt>.py` dosyasında, modelin altında durur; `Base` ve `Repository` `infra/database/base.py` içindedir. Model/depo sınırını `backend/scripts/check_domain.py` ayrıştırarak denetler. `UnitOfWork` çıkışı iptale dayanıklı oldu ve iç içe açılamaz.
 
 Denemelerde bulunup düzeltilen hatalar: aracın kendi günlük dosyası çalışma ağacını kirli gösterip geceyi durduruyordu; değişen dosya adlarının ilk harfi kırpılıyordu; düzeltme işi bittikten sonra faz "açık bulgu" görünüyordu; plan aşamasında değişen `.env.example` onayla birlikte commit'lenmiyordu; şablonun `.env.example` dosyası git tarafından yok sayılıyordu; aynı makinedeki iki proje aynı veritabanı kapsayıcısını paylaşıyordu (artık `DEPLOY_PROJECT` ile ayrılır); bayat bir test veritabanı testleri düşürüyordu (artık her test oturumu şemayı sıfırdan kurar).
 
@@ -319,9 +327,9 @@ tests: bulunamayan bülten "yok" durumunu gösterir; taslak bülten görünmez
 |---|---|
 | Yeni sayfa | `frontend/src/app/router.tsx` |
 | Yeni ortak bileşen | `frontend/src/ui/` içindeki dışa aktarma dosyası |
-| Yeni arka uç feature'ı | `backend/src/app/main.py`, `infra/database/uow.py`, `domain/ports.py`, yeni migration dosyası |
-| Var olan feature'a yeni iş | `domain/ports.py`, o feature'ın router dosyası |
-| Yeni dış servis veya ayar | Kök `.env.example`, `config/settings.py`, `.nightshift/env.md` |
+| Yeni arka uç feature'ı | `backend/src/app/main.py`, `infra/database/uow.py`, yeni migration dosyası |
+| Var olan feature'a yeni iş | `main.py`, `domain/`, o feature'ın router dosyası |
+| Yeni dış servis veya ayar | Kök `.env.example`, `config/settings.py`, `main.py`, `ports.py` |
 | Her iş | Kendi alanının `tests/` dizini |
 
 Bu tablo `ns.py` içinde tek yerde durur; `guard.py` aynı tabloyu okur. Bir iş tablonun ve `touches` alanının dışına yazmak zorunda kalırsa yazmaz, nedenini raporlar ve iş "engelli" olur. Aynı ret iki projede görülürse tablo genişletilir.
@@ -372,7 +380,7 @@ Gece, fazlar halinde yürür. Bir faz, birlikte anlam taşıyan işlerin kümesi
 
 1. İşin yazdığı ve değiştirdiği test dosyaları.
 2. Dokunulan kaynak dosyanın **var olan** testleri: bir feature dosyasına dokunulduysa o feature'ın bütün testleri. Yazar `service.py`'yi değiştirip eski test dosyasına dokunmasa da o testler koşar.
-3. Dokunulan dosya ortak bir katmandaysa (`domain`, `core`, `infra`, `ui`, `api`, `app/shell`) o alanın bütün testleri; çünkü herkes ona bağlıdır.
+3. Dokunulan dosya ortak bir katmandaysa (`domain`, `ports.py`, `core`, `infra`, `ui`, `api`, `app/shell`) o alanın bütün testleri; çünkü herkes ona bağlıdır.
 
 Eşleme dosya adından yapılır: arka uçta `features/<ad>/` ↔ `tests/**/test_<ad>*.py`, ön yüzde `features/<ad>/` ↔ `tests/features/<ad>/` ve `pages/<ad>.tsx` ↔ `tests/pages/<ad>.test.tsx`. Eşlemesi bulunamayan dosya için alanın bütün testleri koşar.
 

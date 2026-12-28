@@ -5,7 +5,7 @@ import "./shell.css";
 export type Layout = "tek-sutun" | "ust-gezinme" | "yan-menu";
 export type NavItem = { to: string; label: string };
 
-const SITE_NAME = import.meta.env.VITE_SITE_NAME ?? "Bülten";
+const SITE_NAME = import.meta.env.VITE_SITE_NAME || "Site";
 
 // Sayfa iskeleti. Üç yerleşim stratejisi vardır; hangisinin kullanılacağını router seçer.
 export function Shell({ layout, nav = [] }: { layout: Layout; nav?: NavItem[] }) {

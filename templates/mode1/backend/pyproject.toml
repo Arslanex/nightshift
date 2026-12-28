@@ -40,10 +40,13 @@ containers = ["app"]
 layers = [
     "main",
     "interface",
-    "features | infra",
-    "domain",
+    "features",
+    "infra",
+    "domain | ports",
     "core",
 ]
+# Model ve depo sınıfları ortak tabanlarını infra/database/base.py dosyasından alır; yukarı giden tek izinli import.
+ignored_imports = ["app.domain.* -> app.infra.database.base"]
 
 [[tool.importlinter.contracts]]
 name = "Feature'lar birbirini görmez"
@@ -51,28 +54,43 @@ type = "independence"
 modules = ["app.features.*"]
 
 [[tool.importlinter.contracts]]
-name = "infra ve config yalnız main'den kurulur"
+name = "config yalnız main'den okunur"
 type = "forbidden"
-source_modules = ["app.interface", "app.features", "app.domain", "app.core"]
-forbidden_modules = ["app.infra", "app.config"]
+source_modules = ["app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+forbidden_modules = ["app.config"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "infra config görmez"
+name = "features yalnız veritabanını görür; dış servis ports üzerinden gelir"
 type = "forbidden"
-source_modules = ["app.infra"]
-forbidden_modules = ["app.config"]
+source_modules = ["app.features"]
+forbidden_modules = ["app.infra.email", "app.infra.database.engine"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "interface infra'dan yalnız UnitOfWork tipini alır"
+type = "forbidden"
+source_modules = ["app.interface"]
+forbidden_modules = ["app.infra.email", "app.infra.database.engine", "app.infra.database.base"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "config uygulamadan hiçbir şey görmez"
 type = "forbidden"
 source_modules = ["app.config"]
-forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.core"]
+forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
 
 [[tool.importlinter.contracts]]
-name = "domain framework görmez"
+name = "domain ve ports web çatısını görmez"
 type = "forbidden"
-source_modules = ["app.domain"]
-forbidden_modules = ["sqlalchemy", "fastapi", "pydantic"]
+source_modules = ["app.domain", "app.ports"]
+forbidden_modules = ["fastapi", "pydantic"]
+
+[[tool.importlinter.contracts]]
+name = "ports veritabanı kütüphanesi görmez"
+type = "forbidden"
+source_modules = ["app.ports"]
+forbidden_modules = ["sqlalchemy"]
 
 [[tool.importlinter.contracts]]
 name = "core yalnız şema tabanı için pydantic görür"
@@ -81,7 +99,8 @@ source_modules = ["app.core"]
 forbidden_modules = ["sqlalchemy", "fastapi"]
 
 [[tool.importlinter.contracts]]
-name = "features ve interface veritabanı kütüphanesi görmez"
+name = "sorgu yalnız depoda yazılır"
 type = "forbidden"
 source_modules = ["app.features", "app.interface"]
 forbidden_modules = ["sqlalchemy"]
+allow_indirect_imports = true

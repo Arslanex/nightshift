@@ -2,10 +2,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 
-from app.domain.ports import Mailer
 from app.features.issues import service
 from app.features.issues.schema import CreateDraftIn, IssueListOut, IssueOut
 from app.interface.http.deps import Uow, get_mailer, get_site_url, require_editor
+from app.ports import Mailer
 
 public = APIRouter(prefix="/issues", tags=["issues"])
 editor = APIRouter(prefix="/issues", tags=["issues"], dependencies=[Depends(require_editor)])

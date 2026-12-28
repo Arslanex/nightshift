@@ -2,7 +2,7 @@ import asyncio
 import smtplib
 from email.message import EmailMessage
 
-from app.domain.ports import Mailer
+from app.ports import Mailer
 
 
 class SmtpMailer(Mailer):

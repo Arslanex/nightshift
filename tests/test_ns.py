@@ -33,6 +33,8 @@ class Project(unittest.TestCase):
                 self.assertIn(a, text)
                 text = text.replace(a, b)
             path.write_text(text)
+        example = self.root / ".env.example"
+        example.write_text(example.read_text().replace("VITE_SITE_NAME=Site", "VITE_SITE_NAME=Deneme Sitesi"))
         self.results = {"static": (0, ""), "tests": (0, ""), "full": (0, "")}
         self.ran = []
         ns.regenerate = lambda root: (0, "")
@@ -110,12 +112,43 @@ class PlanCheck(Project):
 
     def test_iskeletteki_uc_ve_bilesen_kabul_edilir(self):
         self.job("01", area="frontend", extra="reads: design/pages/x.md\n")
-        self.write(".nightshift/design/pages/x.md", "route: /x\naudience: ziyaretçi\nlayout: tek-sutun\nfeature: issues\ndata: GET /issues → IssueListOut\nshared: PageHeader\n\n## Amaç\nx\n")
+        self.write(".nightshift/design/pages/x.md", "route: /x\naudience: ziyaretçi\nlayout: tek-sutun\nfeature: issues\ndata: GET /issues → IssueListOut\nshared: PageHeader\nfrom: menü\n\n## Amaç\nx\n")
         self.assertEqual(ns.plan_problems(self.root), [])
+
+    def page(self, name, route, source):
+        self.write(f".nightshift/design/pages/{name}.md", f"route: {route}\naudience: yönetim\nlayout: tek-sutun\nfeature: x\ndata: yok\nfrom: {source}\n\n## Amaç\nx\n")
+
+    def test_nereden_acilacagi_belli_olmayan_sayfa_reddedilir(self):
+        self.job("01", area="frontend", extra="reads: design/pages/liste.md, design/pages/duzenle.md\n")
+        self.page("liste", "/liste", "menü")
+        self.page("duzenle", "/duzenle", "/yok-boyle-sayfa")
+        self.assertIn("from '/yok-boyle-sayfa'", self.run_ns(ns.cmd_plan_check)[1])
+        self.page("duzenle", "/duzenle", "/duzenle")
+        self.assertIn("from '/duzenle'", self.run_ns(ns.cmd_plan_check)[1])
+
+    def test_kaynak_sayfayi_yazana_baglanti_ve_ortak_adlar_verilir(self):
+        self.job("01", area="frontend", extra="reads: design/pages/liste.md\n")
+        self.page("liste", "/liste", "menü")
+        self.page("duzenle", "/duzenle", "/liste")
+        self.write("frontend/src/features/x/labels.ts", "export const LEVELS = {};\n")
+        out = self.run_ns(ns.cmd_brief, id="01")[1]
+        self.assertIn("/liste sayfasında /duzenle bağlantısı olmalı", out)
+        self.assertIn("features/x/labels.ts: LEVELS", out)
 
     def test_ornegi_olmayan_ortam_anahtari(self):
         self.job("01", extra="waits: APP_YOK\n")
         self.assertIn("waits 'APP_YOK', .env.example içinde yok", "\n".join(ns.plan_problems(self.root)))
+
+    def test_iskelet_site_adi_reddedilir(self):
+        self.job("01")
+        example = self.root / ".env.example"
+        example.write_text(example.read_text().replace("Deneme Sitesi", "Site"))
+        self.assertIn("VITE_SITE_NAME", self.run_ns(ns.cmd_plan_check)[1])
+
+    def test_onay_site_adini_env_dosyasina_tasir(self):
+        self.job("01")
+        self.approve()
+        self.assertEqual(ns.env_keys(self.root / ".env")["VITE_SITE_NAME"], "Deneme Sitesi")
 
     def test_onaysiz_plan_gece_baslatmaz(self):
         self.job("01")
@@ -168,6 +201,21 @@ class Queue(Project):
         self.assertIn("backend/scripts/check.sh → korunan dosya", out)
         self.assertIn("TEST: bu iş test yazmadı", out)
 
+    def test_kosulmayan_test_dosyasi_test_sayilmaz(self):
+        self.job("01", area="frontend")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        self.write("frontend/src/a.tsx")
+        self.write("frontend/tests/a.spec.ts")
+        out = self.run_ns(ns.cmd_done, id="01")[1]
+        self.assertIn("koşulmaz", out)
+        self.assertIn("test yazmadı", out)
+
+    def test_ts_uzantili_test_de_kosulur(self):
+        self.write("frontend/tests/features/x/client.test.ts")
+        self.write("frontend/src/features/x/api.ts")
+        self.assertIn("tests/features/x/client.test.ts", ns.related_tests(self.root, "frontend", ["frontend/src/features/x/api.ts"]))
+
     def test_uretilen_dosyaya_elle_yazilmaz(self):
         self.assertIn("üretilen", ns.protected_reason("frontend/src/api/schema.d.ts"))
         self.assertIn("korunan", ns.protected_reason(".nightshift/design/tokens.json"))
@@ -219,7 +267,8 @@ class RelatedTests(Project):
         self.assertEqual(picked, ["tests/api/test_issues.py"])
 
     def test_ortak_katman_alanin_butun_testlerini_kosar(self):
-        for path in ("backend/src/app/domain/issue.py", "backend/src/app/infra/database/repos.py", "backend/tests/conftest.py"):
+        for path in ("backend/src/app/domain/issue.py", "backend/src/app/infra/database/repos/*",
+                     "backend/src/app/ports.py", "backend/tests/conftest.py"):
             self.assertIsNone(ns.related_tests(self.root, "backend", [path]))
         self.assertIsNone(ns.related_tests(self.root, "frontend", ["frontend/src/ui/Button.tsx"]))
 
@@ -284,6 +333,18 @@ class Phases(Project):
         self.assertIn("JOB 03", self.run_ns(ns.cmd_next)[1])
         self.assertEqual(self.status("02"), "atlandı")
 
+    def test_kirmizi_denetim_duzelince_faz_yine_de_incelenir(self):
+        self.job("01")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.results["full"] = (1, "kırmızı")
+        self.assertIn("FIX 02", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+        self.results["full"] = (0, "")
+        self.finish("02", name="duzeltme")
+        self.run_ns(ns.cmd_next)
+        self.assertIn("REVIEW a", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+
     def test_rapor_depoyla_ortusur(self):
         self.job("01")
         self.job("02", phase="b")
@@ -299,6 +360,34 @@ class Phases(Project):
         self.assertIn(commit, report)
         self.assertIn(commit, ns.git(self.root, "log", "--oneline"))
         self.assertIn("tanım çelişkili", report)
+
+
+class Scope(unittest.TestCase):
+    """Kapsam tabloları iskeletle aynı dili konuşmalı; iskelet değişince bayat yol kalmamalı."""
+
+    def test_izin_ve_koruma_tablolarindaki_her_yol_iskelette_var(self):
+        paths = [p for group in ns.IMPLICIT.values() for p in group] + list(ns.PROTECTED)
+        for path in paths:
+            if "*" in path:
+                self.assertTrue((ns.TEMPLATE / path.split("*")[0]).exists(), path)
+            else:
+                self.assertTrue((ns.TEMPLATE / path).is_file(), path)
+
+    def test_ortak_tabanlar_gece_degismez(self):
+        self.assertIsNotNone(ns.protected_reason("backend/src/app/infra/database/base.py"))
+        for path in ("backend/src/app/domain/issue.py", "backend/src/app/ports.py"):
+            self.assertIsNone(ns.protected_reason(path), path)
+
+    def test_senaryo_izinleri(self):
+        feature = ns.scope_of({"area": "backend", "scenario": "yeni feature", "touches": "backend/src/app/domain/note.py"})
+        for path in ("backend/src/app/domain/note.py", "backend/src/app/infra/database/uow.py",
+                     "backend/src/app/main.py", "backend/tests/"):
+            self.assertIn(path, feature)
+        self.assertNotIn("backend/src/app/ports.py", feature)  # dış servis ayrı senaryodur
+        self.assertIn("backend/src/app/ports.py", ns.scope_of({"area": "backend", "scenario": "yeni ayar"}))
+        job = ns.scope_of({"area": "backend", "scenario": "yeni iş", "touches": "backend/src/app/features/issues/"})
+        self.assertIn("backend/src/app/main.py", job)  # yeni uç grubu burada bağlanır
+        self.assertIn("backend/src/app/domain/*", job)  # sorgu kaydın dosyasındaki depoya yazılır
 
 
 class Hooks(Project):
@@ -328,6 +417,9 @@ class Hooks(Project):
         self.assertIn('"deny"', self.hook("guard.py", target))
         outside = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / "frontend/src/x.tsx")}}
         self.assertIn("yazma alanı dışında", self.hook("guard.py", outside))
+        for shared in ("backend/src/app/infra/database/base.py", "backend/src/app/infra/database/base.py"):
+            base = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / shared)}}
+            self.assertIn('"deny"', self.hook("guard.py", base), shared)  # ortak taban gece büyütülmez
         inside = {"cwd": str(self.root), "tool_input": {"file_path": str(self.root / "backend/src/app/x.py")}}
         self.assertEqual(self.hook("guard.py", inside), "")
 

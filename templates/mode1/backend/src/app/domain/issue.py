@@ -1,18 +1,16 @@
-from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
+from sqlalchemy import DateTime, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.core.errors import AppError
+from app.infra.database.base import Base, Repository
 
 
 class IssueStatus(StrEnum):
     DRAFT = "draft"
     PUBLISHED = "published"
-
-
-class DeliveryStatus(StrEnum):
-    PENDING = "pending"
-    SENT = "sent"
 
 
 class IssueAlreadyPublished(AppError):
@@ -21,30 +19,33 @@ class IssueAlreadyPublished(AppError):
     message = "Bülten zaten yayınlanmış."
 
 
-@dataclass(frozen=True)
-class Issue:
-    id: str
-    title: str
-    body: str
-    status: IssueStatus
-    published_at: datetime | None = None
+class Issue(Base):
+    __tablename__ = "issues"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @property
     def is_public(self) -> bool:
-        return self.status is IssueStatus.PUBLISHED
+        return self.status == IssueStatus.PUBLISHED
 
-    def publish(self, now: datetime) -> "Issue":
-        if self.status is not IssueStatus.DRAFT:
+    def publish(self, now: datetime) -> None:
+        if self.status != IssueStatus.DRAFT:
             raise IssueAlreadyPublished()
-        return replace(self, status=IssueStatus.PUBLISHED, published_at=now)
+        self.status = IssueStatus.PUBLISHED
+        self.published_at = now
 
 
-@dataclass(frozen=True)
-class Delivery:
-    issue_id: str
-    subscriber_id: str
-    status: DeliveryStatus
-    sent_at: datetime | None = None
+class IssueRepository(Repository[Issue]):
+    model = Issue
 
-    def mark_sent(self, now: datetime) -> "Delivery":
-        return replace(self, status=DeliveryStatus.SENT, sent_at=now)
+    async def list_published(self, limit: int, offset: int) -> list[Issue]:
+        return await self.list(
+            Issue.status == IssueStatus.PUBLISHED,
+            order_by=(Issue.published_at.desc(), Issue.id),
+            limit=limit,
+            offset=offset,
+        )

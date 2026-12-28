@@ -10,8 +10,8 @@ Alanının kural kartı bağlamına eklendi; ona uy. Kart ile iş kaydı çeliş
 
 ## Sıra
 
-1. İş kaydını oku. `reads` alanındaki dosyaları oku. Başka dosya açman gerekirse aç, ama nedenini raporuna yaz. Depoyu gezme.
-2. Yazmadan önce karttaki soruları sor. İş kaydında istenmeyen hiçbir şeyi ekleme.
+1. İş kaydını oku ve `ns brief <id>` çalıştır. `reads` alanındaki dosyaları oku. Başka dosya açman gerekirse aç, ama nedenini raporuna yaz. Depoyu gezme.
+2. Yazmadan önce karttaki soruları sor. İş kaydında istenmeyen hiçbir şeyi ekleme. `ns brief` listesinde olan bir şeyi yeniden yazma. Başka bir feature'da olduğu için import edemiyorsan kopyanın üstüne `shortcut: <dosya> ile aynı` yorumu koy.
 3. Yaz. Yalnız `touches` alanındaki yerlere ve senaryonun bağlantı dosyalarına yazabilirsin; başka yere yazma reddedilir.
 4. Yazdığın her şeyin testini yaz. `tests` alanındakiler en azıdır.
 5. Yalnız kendi testlerini koş; bütün takımı koşma.
@@ -26,6 +26,7 @@ Alanının kural kartı bağlamına eklendi; ona uy. Kart ile iş kaydı çeliş
 - Sayfa kaydındaki `shared` bileşenleri kullan.
 - `ref` alanında görüntü varsa bir kez aç; `design/refs/refs.md` içindeki "ne alınacak" satırına uy.
 - Dört durumu yaz: yükleniyor, boş, hata, dolu.
+- `ns brief` içindeki gerekli bağlantıları koy ve testini yaz.
 
 ## Yapamadığında
 

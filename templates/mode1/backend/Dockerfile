@@ -5,6 +5,7 @@ ENV UV_NO_CACHE=1 PATH=/srv/backend/.venv/bin:$PATH PYTHONPATH=/srv/backend/src 
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY alembic.ini ./
+COPY migrations ./migrations
 COPY src ./src
 USER nobody
 EXPOSE 8000

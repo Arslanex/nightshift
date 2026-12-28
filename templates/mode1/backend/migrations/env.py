@@ -6,7 +6,14 @@ from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config.settings import Settings
-from app.infra.database.models import Base
+import importlib
+import pkgutil
+
+import app.domain
+from app.infra.database.base import Base
+
+for _m in pkgutil.iter_modules(app.domain.__path__):  # bütün kayıtlar Base.metadata'ya girsin
+    importlib.import_module(f"app.domain.{_m.name}")
 
 
 def _run(connection) -> None:

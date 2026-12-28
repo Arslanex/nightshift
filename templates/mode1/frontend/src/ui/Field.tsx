@@ -10,7 +10,7 @@ export function Field({ label, error, ...props }: Props) {
       <label htmlFor={id}>{label}</label>
       <input id={id} aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-hata` : undefined} {...props} />
       {error && (
-        <p id={`${id}-hata`} className="ui-field__error">
+        <p id={`${id}-hata`} role="alert" className="ui-field__error">
           {error}
         </p>
       )}

@@ -22,6 +22,7 @@ py() { grep -rnE --include='*.py' "$@"; }
 
 uv run --quiet lint-imports --no-cache >/tmp/lint-imports.$$ 2>&1 || { cat /tmp/lint-imports.$$; fail=1; }
 rm -f /tmp/lint-imports.$$
+uv run --quiet python scripts/check_domain.py || fail=1
 
 none "ortam değişkeni config dışında okunuyor" \
   py "os\.environ|getenv" src/app --exclude-dir=config
@@ -33,7 +34,25 @@ none "HTTP durumu interface dışında seçiliyor" \
 none "şema ortak tabandan türemiyor" \
   py "BaseModel" src/app/features src/app/interface
 none "commit UoW ve servis dışında çağrılıyor" \
-  py "\.commit\(" src/app/infra/database/repos.py src/app/interface
+  py "\.commit\(" src/app/infra/database/base.py src/app/interface src/app/domain
+none "kayıt ikinci bir sınıfa kopyalanıyor (kayıt tek sınıftır: domain/<kayıt>.py)" \
+  py "from_domain|to_domain" src/app
+none "tablo domain dışında tanımlanmış" \
+  py "__tablename__" src/app --exclude-dir=domain
+none "veritabanı için sözleşme yazılmış (soyut sınıf yalnız ports.py içinde, yalnız dış servis için)" \
+  bash -c 'grep -rnE --include="*.py" "\bABC\b|abstractmethod|\bProtocol\b" src/app | grep -v "^src/app/ports.py:" | grep .'
+none "ports.py içinde depo ya da UnitOfWork sözleşmesi var" \
+  py "Repository|UnitOfWork" src/app/ports.py
+none "domain infra'dan taban dışında bir şey alıyor" \
+  bash -c 'grep -rnE --include="*.py" "app\.infra" src/app/domain | grep -v "from app\.infra\.database\.base import " | grep .'
+none "domain ilişki ya da oturum eklentisi kullanıyor" \
+  py "sqlalchemy\.ext|relationship\(" src/app/domain
+none "koşul depo dışında yazılmış (servis adı olan depo metodunu çağırır)" \
+  py "\.(list|first|count|exists)\([^)]*(==|!=|\.in_\(|\.is_\()" src/app/features src/app/interface
+
+none "features ya da interface, infra'dan UnitOfWork dışında bir şey alıyor" \
+  bash -c 'grep -rnE --include="*.py" "app\.infra" src/app/features src/app/interface | grep -v "from app\.infra\.database\.uow import UnitOfWork$" | grep .'
+
 none "backend altında .env dosyası var" \
   bash -c 'find . -maxdepth 2 -name ".env*" -not -path "./.venv/*" | grep .'
 
@@ -44,3 +63,9 @@ fi
 [ "$fail" -eq 0 ] || exit 1
 [ "${1:-}" = "--static" ] && exit 0
 uv run --quiet pytest -q "$@"
+
+# Tam denetimde kayıt sınıfları ile migration'lar aynı şemayı anlatmalı.
+if [ "$#" -eq 0 ]; then
+  uv run --quiet alembic upgrade head
+  uv run --quiet alembic check || { echo "İHLAL: kayıt sınıfları ile migration'lar uyuşmuyor"; exit 1; }
+fi

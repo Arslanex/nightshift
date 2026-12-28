@@ -1,8 +1,11 @@
-from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from app.core.errors import AppError
+from sqlalchemy import DateTime, String
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.infra.database.base import Base, Repository
 
 
 class SubscriberStatus(StrEnum):
@@ -10,26 +13,32 @@ class SubscriberStatus(StrEnum):
     UNSUBSCRIBED = "unsubscribed"
 
 
-class SubscriberEmailTaken(AppError):
-    code = "subscriber_email_taken"
-    kind = "conflict"
-    message = "Bu adres zaten kayıtlı."
+class Subscriber(Base):
+    """Kuralı yok: durum değişikliği hiçbir koşula bağlı değil. O yüzden metodu da yok."""
+
+    __tablename__ = "subscribers"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    status: Mapped[str] = mapped_column(String(16))
+    unsubscribe_token: Mapped[str] = mapped_column(String(128), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-@dataclass(frozen=True)
-class Subscriber:
-    id: str
-    email: str
-    status: SubscriberStatus
-    unsubscribe_token: str
-    created_at: datetime
+class SubscriberRepository(Repository[Subscriber]):
+    model = Subscriber
 
-    @property
-    def is_active(self) -> bool:
-        return self.status is SubscriberStatus.ACTIVE
+    async def get_by_email(self, email: str) -> Subscriber | None:
+        return await self.first(Subscriber.email == email)
 
-    def unsubscribe(self) -> "Subscriber":
-        return replace(self, status=SubscriberStatus.UNSUBSCRIBED)
+    async def get_by_token(self, token: str) -> Subscriber | None:
+        return await self.first(Subscriber.unsubscribe_token == token)
 
-    def reactivate(self) -> "Subscriber":
-        return replace(self, status=SubscriberStatus.ACTIVE)
+    async def add_if_new(self, subscriber: Subscriber) -> bool:
+        """Adres kayıtlıysa False döner; ihlal yalnız bu adımı geri alır."""
+        try:
+            async with self._s.begin_nested():
+                self._s.add(subscriber)
+        except IntegrityError:
+            return False
+        return True

@@ -4,7 +4,8 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 
 from app.core.errors import AppError
-from app.domain.ports import Mailer, UnitOfWork
+from app.infra.database.uow import UnitOfWork
+from app.ports import Mailer
 
 
 class EditorTokenInvalid(AppError):

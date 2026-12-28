@@ -44,7 +44,7 @@ services:
       context: ../frontend
       args:
         VITE_API_BASE: ${VITE_API_BASE}
-        VITE_SITE_NAME: ${VITE_SITE_NAME}
+        VITE_SITE_NAME: ${VITE_SITE_NAME:-Site}
     ports:
       - "${DEPLOY_HTTP_PORT}:80"
     volumes:

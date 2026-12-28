@@ -5,7 +5,7 @@ RUN npm ci
 COPY . .
 # Tarayıcıya giden değerler derleme anında gömülür. Yalnız VITE_ önekli anahtarlar buraya gelir.
 ARG VITE_API_BASE=/api
-ARG VITE_SITE_NAME=Bülten
+ARG VITE_SITE_NAME=Site
 ENV VITE_API_BASE=$VITE_API_BASE VITE_SITE_NAME=$VITE_SITE_NAME
 RUN npx vite build
 

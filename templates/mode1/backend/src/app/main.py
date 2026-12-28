@@ -5,13 +5,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config.settings import Settings
-from app.domain.ports import Mailer, UnitOfWork
 from app.features.issues import service as issues_service
 from app.infra.database.engine import make_engine, make_session_factory
-from app.infra.database.uow import SqlUnitOfWork
+from app.infra.database.uow import UnitOfWork
 from app.infra.email.smtp import SmtpMailer
 from app.interface.http import errors
 from app.interface.http.api import issues, subscribers
+from app.ports import Mailer
 
 log = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ def create_app(settings: Settings | None = None, mailer: Mailer | None = None) -
     )
 
     def uow_factory() -> UnitOfWork:
-        return SqlUnitOfWork(sessions)
+        return UnitOfWork(sessions)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
