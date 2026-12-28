@@ -46,10 +46,17 @@ for path in sorted(Path("src/app/domain").glob("*.py")):
         methods = [n for n in model.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
         if any(isinstance(n, ast.AsyncFunctionDef) for n in methods):
             errors.append(f"{path}: {model.name} modelinde async metot var; veritabanı işi depodadır")
-        if methods and not Path(f"tests/rules/test_{path.stem}.py").exists():
-            errors.append(f"{path}: {model.name} içinde kural var ama tests/rules/test_{path.stem}.py yok")
 
-for folder in ("features", "interface"):
+    # Depo dışındaki her fonksiyon ve metot kuraldır (model, değer sınıfı, yetki fonksiyonu); testi olmalı.
+    rules = any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for node in tree.body if not (isinstance(node, ast.ClassDef) and repository_of(node))
+        for n in ast.walk(node)
+    )
+    if rules and not Path(f"tests/rules/test_{path.stem}.py").exists():
+        errors.append(f"{path}: içinde kural var ama tests/rules/test_{path.stem}.py yok")
+
+for folder in ("features", "interface", "workers"):
     for path in sorted(Path("src/app", folder).rglob("*.py")):
         for n in ast.walk(parse(path)):
             name = getattr(n, "attr", None) or getattr(n, "id", None) or (n.name if isinstance(n, ast.alias) else None)
