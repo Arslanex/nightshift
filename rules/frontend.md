@@ -5,7 +5,7 @@
 - Rota başına bir sayfa → `pages/<ad>.tsx`; feature'ları birleştirir
 - Bir feature'ın veri çağrıları ve bileşenleri → `features/<ad>/` (arka uçtaki adla aynı)
 - İki veya daha fazla sayfanın kullandığı kavramsız bileşen → `ui/` ve `ui/index.ts`
-- Arka uç çağrısı → `features/<ad>/api.ts`, yalnız `api/client.ts` üzerinden
+- Arka uç çağrısı → `features/<ad>/api.ts`, yalnız `api/client.ts`; editör anahtarı `api(yol, {editorKey})`
 
 **Import yönü:** `pages → features, ui, api` · `features → ui, api` (yalnız kendi feature'ı) · `ui → styles` · `api → hiçbiri`. `ui` yalnız `ui/index` üzerinden import edilir.
 
@@ -24,4 +24,4 @@
 - Örnek ekrandan marka, görsel, metin kopyalama.
 - Kısayol aldıysan satıra `// shortcut: neden` yaz.
 
-**Bitiş:** yalnız kendi testlerini koş (`cd frontend && npx vitest run tests/...`), sonra `ns done <id>`. Kırmızıysa yalnız kırmızı satırı düzelt.
+**Bitiş:** yalnız kendi testlerini koş (`cd frontend && npx vitest run tests/...`), sonra `ns done <id>`. Kırmızıda yalnız onu düzelt.

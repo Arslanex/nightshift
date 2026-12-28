@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None, mailer: Mailer | None = None) -
         yield
         await engine.dispose()
 
-    app = FastAPI(title="Bülten API", lifespan=lifespan)
+    app = FastAPI(title="API", lifespan=lifespan)
     app.state.engine = engine
     app.state.uow_factory = uow_factory
     app.state.mailer = mailer

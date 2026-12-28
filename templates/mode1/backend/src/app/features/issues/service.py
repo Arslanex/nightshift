@@ -40,7 +40,7 @@ async def create_draft(data: CreateDraftIn, uow: UnitOfWork) -> IssueOut:
 
 async def publish(issue_id: str, uow: UnitOfWork) -> IssueOut:
     async with uow:
-        issue = await uow.issues.get(issue_id)
+        issue = await uow.issues.get(issue_id, for_update=True)
         if issue is None:
             raise IssueNotFound()
         issue.publish(utcnow())
@@ -49,21 +49,30 @@ async def publish(issue_id: str, uow: UnitOfWork) -> IssueOut:
     return IssueOut.model_validate(issue)
 
 
-async def send_pending(uow: UnitOfWork, mailer: Mailer, site_url: str, limit: int = 500) -> int:
-    """Bekleyen gönderimleri yollar. Yeniden çalıştırılabilir: gönderilmiş satıra dokunmaz."""
-    async with uow:
-        batch = await uow.deliveries.list_pending(limit)
-
-    sent = 0
-    for issue, subscriber in batch:
-        link = f"{site_url}/unsubscribe?token={subscriber.unsubscribe_token}"
-        try:  # dış çağrı transaction dışında
-            await mailer.send(subscriber.email, issue.title, f"{issue.body}\n\nÇıkmak için: {link}")
-        except Exception:
-            log.exception("gönderim başarısız: issue=%s", issue.id)  # satır pending kalır
-            continue
+async def send_pending(uow: UnitOfWork, mailer: Mailer, site_url: str, batch_size: int = 50) -> int:
+    """Bekleyen gönderimleri yollar. Satır önce sahiplenilir; aynı anda çalışan iki gönderici aynı postayı atmaz."""
+    sent, failed = 0, []
+    while True:
         async with uow:
-            await uow.deliveries.mark_sent(issue.id, subscriber.id, utcnow())
+            batch = await uow.deliveries.claim(utcnow(), batch_size)
             await uow.commit()
-        sent += 1
+        if not batch:
+            break
+        for issue, subscriber in batch:
+            link = f"{site_url}/unsubscribe?token={subscriber.unsubscribe_token}"
+            try:  # dış çağrı transaction dışında
+                await mailer.send(subscriber.email, issue.title, f"{issue.body}\n\nÇıkmak için: {link}")
+            except Exception:
+                log.exception("gönderim başarısız: issue=%s", issue.id)  # satır pending kalır
+                failed.append((issue.id, subscriber.id))
+                continue
+            async with uow:
+                await uow.deliveries.mark_sent(issue.id, subscriber.id, utcnow())
+                await uow.commit()
+            sent += 1
+    if failed:  # sahiplik sonda bırakılır; aynı çağrı başarısız satırı yeniden denemez
+        async with uow:
+            for issue_id, subscriber_id in failed:
+                await uow.deliveries.release(issue_id, subscriber_id)
+            await uow.commit()
     return sent

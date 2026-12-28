@@ -707,6 +707,7 @@ def cmd_done(args) -> None:
         red.append("BOŞ: hiçbir dosya değişmedi")
 
     notes: list[str] = []
+    regenerated = not red
     if not red:
         rc, out = regenerate(root)
         if rc:
@@ -728,6 +729,9 @@ def cmd_done(args) -> None:
             notes.append(tail(out, 20))
 
     if red:
+        if regenerated:  # ns'in yazdığı ağaçta kalırsa sonraki deneme onu yazarın değişikliği sanır
+            for path in GENERATED:
+                sh(["git", "checkout", "-q", "HEAD", "--", path], root)
         js["attempts"] += 1
         if js["attempts"] >= MAX_ATTEMPTS:
             revert(root)

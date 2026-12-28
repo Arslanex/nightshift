@@ -216,6 +216,20 @@ class Queue(Project):
         self.write("frontend/src/features/x/api.ts")
         self.assertIn("tests/features/x/client.test.ts", ns.related_tests(self.root, "frontend", ["frontend/src/features/x/api.ts"]))
 
+    def test_kirmizi_denemede_uretilen_dosya_yazara_yazilmaz(self):
+        self.job("01")
+        self.approve()
+        self.run_ns(ns.cmd_next)
+        generated = self.root / ns.GENERATED[0]
+        before = generated.read_text()
+        ns.regenerate = lambda root: (generated.write_text(before + "// yeni\n"), (0, ""))[1]
+        self.work()
+        self.results["tests"] = (1, "kırmızı")
+        self.run_ns(ns.cmd_done, id="01")
+        self.assertEqual(generated.read_text(), before)
+        self.results["tests"] = (0, "")
+        self.assertIn("GREEN", self.run_ns(ns.cmd_done, id="01")[1])
+
     def test_uretilen_dosyaya_elle_yazilmaz(self):
         self.assertIn("üretilen", ns.protected_reason("frontend/src/api/schema.d.ts"))
         self.assertIn("korunan", ns.protected_reason(".nightshift/design/tokens.json"))

@@ -38,6 +38,8 @@ Sonraki değişiklikler: migration klasörü `backend/migrations` altına alınd
 
 Son karar (yukarıdaki depo yerleşiminin yerine geçer): depo sınıfı kaydın `domain/<kayıt>.py` dosyasında, modelin altında durur; `Base` ve `Repository` `infra/database/base.py` içindedir. Model/depo sınırını `backend/scripts/check_domain.py` ayrıştırarak denetler. `UnitOfWork` çıkışı iptale dayanıklı oldu ve iç içe açılamaz.
 
+Sonradan kapatılanlar: yayın satır kilidi (`get(..., for_update=True)`); gönderim satırı sahiplenilir (`claimed_at`), iki gönderici aynı postayı atmaz, süreç çökerse sahiplik 10 dakikada düşer; `rules/` ve `api/` altında aynı adlı test çakışmaz; kırmızı denemede üretilen dosya geri alınır; editör anahtarı `api()` içinde denetlenir; iskelete CI dosyası eklendi (GitHub'da henüz koşmadı).
+
 Denemelerde bulunup düzeltilen hatalar: aracın kendi günlük dosyası çalışma ağacını kirli gösterip geceyi durduruyordu; değişen dosya adlarının ilk harfi kırpılıyordu; düzeltme işi bittikten sonra faz "açık bulgu" görünüyordu; plan aşamasında değişen `.env.example` onayla birlikte commit'lenmiyordu; şablonun `.env.example` dosyası git tarafından yok sayılıyordu; aynı makinedeki iki proje aynı veritabanı kapsayıcısını paylaşıyordu (artık `DEPLOY_PROJECT` ile ayrılır); bayat bir test veritabanı testleri düşürüyordu (artık her test oturumu şemayı sıfırdan kurar).
 
 ## Amaç

@@ -14,12 +14,12 @@
 **Asla kesilmez:**
 - Dışarıdan gelen her veri `InModel`'den geçer; her metnin üst sınırı vardır. Dışarıya yalnız `OutModel` çıkar.
 - Değişmez veritabanında kısıt olarak da durur; şema yalnız migration ile değişir.
-- Bir use case bir `async with uow` açar; commit'i servis verir. Değişen kaydı commit yazar; "kaydet" yoktur. Dış çağrı açık transaction içinde beklemez.
+- Bir use case bir `async with uow` açar; commit'i servis verir. Durum değiştirirken `get(id, for_update=True)`; "kaydet" yoktur, commit yazar. Dış çağrı açık transaction içinde beklemez.
 - Hata `AppError` alt sınıfıdır; HTTP durumunu yalnız `interface` seçer.
 - Metodu olan her kaydın `tests/rules/test_<kayıt>.py` testi, her ucun `tests/api/test_<feature>.py` testi vardır.
 
 **Yapma:**
-- Domain'e hata fırlatmayan metot yazma; yalnız alan atanacaksa servis atar.
+- Domain'e hata fırlatmayan metot yazma; alanı servis atar.
 - Kaydı ikinci sınıfa kopyalama; veritabanı için sözleşme (`ABC`) yazma.
 - Sorguyu depo sınıfı dışında yazma; model sınıfı veritabanı bilmez, depo kural yazmaz. `relationship` yok.
 - Feature başka feature'ı ya da `*Repository` sınıfını import etme (`uow.<ad>` kullan); `infra`'dan yalnız `UnitOfWork`.

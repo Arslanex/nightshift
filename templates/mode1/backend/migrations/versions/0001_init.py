@@ -35,6 +35,7 @@ def upgrade() -> None:
         sa.Column("subscriber_id", sa.String(32), sa.ForeignKey("subscribers.id"), primary_key=True),
         sa.Column("status", sa.String(16), nullable=False),
         sa.Column("sent_at", sa.DateTime(timezone=True)),
+        sa.Column("claimed_at", sa.DateTime(timezone=True)),
         sa.CheckConstraint("status IN ('pending', 'sent')", name="deliveries_status_check"),
     )
     op.create_index("deliveries_pending_idx", "deliveries", ["status"], postgresql_where="status = 'pending'")

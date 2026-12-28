@@ -16,12 +16,24 @@ export class ApiError extends Error {
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  init: { method?: string; body?: unknown; editorKey?: string } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (init.editorKey !== undefined) {
+    // HTTP başlığı ASCII dışını taşımaz; fetch düşer ve "sunucuya ulaşılamadı" sanılırdı.
+    if (!/^[\x20-\x7e]+$/.test(init.editorKey)) {
+      throw new ApiError(401, "editor_token_invalid", "Editör belirteci eksik veya hatalı.");
+    }
+    headers.Authorization = `Bearer ${init.editorKey}`;
+  }
   let response: Response;
   try {
     response = await fetch(BASE + path, {
       method: init.method ?? "GET",
-      headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {

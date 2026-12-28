@@ -25,8 +25,9 @@ class Repository[M: Base]:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
 
-    async def get(self, key: Any) -> M | None:
-        return await self._s.get(self.model, key)
+    async def get(self, key: Any, *, for_update: bool = False) -> M | None:
+        """`for_update`: okunan satır commit'e kadar kilitlenir; aynı kaydın durumunu iki istek birden değiştiremez."""
+        return await self._s.get(self.model, key, with_for_update=True if for_update else None)
 
     def add(self, record: M) -> M:
         self._s.add(record)
