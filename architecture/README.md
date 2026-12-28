@@ -71,12 +71,15 @@ Mode 1, henüz bu ayrımın gerekmediği sade üründür.
 ```
 interface ─┐
            ├─→ features ─→ domain ─→ core
-workers  ──┘       └─→ (modules) ─→ domain
+workers  ──┘       ├─→ ports ─→ core
+                   ├─→ infra/database (yalnız UnitOfWork)
+                   └─→ (modules) ─→ domain
 
-infra ─→ domain, core
+infra ─→ domain, ports, core
+domain ─→ infra/database/base.py (yalnız ortak tabanlar)
 ```
 
-Ok, "import edebilir" demektir. `infra` ve `config`'i yalnız kurulum yeri import eder; diğer katmanlar veritabanını ve dış servisleri `domain/ports.py` içindeki arayüzle görür. `workers` Mode 2'de, `modules` tetikleyicisi oluşunca gelir.
+Ok, "import edebilir" demektir. `infra` ve `config`'i kurulum yeri kurar. `features`, `interface` ve `workers` `infra`'dan yalnız `UnitOfWork` sınıfını alır ve depolara onun üzerinden ulaşır; dış servisleri (mail, parola özeti, ödeme) `ports.py` içindeki sözleşmeyle görür. `workers` Mode 2'de, `modules` tetikleyicisi oluşunca gelir.
 
 | | Mode 1 | Mode 2 | Mode 3 |
 |---|---|---|---|
@@ -93,8 +96,12 @@ Her modda aynı olanlar:
 
 - Feature iki dosyayla başlar: `service.py` ve `schema.py`. Feature'lar birbirini import etmez.
 - Dış dünya ile her veri alışverişi In ve Out tipinden geçer.
-- Kayıt ve kural `domain`'dedir; `domain` framework görmez.
-- Veritabanına yalnız `infra` dokunur; commit kararını servis verir.
+- Kayıt tek model sınıfıdır: `domain/<kayıt>.py` içindeki tablo modeli. Alanları bir kez yazılır, kuralı onun metodudur. Ayrı tablo sınıfı ve çeviri yoktur. Aynı dosyada, altında o kaydın depo sınıfı durur: `<Kayıt>Repository`.
+- Domain'e yalnız kural girer: kayıt kaydedilmeden doğru ya da yanlış denebilen, birden çok uçta geçerli olan ve ihlali hata olan şey. Hata fırlatmayan metot yazılmaz.
+- Sınır dosyada değil sınıftadır: model sınıfı sorgu yazmaz ve async metodu yoktur; depo sınıfı kural yazmaz, hata fırlatmaz. `domain`, `infra`'dan yalnız `infra/database/base.py` dosyasını import eder.
+- Depolar ortak tabandan türer; tabanlar (`Base`, `Repository`) `infra/database/base.py` dosyasındadır. Depo yalnız tabloya özel sorguyu yazar. Koşul yalnız depoda yazılır; `features` ve `interface` depoya yalnız `uow.<ad>` ile erişir.
+- Veritabanı için sözleşme yazılmaz. Sözleşme (`ports.py`), ikinci bir uygulaması olan dış servis içindir.
+- Commit kararını servis verir; değişen kaydı commit yazar.
 - Parça, tetikleyicisi oluşunca eklenir. Her modun "Ne zaman ne eklenir" tablosu vardır.
 - Kurallar `backend/scripts/check.sh` ile denetlenir.
 

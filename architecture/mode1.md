@@ -22,6 +22,7 @@ Bülten sitesi örnektir; küçük içerik sitesi veya dar bir iç araç da Mode
 backend/
 ├── src/app/
 │   ├── main.py                  # tek kurulum yeri: ayar, engine, mailer, uygulama
+│   ├── ports.py                 # dış servis sözleşmesi: Mailer
 │   ├── config/
 │   │   └── settings.py
 │   ├── core/
@@ -29,17 +30,15 @@ backend/
 │   │   ├── clock.py             # utcnow()
 │   │   ├── errors.py            # AppError
 │   │   └── schema.py            # InModel, OutModel
-│   ├── domain/
-│   │   ├── issue.py             # Issue, Delivery, kuralları ve hataları
-│   │   ├── subscriber.py        # Subscriber, kuralları ve hataları
-│   │   └── ports.py             # UnitOfWork, repo'lar, Mailer
+│   ├── domain/                  # kayıt başına dosya: model sınıfı ve altında depo sınıfı
+│   │   ├── issue.py             # Issue, durumu, kuralı, hatası; IssueRepository
+│   │   ├── subscriber.py        # Subscriber, durumu; SubscriberRepository
+│   │   └── delivery.py          # Delivery, durumu; DeliveryRepository
 │   ├── infra/
 │   │   ├── database/
 │   │   │   ├── engine.py        # engine ve session fabrikası
-│   │   │   ├── models.py        # tablo satırları, domain çevirisi
-│   │   │   ├── repos.py         # repo'lar
-│   │   │   ├── uow.py           # SqlUnitOfWork
-│   │   │   └── migrations/
+│   │   │   ├── base.py          # Base ve Repository: modellerin ve depoların ortak tabanı
+│   │   │   └── uow.py           # UnitOfWork
 │   │   └── email/
 │   │       └── smtp.py
 │   ├── features/
@@ -56,8 +55,9 @@ backend/
 │           └── api/             # JSON API: feature başına bir router dosyası
 │               ├── issues.py
 │               └── subscribers.py
+├── migrations/                  # şema geçmişi; uygulama kodu değil
 └── tests/
-    ├── rules/                   # saf kural testleri
+    ├── rules/                   # veritabanısız kural testleri
     └── api/                     # gerçek PostgreSQL ile uçtan uca
 ```
 
@@ -68,22 +68,26 @@ Klasör adları Mode 2 ve Mode 3 ile aynıdır. Fark dosya sayısındadır: Mode
 | Katman | Import edebilir |
 |---|---|
 | `main.py` | Hepsi. Somut nesneleri kuran tek yer burasıdır. |
-| `interface` | `features`, `core`; `deps.py` ayrıca tip için `domain/ports.py` |
-| `features` | `domain`, `core` |
-| `infra` | `domain`, `core` |
-| `domain` | `core` |
+| `interface` | `features`, `core`, `ports`; tip için `infra/database/uow.py` içindeki `UnitOfWork` |
+| `features` | `domain`, `core`, `ports`; tip için `infra/database/uow.py` içindeki `UnitOfWork` |
+| `infra` | `domain`, `core`, `ports` |
+| `domain` | `core`; `infra`'dan yalnız `infra/database/base.py`; SQLAlchemy (model sınıfında sütun tanımı, depo sınıfında sorgu) |
+| `ports` | `core` |
 | `core`, `config` | Uygulamadan hiçbir şey |
 
 Bu tablodan çıkan sonuçlar:
 
-- `infra`'yı yalnız `main.py` import eder. Feature ve interface veritabanını ve maili `domain/ports.py` içindeki arayüzle görür.
+- `infra`'yı `main.py` kurar. Feature ve interface oradan yalnız `UnitOfWork` sınıfını tip olarak alır; depolara onun üzerinden ulaşır. Maili `ports.py` içindeki sözleşmeyle görür.
+- Veritabanı için sözleşme yazılmaz. Sözleşme, ikinci bir uygulaması olan şey içindir: mailin testte sahtesi vardır, veritabanının yoktur; testler gerçek PostgreSQL ile koşar.
 - `config`'i yalnız `main.py` import eder. Ayar diğer katmanlara parametre olarak gelir.
+- `domain`, `infra`'dan yalnız `infra/database/base.py` dosyasını import eder. Yukarı giden tek izinli import budur.
+- `features` ve `interface` `*Repository` import etmez; depoya `uow.<ad>` ile erişir.
 - Feature başka feature import etmez. İki kaydı birleştiren iş, ilgili use case içinde UoW üzerinden yapılır.
 
 Çalışma zamanında çağrı yönü şöyledir; bu bir import şeması değildir:
 
 ```
-HTTP isteği → interface → feature servisi → UoW ve repo → veritabanı
+HTTP isteği → interface → feature servisi → UoW ve depo → veritabanı
 ```
 
 ## Parça nereye gider
@@ -94,9 +98,11 @@ Yeni kod yazmadan önce "bu parça ne?" diye sorulur. İlk uyan satır geçerlid
 |---|---|
 | Ortam değişkeni, adres, anahtar, klasör yolu | `config/settings.py` |
 | Hiçbir iş kavramına ait olmayan araç: kimlik, saat, temel hata | `core/` |
-| İş kaydı, durumu, kuralı ve o kuralın hatası | `domain/<kayıt>.py` |
-| Saklama veya dış servis arayüzü | `domain/ports.py` |
-| Tablo, sorgu, SMTP, dış kütüphane çağrısı | `infra/<teknoloji>/` |
+| İş kaydı: alanları, durumu, kuralı ve o kuralın hatası | `domain/<kayıt>.py` |
+| Tablo olmayan değer (para, aralık) | `domain/` altında saf sınıf |
+| Dış servis sözleşmesi | `ports.py` |
+| Tabloya özel sorgu | `domain/<kayıt>.py` içindeki depo sınıfı |
+| SMTP, dış kütüphane çağrısı | `infra/<teknoloji>/` |
 | Kullanıcının başlattığı iş | `features/<ad>/service.py` |
 | Dışarıdan gelen ve dışarıya giden veri biçimi | `features/<ad>/schema.py` |
 | Yol, HTTP durumu, kimlik kontrolü | `interface/http/api/` |
@@ -126,7 +132,7 @@ Ortam dosyası tektir ve proje kökündedir (`<proje>/.env`); `backend/` altınd
 
 **Kurallar.**
 
-- `Settings` süreç başında bir kez, `main.py` içinde kurulur. `config`'i yalnız `main.py` import eder. Tek istisna migration sürecinin giriş noktasıdır: `infra/database/migrations/env.py`, `main.py` gibi ayarı kendisi okur.
+- `Settings` süreç başında bir kez, `main.py` içinde kurulur. `config`'i yalnız `main.py` import eder. Tek istisna migration sürecinin giriş noktasıdır: `migrations/env.py`, `main.py` gibi ayarı kendisi okur.
 - `config` uygulamadan hiçbir şey import etmez; bu bir sözleşmeyle denetlenir.
 - Koda gömülü adres, anahtar veya klasör yolu olmaz.
 - Secret'ın varsayılanı olmaz; eksikse uygulama açılmaz. Secret loglanmaz.
@@ -160,7 +166,7 @@ Ortam dosyası tektir ve proje kökündedir (`<proje>/.env`); `backend/` altınd
 
 - `AppError` iki alan taşır: `code` (hatanın adı, örneğin `issue_not_found`) ve `kind`. `kind` dört değerden biridir: `invalid`, `unauthorized`, `not_found`, `conflict`. Bütün iş hataları ondan türer.
 - Framework import etmez. Tek istisna `schema.py`'dir; Pydantic'i yalnız o dosya görür.
-- Dış sistem arayüzü `core`'a konmaz; `domain/ports.py`'dedir.
+- Dış sistem sözleşmesi `core`'a konmaz; `ports.py`'dedir.
 
 **Örnek.**
 
@@ -169,82 +175,143 @@ Ortam dosyası tektir ve proje kökündedir (`<proje>/.env`); `backend/` altınd
 
 ### 3. `domain` — kayıt ve kural
 
-**Nedir.** Ürünün ne olduğunu anlatan katmandır: kayıtlar, durumları, kuralları ve dış dünyadan beklenen arayüzler. Saf Python'dur; I/O yapmaz.
+**Nedir.** Ürünün ne olduğunu anlatan katmandır: kayıtlar, durumları ve kuralları. Kayıt tek model sınıfıdır: tablo modelidir, alanları bir kez yazılır, kuralı onun metodudur. Ayrı bir tablo sınıfı ve iki sınıf arasında çeviri yoktur. Aynı dosyada, model sınıfının altında depo sınıfı durur: `<Kayıt>Repository(Repository[Kayıt])`. Sınır dosyada değil sınıftadır: model sorgu yazmaz, depo kural yazmaz.
 
 **Ne zaman dokunulur.**
 
 - Yeni bir kayıt veya kayda yeni bir alan gelince
 - Bir durum geçişi veya kural değişince
-- Yeni bir saklama sorgusu veya dış servis gerekince (port eklenir)
+- Yeni bir sorgu gerekince (depo sınıfı)
 
 **İçinde ne durur.**
 
 | Dosya | İçerik |
 |---|---|
-| `issue.py` | `Issue` (`id`, `title`, `body`, `status`: `draft` / `published`, `published_at`), `Delivery` (`issue_id`, `subscriber_id`, `status`: `pending` / `sent`, `sent_at`) |
-| `subscriber.py` | `Subscriber` (`id`, `email`, `status`: `active` / `unsubscribed`, `unsubscribe_token`, `created_at`) |
-| `ports.py` | `UnitOfWork`, repo arayüzleri, `Mailer` |
+| `issue.py` | `Issue` (`id`, `title`, `body`, `status`: `draft` / `published`, `published_at`), `IssueStatus`, `publish()`, `IssueAlreadyPublished`; `IssueRepository` |
+| `subscriber.py` | `Subscriber` (`id`, `email`, `status`: `active` / `unsubscribed`, `unsubscribe_token`, `created_at`), `SubscriberStatus`, modelde metot yok; `SubscriberRepository` |
+| `delivery.py` | `Delivery` (`issue_id`, `subscriber_id`, `status`: `pending` / `sent`, `sent_at`), `DeliveryStatus`, modelde metot yok; `DeliveryRepository` |
 
-Bir kaydın dört görünümü vardır ve her birinin tek bir sorusu vardır:
+Bir kaydın üç görünümü vardır ve her birinin tek bir sorusu vardır:
 
 | Tip | Soru | Yeri |
 |---|---|---|
 | `CreateDraftIn` | Dışarıdan ne geldi? | `features/issues/schema.py` |
-| `Issue` | Sistemde bülten nedir, hangi durumdadır? | `domain/issue.py` |
+| `Issue` | Bülten nedir, hangi durumdadır, tabloda nasıl durur? | `domain/issue.py` |
 | `IssueOut` | Dışarıya hangi alanlar çıkar? | `features/issues/schema.py` |
-| `IssueRow` | Tabloda nasıl durur? | `infra/database/models.py` |
+
+Out, kaydın kopyası değildir; dışarıya verilen sözleşmedir ve bilerek daha dardır.
+
+```python
+class Issue(Base):
+    __tablename__ = "issues"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ...
+
+    def publish(self, now: datetime) -> None:
+        if self.status != IssueStatus.DRAFT:
+            raise IssueAlreadyPublished()
+        self.status = IssueStatus.PUBLISHED
+        self.published_at = now
+
+
+class IssueRepository(Repository[Issue]):
+    model = Issue
+
+    async def list_published(self, limit: int, offset: int) -> list[Issue]:
+        return await self.list(
+            Issue.status == IssueStatus.PUBLISHED,
+            order_by=(Issue.published_at.desc(), Issue.id),
+            limit=limit,
+            offset=offset,
+        )
+```
+
+`Base` ve `Repository`, `infra/database/base.py` dosyasından gelir.
+
+**Bir şey ne zaman domain kuralıdır.** Üçü birden doğruysa:
+
+- Kayıt kaydedilmeden de "doğru" ya da "yanlış" denebiliyorsa
+- Aynı kural birden çok uçta geçerliyse
+- İhlali kullanıcıya ayrı bir hata olarak dönüyorsa
+
+Domain'e girmeyenler: girdi biçimi (uzunluk, e-posta; In'in işidir), sorgu ve liste (aynı dosyadaki depo sınıfının işidir), transaction ve dış servis (servisin ve `infra`'nın işidir), işin adım sırası (servisin işidir).
 
 **Nasıl eklenir.**
 
-1. Kayıt `domain/<kayıt>.py` içine frozen dataclass olarak yazılır.
-2. Kural kaydın metodu olur ve yeni kayıt döner: `issue.publish(now)`. Kuralın hatası aynı dosyada tanımlanır.
-3. Saklama ihtiyacı `ports.py` içinde repo arayüzüne metot olarak eklenir.
-4. Kural için `tests/rules/` altına test yazılır.
+1. Kayıt `domain/<kayıt>.py` içine `Base`'den türeyen sınıf olarak yazılır; altına `Repository[Kayıt]`'tan türeyen depo sınıfı eklenir. Tablosu migration ile açılır.
+2. Kural kaydın metodu olur, kaydı yerinde değiştirir, ihlalde hata fırlatır: `issue.publish(now)`. Kuralın hatası aynı dosyada tanımlanır.
+3. Kural için `tests/rules/test_<kayıt>.py` yazılır. Kayıt veritabanı olmadan kurulur: `Issue(id="1", status="draft", ...)`.
 
 **Kurallar.**
 
-- SQLAlchemy, FastAPI ve Pydantic import etmez.
+- `infra`'dan yalnız `infra/database/base.py` dosyasını import eder. Oturum açmaz; `relationship` ve `sqlalchemy.ext` kullanmaz. FastAPI ve Pydantic import etmez.
+- Model sınıfı sütun tanımı ve kural taşır. Sorgu yazmaz; async metodu yoktur.
+- Depo sınıfı sorgu yazar. Kural yazmaz; hata fırlatmaz.
+- Her model sınıfının aynı dosyada depo sınıfı vardır.
 - Kayıtlar birbirini kimlikle gösterir. İç içe nesne taşımaz.
-- Kural, ait olduğu kaydın dosyasında durur.
+- Hata fırlatmayan metot yazılmaz. Yalnız bir alan atanacaksa servis atar: `subscriber.status = SubscriberStatus.UNSUBSCRIBED`.
 - Kuralı olmayan kayıt yalnız alan taşır; davranış uydurulmaz.
-- `ports.py` bütün arayüzleri tutar.
+- Kayıt ikinci bir sınıfta yeniden tanımlanmaz. Depo sınıfı kaydın kopyası değildir; alan taşımaz.
+- Metodu olan her kaydın `tests/rules/` altında testi vardır.
 
-Örnek kurallar: yalnız taslak yayınlanır; taslak, ziyaretçiye "yok" olarak döner; çıkmış aboneye bülten gitmez.
+Örnek kurallar: yalnız taslak yayınlanır; taslak, ziyaretçiye "yok" olarak döner.
 
 **Örnek.**
 
 - İyi: `issue.publish(now)` taslak değilse `IssueAlreadyPublished` fırlatır.
 - Kötü: `issues/service.py` içinde `if issue.status == "published": raise ...`. Kural servise sızmıştır.
+- Kötü: `Subscriber.unsubscribe()` içinde yalnız `self.status = ...`. Hiçbir şeyi yasaklamıyor; kural değil, törendir.
+- Kötü: `IssueRow` ve `Issue` diye iki sınıf ve aralarında `to_domain`. Aynı alanlar iki kez yazılmıştır.
 
 ### 4. `infra` — dış teknoloji
 
-**Nedir.** `domain/ports.py` içindeki arayüzlerin gerçek uygulamalarıdır: veritabanı ve e-posta.
+**Nedir.** Veritabanına ve dış servislere dokunan katmandır: model ve depoların ortak tabanı, transaction ve `ports.py` içindeki sözleşmelerin gerçek uygulamaları. Kayda özel depo sınıfı burada değil, `domain/<kayıt>.py` içindedir.
 
 **Ne zaman dokunulur.**
 
-- Yeni tablo, sütun veya sorgu gerekince
+- Yeni bir sorgu gerekince
+- Yeni tablo veya sütun için migration yazılınca
 - Yeni bir dış sistem kullanılınca
 
 **İçinde ne durur.**
 
 | Klasör | İçerik |
 |---|---|
-| `database/` | `engine.py`, `models.py` (tablo satırları ve çevirisi), `repos.py`, `uow.py`, `migrations/` |
+| `database/` | `engine.py`, `base.py` (`Base`, `Repository`), `uow.py` (`UnitOfWork`) |
 | `email/` | `SmtpMailer` |
+
+Depoların ortak tabanı her tabloda aynı olan işi bir kez yazar:
+
+| Metot | İşi |
+|---|---|
+| `get(key)` | Kimlikle getirir; yoksa `None` |
+| `add(record)` | Yeni kaydı ekler |
+| `delete(record)` | Kaydı siler |
+| `first(*where)`, `list(*where, order_by, limit, offset)` | Koşula uyan ilk kayıt, koşula uyan kayıtlar |
+| `count(*where)`, `exists(*where)` | Sayı, var mı |
+
+Depo sınıfı tabandan türer, kaydın dosyasında model sınıfının altında durur ve yalnız kendi tablosuna özel sorguyu yazar (örnek: [`domain`](#3-domain--kayıt-ve-kural) bölümündeki `IssueRepository`). `uow.py` depoları `app.domain.<kayıt>` dosyalarından import eder ve bağlar.
+
+"Kaydet" metodu yoktur. Depodan okunan kaydın alanı değişince `uow.commit()` değişikliği yazar.
 
 **Nasıl eklenir.**
 
-1. İhtiyaç önce `domain/ports.py` içinde arayüz olarak tanımlanır.
-2. Adaptör yazılır ve portu açıkça uygular: `class SqlIssueRepository(IssueRepository)`.
-3. Tablo gerekiyorsa model, `from_domain` / `to_domain` çevirisi ve migration eklenir. Değişmezler kısıt olarak yazılır.
-4. `main.py` adaptörü kurar.
+1. Sorgu, `domain/<kayıt>.py` içindeki depo sınıfının metodu olarak yazılır. Tabandaki metot yetiyorsa yeni metot yazılmaz.
+2. Yeni kayıt için depo sınıfı modelin altına eklenir ve `uow.py` içinde `UnitOfWork`'e alan olarak bağlanır.
+3. Tablo veya sütun değişikliği migration ile yapılır. Değişmezler kısıt olarak yazılır.
+4. Dış servis için sözleşme `ports.py`'ye, gerçek uygulaması `infra/<teknoloji>/` altına yazılır; `main.py` kurar.
 
 **Kurallar.**
 
 - İş kararı vermez.
-- Repo domain kaydı alır ve domain kaydı döner. Tablo satırı `infra` dışına çıkmaz.
-- Repo commit etmez. Commit'i yalnız UoW yapar.
-- Repo, kısıt ihlalini domain hatasına çevirir.
+- Her depo `Repository[Kayıt]`'tan türer. Taban, tek tablonun ihtiyacıyla büyütülmez.
+- Koşul ve sıralama yalnız depoda yazılır. Servis adı olan depo metodunu çağırır.
+- Depo commit etmez. Commit'i yalnız UoW yapar.
+- Depo ham veritabanı hatasını servise çıkarmaz; kısıt ihlalini anlamlı bir sonuca çevirir (`add_if_new` kayıt varsa `False` döner).
+- Veritabanı için soyut sınıf yazılmaz.
 - Adaptör ayarı parametre olarak alır; `config` import etmez.
 - Aynı dış sistem için ikinci istemci yazılmaz.
 - Senkron ve ağır kütüphane çağrısı olay döngüsünü bloklamaz.
@@ -252,8 +319,10 @@ Bir kaydın dört görünümü vardır ve her birinin tek bir sorusu vardır:
 **Örnek.**
 
 - İyi: `SmtpMailer.send(to, subject, body)`. Kime gideceğine servis karar vermiştir.
-- Kötü: repo metodunun `IssueRow` dönmesi. Servis tablo yapısına bağlanır.
-- Kötü: `SqlSubscriberRepository` içinde "çıkmış aboneye gönderme" kararı. Kural domain'dedir; repo yalnız istenen sorguyu çalıştırır.
+- İyi: `deliveries.list_pending(limit)` bülteni ve aboneyi tek sorguda getirir; döngüde kayıt başına sorgu atılmaz.
+- Kötü: serviste `uow.issues.list(Issue.status == "published")`. Koşul depo dışına çıkmıştır.
+- Kötü: `IssueRepository(ABC)` ve onu uygulayan ikinci bir sınıf. İkinci uygulaması olmayan sözleşmedir.
+- Kötü: `SubscriberRepository` içinde "çıkmış aboneye gönderme" kararı. Depo yalnız istenen sorguyu çalıştırır.
 
 ### 5. `features` — kullanım senaryoları
 
@@ -279,16 +348,15 @@ async def publish(issue_id: str, uow: UnitOfWork) -> IssueOut:
         issue = await uow.issues.get(issue_id)
         if issue is None:
             raise IssueNotFound()
-        published = issue.publish(utcnow())
-        await uow.issues.save(published)
-        await uow.deliveries.create_for_active_subscribers(published.id)
-        await uow.commit()
-    return IssueOut.model_validate(published)
+        issue.publish(utcnow())  # kural; kaydı yerinde değiştirir
+        await uow.deliveries.create_for_active_subscribers(issue.id)
+        await uow.commit()       # değişen kaydı yazar
+    return IssueOut.model_validate(issue)
 ```
 
 **Nasıl eklenir.**
 
-1. Gereken kural `domain`'de var mı bakılır; yoksa önce orası yazılır.
+1. İşin bir domain kuralı var mı bakılır; varsa önce kaydın metodu olarak yazılır. Kural yoksa domain'e dokunulmaz.
 2. In ve Out `schema.py`'ye eklenir.
 3. Use case `service.py`'ye yazılır.
 4. Route eklenir.
@@ -298,7 +366,7 @@ async def publish(issue_id: str, uow: UnitOfWork) -> IssueOut:
 
 - Servis en çok bir In alır. Yol parametresi ayrı argümandır; gövdesi olmayan iş In almaz.
 - Servis bağımlılığını parametre olarak alır: UoW ve gerekiyorsa `Mailer`. Kendisi nesne kurmaz.
-- Servis domain kaydıyla çalışır, Out döner. Tablo satırı ve HTTP durumu görmez.
+- Servis kayıtla çalışır, Out döner. Sorgu yazmaz ve HTTP durumu görmez. Koşul gerektiğinde adı olan depo metodunu çağırır.
 - Kimliği ve zamanı servis verir: `new_id()`, `utcnow()`.
 - Commit kararını servis verir. `uow.commit()` çağrılmadan çıkılırsa değişiklik geri alınır. Okuyan use case commit etmez.
 - Feature başka feature'ı import etmez. İki kaydı birleştiren iş, ilgili use case içinde UoW üzerinden yapılır.
@@ -435,11 +503,11 @@ Bütün hatalar aynı biçimde döner:
 
 ## Veri kuralları
 
-1. **Tek transaction, tek karar.** Bir use case bir UoW açar. Commit'i servis verir, repo vermez.
+1. **Tek transaction, tek karar.** Bir use case bir UoW açar. Commit'i servis verir, depo vermez.
 2. **Değişmez veritabanında da tutulur.** Uygulama kuralı yarışa açıktır; kısıt son sözü söyler.
    - `subscribers.email` tekildir. Yeniden abone olan kişinin satırı `active` yapılır; ikinci satır açılmaz.
    - `deliveries (issue_id, subscriber_id)` tekildir.
-   - Repo, kısıt ihlalini domain hatasına çevirir (`SubscriberEmailTaken`). Ham veritabanı hatası servise çıkmaz.
+   - Depo, kısıt ihlalini anlamlı bir sonuca çevirir (`subscribers.add_if_new` adres kayıtlıysa `False` döner). Ham veritabanı hatası servise çıkmaz.
 3. **Yan etkinin kaydı, asıl değişiklikle aynı transaction'da yazılır.** `publish`, bülteni yayınlarken her aktif abone için bir `Delivery` satırı bırakır ve birlikte commit eder. Mail bu satırlardan gönderilir.
 4. **Dış çağrı açık transaction içinde bekletilmez.** Mail gönderilir, sonra kısa bir transaction ile satır `sent` yapılır.
 5. **Şema yalnız migration ile değişir.** Tablo elle veya uygulama başlarken oluşturulmaz.
@@ -508,11 +576,11 @@ Sık gelen işlerin dokunduğu yerler, yazılma sırasıyla. Listede olmayan bir
 
 | Senaryo | Dokunulan yerler, sırayla | Dikkat |
 |---|---|---|
-| **Kayda alan eklemek** (bültene özet) | `domain/issue.py` → `infra/database/models.py` ve çevirisi → migration → `features/issues/schema.py` | In'e ve Out'a ekleme ayrı karardır. `interface` değişmez. |
+| **Kayda alan eklemek** (bültene özet) | `domain/issue.py` → migration → `features/issues/schema.py` | In'e ve Out'a ekleme ayrı karardır. `interface` değişmez. |
 | **Var olan feature'a yeni iş** (yayını geri çek) | `domain/issue.py` (kural) → `schema.py` → `service.py` → `interface/http/api/issues.py` → testler | Durum değişikliği kendi use case'idir. |
-| **Yeni feature** (bültenlere etiket) | `domain/tag.py`, `domain/ports.py` → `models.py`, `repos.py`, `uow.py`, migration → `features/tags/` → router, `main.py` → testler | Önce sorulur: bu, var olan bir feature'ın kaydı üzerinde bir iş mi? |
-| **Yeni dış servis** (kapak görseli saklama) | `domain/ports.py` → `infra/storage/` → `config/settings.py`, `.env.example` → `main.py` → use case'e parametre | Kütüphane yalnız `infra/storage/` içinde import edilir. |
-| **Listeye süzgeç eklemek** | `schema.py` → `domain/ports.py` ve `repos.py` (parametre) | Süzme sorguda yapılır, bellekte değil. |
+| **Yeni feature** (bültenlere etiket) | `domain/tag.py` (model ve depo) → `uow.py`, migration → `features/tags/` → router, `main.py` → testler | Önce sorulur: bu, var olan bir feature'ın kaydı üzerinde bir iş mi? |
+| **Yeni dış servis** (kapak görseli saklama) | `ports.py` → `infra/storage/` → `config/settings.py`, `.env.example` → `main.py` → use case'e parametre | Kütüphane yalnız `infra/storage/` içinde import edilir. |
+| **Listeye süzgeç eklemek** | `schema.py` → `domain/issue.py` (depo metoduna parametre) → `service.py` | Süzme sorguda yapılır, bellekte değil. |
 | **Elle çalışan iş** (bekleyen gönderimi yeniden dene) | Use case zaten var (`send_pending`) → `interface/cli/` açılır | Komut veritabanına doğrudan yazmaz; use case'i çağırır. |
 | **Kullanıcı ve rol gerekiyor** | — | Mode 2'ye geçilir. |
 
@@ -524,8 +592,7 @@ Parça, tetikleyicisi gerçekleşince eklenir. Eşikler varsayılandır; proje k
 |---|---|
 | Feature'da `errors.py` | `service.py` içindeki hata sınıfı beşi geçince |
 | Feature'da `rules.py` | Yalnız o feature'a ait saf karar ikinci kez kullanılınca |
-| `models.py`, `repos.py` yerine kayıt başına dosya | Dosya 300 satırı geçince |
-| Sahte UoW ve ayrı servis testleri | API testleri yerelde bir dakikayı geçince |
+| Depo için sözleşme ve sahte depo | API testleri yerelde bir dakikayı geçince; o güne kadar yazılmaz |
 | `infra/<teknoloji>/` | Yeni bir dış sistem ilk kez kullanılınca: dosya saklama, dış API |
 | `interface/cli/` | Bir işi HTTP dışında elle çalıştırmak gerekince. Komut `python -m app.main <komut>` ile çalışır. |
 | `interface/http/webhooks/` | Bir dış sistem bizi çağırınca |
@@ -542,7 +609,7 @@ Mode 2'ye geçişte klasör adları ve import yönü değişmez. Yapılacakları
 
 İki katman yeter:
 
-- **`tests/rules/`** — saf domain kuralları. Veritabanı ve ağ yok.
+- **`tests/rules/`** — domain kuralları. Kayıt bellekte kurulur; veritabanı ve ağ yok.
 - **`tests/api/`** — `create_app` ile kurulan uygulamaya HTTP üzerinden, gerçek PostgreSQL ve sahte mailer ile. SQLite kullanılmaz; kısıtlar ve sorgular aynı davranmaz.
 
 Her zaman yazılan testler:
@@ -567,16 +634,18 @@ Her kuralın denetlendiği bir yer vardır:
 |---|---|---|
 | Import yönü, feature izolasyonu, framework yasağı | `import-linter` sözleşmesi | `backend/pyproject.toml` |
 | Açılmayan adlar, ortam değişkeni, HTTP durumu, şema tabanı, commit yeri | Metin araması | `backend/scripts/check.sh` |
+| Model ve depo sınıfı ayrımı, depoya `UnitOfWork` üzerinden erişim, kuralın testi | Ayrıştırma (`ast`) | `backend/scripts/check_domain.py` |
 | Migration geçmişi tek uçlu | `alembic heads` | `backend/scripts/check.sh` |
 | Her feature için geçerli sözleşme: fazla alan reddi, hata biçimi, gizli alan | Test | `tests/api/test_contract.py` |
 | Bir Out'un alan listesi | Test | `tests/api/test_<feature>.py` |
 | Editör koruması, taslağın görünmemesi, tekrar gönderilmeme | Test | `tests/api/` |
 | Domain kuralları | Test | `tests/rules/` |
-| Veritabanı değişmezleri | Kısıt | `infra/database/migrations/` |
+| Veritabanı değişmezleri | Kısıt | `migrations/` |
 
 Makineyle denetlenemeyenler incelemede bakılır:
 
-- Repo veya adaptör iş kararı veriyor mu?
+- Depo veya adaptör iş kararı veriyor mu?
+- Hata fırlatmayan bir metot domain'e yazılmış mı? Bir kayıt başka adla yeniden tanımlanmış mı?
 - Kural, ait olduğu kaydın dosyasında mı?
 - Out'a eklenen her alan bilerek mi eklendi?
 - Dış çağrı açık transaction içinde mi bekliyor?
@@ -596,10 +665,13 @@ containers = ["app"]
 layers = [
     "main",
     "interface",
-    "features | infra",
-    "domain",
+    "features",
+    "infra",
+    "domain | ports",
     "core",
 ]
+# Model ve depo sınıfları ortak tabanlarını infra/database/base.py dosyasından alır; yukarı giden tek izinli import.
+ignored_imports = ["app.domain.* -> app.infra.database.base"]
 
 [[tool.importlinter.contracts]]
 name = "Feature'lar birbirini görmez"
@@ -607,28 +679,43 @@ type = "independence"
 modules = ["app.features.*"]
 
 [[tool.importlinter.contracts]]
-name = "infra ve config yalnız main'den kurulur"
+name = "config yalnız main'den okunur"
 type = "forbidden"
-source_modules = ["app.interface", "app.features", "app.domain", "app.core"]
-forbidden_modules = ["app.infra", "app.config"]
+source_modules = ["app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+forbidden_modules = ["app.config"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "infra config görmez"
+name = "features yalnız veritabanını görür; dış servis ports üzerinden gelir"
 type = "forbidden"
-source_modules = ["app.infra"]
-forbidden_modules = ["app.config"]
+source_modules = ["app.features"]
+forbidden_modules = ["app.infra.email", "app.infra.database.engine"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "interface infra'dan yalnız UnitOfWork tipini alır"
+type = "forbidden"
+source_modules = ["app.interface"]
+forbidden_modules = ["app.infra.email", "app.infra.database.engine", "app.infra.database.base"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "config uygulamadan hiçbir şey görmez"
 type = "forbidden"
 source_modules = ["app.config"]
-forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.core"]
+forbidden_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
 
 [[tool.importlinter.contracts]]
-name = "domain framework görmez"
+name = "domain ve ports web çatısını görmez"
 type = "forbidden"
-source_modules = ["app.domain"]
-forbidden_modules = ["sqlalchemy", "fastapi", "pydantic"]
+source_modules = ["app.domain", "app.ports"]
+forbidden_modules = ["fastapi", "pydantic"]
+
+[[tool.importlinter.contracts]]
+name = "ports veritabanı kütüphanesi görmez"
+type = "forbidden"
+source_modules = ["app.ports"]
+forbidden_modules = ["sqlalchemy"]
 
 [[tool.importlinter.contracts]]
 name = "core yalnız şema tabanı için pydantic görür"
@@ -637,10 +724,11 @@ source_modules = ["app.core"]
 forbidden_modules = ["sqlalchemy", "fastapi"]
 
 [[tool.importlinter.contracts]]
-name = "features ve interface veritabanı kütüphanesi görmez"
+name = "sorgu yalnız depoda yazılır"
 type = "forbidden"
 source_modules = ["app.features", "app.interface"]
 forbidden_modules = ["sqlalchemy"]
+allow_indirect_imports = true
 ```
 
 Çalıştırma: `lint-imports`.
@@ -651,20 +739,46 @@ Betik üç biçimde çalışır:
 
 | Komut | Ne yapar |
 |---|---|
-| `scripts/check.sh` | Tam denetim: import sözleşmeleri, yapı aramaları, migration geçmişi, bütün testler |
+| `scripts/check.sh` | Tam denetim: import sözleşmeleri, yapı aramaları, migration geçmişi, bütün testler, kayıt sınıfı ile migration uyumu |
 | `scripts/check.sh --static` | Yalnız mimari denetim; veritabanı gerekmez, bir saniyenin altında |
 | `scripts/check.sh <test...>` | Mimari denetim ve yalnız verilen testler |
 
-Betiğin kendisi iskelettedir: `templates/mode1/backend/scripts/check.sh`. Yapı aramaları şunlardır: ortam değişkeni `config` dışında okunmaz; açılmayan adlar yoktur; HTTP durumu `interface` dışında seçilmez; şema ortak tabandan türer; commit UoW ve servis dışında çağrılmaz; `backend/` altında `.env` yoktur; migration geçmişi tek uçludur (`alembic heads`).
+Betiğin kendisi iskelettedir: `templates/mode1/backend/scripts/check.sh`. `domain/` sınıflarını ayrıştırarak denetleyen `scripts/check_domain.py` dosyasını da o çağırır. Yapı denetimleri şunlardır:
+
+| Kural | Nasıl yakalanır |
+|---|---|
+| Ortam değişkeni `config` dışında okunmaz | `os.environ`, `getenv` araması |
+| Açılmayan adlar yoktur | `utils.py`, `helpers`, `common`, `shared`, `lib`, `*_service.py` |
+| HTTP durumu `interface` dışında seçilmez | `HTTPException`, `status_code` araması |
+| Şema ortak tabandan türer | `features` ve `interface` içinde `BaseModel` araması |
+| Commit yalnız serviste verilir | Taban (`infra/database/base.py`), `interface` ve `domain` içinde `.commit(` araması |
+| Kayıt tek model sınıfıdır | `from_domain`, `to_domain` adları yasak; `__tablename__` yalnız `domain/` içinde |
+| Veritabanı için sözleşme yazılmaz | Soyut sınıf yalnız `ports.py` içinde; `ports.py` içinde `Repository` ve `UnitOfWork` adı yasak |
+| Her depo tabandan türer | `check_domain.py`: adı `Repository` ile biten her `domain/` sınıfı `Repository[...]`'tan türer |
+| Her modelin deposu vardır | `check_domain.py`: `__tablename__` taşıyan her sınıf için aynı dosyada `Repository[Kayıt]` sınıfı aranır |
+| Model sorgu yazmaz | `check_domain.py`: depo sınıfı dışında `select`, `insert`, `update`, `delete` çağrısı ve modelde async metot yasak |
+| Depo kural yazmaz | `check_domain.py`: depo sınıfında `raise` yasak |
+| Depoya `UnitOfWork` üzerinden erişilir | `check_domain.py`: `features` ve `interface` içinde `*Repository` adı yasak |
+| `domain`, `infra`'dan yalnız tabanı alır | `domain/` içinde `app.infra` içeren her satır `from app.infra.database.base import` olmalı |
+| `domain` ilişki ve oturum eklentisi kullanmaz | `domain/` içinde `sqlalchemy.ext`, `relationship(` araması |
+| Koşul yalnız depoda yazılır | `features` ve `interface` içinde depo çağrısında `==` araması |
+| `features` ve `interface`, `infra`'dan yalnız `UnitOfWork` alır | `app.infra` içeren her import satırı denetlenir |
+| Kuralın testi vardır | `check_domain.py`: model sınıfında metot varsa `tests/rules/test_<kayıt>.py` aranır |
+| `backend/` altında `.env` yoktur | Dosya araması |
+| Migration geçmişi tek uçludur | `alembic heads` |
+
+Gece çalışan ajan ayrıca ortak taban dosyasını değiştiremez: `infra/database/base.py`. Taban, tek bir tablonun ihtiyacıyla büyütülmez; gerçekten gerekiyorsa plan aşamasında kişiyle birlikte değiştirilir.
+
+Makinenin göremediği ve faz sonu incelemesinin baktığı: hata fırlatmayan metot domain'e yazılmış mı; bir kayıt başka adla yeniden tanımlanmış mı; iş kararı depoya gömülmüş mü.
 
 
-Yapı aramaları yalnız `grep` ve `find` kullanır. Bir arama çalışamazsa (örneğin dizin yoksa) sessizce geçmez, hata sayılır. Aramalar metne bakar: yorum satırındaki bir eşleşme de ihlal sayılır.
+Yapı aramaları `grep` ve `find` kullanır. Bir arama çalışamazsa (örneğin dizin yoksa) sessizce geçmez, hata sayılır. Aramalar metne bakar: yorum satırındaki bir eşleşme de ihlal sayılır. `check_domain.py` ise dosyayı ayrıştırır.
 
 Yeni bir kural eklenince önce bu tabloya ve betiğe yazılır. Makineyle denetlenemeyen kural, incelemede bakılacaklar listesine eklenir; belgede öylece bırakılmaz.
 
 ---
 
-Mode 1'in özü: az dosya, tek kurulum yeri, saf domain, sınırda şema, veritabanında kısıt, yan etkinin kaydı aynı transaction'da. Tetikleyicisi oluşmayan parça yazılmaz; oluşan parça tablodaki yerine eklenir.
+Mode 1'in özü: az dosya, tek kurulum yeri, tek model sınıflı kayıt, sınırda şema, veritabanında kısıt, yan etkinin kaydı aynı transaction'da. Tetikleyicisi oluşmayan parça yazılmaz; oluşan parça tablodaki yerine eklenir.
 
 ---
 
@@ -677,13 +791,19 @@ backend/
 ├── pyproject.toml                       # bağımlılıklar, import-linter sözleşmeleri, test ayarı
 ├── alembic.ini                          # migration aracının ayarı
 ├── scripts/
-│   └── check.sh                         # bütün mimari denetimler ve testler; tek komut
+│   ├── check.sh                         # bütün mimari denetimler ve testler; tek komut
+│   └── check_domain.py                  # domain/ sınıf sınırlarını ayrıştırarak denetler
 ├── Dockerfile
 │
+├── migrations/
+│   ├── env.py           # migration sürecinin giriş noktası; ayarı kendisi okur
+│   └── versions/
+│       └── 0001_init.py # issues, subscribers, deliveries ve tekillik kısıtları
 ├── src/
 │   └── app/
 │       ├── __init__.py
 │       ├── main.py                      # create_app(settings=None, mailer=None); engine, mailer, router'lar
+│       ├── ports.py                     # Mailer: dış servis sözleşmesi
 │       │
 │       ├── config/
 │       │   ├── __init__.py
@@ -698,24 +818,17 @@ backend/
 │       │
 │       ├── domain/
 │       │   ├── __init__.py
-│       │   ├── issue.py                 # Issue, IssueStatus, Delivery, DeliveryStatus,
-│       │   │                            # Issue.publish(), IssueAlreadyPublished
-│       │   ├── subscriber.py            # Subscriber, SubscriberStatus, SubscriberEmailTaken
-│       │   └── ports.py                 # UnitOfWork, IssueRepository, SubscriberRepository,
-│       │                                # DeliveryRepository, Mailer
+│       │   ├── issue.py                 # Issue, IssueStatus, publish(), IssueAlreadyPublished; IssueRepository
+│       │   ├── subscriber.py            # Subscriber, SubscriberStatus; SubscriberRepository
+│       │   └── delivery.py              # Delivery, DeliveryStatus; DeliveryRepository
 │       │
 │       ├── infra/
 │       │   ├── __init__.py
 │       │   ├── database/
 │       │   │   ├── __init__.py
 │       │   │   ├── engine.py            # make_engine(url), session fabrikası
-│       │   │   ├── models.py            # IssueRow, SubscriberRow, DeliveryRow; from_domain / to_domain
-│       │   │   ├── repos.py             # SqlIssueRepository, SqlSubscriberRepository, SqlDeliveryRepository
-│       │   │   ├── uow.py               # SqlUnitOfWork
-│       │   │   └── migrations/
-│       │   │       ├── env.py           # migration sürecinin giriş noktası; ayarı kendisi okur
-│       │   │       └── versions/
-│       │   │           └── 0001_init.py # issues, subscribers, deliveries ve tekillik kısıtları
+│       │   │   ├── base.py              # Base; Repository[M]: get, add, delete, first, list, count, exists
+│       │   │   └── uow.py               # UnitOfWork
 │       │   └── email/
 │       │       ├── __init__.py
 │       │       └── smtp.py              # SmtpMailer
@@ -746,12 +859,12 @@ backend/
 └── tests/
     ├── conftest.py                      # test veritabanı, create_app, FakeMailer, HTTP istemcisi
     ├── rules/
-    │   ├── test_issue.py                # yalnız taslak yayınlanır
-    │   └── test_subscriber.py           # çıkan abone yeniden aktif olur
+    │   └── test_issue.py                # yalnız taslak yayınlanır
     └── api/
         ├── test_issues.py               # taslak görünmez, editör koruması, liste sınırı
         ├── test_subscribers.py          # aynı cevap, tek satır, belirteçle çıkış
         ├── test_delivery.py             # yalnız aktif aboneye, tekrar çalışınca tekrar göndermez
+        ├── test_uow.py                  # iç içe açılamaz; iptal edilen istekte bağlantı havuza döner
         └── test_contract.py             # her feature için geçerli: fazla alan reddi, hata biçimi, gizli alan yok
 ```
 
@@ -759,4 +872,4 @@ Sayım: `__init__.py` ve migration dosyaları hariç 22 uygulama dosyası, 7 tes
 
 Bu ağacın çalışan hali `templates/mode1/backend/` altındadır; bu belgedeki kod örnekleri oradan alınır. Ortam dosyası (`.env`, `.env.example`) `backend/` altında değil, proje kökündedir.
 
-Bu ağaçta bilerek olmayanlar: `workers/`, `modules/`, `interface/cli/`, `interface/http/webhooks/`, `interface/http/ws/`, `bootstrap.py`, `infra/storage/`, feature içinde `deps.py`, `errors.py`, `rules.py`, `ports.py`. Her birinin tetikleyicisi [Ne zaman ne eklenir](#ne-zaman-ne-eklenir) tablosundadır.
+Bu ağaçta bilerek olmayanlar: `workers/`, `modules/`, `interface/cli/`, `interface/http/webhooks/`, `interface/http/ws/`, `bootstrap.py`, `infra/storage/`, feature içinde `deps.py`, `errors.py`, `rules.py`, `ports.py`; ayrı tablo modeli (`models.py`), depo ve UoW sözleşmesi, sahte depo. Her birinin tetikleyicisi [Ne zaman ne eklenir](#ne-zaman-ne-eklenir) tablosundadır.

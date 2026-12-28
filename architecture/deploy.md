@@ -54,7 +54,7 @@ docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait
 (cd frontend && npm ci && npm run dev)
 ```
 
-`compose.dev.yml` yalnız yardımcı servisleri açar: veritabanı (`app` ve testler için `app_test`) ve sahte posta kutusu (`http://localhost:8025`). Arka uç ve ön yüz yerelde doğrudan çalışır.
+`compose.dev.yml` yalnız yardımcı servisleri açar: veritabanı (`app` ve testler için `app_test`) ve sahte posta kutusu (`http://localhost:8025`). Arka uç ve ön yüz yerelde doğrudan çalışır. Portlar kök `.env` içindedir (`DEPLOY_DB_PORT`, `DEPLOY_MAIL_PORT`, `DEPLOY_MAIL_UI_PORT`); `ns init` varsayılan port doluysa boş olan ilk portu yazar ve testler veritabanı adresini aynı dosyadan okur.
 
 ## Canlı düzen
 
