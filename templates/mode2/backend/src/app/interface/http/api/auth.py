@@ -1,0 +1,37 @@
+from fastapi import APIRouter, Request, Response
+
+from app.features.auth import service
+from app.features.auth.schema import ChangePasswordIn, LoginIn, SessionOut
+from app.interface.http.deps import SESSION_COOKIE, CurrentActor, Hasher, SessionToken, Uow
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/login", response_model=SessionOut)
+async def login(data: LoginIn, request: Request, response: Response, uow: Uow, hasher: Hasher) -> SessionOut:
+    settings = request.app.state.runtime.settings
+    token, session = await service.login(data, uow, hasher, settings.session_hours)
+    # Strict: çerez başka siteden gelen hiçbir isteğe eklenmez; ayrı CSRF belirteci gerekmez.
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=settings.session_hours * 3600,
+        httponly=True, secure=settings.cookie_secure, samesite="strict",
+    )
+    return session
+
+
+@router.get("/session", response_model=SessionOut)
+async def current(actor: CurrentActor, uow: Uow) -> SessionOut:
+    return await service.current(actor, uow)
+
+
+@router.post("/logout", status_code=204)
+async def logout(token: SessionToken, response: Response, uow: Uow) -> None:
+    await service.logout(token, uow)
+    response.delete_cookie(SESSION_COOKIE)
+
+
+@router.post("/password", status_code=204)
+async def change_password(
+    data: ChangePasswordIn, token: SessionToken, actor: CurrentActor, uow: Uow, hasher: Hasher
+) -> None:
+    await service.change_password(data, token, actor, uow, hasher)

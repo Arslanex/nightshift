@@ -81,6 +81,8 @@ Senaryolar ve kendiliğinden izinli bağlantı dosyaları (Mode 1; projenin geç
 | `yeni ayar` | Yeni ortam anahtarı veya dış servis | kök `.env.example`, `config/settings.py`, `main.py`, `ports.py` |
 | `yeni sayfa` | Yeni rota | `frontend/src/app/router.tsx` |
 | `yeni ortak bileşen` | `ui/` altına yeni bileşen | `frontend/src/ui/index.ts`, `frontend/src/ui/ui.css` |
+| `yeni komut` | Yalnız Mode 2: komut satırı işi | `interface/cli/` |
+| `yetki değişikliği` | Yalnız Mode 2: rol veya yetki kuralı | `domain/access.py`, `domain/user.py`, `features/auth/`, yeni migration |
 | `diğer` | Hiçbiri uymuyorsa | Yok; her dosya `touches` içinde yazılır |
 
 Her iş ayrıca kendi alanının `tests/` dizinine yazabilir.

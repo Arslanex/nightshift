@@ -7,7 +7,7 @@ Planlama aşaması projenin mimarisini seçer:
 | Mimari | Ne için | Durum |
 |---|---|---|
 | `mode1` | Giriş yapan kullanıcısı olmayan küçük siteler ve araçlar | Hazır |
-| `mode2` | Tek kurum, kullanıcılar ve roller; müşteri başına ayrı kurulum (on-prem) | Belgesi var, iskeleti yok |
+| `mode2` | Tek kurum, kullanıcılar ve roller; müşteri başına ayrı kurulum (on-prem) | Hazır: giriş, roller, yetki. Arka plan işleri ve on-prem kurulum eki henüz yok |
 | `mode3` | Bütün müşteriler aynı sistemde (multitenant) | Belgesi var, iskeleti yok |
 | `ozel` | Kendi klasör yapınız, diliniz ve kurallarınız; var olan depoya da kurulur | Hazır |
 
@@ -59,6 +59,7 @@ Gece hiçbir koşulda yapılmayanlar: dağıtım, uzak depoya gönderme, ana dal
 | `hooks/` | Kartı bağlama ekleyen ve korunan dosyalara yazmayı reddeden hook'lar |
 | `scripts/ns.py`, `bin/ns` | Durum aracı |
 | `templates/mode1/` | Çalışan iskelet; mimarisi `.nightshift/arch/` içinde |
+| `templates/mode2/` | Mode 1'in üstüne binen fark; `overlay.json` tabanı ve çıkarılanları söyler |
 | `templates/ozel/` | Boş mimari taslağı |
 | `architecture/` | Kuralların kaynağı olan mimari belgeler |
 | `tests/` | Aracın kendi testleri |

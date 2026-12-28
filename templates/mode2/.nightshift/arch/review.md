@@ -1,0 +1,12 @@
+# Mimari inceleme listesi (Mode 2)
+
+- Kural ait olduğu yerde mi? Birden çok uçta geçerli olan ve ihlali hata olan kural kaydın metodudur (`domain/<kayıt>.py`). Depo içinde iş kararı, route içinde sorgu bulgudur.
+- Domain'e hiçbir koşulda hata fırlatmayan, yalnız alan atayan metot yazılmış mı? Bu bulgudur; atamayı servis yapar.
+- Bir kayıt ikinci bir sınıfta yeniden tanımlanmış mı (Out şeması hariç)?
+- Out'a eklenen her alan iş kaydında isteniyor mu? Gizli kalması gereken alan dışarı çıkıyor mu?
+- Dış çağrı açık transaction içinde bekliyor mu?
+- Kayda dokunan her use case `actor` alıyor ve değişiklikten önce yetkiyi soruyor mu? Göremediği kayıt için 404, yapamadığı iş için 403 mü dönüyor?
+- Liste sorguda mı süzülüyor? Toplam (`total`) aynı kapsamla mı sayılıyor? Kapsam dışı kayıt sayıdan, hata metninden veya başka bir uçtan sızıyor mu?
+- Yetki kararı sorguya, route'a veya ön yüze gömülmüş mü?
+- Var olan kaydı değiştiren uç sürümü karşılaştırıyor mu? Birden çok satıra bağlı kural (son yönetici gibi) kilitle korunuyor mu?
+- `access.py` tablosu testinde yeni fonksiyonun her rol için doğru satırı var mı, yoksa test koddan mı kopyalanmış?

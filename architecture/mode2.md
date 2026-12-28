@@ -32,7 +32,7 @@ backend/
 │   ├── config/settings.py
 │   ├── core/                    # ids, clock, errors, schema, actor
 │   ├── domain/
-│   │   ├── user.py  contact.py  deal.py  task.py  job.py   # model sınıfı (tablo, alan, kural) ve depo sınıfı
+│   │   ├── user.py  login_attempt.py  contact.py  deal.py  task.py  job.py   # model sınıfı (tablo, alan, kural) ve depo sınıfı
 │   │   └── access.py            # bütün yetki kuralları
 │   ├── infra/
 │   │   ├── database/            # engine, uow, base (Base ve Repository)
@@ -174,7 +174,7 @@ Her katman aynı altı soruyla anlatılır: nedir, ne zaman dokunulur, içinde n
 
 **Kurallar.**
 
-- `AppError.kind` beş değerden biridir: `invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`.
+- `AppError.kind` altı değerden biridir: `invalid`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `throttled`.
 - `Actor` değişmezdir. Rolün ne anlama geldiği `core`'da yazmaz; `domain/access.py`'dedir.
 - Framework import etmez. Tek istisna `schema.py`'dir; Pydantic'i yalnız o dosya görür.
 - Dış sistem arayüzü `core`'a konmaz; `ports.py`'dedir.
@@ -343,12 +343,12 @@ Yeni bir dış servis için:
 - Ürüne yeni bir iş eklenince
 - Var olan bir işin sırası veya girdisi, çıktısı değişince
 
-**İçinde ne durur.** Feature başına iki dosya: `service.py` (use case'ler ve yalnız bu feature'a ait hatalar) ve `schema.py` (In ve Out).
+**İçinde ne durur.** Feature başına iki dosya: `service.py` (use case'ler ve yalnız bu feature'a ait hatalar) ve `schema.py` (In ve Out). Kaydın "bulunamadı" hatası `domain/<kayıt>.py` içindedir; başka feature'lar da onu kullanır.
 
 | Feature | Use case'ler |
 |---|---|
-| `auth` | `login`, `logout`, `resolve_session` |
-| `users` | `create`, `set_role`, `deactivate`, `list` |
+| `auth` | `login`, `logout`, `resolve_session`, `current`, `change_password` |
+| `users` | `create`, `set_role`, `deactivate`, `activate`, `list_users` |
 | `contacts` | `create`, `update`, `archive`, `get`, `list` |
 | `deals` | `create`, `change_stage`, `reassign`, `get`, `list` |
 | `tasks` | `create`, `assign`, `complete`, `list`, `send_due_reminders` |
@@ -445,8 +445,9 @@ Yeni bir feature için önce şu sorulur: bu iş var olan bir feature'ın kaydı
 **`http/api/`**
 
 - Feature başına bir router dosyası vardır.
-- Kimlik zorunluluğu router düzeyindedir: `APIRouter(dependencies=[Depends(get_actor)])`. Açık uçlar `deps.py` içinde tek bir listede durur: yalnız `POST /auth/login`.
-- `get_actor`, oturum çerezini `auth.resolve_session`'a verir ve `Actor` alır. Çerez yoksa veya geçersizse istek servise ulaşmaz.
+- Kimlik zorunluluğu uygulama düzeyindedir: `FastAPI(dependencies=[Depends(require_session)])`. Router yazan kişinin bir şey eklemesi gerekmez; yeni uç kendiliğinden kapalıdır. Açık uçlar `deps.py` içindeki `OPEN_ROUTES` listesinde durur: yalnız `POST /auth/login`.
+- `/openapi.json`, `/docs` ve `/redoc` kapalıdır; bu denetimin dışında kalırlardı. Ön yüz tipleri `create_app().openapi()` ile üretilir.
+- `require_session`, oturum çerezini `auth.resolve_session`'a verir ve `Actor` alır; route onu `CurrentActor` ile okur. Çerez yoksa veya geçersizse istek servise ulaşmaz.
 - HTTP durumu yalnız `http/errors.py` içinde seçilir; `AppError.kind` değerini duruma çevirir.
 - Uzun iş istekte bekletilmez; use case iş kaydı bırakır, worker alır.
 
@@ -477,11 +478,11 @@ Yeni bir feature için önce şu sorulur: bu iş var olan bir feature'ın kaydı
 
 **Örnek.**
 
-- İyi: route üç satırdır. `ActorDep` ve `UowDep`, `deps.py` içinde tanımlı bağımlılık takma adlarıdır.
+- İyi: route üç satırdır. `CurrentActor` ve `Uow`, `deps.py` içinde tanımlı bağımlılık takma adlarıdır.
 
   ```python
   @router.post("/deals/{deal_id}/stage", response_model=DealOut)
-  async def change_stage(deal_id: str, data: ChangeStageIn, actor: ActorDep, uow: UowDep):
+  async def change_stage(deal_id: str, data: ChangeStageIn, actor: CurrentActor, uow: Uow):
       return await deals.change_stage(deal_id, data, actor, uow)
   ```
 
@@ -647,7 +648,8 @@ Bütün hatalar aynı biçimde döner: `{"code": "deal_not_found", "message": ".
 | `unauthorized` | 401 | `session_invalid` |
 | `forbidden` | 403 | `forbidden` |
 | `not_found` | 404 | `deal_not_found` |
-| `conflict` | 409 | `stale_record`, `email_taken` |
+| `conflict` | 409 | `stale_record`, `email_taken`, `last_admin` |
+| `throttled` | 429 | `too_many_attempts` |
 | beklenmeyen hata | 500 | `internal_error` |
 
 - In doğrulama hatası da bu biçime çevrilir ve hatalı alanları ekler: `"fields": [{"field": "amount", "message": "..."}]`.
@@ -829,10 +831,12 @@ Kurallar:
 
 ## Güven sınırı
 
-- Oturum belirteci rastgele üretilir; veritabanında yalnız özeti saklanır. Özet, `domain/user.py` içindeki saf `token_hash()` fonksiyonuyla alınır. İstemciye `HttpOnly`, `Secure`, `SameSite` çerezle verilir.
+- Oturum belirteci rastgele üretilir; veritabanında yalnız özeti saklanır. Özet, `domain/user.py` içindeki saf `token_hash()` fonksiyonuyla alınır. İstemciye `HttpOnly`, `Secure`, `SameSite=Strict` çerezle verilir. HTTPS'siz iç ağ kurulumunda `cookie_secure` kapatılır; o kurulumda çerez ağda okunabilir.
 - Oturumun süresi vardır (`session_hours`). Çıkış ve devre dışı bırakma oturumu siler.
-- Parola Argon2id ile özetlenir. Düz parola saklanmaz, loglanmaz, hiçbir Out'ta yer almaz.
-- Başarısız giriş denemeleri sınırlanır; sayaç veritabanında tutulur.
+- Parola Argon2id ile, olay döngüsünün dışında özetlenir. Düz parola saklanmaz, loglanmaz, hiçbir Out'ta yer almaz. In'de boşlukları kırpılmaz (`core/schema.py` içindeki `Password` ve `NewPassword` tipleri).
+- Girişte adres yok, parola yanlış ve hesap kapalı aynı cevabı verir; adres yokken de özet hesaplanır, süre adresi ele vermez.
+- Son etkin yönetici kaldırılamaz. Yönetici sayısını değiştiren işler yönetici satırlarını kilitler; iki yönetici aynı anda birbirini kaldıramaz.
+- Giriş denemeleri adres başına sınırlanır: 15 dakikada 10. Deneme, parolaya bakılmadan önce tek sorguda sayılır; aynı anda gelen istekler sınırı aşamaz. Bilinen sınır: başkasının adresini bilen kişi o adresin girişini 15 dakika durdurabilir.
 - Dışarıdan gelen her veri In şemasında doğrulanır.
 - Kimliği olmayan istek servise ulaşmaz. Kimliği olan istek, yetki kontrolünden geçmeden kayda ulaşmaz.
 
@@ -842,7 +846,7 @@ Satışçı fırsat aşaması değiştirir:
 
 ```
 POST /deals/abc/stage  {stage, version}
-  → get_actor                               çerez → auth.resolve_session → Actor
+  → require_session                         çerez → auth.resolve_session → Actor
   → deals.change_stage
     → uow.deals.get
     → access.can_view_deal    değilse DealNotFound → 404
@@ -857,7 +861,7 @@ Müdür özet ister:
 
 ```
 GET /reports/pipeline
-  → get_actor
+  → require_session
   → reports.pipeline
     → access.can_view_reports  değilse Forbidden → 403
     → uow.deals.totals_by_stage                    toplam sorguda alınır
@@ -948,7 +952,7 @@ Dört katman:
 Her zaman yazılan testler:
 
 - **Yetki tablosu:** `access.py` içindeki her fonksiyon, her rol için bir satır
-- **Kapalı uç taraması:** uygulamadaki bütün route'lar gezilir; açık uç listesinde olmayan her biri oturumsuz 401 döner. Yeni eklenen korumasız route bu testi kırar.
+- **Kapalı uç taraması:** OpenAPI şemasındaki bütün uçlar gezilir (`app.routes` eklenen router'ları açmaz); açık uç listesinde olmayan her biri oturumsuz 401 döner. Yeni eklenen korumasız route bu testi kırar.
 - Satışçı başka satışçının kaydını tekil okumada 404 alır ve listede görmez
 - Yetkisiz rol 403 alır
 - İzinsiz aşama geçişi reddedilir
@@ -1178,6 +1182,21 @@ Mode 2'nin özü: tek kurum, çok özellik, tek kurulum yeri, tek yetki dosyası
 
 ---
 
+## Ön yüz
+
+Mode 1 ön yüzünün ([mode1-frontend.md](mode1-frontend.md)) kuralları geçerlidir. Farklar:
+
+- **Oturum:** `features/auth/session.tsx` içindeki `SessionProvider` kimin girdiğini tutar. Çerezi JavaScript görmez. Girmemiş kişi hangi adresi açarsa açsın giriş sayfasını görür; girince o adreste kalır.
+- **`app` katmanı `features`'ı import edebilir.** Router oturumu oradan alır. Feature oturumu okumaz; sayfa `useSession()` ile okur ve prop olarak geçer.
+- **Rol yorumlanmaz.** Ne gösterileceği `SessionOut` içindeki `can_...` alanlarından okunur; onları `domain/access.py` üretir. Bu yalnız görünümdür, yetkiyi arka uç denetler.
+- **Oturum düşerse** `api/client.ts` haber verir ve giriş sayfası gelir.
+- **Sürüm:** değiştiren form son `version` değerini gönderir; `stale_record` kullanıcıya söylenir ve yazdığı silinmez.
+- **Testler** sayfayı tek başına değil `openApp(yol, rol, cevaplar)` ile router ve oturumla birlikte açar.
+
+## İskeletin durumu
+
+Çalışan hali `templates/mode2/` altındadır; Mode 1 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `users`, `contacts`, `create-user` komutu. Henüz olmayan: `jobs` tablosu ve `workers/`, on-prem kurulum eki. `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
+
 ## Örnek dosya ağacı
 
 CRM örneğinin ilk çalışan sürümünde `backend/` altı şöyle görünür. Burada olmayan dosya, tetikleyicisi oluşmadan açılmaz.
@@ -1275,7 +1294,7 @@ backend/
 │       │   ├── __init__.py
 │       │   ├── http/
 │       │   │   ├── __init__.py
-│       │   │   ├── deps.py              # get_uow, get_actor, açık uç listesi
+│       │   │   ├── deps.py              # get_uow, require_session, açık uç listesi
 │       │   │   ├── errors.py            # AppError.kind → HTTP durumu; doğrulama hatası çevirisi
 │       │   │   └── api/
 │       │   │       ├── __init__.py

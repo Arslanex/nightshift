@@ -29,7 +29,7 @@ class Project(unittest.TestCase):
         os.chdir(self.root)
         ns.cmd_init(Namespace(dir=str(self.root), mode="mode1", no_install=True))
         for name, pairs in {
-            "project.md": {"TODO: ne yapar, kim kullanır, hangi işler var": "Bülten.", "TODO: hangi mimari (mode1 veya ozel) ve neden": "Yok.", "TODO: arayüz dili ve hitap biçimi": "Türkçe."},
+            "project.md": {"TODO: ne yapar, kim kullanır, hangi işler var": "Bülten.", "TODO: hangi mimari (mode1, mode2 veya ozel) ve neden": "Yok.", "TODO: arayüz dili ve hitap biçimi": "Türkçe."},
             "data.md": {"TODO: her kayıt için alanlar, durumlar ve kurallar": "Issue."},
             "design/design.md": {"TODO: tek-sutun, ust-gezinme veya yan-menu; ziyaretçi ve yönetim için ayrı olabilir": "tek-sutun", "TODO: en çok beş madde; örnek ekranlardan alınanlar dahil": "- sade"},
         }.items():
@@ -446,7 +446,7 @@ class Hooks(Project):
         self.assertEqual(self.hook("guard.py", inside), "")
 
     def test_kartlar_iki_kb_gecmez(self):
-        for card in (TEMPLATE / ".nightshift/arch/rules").glob("*.md"):
+        for card in ns.TEMPLATES.glob("*/.nightshift/arch/rules/*.md"):
             self.assertLessEqual(len(card.read_bytes()), 2048, card.name)
 
 
@@ -465,7 +465,7 @@ class Architecture(Project):
         self.approve()
 
     def test_iskeleti_olmayan_mod_kurulmaz(self):
-        for mode, text in (("mode2", "iskeleti henüz yok"), ("mode9", "diye bir mod yok")):
+        for mode, text in (("mode3", "iskeleti henüz yok"), ("mode9", "diye bir mod yok")):
             with tempfile.TemporaryDirectory() as empty:
                 code, out = self.run_ns(ns.cmd_init, dir=empty, mode=mode, no_install=True)
                 self.assertEqual(code, 2)
@@ -524,6 +524,41 @@ class Architecture(Project):
         self.assertEqual(ns.plan_problems(self.root), [])
         self.approve()
         self.assertEqual(ns.load_arch(self.root)["mode"], "mode1")
+
+
+class Mode2(unittest.TestCase):
+    """Mode 2, Mode 1'in üstüne biner; yalnız farkını taşır."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name).resolve() / "p"
+        with contextlib.redirect_stdout(io.StringIO()):
+            ns.cmd_init(Namespace(dir=str(cls.root), mode="mode2", no_install=True))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_mimarisi_tam_ve_yollari_gercek(self):
+        self.assertEqual(ns.arch_problems(self.root), [])
+        arch = ns.load_arch(self.root)
+        self.assertEqual(arch["mode"], "mode2")
+        for path in [p for group in arch["scenarios"].values() for p in group] + arch["protected"] + arch["generated"]:
+            self.assertTrue((self.root / path.split("*")[0]).exists(), path)
+
+    def test_mode1_ornekleri_kalmaz(self):
+        text = subprocess.run(["grep", "-rniE", "editor|issue|subscriber|bülten", ".", "--include=*.py", "--include=*.ts",
+                               "--include=*.tsx", "--include=*.sh", "--include=*.md", "--include=.env*", "--exclude-dir=.git"],
+                              cwd=self.root, capture_output=True, text=True).stdout
+        self.assertEqual(text, "")
+        self.assertFalse((self.root / "overlay.json").exists())
+
+    def test_katman_tabanla_ayni_dosyayi_tasimaz(self):
+        for path in (ns.TEMPLATES / "mode2").rglob("*"):
+            below = TEMPLATE / path.relative_to(ns.TEMPLATES / "mode2")
+            if path.is_file() and path.read_bytes() and below.is_file():
+                self.assertNotEqual(path.read_bytes(), below.read_bytes(), path)
 
 
 CUSTOM = {

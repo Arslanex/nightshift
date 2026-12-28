@@ -22,30 +22,24 @@ jobs:
         run: python3 -m unittest discover tests
       - name: kart boyutu (en çok 2 KB)
         run: |
-          for f in templates/mode1/.nightshift/arch/rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
+          for f in templates/*/.nightshift/arch/rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
 
   skeleton:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: templates/mode1
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mode1, mode2]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: ortam ve yardımcı servisler
+      - name: iskelet, bağımlılıklar ve yardımcı servisler
         run: |
-          cp .env.example .env
-          docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait
-      - name: arka uç
-        run: |
-          (cd backend && uv sync --quiet)
-          ./backend/scripts/check.sh
-      - name: ön yüz
-        run: |
-          (cd frontend && npm ci)
-          ./frontend/scripts/check.sh
-      - name: dağıtım
-        run: ./deploy/scripts/check.sh
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "ci"
+          python3 scripts/ns.py init "$RUNNER_TEMP/proje" --mode ${{ matrix.mode }}
+      - name: denetimler ve bilerek ihlaller
+        run: cd "$RUNNER_TEMP/proje" && python3 "$GITHUB_WORKSPACE/scripts/ns.py" arch-check

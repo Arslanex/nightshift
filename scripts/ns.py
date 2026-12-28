@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """nightshift durum aracı. Sıra, durum ve kapılar burada; modelin belleğinde değil.
 
-  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | ozel)
+  ns init <dizin> [--mode M] iskeleti ve mimariyi kopyalar, plan formunu açar (mode1 | mode2 | ozel)
   ns arch-check              projenin mimarisini dener: denetimler yeşil mi, bilerek yapılan ihlal yakalanıyor mu
   ns plan-check              planın eksiğini adıyla söyler
   ns approve                 kişinin onayını kaydeder (plan-check yeşilse)
@@ -32,8 +32,8 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATES = PLUGIN / "templates"
 DEFAULT_MODE = "mode1"
-MODES = ("mode1", "ozel")
-PLANNED_MODES = ("mode2", "mode3")  # belgesi var, çalışan iskeleti yok
+MODES = ("mode1", "mode2", "ozel")
+PLANNED_MODES = ("mode3",)  # belgesi var, çalışan iskeleti yok
 MAX_ATTEMPTS = 3
 CARD_BYTES = 2048
 
@@ -342,7 +342,7 @@ FORMS = {
 TODO: ne yapar, kim kullanır, hangi işler var
 
 ## Mod
-TODO: hangi mimari (mode1 veya ozel) ve neden
+TODO: hangi mimari (mode1, mode2 veya ozel) ve neden
 
 ## Dil ve ton
 TODO: arayüz dili ve hitap biçimi
@@ -416,8 +416,7 @@ def cmd_init(args) -> None:
         sh(["git", "init", "-q", "-b", "main"], target)
     elif own and changed_files(target):
         die("HATA: depoda commit'lenmemiş değişiklik var; önce onları commit'leyin. Onay adımı çalışma ağacını commit'ler.")
-    shutil.copytree(TEMPLATES / mode, target, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("node_modules", ".venv", "dist", "__pycache__", ".pytest_cache", ".env"))
+    copy_template(mode, target)
     arch = load_arch(target)
     ns = target / ".nightshift"
     for name, text in FORMS.items():
@@ -446,6 +445,19 @@ def cmd_init(args) -> None:
     sh(["git", "add", *([".nightshift", ".gitignore"] if own else ["-A"])], target)
     sh(["git", "commit", "-q", "-m", f"iskelet: nightshift {mode}"], target)
     print("sıradaki: bu dizinde /nightshift:plan")
+
+
+def copy_template(mode: str, target: Path) -> None:
+    """İskeletler üst üste biner: `overlay.json` varsa önce tabanı kopyalanır, istenmeyenler çıkarılır, üstüne yazılır."""
+    source = TEMPLATES / mode
+    overlay = json.loads((source / "overlay.json").read_text()) if (source / "overlay.json").exists() else {}
+    if overlay:
+        copy_template(overlay["base"], target)
+        for name in overlay["remove"]:
+            path = target / name
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+    shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
+        "node_modules", ".venv", "dist", "__pycache__", ".pytest_cache", ".env", "overlay.json"))
 
 
 def ignore_state_files(target: Path) -> None:

@@ -6,11 +6,13 @@ cd "$(dirname "$0")/../.."
 [ -f .env ] || { echo "HATA: .env yok. Önce: cp .env.example .env"; exit 2; }
 env_file=.env
 export DEPLOY_HTTP_PORT="${SMOKE_HTTP_PORT:-18080}"
-dc() { docker compose --env-file "$env_file" -p app-smoke -f deploy/compose.yml "$@"; }
+# İmajlar projeye özgüdür ve her seferinde derlenir; başka projenin eski imajı denenmez.
+project="$(sed -n 's/^DEPLOY_PROJECT=//p' "$env_file")-smoke"
+dc() { docker compose --env-file "$env_file" -p "$project" -f deploy/compose.yml "$@"; }
 trap 'dc --profile migrate down -v --remove-orphans >/dev/null 2>&1' EXIT
 
 dc up -d --build --wait db api web >/dev/null
-dc --profile migrate run --rm migrate >/dev/null
+dc --profile migrate run --rm --build migrate >/dev/null
 
 base="http://localhost:$DEPLOY_HTTP_PORT"
 fail=0

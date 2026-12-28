@@ -908,7 +908,7 @@ Kapsam genişledi: bütün modlar ve projeye özel mimari. Tek nightshift kalır
 - **On-prem ayrı mod değildir.** Mode 2 kodunun müşteri başına kurulan dağıtım ekidir.
 - **Değiştirilemeyenler `ns.py` ve ajan metinlerindedir:** gece dağıtım ve uzak depoya gönderme yok; `.nightshift/` gece kapalı.
 
-Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mode 2 iskeleti ve on-prem eki, (4) Mode 3 iskeleti ve izolasyon testleri. 1 ve 2 yapıldı.
+Sıra: (1) paket düzeni, (2) projeye özel mimari ve planda mod seçimi, (3) Mode 2 iskeleti ve on-prem eki, (4) Mode 3 iskeleti ve izolasyon testleri. 1 ve 2 yapıldı. 3'ün ilk aşaması (kullanıcı, oturum, yetki) yapıldı ve deneme gecesiyle sınandı; kalan aşamalar: arka plan işleri, on-prem eki.
 
 Deneme gecesi: Mode 1 projesine `reports/` katmanı ve dört yazılı kural eklendi; `ns arch-check` 8 ihlali yakaladı. İki iş 1 dakika 14 saniyede, 1,22 dolara, ilk denemede bitti; yazar yeni katmana ve adlandırma kuralına uydu. Plan skill'inin mod sorusu kişiyle karşılıklı denenmedi.
 

@@ -1,0 +1,54 @@
+"""users, sessions, login_attempts, contacts"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0001"
+down_revision = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "users",
+        sa.Column("id", sa.String(32), primary_key=True),
+        sa.Column("email", sa.String(254), nullable=False, unique=True),
+        sa.Column("name", sa.String(120), nullable=False),
+        sa.Column("role", sa.String(16), nullable=False),
+        sa.Column("active", sa.Boolean, nullable=False),
+        sa.Column("password_hash", sa.String(255), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("version", sa.Integer, nullable=False),
+        sa.CheckConstraint("role IN ('sales', 'manager', 'admin')", name="users_role_check"),
+        sa.CheckConstraint("email = lower(email)", name="users_email_lower_check"),
+    )
+    op.create_table(
+        "sessions",
+        sa.Column("token_hash", sa.String(64), primary_key=True),
+        sa.Column("user_id", sa.String(32), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("ix_sessions_user_id", "sessions", ["user_id"])
+    op.create_table(
+        "login_attempts",
+        sa.Column("email", sa.String(254), primary_key=True),
+        sa.Column("count", sa.Integer, nullable=False),
+        sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("ix_login_attempts_started_at", "login_attempts", ["started_at"])
+    op.create_table(
+        "contacts",
+        sa.Column("id", sa.String(32), primary_key=True),
+        sa.Column("name", sa.String(200), nullable=False),
+        sa.Column("email", sa.String(254)),
+        sa.Column("owner_id", sa.String(32), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("archived_at", sa.DateTime(timezone=True)),
+        sa.Column("version", sa.Integer, nullable=False),
+    )
+    op.create_index("ix_contacts_owner_id", "contacts", ["owner_id"])
+
+
+def downgrade() -> None:
+    op.drop_table("contacts")
+    op.drop_table("login_attempts")
+    op.drop_table("sessions")
+    op.drop_table("users")
