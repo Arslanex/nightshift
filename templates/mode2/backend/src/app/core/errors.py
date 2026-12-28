@@ -27,3 +27,18 @@ class StaleRecord(AppError):
     code = "stale_record"
     kind = "conflict"
     message = "Kayıt bu sırada değişmiş. Yenileyip tekrar deneyin."
+
+
+class InvalidValue(AppError):
+    """Şemadan geçen ama veritabanının saklayamadığı değer."""
+
+    code = "validation_error"
+    message = "Gönderilen veri geçersiz."
+
+
+class SessionChanged(AppError):
+    """Ekranda görünen kişi veya kurum ile çerezdeki oturum farklı: başka bir pencerede değişmiş."""
+
+    code = "session_changed"
+    kind = "conflict"
+    message = "Oturum başka bir pencerede değişti; işlem yapılmadı. Yenilenen ekrana bakıp yeniden deneyin."

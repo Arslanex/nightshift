@@ -5,7 +5,7 @@ import { Button, Field } from "../../ui";
 import { resetPassword, type User } from "./api";
 
 const MESSAGES: Record<string, string> = {
-  validation_error: "En az 12 karakter yazın.",
+  validation_error: "En az 15 karakter yazın; yaygın bir parola olmasın.",
   stale_record: "Bu kullanıcıyı az önce başkası değiştirdi. Sayfayı yenileyin.",
 };
 

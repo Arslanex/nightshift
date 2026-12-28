@@ -922,8 +922,12 @@ Her faz aynı kapıdan geçer: iskeletin tam denetimi, korumaları tek tek bozan
 | 2. Arka plan işleri | `jobs` tablosu, `workers/`, worker servisi, zamanlanmış temizlik; örnek kullanım "parolamı unuttum" e-postası | Worker işin ortasında ölünce iş kaybolmaz; iki worker aynı işi almaz; tekrar gelen iş ikinci kez zarar vermez | Yapıldı; gece 3 iş, 6 dakika, 2,48 dolar |
 | 3. On-prem eki | Sürümlü paket, internetsiz kurulum, yükseltme, yedek ve geri dönüş | Ağ kapalıyken kurulur; eski sürümden veriyle yükselir; bozuk yükseltmede eski sürüm ve veri geri gelir | Yapıldı; `smoke-onprem.sh` baştan sona dener. Gerçek müşteri sunucusunda denenmedi |
 | 4. Mode 3 iskeleti | Kurum, üyelik, davet, kurum süzgeci; veritabanında satır düzeyi koruma | Süzgeci unutan sorgu bile başka kurumun verisini döndürmez; her uç iki kurumla denenir | Yapıldı; gece yeni bir kurum tablosu ve kurum başına zamanlanmış iş yazıldı: 3 iş, 8 dakika, 2,96 dolar |
-| 5. Bütünün sınanması | Plan sohbetinde mod seçimi, boş taslaktan özel mimari gecesi, 8-10 işlik gerçek boyda gece | Elle mimari düzeltme gerekmeden biter | Bekliyor |
+| 5. Bütünün sınanması | Plan sohbetinde mod seçimi, boş taslaktan özel mimari gecesi, 8-10 işlik gerçek boyda gece | Elle mimari düzeltme gerekmeden biter | Yapıldı: mod seçimi 6 denemede 6 doğru; özel mimari gecesi 9 iş, 9 dakika, 3,95 dolar; Mode 3 gecesi 19 iş ve 4 düzeltme, 44 dakika, 15,49 dolar (planı 3,14 dolar), engellenen iş yok |
 | 6. Yayın | Uzak depoya gönderme, GitHub testleri, sürüm numarası | Kişinin onayı gerekir; depo herkese açıktır | Onay bekler |
+
+Faz 5'te bulunup iskelete veya araca işlenenler: aynı anda gelen iki isteğin birbirinin kaydını ezmesi (inceleme listesine eklendi), yetkisi alınırken sırada bekleyen isteğin geçmesi, iki pencerede yanlış kuruma yazma, davetle istenmeyen e-posta gönderme, gece aracının yarıda kesilince toparlanamaması, Linux'ta dosya izinleri. Hangi güvenlik ölçülerinin karşılandığı ve neyin olmadığı: [standartlar.md](architecture/standartlar.md).
+
+Yalnız kişinin yapabileceği denemeler: GitHub üzerinde testler, gerçek bir sunucuda ilk kurulum, gerçek alan adı ve e-posta hizmeti.
 
 ## Riskler
 

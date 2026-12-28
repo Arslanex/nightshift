@@ -13,7 +13,7 @@
       "tests_dir": "backend/tests/",
       "test_files": "backend/tests/(.*/)?test_[^/]*\\.py",
       "test_hint": "test_<ad>.py",
-      "prepare": "docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait",
+      "prepare": "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait",
       "static": "./backend/scripts/check.sh --static",
       "full": "./backend/scripts/check.sh",
       "test": "cd backend && uv run --quiet pytest -q --no-header {tests}",
@@ -188,7 +188,7 @@
     ],
     [
       "veritabanı",
-      "docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait"
+      "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait"
     ]
   ],
   "view": [
@@ -324,6 +324,7 @@
       "file": "frontend/src/features/contacts/probe.ts",
       "append": "import \"../members/api\";\n",
       "expect": "feature başka feature'ı import edemez"
-    }
+    },
+    {"rule": "Canlıdaki her servis sınırlıdır (salt okunur, ayrıcalıksız, bellek ve log sınırı)", "area": "deploy", "file": "deploy/compose.yml", "append": "\n  probe:\n    image: redis:8\n", "expect": "canlı servisin sınırı eksik: probe"}
   ]
 }

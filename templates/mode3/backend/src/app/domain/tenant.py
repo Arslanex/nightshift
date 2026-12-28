@@ -46,6 +46,10 @@ class TenantRepository(PlatformRepository[Tenant]):
     async def get(self, tenant_id: str) -> Tenant | None:
         return await self._first(Tenant.id == tenant_id)
 
+    async def lock(self, tenant_id: str) -> None:
+        """`CurrentTenantRepository.lock` ile aynı kilit: davet kabulü, üyeyi çıkarma ve davetle sırayla yürür."""
+        await self._s.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(key_share=True))
+
     async def list_all(self) -> list[Tenant]:
         """Yalnız komut satırı içindir."""
         return await self._list(order_by=(Tenant.name, Tenant.id))

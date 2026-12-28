@@ -18,7 +18,7 @@ Mode 1 projesi üç parçadır: `backend/` (FastAPI, SQLAlchemy, PostgreSQL), `f
 
 ## Gerekenler
 
-Claude Code, `git`, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node 22+, Docker.
+Claude Code, `git`, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node 24+, Docker.
 
 ## Kullanım
 
@@ -43,6 +43,24 @@ Geceyi oturum açık kalmadan, terminalden başlatmak için (proje dizininde):
 
 Gece hiçbir koşulda yapılmayanlar: dağıtım, uzak depoya gönderme, ana dala yazma, secret'a dokunma. İşler `nightshift/<tarih>` dalında, iş başına bir commit olarak durur; birleştirme kararı sizindir.
 
+## Canlıya çıkarmak
+
+Gece dağıtım yapılmaz; bunu siz yaparsınız. Docker kurulu bir Linux sunucuda, proje dizininde:
+
+```
+cp .env.example .env && chmod 600 .env   # değerleri doldurun
+deploy/scripts/release.sh                # ilk kurulum ve her güncelleme
+```
+
+`release.sh` önce `.env` dosyasına bakar (örnek parola, HTTPS olmayan adres, eksik ayar), sonra derler, yedek alır, veritabanını günceller ve yeni sürümü açar. Uygulama yalnız sunucunun kendi içinden açılır; önüne HTTPS sağlayan bir katman (tünel veya ters vekil) koyarsınız.
+
+| Komut | Ne yapar |
+|---|---|
+| `deploy/scripts/backup.sh` | Yedek alır. Günlük çalışması için `crontab`'a ekleyin ve yedekleri başka bir yere kopyalayın |
+| `deploy/scripts/restore.sh backups/<dosya>.dump` | Yedeğe döner; o andaki hal de önce yedeklenir |
+
+`mode2-onprem` için kurulum müşteri paketindedir (`deploy/onprem/KURULUM.md`). İskeletin hangi güvenlik ölçülerini karşıladığı ve neyi içermediği: [standartlar.md](architecture/standartlar.md).
+
 ## Nasıl çalışır
 
 - **İskelet kopyalanır, üretilmez.** `templates/mode1/` çalışan ve denetimleri yeşil bir projedir; ajan onun üzerine yazar.
@@ -62,6 +80,7 @@ Gece hiçbir koşulda yapılmayanlar: dağıtım, uzak depoya gönderme, ana dal
 | `templates/mode1/` | Çalışan iskelet; mimarisi `.nightshift/arch/` içinde |
 | `templates/mode2/` | Mode 1'in üstüne binen fark; `overlay.json` tabanı ve çıkarılanları söyler |
 | `templates/mode2-onprem/` | Mode 2'nin üstüne binen müşteri kurulumu |
+| `templates/mode3/` | Mode 2'nin üstüne binen kurum ayrımı |
 | `templates/ozel/` | Boş mimari taslağı |
 | `architecture/` | Kuralların kaynağı olan mimari belgeler |
 | `tests/` | Aracın kendi testleri |

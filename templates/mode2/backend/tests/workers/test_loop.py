@@ -137,14 +137,14 @@ async def test_zamanlanmis_temizlik_yalniz_suresi_dolani_siler(ctx, sign_in, cli
     await client.post("/auth/forgot-password", json={"email": "x@example.com"})
     next_run = {}
     await loop.run_schedule(ctx, next_run)
-    counts = "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM login_attempts), " \
+    counts = "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM attempts), " \
              "(SELECT count(*) FROM password_resets)"
-    assert await db(counts) == [(1, 1, 1)] and (await sales.get("/contacts")).status_code == 200
+    assert await db(counts) == [(1, 2, 1)] and (await sales.get("/contacts")).status_code == 200
     await db("UPDATE sessions SET expires_at = now() - interval '1 second'")
-    await db("UPDATE login_attempts SET started_at = now() - interval '1 day'")
+    await db("UPDATE attempts SET resets_at = now()")
     await db("UPDATE password_resets SET requested_at = now() - interval '1 day'")
     await loop.run_schedule(ctx, next_run)
-    assert await db(counts) == [(1, 1, 1)]  # aralık dolmadı
+    assert await db(counts) == [(1, 2, 1)]  # aralık dolmadı
     next_run.clear()
     await loop.run_schedule(ctx, next_run)
     assert await db(counts) == [(0, 0, 0)]

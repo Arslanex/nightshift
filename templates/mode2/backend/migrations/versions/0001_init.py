@@ -1,4 +1,4 @@
-"""users, sessions, login_attempts, password_resets, jobs, contacts"""
+"""users, sessions, attempts, password_resets, jobs, contacts"""
 
 import sqlalchemy as sa
 from alembic import op
@@ -29,20 +29,21 @@ def upgrade() -> None:
     )
     op.create_index("ix_sessions_user_id", "sessions", ["user_id"])
     op.create_table(
-        "login_attempts",
-        sa.Column("email", sa.String(254), primary_key=True),
+        "attempts",
+        sa.Column("key", sa.String(300), primary_key=True),
         sa.Column("count", sa.Integer, nullable=False),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("resets_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_login_attempts_started_at", "login_attempts", ["started_at"])
+    op.create_index("ix_attempts_resets_at", "attempts", ["resets_at"])
     op.create_table(
         "password_resets",
-        sa.Column("email", sa.String(254), primary_key=True),
-        sa.Column("id", sa.String(32), nullable=False, unique=True),
+        sa.Column("id", sa.String(32), primary_key=True),
+        sa.Column("email", sa.String(254), nullable=False),
         sa.Column("requested_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("token_hash", sa.String(64), unique=True),
         sa.Column("sent_at", sa.DateTime(timezone=True)),
     )
+    op.create_index("ix_password_resets_email", "password_resets", ["email"])
     op.create_table(
         "jobs",
         sa.Column("id", sa.String(32), primary_key=True),
@@ -72,6 +73,6 @@ def downgrade() -> None:
     op.drop_table("contacts")
     op.drop_table("jobs")
     op.drop_table("password_resets")
-    op.drop_table("login_attempts")
+    op.drop_table("attempts")
     op.drop_table("sessions")
     op.drop_table("users")

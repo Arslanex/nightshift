@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 dist/
+backups/
 .nightshift/state.json
 .nightshift/report.md
 .nightshift/night.log

@@ -1,8 +1,11 @@
+from dataclasses import replace
+
 from app.core.actor import Actor
 from app.core.clock import utcnow
 from app.core.errors import AppError, Forbidden, StaleRecord
 from app.core.ids import new_id
 from app.domain import access
+from app.domain.attempt import INVITE_ADDRESS, INVITE_SENDER, TooManyAttempts
 from app.domain.job import Job, JobKind
 from app.domain.membership import Invitation, InvitationNotFound, MemberNotFound, Membership
 from app.features.members.schema import (
@@ -69,15 +72,25 @@ async def remove(member_id: str, data: RemoveMemberIn, actor: Actor, uow: UnitOf
             await uow.contacts.transfer(member.user_id, successor.user_id)
         elif await uow.contacts.count_owned(member.user_id) > 0:
             raise SuccessorRequired()
+        _, user = await uow.members.get_with_user(member.id)
+        await uow.invitations.delete_for_email(user.email)  # bekleyen davetle geri dönemez
         await uow.members.delete(member)
         await uow.commit()
 
 
-async def _load(member_id: str, version: int, actor: Actor, uow: UnitOfWork) -> tuple[Membership, int]:
-    """Değiştirilecek üye ve ondan başka kaç yönetici olduğu."""
+async def _lock_tenant(actor: Actor, uow: UnitOfWork) -> None:
+    """Kurumu kilitler ve yapanın yetkisine kilitten sonra yeniden bakar: beklerken yetkisi alınmış olabilir."""
     if not access.can_manage_members(actor):
         raise Forbidden()
     await uow.tenant.lock()
+    me = await uow.members.find_user(actor.user_id)
+    if me is None or not access.can_manage_members(replace(actor, role=me.role)):
+        raise Forbidden()
+
+
+async def _load(member_id: str, version: int, actor: Actor, uow: UnitOfWork) -> tuple[Membership, int]:
+    """Değiştirilecek üye ve ondan başka kaç yönetici olduğu."""
+    await _lock_tenant(actor, uow)
     member = await uow.members.get(member_id)
     if member is None:
         raise MemberNotFound()
@@ -87,13 +100,16 @@ async def _load(member_id: str, version: int, actor: Actor, uow: UnitOfWork) -> 
 
 
 async def invite(data: InviteMemberIn, actor: Actor, uow: UnitOfWork) -> InvitationOut:
-    if not access.can_manage_members(actor):
-        raise Forbidden()
     now = utcnow()
     invitation = Invitation(id=new_id(), email=data.email, role=data.role, created_at=now)
     async with uow:
+        await _lock_tenant(actor, uow)
         if await uow.members.is_member(data.email):
             raise AlreadyMember()
+        # Davet, yabancı birine bizim adresimizden e-posta gönderir; iptal edip yeniden davet etmek sınırı sıfırlamaz.
+        for limit, key in ((INVITE_ADDRESS, data.email), (INVITE_SENDER, actor.user_id)):
+            if not await uow.attempts.register(limit, key, now):
+                raise TooManyAttempts()
         if not await uow.invitations.add_if_new(invitation, now):
             raise InvitationPending()
         uow.jobs.add(Job(id=new_id(), kind=JobKind.INVITATION, payload={"invitation_id": invitation.id}, run_at=now))
@@ -111,9 +127,8 @@ async def list_invitations(actor: Actor, uow: UnitOfWork) -> InvitationListOut:
 
 
 async def cancel_invitation(invitation_id: str, actor: Actor, uow: UnitOfWork) -> None:
-    if not access.can_manage_members(actor):
-        raise Forbidden()
     async with uow:
+        await _lock_tenant(actor, uow)
         invitation = await uow.invitations.get(invitation_id)
         if invitation is None:
             raise InvitationNotFound()
@@ -132,8 +147,8 @@ async def send_invitation(invitation_id: str, actor: Actor, uow: UnitOfWork, mai
         tenant = await uow.tenant.get()
     await mailer.send(
         invitation.email,
-        f"{tenant.name} sizi davet etti",
-        f"{tenant.name} sizi üye olarak davet etti.\n\nBu adresle giriş yapın; hesabınız yoksa bu adresle açın. "
+        "Bir kuruma davet edildiniz",  # kurumun adını kullanan yazar; konu satırına girmez
+        f"\"{tenant.name}\" adlı kurum sizi üye olarak davet etti. Tanımıyorsanız bir şey yapmayın.\n\nBu adresle giriş yapın; hesabınız yoksa bu adresle açın. "
         f"Daveti girişten sonra kabul edebilirsiniz:\n{site_url.rstrip('/')}/\n",
     )
     async with uow:
@@ -157,7 +172,10 @@ async def list_my_invitations(user_id: str, uow: PlatformUnitOfWork) -> MyInvita
 async def accept_invitation(invitation_id: str, user_id: str, uow: PlatformUnitOfWork) -> None:
     async with uow:
         user = await uow.users.get(user_id)
-        invitation = await uow.invitations.lock_for_email(invitation_id, user.email)
+        invitation = await uow.invitations.get_for_email(invitation_id, user.email)
+        if invitation is not None:
+            await uow.tenants.lock(invitation.tenant_id)  # beklerken iptal edilmiş olabilir; yeniden okunur
+            invitation = await uow.invitations.get_for_email(invitation_id, user.email, for_update=True)
         if invitation is None or not invitation.is_valid(utcnow()):
             raise InvitationNotFound()  # başkasının daveti ile olmayan davet aynı cevabı verir
         await uow.memberships.add_if_new(

@@ -1,5 +1,9 @@
 import asyncio
 
+import pytest
+from sqlalchemy import text
+
+PASSWORD = "dogru-at-pil-zimba"
 NEW = {"email": "Yeni@Example.com", "name": "Yeni", "role": "sales", "password": "uzun-bir-parola"}
 
 
@@ -102,3 +106,48 @@ async def test_parola_sifirlama_kapali_hesabi_acmaz(sign_in, client):
     assert r.status_code == 200 and r.json()["active"] is False
     r = await client.post("/auth/login", json={"email": sales.user.email, "password": "yeni-uzun-parola"})
     assert r.status_code == 401
+
+
+@pytest.fixture
+def in_order(runtime):
+    """await in_order(kilit, a, b): kilit elde tutulurken a, sonra b sıraya girer; kilit bırakılınca o sırayla yürürler."""
+
+    async def run(lock: str, first, second):
+        async with runtime.engine.begin() as conn:
+            await conn.execute(text(lock))
+            tasks = []
+            for request in (first, second):
+                tasks.append(asyncio.create_task(request))
+                await asyncio.sleep(0.3)
+        return [r.status_code for r in await asyncio.gather(*tasks)]
+
+    return run
+
+
+async def test_yetkisi_alinirken_siradaki_istegi_gecmez(in_order, sign_in, db):
+    a, b, sales = await sign_in("admin", "a@example.com"), await sign_in("admin", "b@example.com"), await sign_in("sales")
+    new = {"email": "yeni@example.com", "name": "Yeni", "role": "admin", "password": "yepyeni uzun parola"}
+    for request in (
+        lambda: b.post("/users", json=new),
+        lambda: b.post(f"/users/{sales.user.id}/role", json={"role": "admin", "version": 1}),
+    ):
+        lock = "SELECT 1 FROM users WHERE role = 'admin' FOR UPDATE"
+        codes = await in_order(lock, a.post(f"/users/{b.user.id}/deactivate", json={"version": 1}), request())
+        assert codes == [200, 403]
+        assert await db("SELECT email FROM users WHERE role = 'admin' AND active") == [("a@example.com",)]
+        await db("UPDATE users SET active = true, version = 1")
+        assert (await b.post("/auth/login", json={"email": "b@example.com", "password": PASSWORD})).status_code == 200
+
+
+async def test_degistirilen_kullanici_yoneticilerle_ayni_sirada_kilitlenir(sign_in, make_user, runtime, db):
+    """Küçük kimliği beklerken büyüğünü elinde tutan istek, ters sırada bekleyenle birbirini kilitlerdi."""
+    admin = await sign_in("admin")
+    await make_user("sales", "ilk@example.com")
+    await db("UPDATE users SET id = '0' WHERE email = 'ilk@example.com'")
+    async with runtime.engine.begin() as conn:
+        await conn.execute(text("SELECT 1 FROM users WHERE id = '0' FOR UPDATE"))
+        waiting = asyncio.create_task(admin.post("/users/0/deactivate", json={"version": 1}))
+        await asyncio.sleep(0.3)
+        assert not waiting.done()
+        await conn.execute(text("SELECT 1 FROM users WHERE role = 'admin' FOR UPDATE NOWAIT"))
+    assert (await waiting).status_code == 200

@@ -9,7 +9,7 @@ async def test_durdurulan_kurumun_uyeleri_giremez_isleri_bekler(runtime, sign_in
     assert (await a.get("/contacts")).json()["code"] == "tenant_suspended"
     assert (await b.get("/contacts")).status_code == 200
     await work()
-    assert ["Kurum B" in m[1] for m in mailer.sent] == [True]
+    assert ["Kurum B" in m[2] for m in mailer.sent] == [True]
 
     assert await cli.run(["resume-tenant", "tenant-a"], runtime.platform_uow()) == 0
     assert (await a.get("/contacts")).status_code == 200

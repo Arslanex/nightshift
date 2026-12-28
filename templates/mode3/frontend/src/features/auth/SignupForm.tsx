@@ -45,7 +45,7 @@ function toErrors(reason: unknown): Errors {
     if (wrong.has("name") || wrong.has("password")) {
       return {
         name: wrong.has("name") ? "Adınızı yazın." : undefined,
-        password: wrong.has("password") ? "En az 12 karakter yazın." : undefined,
+        password: wrong.has("password") ? "En az 15 karakter yazın; yaygın bir parola olmasın." : undefined,
       };
     }
   }

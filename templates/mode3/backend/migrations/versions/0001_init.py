@@ -63,21 +63,22 @@ def upgrade() -> None:
     )
     op.create_index("ix_sessions_user_id", "sessions", ["user_id"])
     op.create_table(
-        "login_attempts",
-        sa.Column("email", sa.String(254), primary_key=True),
+        "attempts",
+        sa.Column("key", sa.String(300), primary_key=True),
         sa.Column("count", sa.Integer, nullable=False),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("resets_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_login_attempts_started_at", "login_attempts", ["started_at"])
+    op.create_index("ix_attempts_resets_at", "attempts", ["resets_at"])
     op.create_table(
         "email_links",
-        sa.Column("email", sa.String(254), primary_key=True),
-        sa.Column("purpose", sa.String(16), primary_key=True),
-        sa.Column("id", sa.String(32), nullable=False, unique=True),
+        sa.Column("id", sa.String(32), primary_key=True),
+        sa.Column("email", sa.String(254), nullable=False),
+        sa.Column("purpose", sa.String(16), nullable=False),
         sa.Column("requested_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("token_hash", sa.String(64), unique=True),
         sa.Column("sent_at", sa.DateTime(timezone=True)),
     )
+    op.create_index("ix_email_links_email", "email_links", ["email"])
     op.create_table(
         "jobs",
         sa.Column("id", sa.String(32), primary_key=True),
@@ -112,5 +113,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for table in ("contacts", "jobs", "email_links", "login_attempts", "sessions", "invitations", "memberships", "tenants", "users"):
+    for table in ("contacts", "jobs", "email_links", "attempts", "sessions", "invitations", "memberships", "tenants", "users"):
         op.drop_table(table)

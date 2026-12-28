@@ -15,7 +15,7 @@ from app.ports import PasswordHasher
 def read_password() -> str:
     """Parola argüman olarak alınmaz; kabuk geçmişinde ve süreç listesinde görünürdü."""
     if sys.stdin.isatty():
-        return getpass.getpass("Parola (en az 12 karakter): ")
+        return getpass.getpass("Parola (en az 15 karakter): ")
     return sys.stdin.readline().rstrip("\r\n")
 
 

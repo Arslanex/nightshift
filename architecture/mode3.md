@@ -145,7 +145,7 @@ Mode 3'ün merkezi bu bölümdür. İzolasyon üç kapıyla sağlanır. Her kap�
 
 - Aktif tenant oturumda durur. Kullanıcı kurum seçince (`auth.switch_tenant`) üyeliği kontrol edilir ve oturuma yazılır. Girişte kullanıcının tek üyeliği varsa o kurum seçili gelir; birden fazlaysa oturum tenant'sız başlar.
 - Her istekte kapı, oturumu ve o tenant'taki üyeliği yeniden okur ve `Actor(user_id, tenant_id, role)` üretir. Üyeliği kaldırılan kullanıcı bir sonraki istekte dışarıda kalır.
-- Tenant kimliği istek gövdesinden, sorgu parametresinden veya başlıktan alınmaz. İstemcinin tenant'ı belirlediği tek yer `auth.switch_tenant`'tır ve orada üyelik kontrol edilir.
+- Tenant kimliği istek gövdesinden, sorgu parametresinden veya başlıktan alınmaz. `X-Acting-As` başlığı kapsam seçmez: ekranda görünen kişi ve kurum oturumdakinden farklıysa istek reddedilir (`session_changed`), böylece iki pencereli kullanıcı yanlış kuruma yazmaz. İstemcinin tenant'ı belirlediği tek yer `auth.switch_tenant`'tır ve orada üyelik kontrol edilir.
 - Arka plan işinde tenant, iş kaydının `tenant_id` alanından gelir.
 - Webhook'ta tenant, bizim kaydımızdan bulunur (sağlayıcının müşteri kimliği → tenant). Gelen gövdedeki serbest bir alandan alınmaz.
 
@@ -156,7 +156,7 @@ Her tablo bu iki türden biridir; üçüncü tür yoktur.
 | Tür | Tablolar | Koruma |
 |---|---|---|
 | **Tenant tablosu** | `contacts`, `deals`, `tasks` ve ürüne eklenen her iş tablosu | `tenant_id` zorunlu; RLS açık ve zorlanmış; politika var |
-| **Platform tablosu** | `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `login_attempts`, `email_links` | RLS yok. Tenant bilinmeden okunmaları gerekir. |
+| **Platform tablosu** | `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `attempts`, `email_links` | RLS yok. Tenant bilinmeden okunmaları gerekir. |
 
 Platform tablolarının listesi kapalıdır ve `tests/isolation/test_rls_catalog.py` içinde adıyla yazılıdır. Listede olmayan her tablo RLS taşımak zorundadır; test bunu veritabanı kataloğundan okur. Yeni bir tabloyu platform listesine eklemek incelemede ayrıca sorulan bir karardır.
 
@@ -955,6 +955,7 @@ Kurallar:
 ## Güven sınırı
 
 - Oturum belirteci rastgele üretilir; veritabanında yalnız özeti saklanır. Özet, `domain/user.py` içindeki saf `token_hash()` fonksiyonuyla alınır. İstemciye `HttpOnly`, `Secure`, `SameSite` çerezle verilir.
+- Yeni parola en az 15 karakterdir ve yaygın parola listesinde olmaz; karakter türü kuralı yoktur. Çerezin adı HTTPS'te `__Host-session`'dır. Neyin karşılandığı ve neyin iskelette olmadığı: [standartlar.md](standartlar.md).
 - Oturumun süresi vardır. Çıkış ve kullanıcının devre dışı bırakılması oturumu siler.
 - Aktif tenant oturumda durur ve yalnız `auth.switch_tenant` ile, üyelik kontrol edilerek değişir.
 - Parola Argon2id ile özetlenir. Düz parola saklanmaz, loglanmaz, hiçbir Out'ta yer almaz.
@@ -1389,7 +1390,7 @@ Yeni bir kural eklenince önce bu tabloya ve betiğe yazılır. Makineyle denetl
 
 ## Bilinen sınırlar
 
-- **Platform tablolarında veritabanı kapısı yoktur.** `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `login_attempts` ve `email_links` RLS taşımaz. Koruma repo kuralları ve API izolasyon testidir. Liste bu yüzden kısa tutulur.
+- **Platform tablolarında veritabanı kapısı yoktur.** `users`, `sessions`, `tenants`, `memberships`, `invitations`, `jobs`, `attempts` ve `email_links` RLS taşımaz. Koruma repo kuralları ve API izolasyon testidir. Liste bu yüzden kısa tutulur.
 - **Liste sorgularında tenant süzgeci yalnız RLS'tir.** Repo ikinci bir süzgeç yazmaz. Bu yüzden katalog ve rol testleri zorunludur; biri kaldırılırsa izolasyonun kanıtı kalmaz.
 - **Bütün kurumlar aynı veritabanını ve aynı worker'ı paylaşır.** Bir kurumun yükü diğerlerini etkileyebilir. Sınırlar ölçülünce eklenir.
 - **Migration bütün kurumları aynı anda etkiler.** Kuruma göre aşamalı şema değişikliği yoktur.
@@ -1410,13 +1411,15 @@ Mode 3'ün özü: bir ürün, birçok kurum, üç kapı. Kimlik ve üyelik kapı
 |---|---|
 | Hesap açma | `POST /auth/register` yalnız adres alır ve bağlantı gönderir; hesap, bağlantı açılınca `POST /auth/signup` ile oluşur. Doğrulanmamış hesap diye bir durum yoktur. Parola yenileme aynı `email_links` tablosunu kullanır. |
 | Davet | Belirteç taşımaz. Davet edilen adresle giriş yapan kişi davetini `GET /my-invitations` ile görür ve kabul eder; adres zaten doğrulanmıştır. |
-| Platform tabloları | Yukarıdaki altı tabloya ek olarak `login_attempts` ve `email_links`. |
+| Platform tabloları | Yukarıdaki altı tabloya ek olarak `attempts` ve `email_links`. |
 | Kuruma bağlı platform deposu | `BoundRepository[M]`: her sorguyu UoW'nun kurumuyla süzer, her yeni kayda onu yazar. |
 | Kurum koruması | Migration, `migrations/rls.py` içindeki `protect_tenant_table("tablo")` fonksiyonunu çağırır. Kimlikler `String(32)`'dir; politika `uuid` çevirimi yapmaz. |
 | Roller | Çalışma rolü `app_runtime`'dır ve veritabanı ilk açılırken `deploy/docker/roles.sh` ile kurulur. Sahip rolün adresi `DEPLOY_DB_OWNER_URL`'dir; `api` ve `worker` kapsayıcılarına verilmez. |
 | Yeni tablonun testi | `tests/isolation/` tabloları veritabanından, uçları uygulamadan okur. Yeni kurum tablosu için `tests/isolation/records.py`'ye bir satır yazılır; yazılmazsa test kırmızıdır. |
 | Ayrılan üye | Kaydı olan üye, devralacak üye seçilmeden çıkarılamaz (`successor_required`). |
-| Seçili kurum | Oturumdadır; bir tarayıcının bütün sekmeleri aynı kurumdadır. Sekme öne gelince ön yüz oturumu yeniden okur ve kurum değiştiyse sayfayı baştan kurar. |
+| Seçili kurum | Oturumdadır; bir tarayıcının bütün sekmeleri aynı kurumdadır. Sekme öne gelince ön yüz oturumu yeniden okur ve kişi veya kurum değiştiyse sayfayı baştan kurar. Yan yana duran iki pencerede bunu `X-Acting-As` yakalar. |
+| Davet sınırı | Aynı adrese bütün kurumlardan günde 5, bir kişiden günde 50 davet; iptal sayacı sıfırlamaz. Kurum adı bağlantı taşıyamaz ve konu satırına yazılmaz. Bir kişi günde 10 kurum açabilir. |
+| Üyelik kilidi | Davet, kabul, iptal, rol ve çıkarma aynı kurum kilidini alır ve yapanın yetkisini kilitten sonra yeniden okur. Çıkarılan üyenin bekleyen daveti silinir. |
 
 ## Örnek dosya ağacı
 

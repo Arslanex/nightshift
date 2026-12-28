@@ -22,7 +22,7 @@ extra=$(find backend frontend deploy \( -name node_modules -o -name .venv \) -pr
 
 # .env.example her anahtarı taşır
 example=$(keys .env.example)
-has() { echo "$example" | grep -qx "$1"; }
+has() { grep -qx "$1" <<<"$example"; }  # `| grep -q` yazılmaz: pipefail altında ara sıra yanlış cevap verir
 if [ -f .env ]; then
   for key in $(keys .env); do has "$key" || bad ".env içindeki $key, .env.example içinde yok"; done
 fi
@@ -40,13 +40,13 @@ done
 for key in $example; do
   case "$key" in
     APP_*|DEPLOY_*) ;;
-    VITE_*) echo "$key" | grep -qiE 'TOKEN|SECRET|PASSWORD|PRIVATE|_KEY$' && bad "$key: secret VITE_ öneki alamaz; tarayıcıda herkese açık olur" ;;
+    VITE_*) grep -qiE 'TOKEN|SECRET|PASSWORD|PRIVATE|_KEY$' <<<"$key" && bad "$key: secret VITE_ öneki alamaz; tarayıcıda herkese açık olur" ;;
     *) bad "$key: önek yok (APP_, VITE_ veya DEPLOY_)" ;;
   esac
 done
 
 # migration uygulama açılırken çalışmaz
-grep -qE 'alembic|upgrade' backend/Dockerfile && grep -E '^(CMD|ENTRYPOINT)' backend/Dockerfile | grep -qE 'alembic|upgrade' \
+grep -qE '^(CMD|ENTRYPOINT).*(alembic|upgrade)' backend/Dockerfile \
   && bad "backend/Dockerfile açılışta migration çalıştırıyor"
 
 for file in deploy/compose.dev.yml deploy/compose.yml; do
@@ -57,6 +57,23 @@ open=$(docker compose --env-file .env.example -f deploy/compose.yml config --for
   | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; print(" ".join(n for n,v in s.items() if v.get("ports") and n!="web"))' || true)
 [ -z "$open" ] || bad "canlı düzende web dışında dışarıya açık servis var: $open"
 
+
+# canlıdaki her uygulama kapsayıcısı sınırlıdır; her servisin logu sınırlıdır
+docker compose --env-file .env.example -f deploy/compose.yml --profile migrate config --format json 2>/dev/null | python3 -c '
+import json, sys
+for name, s in json.load(sys.stdin)["services"].items():
+    missing = [] if (s.get("logging") or {}).get("options", {}).get("max-size") else ["logging max-size"]
+    if "no-new-privileges:true" not in s.get("security_opt", []): missing.append("no-new-privileges")
+    if name != "db":
+        missing += [k for k, ok in (("read_only", s.get("read_only")), ("cap_drop ALL", "ALL" in s.get("cap_drop", [])), ("mem_limit", s.get("mem_limit"))) if not ok]
+    if ":" not in s.get("image", ":") or s.get("image", "").endswith(":latest"): missing.append("sabit imaj sürümü")
+    if missing: print(f"{name}: " + ", ".join(missing))
+' | sed 's/^/İHLAL: canlı servisin sınırı eksik: /' | tee /tmp/compose-limits.$$
+[ ! -s /tmp/compose-limits.$$ ] || fail=1
+rm -f /tmp/compose-limits.$$
+
 [ "$fail" -eq 0 ] || exit 1
 [ "${1:-}" = "--static" ] && exit 0
-for smoke in deploy/scripts/smoke*.sh; do "./$smoke"; done
+for smoke in deploy/scripts/smoke.sh deploy/scripts/smoke-*.sh; do
+  [ "$smoke" = deploy/scripts/smoke-common.sh ] || [ ! -f "$smoke" ] || "./$smoke"
+done

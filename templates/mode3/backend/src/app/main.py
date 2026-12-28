@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI
 from app.bootstrap import Runtime, build_runtime
 from app.interface.cli import app as cli
 from app.interface.http import errors
-from app.interface.http.api import auth, contacts, members, tenants
+from app.interface.http.api import auth, contacts, health, members, tenants
 from app.interface.http.deps import require_level
 from app.interface.http.middleware import RequestId
 from app.workers import loop
@@ -40,6 +40,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     app.add_middleware(RequestId)
 
     errors.install(app)
+    app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(tenants.router)
     app.include_router(members.router)

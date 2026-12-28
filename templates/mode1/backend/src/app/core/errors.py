@@ -9,3 +9,10 @@ class AppError(Exception):
     code: ClassVar[str] = "app_error"
     kind: ClassVar[Kind] = "invalid"
     message: ClassVar[str] = "İşlem yapılamadı."
+
+
+class InvalidValue(AppError):
+    """Şemadan geçen ama veritabanının saklayamadığı değer."""
+
+    code = "validation_error"
+    message = "Gönderilen veri geçersiz."

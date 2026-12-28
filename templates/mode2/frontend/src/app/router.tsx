@@ -47,9 +47,10 @@ function Guarded() {
     ...(state.session.can_manage_users ? [{ to: "/users", label: "Kullanıcılar" }] : []),
     { to: "/account", label: "Hesabım" },
   ];
-  // Rota → sayfa. Yerleşimi sayfa değil, bu dosya seçer.
+  // Rota → sayfa. Yerleşimi sayfa değil, bu dosya seçer. Kişi değişince (key) açık sayfa baştan kurulur;
+  // önceki kişinin gördüğü veri ekranda kalmaz.
   return (
-    <Routes>
+    <Routes key={state.session.user_id}>
       <Route element={<Shell layout="yan-menu" nav={nav} />}>
         <Route path="/" element={<ContactListPage />} />
         <Route path="/contacts/:id" element={<ContactDetailPage />} />

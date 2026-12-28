@@ -5,7 +5,7 @@
     "backend/src/app/features/issues", "backend/src/app/features/subscribers",
     "backend/src/app/interface/http/api/issues.py", "backend/src/app/interface/http/api/subscribers.py",
     "backend/tests/rules/test_issue.py", "backend/tests/api/test_issues.py", "backend/tests/api/test_subscribers.py",
-    "backend/tests/api/test_delivery.py", "backend/tests/api/test_concurrency.py",
+    "backend/tests/api/test_delivery.py", "backend/tests/api/test_concurrency.py", "backend/tests/api/test_startup.py",
     "frontend/src/features/issues", "frontend/src/features/subscribers",
     "frontend/src/pages/issue-list.tsx", "frontend/src/pages/issue-detail.tsx", "frontend/src/pages/unsubscribe.tsx",
     "frontend/tests/features/subscribers", "frontend/tests/pages/issue-list.test.tsx",

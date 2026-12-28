@@ -31,12 +31,7 @@ function Members() {
     <>
       {items.length === 0 && <EmptyState message="Üye yok." />}
       {items.map((member) => (
-        <MemberRow
-          key={member.id}
-          member={member}
-          others={items.filter((m) => m.id !== member.id)}
-          onChanged={() => setRevision((n) => n + 1)}
-        />
+        <MemberRow key={member.id} member={member} onChanged={() => setRevision((n) => n + 1)} />
       ))}
       <Pager offset={offset} size={PAGE_SIZE} total={total} onMove={setOffset} />
     </>

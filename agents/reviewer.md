@@ -21,6 +21,7 @@ Makine denetimi ve testler zaten yeşil. Onların göremediğine bakarsın.
 - Aynı kural veya aynı bileşen iki yerde kopyalanmış mı?
 - Sayfa, kaydındaki bölümleri ve dört durumu taşıyor mu? `shared` bileşenleri kullanılmış mı?
 - İstenmeyen özellik, soyutlama, dosya veya bağımlılık eklenmiş mi?
+- Aynı işlem aynı anda iki kez çalışırsa ne olur? Oku-değiştir-yaz yapan her yer (satır, dosya, sayaç, sıra numarası) kilit, sürüm veya tek adımda yazma ister; yoksa ikinci yazan birincinin kaydını sessizce siler.
 - Yeni girdi sınırsız mı, doğrulanmadan mı kullanılıyor? Secret loglanıyor veya koda gömülü mü?
 
 ## Bulgu kuralı

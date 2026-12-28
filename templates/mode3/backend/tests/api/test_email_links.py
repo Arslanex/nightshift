@@ -81,8 +81,10 @@ async def test_art_arda_tek_eposta_gider_ve_eski_baglanti_gecersizdir(ask, make_
     await asyncio.gather(*(client.post(f"/auth/{kind}", json={"email": "ada@example.com"}) for _ in range(3)))
     assert await db("SELECT count(*) FROM jobs") == [(1,)]
     await db("UPDATE email_links SET requested_at = now() - interval '6 minutes'")
+    await db("UPDATE attempts SET resets_at = now()")
     old = await ask(kind, "ada@example.com")
     await db("UPDATE email_links SET requested_at = now() - interval '61 minutes'")
+    await db("UPDATE attempts SET resets_at = now()")
     assert (await use(client, old)).status_code == 422
     token = await ask(kind, "ada@example.com")
     assert (await use(client, old)).status_code == 422
@@ -121,3 +123,31 @@ async def test_tekrar_gelen_is_ikinci_eposta_gondermez_hata_olursa_gonderir(runt
     await send(mailer)
     await send(mailer)
     assert len(mailer.sent) == 1
+
+
+async def test_yeni_istek_eldeki_baglantiyi_dusurmez_biri_kullanilinca_hepsi_biter(ask, client, db):
+    first = await ask("register", "ada@example.com")
+    await db("UPDATE attempts SET resets_at = now()")
+    second = await ask("register", "ada@example.com")
+    assert first != second
+    assert (await _signup(client, first)).status_code == 201
+    assert (await _signup(client, second)).status_code == 422
+
+
+async def test_parola_baglantisi_tarayicidaki_oturumu_kapatir_ve_hemen_yeniden_istenebilir(ask, sign_in, make_user, db):
+    other = await sign_in("admin")
+    await make_user("sales", "ada@example.com")
+    r = await _reset(other, await ask("forgot-password", "ada@example.com"))
+    assert r.status_code == 204 and "__Host-session=" in r.headers["set-cookie"]
+    assert await db("SELECT * FROM sessions") == []
+    assert await ask("forgot-password", "ada@example.com") is not None
+
+
+async def test_ayni_adresin_iki_baglantisi_ayni_anda_kullanilirsa_biri_gecer(ask, client, db):
+    for i in range(8):
+        email = f"u{i}@example.com"
+        first = await ask("register", email)
+        await db("UPDATE attempts SET resets_at = now()")
+        second = await ask("register", email)
+        results = await asyncio.gather(_signup(client, first), _signup(client, second))
+        assert sorted(r.status_code for r in results) == [201, 422]

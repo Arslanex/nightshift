@@ -60,6 +60,9 @@ test("kurum değişince önceki kurumun verisi ekranda kalmaz", async () => {
   expect(await screen.findByRole("link", { name: "Yeni" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Eski" })).not.toBeInTheDocument();
   expect(screen.getByLabelText("Ad")).toHaveValue("");
+  expect(screen.getByText(/Başka bir pencerede/)).toBeInTheDocument(); // yazılanın neden silindiği söylenir
+  await userEvent.click(screen.getByRole("button", { name: "Tamam" }));
+  expect(screen.queryByText(/Başka bir pencerede/)).not.toBeInTheDocument();
 });
 
 test("çalışırken üyelik biterse kurum seçimine dönülür", async () => {
@@ -83,4 +86,50 @@ test("hata: kurumlar yüklenemezse ve geçiş olmazsa söyler", async () => {
   expect(screen.getByText("Kurum A · seçili")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Kurum B" }));
   expect(await screen.findByText("Kuruma geçilemedi. Sayfayı yenileyin.")).toBeInTheDocument();
+});
+
+test("aynı kurumda başka kişi girmişse öncekinin verisi ekranda kalmaz", async () => {
+  openApp("/", "sales", {
+    "GET /auth/session": [[200, SESSIONS.sales], [200, { ...SESSIONS.sales, user_id: "u2", name: "Bob" }]],
+    [LIST]: [[200, { items: [contact("Eski")], total: 1 }], [200, { items: [contact("Yeni")], total: 1 }]],
+  });
+  expect(await screen.findByRole("link", { name: "Eski" })).toBeInTheDocument();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(await screen.findByRole("link", { name: "Yeni" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Eski" })).not.toBeInTheDocument();
+});
+
+test("geç gelen eski oturum cevabı kurum değişimini geri almaz", async () => {
+  openApp("/tenants", "sales", {
+    "GET /tenants": [200, { items: [A, B], total: 2 }],
+    "GET /my-invitations": [200, EMPTY],
+    "POST /auth/switch-tenant": [200, inB],
+    [LIST]: [200, EMPTY],
+  });
+  const other = await screen.findByRole("button", { name: "Kurum B" });
+  const real = globalThis.fetch;
+  let answer = () => {};
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url.endsWith("/auth/session")
+      ? new Promise<Response>((done) => { answer = () => done(new Response(JSON.stringify(SESSIONS.sales), { status: 200 })); })
+      : real(url, init));
+  document.dispatchEvent(new Event("visibilitychange")); // soru gitti, cevabı gecikti
+  await userEvent.click(other);
+  expect(await screen.findByRole("link", { name: "Kurum B" })).toBeInTheDocument();
+  answer();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(screen.getByRole("link", { name: "Kurum B" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Kurum A" })).not.toBeInTheDocument();
+});
+
+test("kurumu seçili olmayan ekranda da öncekinin listesi kalmaz", async () => {
+  openApp("/tenants", "noTenant", {
+    "GET /auth/session": [[200, SESSIONS.noTenant], [200, { ...SESSIONS.noTenant, user_id: "u2" }]],
+    "GET /tenants": [[200, { items: [A], total: 1 }], [200, { items: [B], total: 1 }]],
+    "GET /my-invitations": [200, EMPTY],
+  });
+  expect(await screen.findByRole("button", { name: "Kurum A" })).toBeInTheDocument();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(await screen.findByRole("button", { name: "Kurum B" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Kurum A" })).not.toBeInTheDocument();
 });

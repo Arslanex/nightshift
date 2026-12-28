@@ -4,6 +4,7 @@ from app.core.errors import AppError, Forbidden, StaleRecord
 from app.core.ids import new_id
 from app.core.schema import VersionIn
 from app.domain import access
+from app.domain.attempt import LINK, LOGIN
 from app.domain.user import User, UserNotFound
 from app.features.users.schema import (
     CreateUserIn,
@@ -37,6 +38,7 @@ async def create(data: CreateUserIn, actor: Actor, uow: UnitOfWork, hasher: Pass
         created_at=utcnow(),
     )
     async with uow:
+        await _lock(None, actor, uow)
         if not await uow.users.add_if_new(user):
             raise EmailTaken()
         await uow.commit()
@@ -108,18 +110,30 @@ async def _set_password(user: User, hashed: str, uow: UnitOfWork) -> None:
     """Eski parolayla açılmış oturumlar ve bekleyen bağlantı biter, giriş kilidi kalkar. Kapalı hesap kapalı kalır."""
     user.password_hash = hashed
     await uow.sessions.delete_for_user(user.id)
-    await uow.login_attempts.clear(user.email)
+    await uow.attempts.clear(LOGIN, user.email)
     await uow.password_resets.delete_for(user.email)
+    await uow.attempts.clear(LINK, user.email)
+
+
+async def _lock(user_id: str | None, actor: Actor, uow: UnitOfWork) -> list[User]:
+    """Yöneticileri ve değiştirilecek kullanıcıyı kilitler, yapanın yetkisine kilitten sonra yeniden bakar: beklerken yetkisi alınmış olabilir."""
+    locked = await uow.users.lock_admins_and(user_id)
+    if actor != Actor.system():
+        me = await uow.users.get(actor.user_id)
+        if me is None or not me.active:
+            raise Forbidden()
+        actor = Actor(user_id=me.id, role=me.role)
+    if not access.can_manage_users(actor):
+        raise Forbidden()
+    return locked
 
 
 async def _load(user_id: str, version: int, actor: Actor, uow: UnitOfWork) -> tuple[User, int]:
     """Değiştirilecek kullanıcı ve ondan başka kaç etkin yönetici olduğu."""
-    if not access.can_manage_users(actor):
-        raise Forbidden()
-    admins = await uow.users.lock_active_admins()
-    user = await uow.users.get(user_id, for_update=True)
+    locked = await _lock(user_id, actor, uow)
+    user = next((u for u in locked if u.id == user_id), None)
     if user is None:
         raise UserNotFound()
     if user.version != version:
         raise StaleRecord()
-    return user, sum(admin.id != user.id for admin in admins)
+    return user, sum(u.id != user.id for u in locked)  # kilitlenen diğerlerinin hepsi etkin yöneticidir

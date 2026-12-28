@@ -2,9 +2,10 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 
-import { openApp } from "../helpers";
+import { openApp, SESSIONS } from "../helpers";
 
 const LIST = "GET /members?limit=50&offset=0";
+const ALL = "GET /members?limit=100&offset=0";
 const EMPTY = { items: [], total: 0 };
 const ada = { id: "m1", user_id: "u1", email: "ada@example.com", name: "Ada", role: "sales", version: 3 };
 const bob = { id: "m2", user_id: "u2", email: "bob@example.com", name: "Bob", role: "admin", version: 1 };
@@ -32,14 +33,15 @@ test("rol değişir ve liste yenilenir", async () => {
 test("kişisi olan üye devralan seçilince çıkarılır", async () => {
   const calls = openApp("/members", "admin", {
     [LIST]: [[200, { items: [ada, bob], total: 2 }], [200, { items: [bob], total: 1 }]],
+    [ALL]: [200, { items: [ada, bob], total: 2 }],
     "GET /invitations": [200, EMPTY],
     "POST /members/m1/remove": [[409, { code: "successor_required", message: "x" }], [204]],
   });
   const row = within(await screen.findByRole("article", { name: "Ada" }));
   await userEvent.click(row.getByRole("button", { name: "Kurumdan çıkar" }));
-  await userEvent.click(row.getByRole("button", { name: "Çıkarmayı onayla" }));
+  await userEvent.click(await row.findByRole("button", { name: "Çıkarmayı onayla" }));
   expect(await row.findByRole("alert")).toHaveTextContent("Devralacak üyeyi seçin");
-  await userEvent.selectOptions(row.getByLabelText("Kişilerini devralacak üye"), "Bob");
+  await userEvent.selectOptions(row.getByLabelText("Kişilerini devralacak üye"), "Bob (bob@example.com)");
   await userEvent.click(row.getByRole("button", { name: "Çıkarmayı onayla" }));
   await screen.findByRole("article", { name: "Bob" });
   expect(screen.queryByRole("article", { name: "Ada" })).not.toBeInTheDocument();
@@ -75,4 +77,26 @@ test("hata: üyeler ve davetler yüklenemezse söyler, reddedilen davetin nedeni
   await userEvent.type(screen.getByLabelText("E-posta"), "bob@example.com");
   await userEvent.click(screen.getByRole("button", { name: "Davet gönder" }));
   expect(await screen.findByText("Bu kişi zaten üye.")).toBeInTheDocument();
+});
+
+test("sayfada tek kalan üyenin kişileri başka sayfadaki üyeye devredilir", async () => {
+  openApp("/members", "admin", {
+    [LIST]: [200, { items: [ada], total: 101 }],
+    [ALL]: [200, { items: Array.from({ length: 100 }, (_, i) => ({ ...ada, id: `x${i}`, name: `Üye ${i}` })), total: 101 }],
+    "GET /members?limit=100&offset=100": [200, { items: [bob], total: 101 }],
+    "GET /invitations": [200, EMPTY],
+  });
+  const row = within(await screen.findByRole("article", { name: "Ada" }));
+  await userEvent.click(row.getByRole("button", { name: "Kurumdan çıkar" }));
+  expect(await row.findByRole("option", { name: "Bob (bob@example.com)" })).toBeInTheDocument();
+});
+
+test("yetki alınmışsa menü de yenilenir", async () => {
+  openApp("/members", "admin", {
+    "GET /auth/session": [[200, SESSIONS.admin], [200, SESSIONS.sales]],
+    [LIST]: [403, { code: "forbidden", message: "x" }],
+    "GET /invitations": [403, { code: "forbidden", message: "x" }],
+  });
+  expect(await screen.findByText("Bu sayfayı görme yetkiniz yok.")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Üyeler" })).not.toBeInTheDocument();
 });

@@ -1,12 +1,12 @@
 """Somut nesnelerin kurulduğu tek yer. Ayarı yalnız bu dosya okur. Burada hiçbir bağlantı açılmaz."""
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config.settings import Settings
+from app.core import log
 from app.infra.database.engine import make_engine, make_session_factory
 from app.infra.database.uow import UnitOfWork
 from app.infra.email.smtp import SmtpMailer
@@ -27,7 +27,7 @@ class Runtime:
 
 def build_runtime(settings: Settings | None = None) -> Runtime:
     settings = settings or Settings()
-    logging.basicConfig(level=settings.log_level)
+    log.setup(settings.log_level)
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
     return Runtime(
@@ -35,7 +35,8 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         engine=engine,
         uow_factory=lambda: UnitOfWork(sessions),
         mailer=SmtpMailer(
-            settings.smtp_host, settings.smtp_port, settings.smtp_user, settings.smtp_password, settings.from_email
+            settings.smtp_host, settings.smtp_port, settings.smtp_user, settings.smtp_password, settings.from_email,
+            settings.smtp_ca_file,
         ),
         hasher=Argon2PasswordHasher(),
     )

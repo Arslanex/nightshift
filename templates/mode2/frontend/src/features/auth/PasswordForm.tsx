@@ -4,7 +4,8 @@ import { ApiError } from "../../api/client";
 import { Button, Card, Field } from "../../ui";
 import { changePassword } from "./api";
 
-const MIN_LENGTH = 12;
+const MIN_LENGTH = 15;
+const WEAK = `En az ${MIN_LENGTH} karakter yazın; yaygın bir parola olmasın.`;
 type Errors = { current?: string; next?: string };
 
 export function PasswordForm() {
@@ -15,7 +16,7 @@ export function PasswordForm() {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (next.length < MIN_LENGTH) return setErrors({ next: `En az ${MIN_LENGTH} karakter yazın.` });
+    if (next.length < MIN_LENGTH) return setErrors({ next: WEAK });
     setStatus("sending");
     setErrors({});
     try {
@@ -24,8 +25,9 @@ export function PasswordForm() {
       setNext("");
       setStatus("done");
     } catch (reason) {
-      const wrong = reason instanceof ApiError && reason.code === "password_wrong";
-      setErrors(wrong ? { current: "Şu anki parola hatalı." } : { next: "Parola değiştirilemedi. Yeniden deneyin." });
+      const code = reason instanceof ApiError ? reason.code : "";
+      if (code === "password_wrong") setErrors({ current: "Şu anki parola hatalı." });
+      else setErrors({ next: code === "validation_error" ? WEAK : "Parola değiştirilemedi. Yeniden deneyin." });
       setStatus("idle");
     }
   }

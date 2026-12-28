@@ -18,12 +18,15 @@ Yalnız Python standart kütüphanesi.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -34,6 +37,7 @@ TEMPLATES = PLUGIN / "templates"
 DEFAULT_MODE = "mode1"
 MODES = ("mode1", "mode2", "mode2-onprem", "mode3", "ozel")
 MAX_ATTEMPTS = 3
+NIGHT_GRACE = 1800  # süre dolunca elindeki işi bitirmesi için; sonra oturum kapatılır
 CARD_BYTES = 2048
 
 # Mimariden bağımsız: plan, durum ve mimarinin kendisi gece hiçbir projede değiştirilemez.
@@ -47,6 +51,8 @@ TOKEN_KEYS = {"color": ("bg", "surface", "text", "muted", "border", "primary", "
 
 
 # ---------------------------------------------------------------- yardımcılar
+
+_LOCKS: list = []
 
 def die(message: str, code: int = 2) -> None:
     print(message)
@@ -70,12 +76,29 @@ def root_or_die() -> Path:
 
 def sh(cmd: list[str] | str, cwd: Path, timeout: int = 1800) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout)
-        return p.returncode, (p.stdout + p.stderr).strip()
+        rc, out, err = run_group(cmd, cwd, timeout, stderr=subprocess.PIPE)
+        return rc, (out + err).strip()
     except subprocess.TimeoutExpired:
         return 124, f"zaman aşımı: {cmd}"
     except FileNotFoundError as exc:
         return 127, f"komut bulunamadı: {exc}"
+
+
+def run_group(cmd: list[str] | str, cwd: Path, timeout: float, stderr) -> tuple[int, str, str]:
+    """Komutu kendi süreç grubunda koşar. Süre dolunca veya ns kesilince torunları da kapanır; sonraki işin ağacına yazamazlar."""
+    p = subprocess.Popen(cmd, cwd=cwd, shell=isinstance(cmd, str), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=stderr, text=True, errors="replace", start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, out, err or ""
+    except BaseException:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+                p.wait(10)
+            except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                pass
+        raise
 
 
 def free_port(start: int) -> int:
@@ -112,6 +135,35 @@ def save_state(root: Path, state: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2))
     tmp.replace(path)
+
+
+def lock(root: Path, name: str, wait: float) -> None:
+    """Aynı anda iki ns durumu değiştirmesin. Kilit .git içindedir; süreç ölünce kendiliğinden düşer."""
+    path = (root / git(root, "rev-parse", "--git-path", f"nightshift-{name}.lock")).resolve()
+    if not path.parent.is_dir():
+        die("HATA: burası bir git deposu değil", 1)
+    held = path.open("a")
+    end = time.time() + wait
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _LOCKS.append(held)  # süreç boyunca açık kalır
+            return
+        except OSError:
+            if time.time() > end:
+                die("HATA: bu projede başka bir ns komutu sürüyor; bitmesini bekleyip yeniden deneyin", 1)
+            time.sleep(0.2)
+
+
+def commit(root: Path, message: str, paths: tuple[str, ...] = (), verify: bool = False) -> None:
+    """Hata RuntimeError olur. Plan ve durum commit'lerinde projenin commit kancası çalışmaz; işlerde çalışır."""
+    rc, out = sh(["git", "add", "-A", *paths], root)
+    if not rc and sh(["git", "diff", "--cached", "--quiet"], root)[0] == 0:
+        return
+    if not rc:
+        rc, out = sh(["git", "commit", "-q", *([] if verify else ["--no-verify"]), "-m", message], root)
+    if rc:
+        raise RuntimeError(tail(out, 25) or f"git commit rc={rc}")
 
 
 def parse_record(path: Path) -> dict:
@@ -168,18 +220,15 @@ def env_keys(path: Path) -> dict[str, str]:
 
 
 def matches(path: str, patterns) -> bool:
-    return any(path == p or path.startswith(p.rstrip("/") + "/") or fnmatch.fnmatch(path, p) for p in patterns)
+    return any(p in (".", "./") or path == p or path.startswith(p.rstrip("/") + "/") or fnmatch.fnmatch(path, p)
+               for p in (q.removeprefix("./") or "." for q in patterns))
 
 
 def changed_files(root: Path) -> list[str]:
-    out = subprocess.run(["git", "-c", "core.quotepath=off", "status", "--porcelain", "-uall"],
-                         cwd=root, capture_output=True, text=True).stdout  # baştaki boşluk anlamlıdır; kırpılmaz
-    files = []
-    for line in out.splitlines():
-        name = line[3:].split(" -> ")[-1].strip().strip('"')
-        if name:
-            files.append(name)
-    return files
+    """Taşınan dosyanın eski yeri de listededir. Sonu `/` olan ad, içinde ayrı bir git deposu olan dizindir."""
+    out = subprocess.run(["git", "status", "--porcelain", "-z", "-uall", "--no-renames"],
+                         cwd=root, capture_output=True, text=True, errors="surrogateescape").stdout
+    return [entry[3:] for entry in out.split("\0") if entry]
 
 
 # ---------------------------------------------------------------- mimari
@@ -225,6 +274,9 @@ def arch_problems(root: Path) -> list[str]:
         for key in ("dir", "paths", "tests_dir", "static", "full"):
             if not area.get(key):
                 problems.append(f"arch.json: areas.{name}.{key} yok")
+        inside, tests = (root / area.get("dir", ".")).resolve(), (root / area.get("tests_dir", ".")).resolve()
+        if tests != inside and inside not in tests.parents:
+            problems.append(f"arch.json: areas.{name}.tests_dir, 'dir' içinde olmalı")
         if bool(area.get("test")) != bool(area.get("test_files")):
             problems.append(f"arch.json: areas.{name}: 'test' ve 'test_files' birlikte verilir")
         if area.get("test") and "{tests}" not in area["test"]:
@@ -318,12 +370,16 @@ def cmd_arch_check(_) -> None:
             print(f"{'yakalandı' if reason is None else 'YAKALANMADI'}: {probe['rule']}")
             if reason:
                 red.append(f"{probe['rule']}: {reason}")
+    before = set(changed_files(root))
     if not red:
         for area in arch["areas"]:
             rc, out = run_full(root, area)
             print(f"{area}: tam denetim {'yeşil' if rc == 0 else 'KIRMIZI'}")
             if rc:
                 red.append(f"{area}: tam denetim kırmızı\n{tail(out, 20)}")
+        left = sorted(set(changed_files(root)) - before - set(arch["generated"]))
+        if left:
+            red.append("denetim çalışma ağacında dosya bırakıyor; .gitignore'a ekleyin: " + ", ".join(left[:10]))
     if red:
         print(f"mimari hazır değil: {len(red)} sorun")
         die("\n".join(f"- {r}" for r in red), 1)
@@ -439,8 +495,10 @@ def cmd_init(args) -> None:
         state = load_state(target)
         state["arch_checked"] = arch_hash(target)
         save_state(target, state)
-    sh(["git", "add", *([".nightshift", ".gitignore"] if own else ["-A"])], target)
-    sh(["git", "commit", "-q", "-m", f"iskelet: nightshift {mode}"], target)
+    try:
+        commit(target, f"iskelet: nightshift {mode}", (".nightshift", ".gitignore") if own else ())
+    except RuntimeError as exc:
+        die(f"HATA: ilk commit atılamadı:\n{exc}", 1)
     print("sıradaki: bu dizinde /nightshift:plan")
 
 
@@ -460,7 +518,7 @@ def copy_template(mode: str, target: Path) -> None:
 def ignore_state_files(target: Path) -> None:
     path = target / ".gitignore"
     text = path.read_text() if path.exists() else ""
-    missing = [n for n in (".nightshift/state.json", ".nightshift/report.md", ".nightshift/night.log") if n not in text.splitlines()]
+    missing = [n for n in (".env", ".nightshift/state.json", ".nightshift/report.md", ".nightshift/night.log") if n not in text.splitlines()]
     if missing:
         path.write_text(text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(missing) + "\n")
 
@@ -552,8 +610,15 @@ def plan_problems(root: Path) -> list[str]:
 
     if not jobs:
         problems.append("jobs/: hiç iş yok")
+    ids = [parse_record(p).get("id") or p.name.split("-")[0] for p in sorted((ns / "jobs").glob("*.md"))]
+    for jid in sorted({i for i in ids if ids.count(i) > 1}):
+        problems.append(f"jobs/: '{jid}' numarası birden çok işte var")
+    if git(root, "ls-files", "--", ".env"):
+        problems.append(".env depoda izleniyor; değerler commit'lenir. Önce: git rm --cached .env")
     for jid, job in jobs.items():
         name = f"jobs/{job['_path'].name}"
+        if job.get("phase") and not re.fullmatch(r"\w[\w .-]*", job["phase"]):
+            problems.append(f"{name}: phase '{job['phase']}' yalnız harf, rakam, boşluk, nokta ve tire içerebilir")
         for key in ("area", "phase", "scenario", "touches", "tests"):
             if not job.get(key):
                 problems.append(f"{name}: '{key}' alanı yok")
@@ -577,6 +642,18 @@ def plan_problems(root: Path) -> list[str]:
     for jid in jobs:
         if cyclic(jid, ()):
             problems.append(f"jobs/{jobs[jid]['_path'].name}: bağımlılık döngüsü")
+
+    # Faz, bağlı olduğu fazın kapanmasını bekler: işler döngüsüz olsa da fazlar birbirini kilitleyebilir.
+    waits_for: dict[str, set[str]] = {}
+    for job in jobs.values():
+        waits_for.setdefault(job.get("phase", ""), set()).update(
+            jobs[d].get("phase", "") for d in items(job.get("depends")) if d in jobs and jobs[d].get("phase") != job.get("phase"))
+    open_phases = dict(waits_for)
+    while free := [p for p, deps in open_phases.items() if not deps & set(open_phases)]:
+        for phase in free:
+            del open_phases[phase]
+    if open_phases:
+        problems.append(f"jobs/: fazlar birbirini bekliyor, hiçbiri başlayamaz: {', '.join(open_phases)}")
 
     example = env_keys(root / ".env.example")
     env_md = (ns / "env.md").read_text() if (ns / "env.md").exists() else ""
@@ -618,19 +695,40 @@ def cmd_approve(_) -> None:
     root = root_or_die()
     if plan_problems(root):
         die("HATA: plan eksik; önce ns plan-check yeşil olmalı", 1)
-    state = load_state(root)
+    state, jobs = load_state(root), load_jobs(root)
     if (root / ".nightshift/arch").is_dir() and state.get("arch_checked") != arch_hash(root):
         die("HATA: mimari dosyaları değişti veya hiç denenmedi; önce: ns arch-check", 1)
-    state["approved"] = True
-    state["approved_at"] = time.strftime("%Y-%m-%d %H:%M")
-    save_state(root, state)
+    if state.get("active"):
+        die(f"HATA: {state['active']} işi yarım; onay onu plan diye commit'lerdi. Sürdürmek için /nightshift:run, "
+            f"bırakmak için: ns block {state['active']} <neden>", 1)
     rc, out = regenerate(root)  # planda değişen görünüm değerleri tokens.css'e işlenir
     if rc:
         die("HATA: üretilen dosyalar yenilenemedi:\n" + tail(out, 20), 1)
     sync_site_name(root)
-    sh(["git", "add", "-A"], root)  # plan aşamasında değişen her şey (.env.example dahil) gece başlamadan commit'lenir
-    sh(["git", "commit", "-q", "-m", "plan: onaylandı"], root)
+    try:
+        commit(root, "plan: onaylandı")  # plan aşamasında değişen her şey (.env.example dahil) gece başlamadan commit'lenir
+    except RuntimeError as exc:
+        die(f"HATA: plan commit'lenemedi, onay kaydedilmedi:\n{exc}", 1)
+    again = reopen(state, jobs)
+    for key in ("branch", "base", "base_sha", "started", "deadline", "night_error", "stashed"):
+        state.pop(key, None)  # her onay yeni bir gecedir: yeni dal, yeni süre
+    state.update(approved=True, approved_at=time.strftime("%Y-%m-%d %H:%M"))
+    save_state(root, state)
+    if again:
+        print("yeniden denenecek: " + ", ".join(again))
     print("onay kaydedildi. Gece için: /nightshift:run  veya  ns night")
+
+
+def reopen(state: dict, jobs: dict[str, dict]) -> list[str]:
+    """Bir gece içinde durum yalnız ileri gider. Kişinin yeni onayı bitmeyen işleri ve kapanmış fazlarını yeniden açar."""
+    again = [jid for jid in jobs if job_state(state, jid)["status"] in ("engelli", "atlandı", "kişiyi bekliyor")]
+    for jid in again:
+        state["jobs"][jid] = {"status": "bekliyor", "attempts": 0}
+    for phase in phases_in_order(jobs):
+        waiting = any(j.get("phase") == phase and job_state(state, j["id"])["status"] == "bekliyor" for j in jobs.values())
+        if waiting or phase_state(state, phase)["status"] == "kırmızı":
+            state["phases"][phase] = {"status": "açık", "round": 0}
+    return again
 
 
 # ---------------------------------------------------------------- sıra
@@ -688,19 +786,29 @@ def cmd_next(_) -> None:
         die("STOP: süre tavanı doldu. Rapor için: ns report", 0)
 
     if not state.get("branch"):
-        dirty = [f for f in changed_files(root)]
+        dirty = changed_files(root)
         if dirty:
             die("STOP: çalışma ağacı temiz değil; gece başlamaz:\n" + "\n".join(dirty[:10]), 1)
-        branch = f"nightshift/{time.strftime('%Y-%m-%d-%H%M')}"
-        base = git(root, "branch", "--show-current")
+        name = branch = f"nightshift/{time.strftime('%Y-%m-%d-%H%M')}"
+        for n in range(2, 100):  # aynı dakikada ikinci onay
+            if not git(root, "branch", "--list", branch):
+                break
+            branch = f"{name}-{n}"
+        base, sha = git(root, "branch", "--show-current"), git(root, "rev-parse", "HEAD")
         rc, out = sh(["git", "switch", "-c", branch], root)
         if rc:
             die(f"STOP: dal açılamadı: {out}", 1)
-        state.update(branch=branch, base=base, started=time.time())
+        state.update(branch=branch, base=base, base_sha=sha, started=time.time())
+        save_state(root, state)
+    on_branch(root, state)
+    recover(root, state, jobs)
+    if not state.get("active"):
+        set_aside(root, state)
 
     settle(root, state, jobs)
     active = state.get("active")
     if active and job_state(state, active)["status"] == "yazılıyor":
+        job_state(state, active).setdefault("start", git(root, "rev-parse", "HEAD"))
         save_state(root, state)
         return print_job(root, jobs[active], state)
 
@@ -711,7 +819,7 @@ def cmd_next(_) -> None:
         members = [j for j in jobs.values() if j.get("phase") == phase]
         for job in members:
             if job_state(state, job["id"])["status"] == "bekliyor" and runnable(state, jobs, job):
-                job_state(state, job["id"])["status"] = "yazılıyor"
+                job_state(state, job["id"]).update(status="yazılıyor", start=git(root, "rev-parse", "HEAD"))
                 state["active"] = job["id"]
                 save_state(root, state)
                 return print_job(root, job, state)
@@ -726,6 +834,44 @@ def cmd_next(_) -> None:
     state.pop("active", None)
     save_state(root, state)
     print("DONE: koşacak iş kalmadı.\nsıradaki: ns report")
+
+
+def on_branch(root: Path, state: dict) -> None:
+    now = git(root, "branch", "--show-current")
+    if state.get("branch") and now != state["branch"]:
+        die(f"STOP: iş dalı {state['branch']}, şu an {now or 'dal dışı'} açık; işler oraya yazılmaz.\n"
+            f"Sürdürmek için: git switch {state['branch']}. O dal birleştirildiyse yeni gece için: ns approve", 1)
+
+
+def recover(root: Path, state: dict, jobs: dict[str, dict]) -> None:
+    """Commit atıldıktan sonra, durum yazılmadan kesilmişse iş bitmiş sayılır."""
+    js = job_state(state, state["active"]) if state.get("active") in jobs else {}
+    if js.get("status") == "yazılıyor" and js.get("tree") and js["tree"] == git(root, "rev-parse", "HEAD^{tree}") \
+            and js.get("start") == git(root, "rev-parse", "HEAD~1"):
+        close_job(root, state, js)
+
+
+def close_job(root: Path, state: dict, js: dict) -> None:
+    head = git(root, "rev-parse", "HEAD")
+    js.update(status="bitti", commit="" if head == js.get("start") else git(root, "rev-parse", "--short", "HEAD"), finished=time.time())
+    js.pop("tree", None)
+    state.pop("active", None)
+    save_state(root, state)
+
+
+def set_aside(root: Path, state: dict) -> None:
+    """Etkin iş yokken ağaçta duran değişiklik kimsenin işi değildir. Silinmez: gece stash'e konur, kişi başındayken durulur."""
+    dirty = changed_files(root)
+    if not dirty:
+        return
+    listed = "\n".join(dirty[:10])
+    if not state.get("deadline"):
+        die(f"STOP: çalışma ağacında hiçbir işe ait olmayan değişiklik var; commit'leyin veya kaldırın:\n{listed}", 1)
+    rc, out = sh(["git", "stash", "push", "-q", "-u", "-m", "nightshift: sahipsiz değişiklik"], root)
+    if rc or changed_files(root):
+        die(f"STOP: sahipsiz değişiklik kenara konamadı ({tail(out, 5)}):\n{listed}", 1)
+    state.setdefault("stashed", []).extend(dirty)
+    save_state(root, state)
 
 
 def print_job(root: Path, job: dict, state: dict) -> None:
@@ -808,9 +954,15 @@ def run_full(root: Path, area: str) -> tuple[int, str]:
     return sh(load_arch(root)["areas"][area]["full"], root)
 
 
-def revert(root: Path) -> None:
-    sh(["git", "reset", "-q", "--hard", "HEAD"], root)
-    sh(["git", "clean", "-fdq"], root)
+def revert(root: Path, state: dict, js: dict) -> str:
+    """İşin başladığı commit'e döner; ajanın attığı commit'ler de gider. Boş metin: ağaç temiz."""
+    start, out = js.get("start") or "HEAD", ""
+    if state.get("branch") and git(root, "branch", "--show-current") != state["branch"]:
+        out += sh(["git", "switch", "-q", "--discard-changes", state["branch"]], root)[1]
+    out += sh(["git", "reset", "-q", "--hard", start], root)[1]
+    out += sh(["git", "clean", "-ffdq"], root)[1]
+    left = changed_files(root)
+    return f"GERİ ALINAMADI ({tail(out, 5)}): {', '.join(left[:10])}" if left or out else ""
 
 
 def add_note(job: dict, title: str, text: str) -> None:
@@ -819,6 +971,7 @@ def add_note(job: dict, title: str, text: str) -> None:
 
 
 def new_job(root: Path, jobs: dict[str, dict], slug: str, head: dict, body: str) -> str:
+    slug = re.sub(r"[^\w.-]+", "-", slug)
     jid = f"{max((int(j) for j in jobs if j.isdigit()), default=0) + 1:02d}"
     lines = [f"id: {jid}", *(f"{k}: {v}" for k, v in head.items())]
     (root / ".nightshift" / "jobs" / f"{jid}-{slug}.md").write_text("\n".join(lines) + "\n\n" + body.strip() + "\n")
@@ -830,15 +983,23 @@ def cmd_done(args) -> None:
     state, jobs = load_state(root), load_jobs(root)
     job = jobs.get(args.id) or die(f"HATA: {args.id} diye bir iş yok")
     js = job_state(state, job["id"])
-    if js["status"] != "yazılıyor":
+    if js["status"] != "yazılıyor" or state.get("active") != job["id"]:
         die(f"HATA: {job['id']} işi '{js['status']}' durumunda; önce ns next", 1)
+    on_branch(root, state)
+    start = js.setdefault("start", git(root, "rev-parse", "HEAD"))
+    if git(root, "rev-parse", "HEAD") != start:  # ajanın kendi attığı commit'ler de denetlenir ve işin tek commit'ine girer
+        rc, out = sh(["git", "reset", "-q", "--soft", start], root)
+        if rc:
+            die(f"STOP: işin başladığı commit'e dönülemedi: {out}", 1)
 
     arch, red = load_arch(root), []
     files = changed_files(root)  # ajanın değiştirdikleri; ns'in üretecekleri bundan sonra gelir
     scope = scope_of(arch, job)
     for f in files:
         reason = protected_reason(arch, f)
-        if reason:
+        if f.endswith("/"):
+            red.append(f"KAPSAM: {f} → içinde ayrı bir git deposu var; dosyaları commit'e girmez. .git dizinini kaldır")
+        elif reason:
             red.append(f"KAPSAM: {f} → {reason}")
         elif not matches(f, scope):
             red.append(f"KAPSAM: {f} → işin yazma alanı dışında (touches: {job.get('touches')})")
@@ -853,7 +1014,7 @@ def cmd_done(args) -> None:
                 red.append(f"TEST: {f} koşulmaz; doğru ad: {a.get('test_hint') or a['test_files']}")
     if wants_tests and not collected:
         red.append(f"TEST: bu iş test yazmadı. Beklenen: {job.get('tests')}")
-    if not files:
+    if not files and job.get("scenario") != "düzeltme":  # inceleyicinin bulgusu yersizse düzeltme işi boş kapanabilir
         red.append("BOŞ: hiçbir dosya değişmedi")
 
     notes: list[str] = []
@@ -879,21 +1040,7 @@ def cmd_done(args) -> None:
         if rc:
             notes.append(tail(out, 20))
 
-    if red:
-        if regenerated:  # ns'in yazdığı ağaçta kalırsa sonraki deneme onu yazarın değişikliği sanır
-            for path in arch["generated"]:
-                sh(["git", "checkout", "-q", "HEAD", "--", path], root)
-        js["attempts"] += 1
-        if js["attempts"] >= MAX_ATTEMPTS:
-            revert(root)
-            js.update(status="engelli", reason=f"{MAX_ATTEMPTS} denemede geçmedi: {red[0].splitlines()[0]}")
-            state.pop("active", None)
-            save_state(root, state)
-            die(f"BLOCKED {job['id']}: {MAX_ATTEMPTS} denemede geçmedi; değişiklik geri alındı. Raporunu ver ve dur.\n\n" + "\n\n".join(red), 1)
-        save_state(root, state)
-        die(f"RED {job['id']} (deneme {js['attempts']}/{MAX_ATTEMPTS}). Yalnız aşağıdakileri düzelt, sonra yeniden: ns done {job['id']}\n\n" + "\n\n".join(red), 1)
-
-    if notes:  # yenilenen tipler ön yüzü kırdı: arka uç işi engellenmez, düzeltme ön yüze yazılır
+    if not red and notes:  # yenilenen tipler ön yüzü kırdı: arka uç işi engellenmez, düzeltme ön yüze yazılır
         text = f"Üretilen tipler değişti ve {consumer} alanında şu dosyalar kırıldı; bu işte düzelt:\n\n```\n" + notes[0] + "\n```"
         target = next((j for j in jobs.values() if j.get("phase") == job.get("phase") and consumer in items(j.get("area"))
                        and job_state(state, j["id"])["status"] == "bekliyor"), None)
@@ -906,25 +1053,48 @@ def cmd_done(args) -> None:
                            "touches": ", ".join(arch["areas"][consumer]["paths"]), "tests": "yok"}, "## Amaç\n\n" + text)
             print(f"not: {consumer} tipleri kırıldı; düzeltme işi açıldı: {fix}")
 
-    sh(["git", "add", "-A"], root)
-    rc, out = sh(["git", "commit", "-q", "-m", f"{job['id']}: {job['title']}"], root)
-    if rc:
-        die(f"HATA: commit atılamadı:\n{out}", 1)
-    js.update(status="bitti", commit=git(root, "rev-parse", "--short", "HEAD"), finished=time.time())
-    state.pop("active", None)
-    save_state(root, state)
-    print(f"GREEN {job['id']} commit {js['commit']}. Beş satırlık raporunu ver ve dur.")
+    if not red and changed_files(root):
+        try:
+            sh(["git", "add", "-A"], root)
+            js["tree"] = git(root, "write-tree")
+            save_state(root, state)
+            commit(root, f"{job['id']}: {job['title']}", verify=True)
+        except RuntimeError as exc:
+            red.append(f"COMMIT: atılamadı (projenin commit kancası olabilir)\n{exc}")
+            js.pop("tree", None)
+            sh(["git", "reset", "-q"], root)
+            sh(["git", "checkout", "-q", "HEAD", "--", ".nightshift/jobs"], root)  # yukarıda yazılan not veya düzeltme işi
+            sh(["git", "clean", "-fdq", "--", ".nightshift/jobs"], root)
+
+    if red:
+        if regenerated:  # ns'in yazdığı ağaçta kalırsa sonraki deneme onu yazarın değişikliği sanır
+            for path in arch["generated"]:
+                sh(["git", "checkout", "-q", "HEAD", "--", path], root)
+        js["attempts"] += 1
+        if js["attempts"] >= MAX_ATTEMPTS:
+            left = revert(root, state, js)
+            js.update(status="engelli", reason=f"{MAX_ATTEMPTS} denemede geçmedi: {red[0].splitlines()[0]}")
+            state.pop("active", None)
+            save_state(root, state)
+            die(f"BLOCKED {job['id']}: {MAX_ATTEMPTS} denemede geçmedi; {left or 'değişiklik geri alındı'}. Raporunu ver ve dur.\n\n" + "\n\n".join(red), 1)
+        save_state(root, state)
+        die(f"RED {job['id']} (deneme {js['attempts']}/{MAX_ATTEMPTS}). Yalnız aşağıdakileri düzelt, sonra yeniden: ns done {job['id']}\n\n" + "\n\n".join(red), 1)
+
+    close_job(root, state, js)
+    print(f"GREEN {job['id']} {'commit ' + js['commit'] if js['commit'] else 'değişiklik gerekmedi'}. Beş satırlık raporunu ver ve dur.")
 
 
 def cmd_block(args) -> None:
     root = root_or_die()
     state = load_state(root)
+    if state.get("active") != args.id or job_state(state, args.id)["status"] != "yazılıyor":
+        die(f"HATA: {args.id} etkin iş değil (etkin: {state.get('active', 'yok')}); hiçbir şey değiştirilmedi", 1)
     js = job_state(state, args.id)
-    revert(root)
+    left = revert(root, state, js)
     js.update(status="engelli", reason=args.reason)
     state.pop("active", None)
     save_state(root, state)
-    print(f"BLOCKED {args.id}: değişiklik geri alındı. sıradaki: ns next")
+    print(f"BLOCKED {args.id}: {left or 'değişiklik geri alındı'}. sıradaki: ns next")
 
 
 # ---------------------------------------------------------------- faz sonu kapısı
@@ -937,6 +1107,7 @@ def cmd_phase(args) -> None:
     if not members:
         die(f"HATA: {phase} diye bir faz yok")
     ps = phase_state(state, phase)
+    on_branch(root, state)
     if ps["status"] != "açık":
         die(f"faz zaten kapalı: {ps['status']}", 0)
     if any(job_state(state, j["id"])["status"] in ("bekliyor", "yazılıyor") for j in members):
@@ -958,8 +1129,7 @@ def cmd_phase(args) -> None:
                        "touches": ", ".join(p for a in areas for p in load_arch(root)["areas"][a]["paths"]), "tests": "yok"},
                       "## Amaç\n\nFaz sonu denetimi kırmızı. Yalnız aşağıdakileri düzelt; yeni özellik ekleme.\n\n" + "\n\n".join(red))
         ps["fix"] = fix
-        sh(["git", "add", "-A", ".nightshift"], root)
-        sh(["git", "commit", "-q", "-m", f"{phase}: düzeltme işi açıldı"], root)
+        commit(root, f"{phase}: düzeltme işi açıldı", (".nightshift",))
         save_state(root, state)
         return print(f"FIX {fix}: faz sonu denetimi kırmızı; tek düzeltme işi açıldı.\nsıradaki: ns next")
 
@@ -972,7 +1142,7 @@ def cmd_phase(args) -> None:
     if "findings" not in ps and not args.no_review:
         ps["awaiting_review"] = True
         save_state(root, state)
-        base = git(root, "merge-base", "HEAD", state.get("base") or "main") or "HEAD~1"
+        base = state.get("base_sha") or git(root, "merge-base", "HEAD", state.get("base") or "main")
         commits = " ".join(job_state(state, j["id"]).get("commit", "") for j in members)
         return print(f"REVIEW {phase}: makine denetimi yeşil.\ncommit'ler: {commits}\ntaban: {base}\n"
                      f"sıradaki: inceleyici ajanı bu fazla başlat; sonra bulgu yoksa `ns review {phase} yok`, varsa bulguları stdin ile `ns review {phase} -`")
@@ -987,8 +1157,8 @@ def cmd_phase(args) -> None:
 def cmd_review(args) -> None:
     root = root_or_die()
     state, jobs = load_state(root), load_jobs(root)
-    phase, ps = args.phase, phase_state(load_state(root), args.phase)
-    ps = phase_state(state, phase)
+    phase, ps = args.phase, phase_state(state, args.phase)
+    on_branch(root, state)
     if not ps.get("awaiting_review"):
         die(f"HATA: {phase} fazı inceleme beklemiyor", 1)
     ps.pop("awaiting_review", None)
@@ -1004,8 +1174,7 @@ def cmd_review(args) -> None:
                    "touches": ", ".join(p for a in areas for p in load_arch(root)["areas"][a]["paths"]), "tests": "yok"},
                   "## Amaç\n\nİnceleyicinin bulguları. Her bulguyu düzelt veya neden düzeltmediğini raporla; yeni özellik ekleme.\n\n" + findings)
     ps.update(findings=findings, fix=fix)
-    sh(["git", "add", "-A", ".nightshift"], root)
-    sh(["git", "commit", "-q", "-m", f"{phase}: inceleme bulguları düzeltme işine verildi"], root)
+    commit(root, f"{phase}: inceleme bulguları düzeltme işine verildi", (".nightshift",))
     save_state(root, state)
     print(f"FIX {fix}: bulgular tek düzeltme işine yazıldı. İkinci inceleme yapılmaz.\nsıradaki: ns next")
 
@@ -1018,7 +1187,8 @@ def cmd_report(_) -> None:
     settle(root, state, jobs)
     count = lambda s: sum(1 for j in jobs if job_state(state, j)["status"] == s)  # noqa: E731
     lines = [f"# Gece raporu — {time.strftime('%Y-%m-%d %H:%M')}", "",
-             f"Dal: `{state.get('branch', 'açılmadı')}`. Ana dala ve uzak depoya hiçbir şey yazılmadı; dağıtım yapılmadı.", "",
+             *([f"**Gece yarıda kesildi:** {state['night_error']}", ""] if state.get("night_error") else []),
+             f"Dal: `{state.get('branch', 'açılmadı')}`. Ana dala iş, uzak depoya hiçbir şey yazılmadı; dağıtım yapılmadı.", "",
              f"**{count('bitti')} iş bitti, {count('engelli')} engelli, {count('atlandı')} atlandı, "
              f"{count('kişiyi bekliyor')} sizi bekliyor, {count('bekliyor') + count('yazılıyor')} başlamadı.**"]
     if state.get("started"):
@@ -1038,6 +1208,9 @@ def cmd_report(_) -> None:
     waiting = [(j, job_state(state, j["id"])) for j in jobs.values() if job_state(state, j["id"])["status"] == "kişiyi bekliyor"]
     if waiting:
         lines += ["", "## Sizi bekleyenler", ""] + [f"- {j['id']} {j['title']}: {js['reason']} (kök `.env`)" for j, js in waiting]
+    if state.get("stashed"):
+        lines += ["", "## Kenara konan değişiklikler", "", "Hiçbir işe ait olmayan bu dosyalar silinmedi; `git stash list` içinde duruyor:",
+                  "", *(f"- {f}" for f in state["stashed"][:20])]
     arch = load_arch(root)
     sources = [p for a in arch["areas"].values() for p in a.get("src", a["paths"])]
     shortcuts = sh("grep -rn --exclude-dir=node_modules --exclude-dir=.venv 'shortcut:' "
@@ -1056,22 +1229,44 @@ def cmd_night(args) -> None:
     state = load_state(root)
     if not state["approved"]:
         die("HATA: plan onaylanmadı. Önce /nightshift:plan", 1)
+    if not shutil.which("claude"):
+        die("HATA: `claude` komutu bulunamadı", 1)
+    lock(root, "night", 0)
+    if not state.get("active") and changed_files(root):
+        die("HATA: çalışma ağacı temiz değil; önce commit'leyin:\n" + "\n".join(changed_files(root)[:10]), 1)
     state["deadline"] = time.time() + args.hours * 3600
+    state.pop("night_error", None)
     save_state(root, state)
     cmd = ["claude", "-p", "/nightshift:run", "--plugin-dir", str(PLUGIN), "--permission-mode", "auto",
            "--output-format", "json", "--max-budget-usd", str(args.budget)]
-    print(f"gece başladı: en çok {args.hours} saat, {args.budget} dolar. Günlük: .nightshift/night.log")
+    print(f"gece başladı: en çok {args.hours} saat, {args.budget} dolar. Günlük: .nightshift/night.log", flush=True)
+    rc, out, error, result = 1, "", "", {}
     with (root / ".nightshift" / "night.log").open("w") as log:
-        p = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True)
-        log.write(p.stdout)
-    state = load_state(root)
+        try:
+            rc, out, _ = run_group(cmd, root, args.hours * 3600 + NIGHT_GRACE, stderr=log)
+        except subprocess.TimeoutExpired:
+            error = f"oturum süre tavanından {NIGHT_GRACE // 60} dakika sonra hâlâ sürüyordu; kapatıldı"
+        except (KeyboardInterrupt, SystemExit):
+            error = "dışarıdan durduruldu"
+        log.write(out)
     try:
-        result = json.loads(p.stdout)
-        state.update(cost_usd=result.get("total_cost_usd"), turns=result.get("num_turns"), night_result=result.get("subtype"))
+        parsed = json.loads(out)
+        result = parsed if isinstance(parsed, dict) else {}
     except ValueError:
-        state["night_result"] = f"çıktı okunamadı (rc={p.returncode})"
+        pass
+    if not error and (rc or not result or result.get("is_error") or result.get("subtype") != "success"):
+        detail = str(result.get("result") or "").strip()[:300]
+        error = f"{result.get('subtype') or 'çıktı okunamadı'} (rc={rc}). {detail or 'Ayrıntı: .nightshift/night.log'}"
+    lock(root, "state", 60)
+    state = load_state(root)
+    state.pop("deadline", None)
+    state.update(cost_usd=result.get("total_cost_usd"), turns=result.get("num_turns"), night_result=result.get("subtype"))
+    if error:
+        state["night_error"] = error
     save_state(root, state)
     cmd_report(args)
+    if error:
+        sys.exit(1)
 
 
 def required_links(root: Path, job: dict) -> list[str]:
@@ -1134,10 +1329,17 @@ def main() -> None:
     p = sub.add_parser("brief"); p.add_argument("id"); p.set_defaults(fn=cmd_brief)
     sub.add_parser("current").set_defaults(fn=cmd_current)
     args = parser.parse_args()
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # koşan alt komutlar da kapansın
+        if signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, lambda *_: sys.exit(143))
     try:
+        if args.cmd in ("arch-check", "approve", "next", "done", "phase", "review", "block"):
+            lock(root_or_die(), "state", 60)
         args.fn(args)
     except ArchError as exc:
         die(f"HATA: {exc}")
+    except RuntimeError as exc:
+        die(f"STOP: commit atılamadı; gece süremez:\n{exc}", 1)
 
 
 if __name__ == "__main__":

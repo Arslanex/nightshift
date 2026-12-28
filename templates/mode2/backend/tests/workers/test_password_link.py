@@ -59,6 +59,7 @@ async def test_ayni_adrese_art_arda_tek_eposta_gider(forgot, make_user, client, 
     assert await db("SELECT count(*) FROM jobs") == [(1,)]
     await forgot("ada@example.com")
     await db("UPDATE password_resets SET requested_at = now() - interval '6 minutes'")
+    await db("UPDATE attempts SET resets_at = now()")
     assert await forgot("ada@example.com")
 
 
@@ -66,6 +67,7 @@ async def test_suresi_dolan_kapali_hesabin_ve_eski_baglanti_gecersizdir(forgot, 
     await make_user("sales", "ada@example.com")
     old = await forgot("ada@example.com")
     await db("UPDATE password_resets SET requested_at = now() - interval '61 minutes'")
+    await db("UPDATE attempts SET resets_at = now()")
     assert (await _reset(client, old)).status_code == 422
     token = await forgot("ada@example.com")
     assert (await _reset(client, old)).status_code == 422
@@ -113,3 +115,22 @@ async def test_tekrar_gelen_is_ikinci_eposta_gondermez_hata_olursa_gonderir(runt
     assert len(mailer.sent) == 1
     with pytest.raises(Forbidden):
         await send(mailer, Actor("x", "admin"))
+
+
+async def test_yeni_istek_eldeki_baglantiyi_dusurmez_biri_kullanilinca_hepsi_biter(forgot, make_user, client, db):
+    await make_user("sales", "ada@example.com")
+    first = await forgot("ada@example.com")
+    await db("UPDATE attempts SET resets_at = now()")
+    second = await forgot("ada@example.com")
+    assert first != second
+    assert (await _reset(client, first)).status_code == 204
+    assert (await _reset(client, second)).status_code == 422
+
+
+async def test_baglanti_tarayicidaki_oturumu_kapatir_ve_hemen_yeniden_istenebilir(forgot, sign_in, make_user, db):
+    other = await sign_in("admin")
+    await make_user("sales", "ada@example.com")
+    r = await _reset(other, await forgot("ada@example.com"))
+    assert r.status_code == 204 and "__Host-session=" in r.headers["set-cookie"]
+    assert await db("SELECT * FROM sessions") == []
+    assert await forgot("ada@example.com") is not None

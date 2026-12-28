@@ -53,7 +53,7 @@ function Guarded() {
       { to: "/account", label: "Hesabım" },
     ];
     return (
-      <Routes>
+      <Routes key={state.session.user_id}>
         <Route element={<Shell layout="ust-gezinme" nav={nav} />}>
           <Route path="/account" element={<AccountPage />} />
           <Route path="*" element={<TenantListPage />} />
@@ -68,10 +68,10 @@ function Guarded() {
     { to: "/tenants", label: tenant.name },
     { to: "/account", label: "Hesabım" },
   ];
-  // Rota → sayfa. Yerleşimi sayfa değil, bu dosya seçer. Kurum değişince (key) açık sayfa baştan kurulur;
-  // önceki kurumun verisi ekranda kalmaz.
+  // Rota → sayfa. Yerleşimi sayfa değil, bu dosya seçer. Kişi veya kurum değişince (key) açık sayfa baştan kurulur;
+  // öncekinin verisi ekranda kalmaz.
   return (
-    <Routes key={tenant.id}>
+    <Routes key={`${state.session.user_id}:${tenant.id}`}>
       <Route element={<Shell layout="yan-menu" nav={nav} />}>
         <Route path="/" element={<ContactListPage />} />
         <Route path="/contacts/:id" element={<ContactDetailPage />} />

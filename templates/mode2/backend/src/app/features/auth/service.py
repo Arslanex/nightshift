@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import timedelta
 
@@ -6,12 +7,15 @@ from app.core.clock import utcnow
 from app.core.errors import AppError, Forbidden, Unauthorized
 from app.core.ids import new_id
 from app.domain import access
+from app.domain.attempt import LINK, LOGIN, PASSWORD, TooManyAttempts
 from app.domain.job import Job, JobKind
-from app.domain.password_reset import VALID_FOR, ResetLinkInvalid
+from app.domain.password_reset import VALID_FOR, PasswordReset, ResetLinkInvalid
 from app.domain.user import Session, User, token_hash
 from app.features.auth.schema import ChangePasswordIn, ForgotPasswordIn, LoginIn, ResetByLinkIn, SessionOut
 from app.infra.database.uow import UnitOfWork
 from app.ports import Mailer, PasswordHasher
+
+log = logging.getLogger("auth")
 
 
 class LoginInvalid(AppError):
@@ -28,13 +32,19 @@ class PasswordWrong(AppError):
     message = "Şu anki parola hatalı."
 
 
-async def login(data: LoginIn, uow: UnitOfWork, hasher: PasswordHasher, session_hours: int) -> tuple[str, SessionOut]:
-    """Oturum belirtecini ve oturum bilgisini döner. Belirteç yalnız burada düz metindir."""
+async def login(
+    data: LoginIn, old_token: str | None, uow: UnitOfWork, hasher: PasswordHasher, session_hours: int
+) -> tuple[str, SessionOut]:
+    """Oturum belirtecini ve oturum bilgisini döner. Belirteç yalnız burada düz metindir.
+
+    `old_token`: tarayıcıda duran önceki oturum. Çerezi değişeceği için çıkışla kapatılamazdı; burada biter.
+    """
     async with uow:
-        attempt = await uow.login_attempts.register(data.email, utcnow())
+        allowed = await uow.attempts.register(LOGIN, data.email, utcnow())
         user = await uow.users.get_by_email(data.email)
         await uow.commit()
-    attempt.ensure_allowed()
+    if not allowed:
+        raise TooManyAttempts()
     if not await hasher.verify(data.password, user.password_hash if user else None) or user is None:
         raise LoginInvalid()
 
@@ -44,11 +54,13 @@ async def login(data: LoginIn, uow: UnitOfWork, hasher: PasswordHasher, session_
         current = await uow.users.get(user.id, for_update=True)
         if current is None or not current.active or current.password_hash != user.password_hash:
             raise LoginInvalid()
-        await uow.login_attempts.clear(data.email)
+        await uow.attempts.clear(LOGIN, data.email)
+        await uow.sessions.delete_token(token_hash(old_token or ""))
         uow.sessions.add(
             Session(token_hash=token_hash(token), user_id=user.id, expires_at=now + timedelta(hours=session_hours))
         )
         await uow.commit()
+    log.info("giriş yapıldı: %s", user.id)
     return token, _session_out(current)
 
 
@@ -80,7 +92,11 @@ async def change_password(
 ) -> None:
     """Kullanıcı kendi parolasını değiştirir; diğer bütün oturumları kapanır."""
     async with uow:
+        allowed = await uow.attempts.register(PASSWORD, actor.user_id, utcnow())
         user = await uow.users.get(actor.user_id)
+        await uow.commit()
+    if not allowed:
+        raise TooManyAttempts()
     if user is None or not await hasher.verify(data.current_password, user.password_hash):
         raise PasswordWrong()
     hashed = await hasher.hash(data.new_password)
@@ -89,16 +105,20 @@ async def change_password(
         if current_user is None or current_user.password_hash != user.password_hash:
             raise PasswordWrong()
         current_user.password_hash = hashed
+        await uow.attempts.clear(PASSWORD, actor.user_id)
         await uow.sessions.delete_for_user(actor.user_id, keep=token_hash(token))
         await uow.password_resets.delete_for(current_user.email)
+        await uow.attempts.clear(LINK, current_user.email)
         await uow.commit()
+    log.info("parola değişti: %s", actor.user_id)
 
 
 async def forgot_password(data: ForgotPasswordIn, uow: UnitOfWork) -> None:
     """Adres kayıtlı olsun olmasın aynı işi yapar ve aynı cevabı verir; kim olduğuna worker bakar."""
     now, reset_id = utcnow(), new_id()
     async with uow:
-        if await uow.password_resets.request(data.email, reset_id, now):
+        if await uow.attempts.register(LINK, data.email, now):
+            uow.password_resets.add(PasswordReset(id=reset_id, email=data.email, requested_at=now))
             uow.jobs.add(Job(id=new_id(), kind=JobKind.PASSWORD_LINK, payload={"reset_id": reset_id}, run_at=now))
         await uow.commit()
 
@@ -133,8 +153,8 @@ async def send_password_link(reset_id: str, actor: Actor, uow: UnitOfWork, maile
             await uow.commit()
 
 
-async def reset_by_link(data: ResetByLinkIn, uow: UnitOfWork, hasher: PasswordHasher) -> None:
-    """Bağlantı bir kez kullanılır; bütün oturumlar kapanır."""
+async def reset_by_link(data: ResetByLinkIn, old_token: str | None, uow: UnitOfWork, hasher: PasswordHasher) -> None:
+    """Bağlantı bir kez kullanılır; kişinin bütün oturumları ve bu tarayıcıda açık olan oturum kapanır."""
     hashed_token = token_hash(data.token)
     async with uow:
         await _load_by_link(hashed_token, uow)  # geçersiz bağlantı için parola özeti hesaplanmaz
@@ -143,9 +163,12 @@ async def reset_by_link(data: ResetByLinkIn, uow: UnitOfWork, hasher: PasswordHa
         user = await _load_by_link(hashed_token, uow)
         user.password_hash = password_hash
         await uow.sessions.delete_for_user(user.id)
-        await uow.login_attempts.clear(user.email)
+        await uow.attempts.clear(LOGIN, user.email)
         await uow.password_resets.delete_for(user.email)
+        await uow.attempts.clear(LINK, user.email)  # yanlış yazdıysa hemen yeniden isteyebilir
+        await uow.sessions.delete_token(token_hash(old_token or ""))
         await uow.commit()
+    log.info("parola bağlantıyla yenilendi: %s", user.id)
 
 
 async def _load_by_link(hashed_token: str, uow: UnitOfWork) -> User:
@@ -164,7 +187,7 @@ async def delete_expired(actor: Actor, uow: UnitOfWork) -> None:
     now = utcnow()
     async with uow:
         await uow.sessions.delete_expired(now)
-        await uow.login_attempts.delete_expired(now)
+        await uow.attempts.delete_expired(now)
         await uow.password_resets.delete_expired(now)
         await uow.commit()
 

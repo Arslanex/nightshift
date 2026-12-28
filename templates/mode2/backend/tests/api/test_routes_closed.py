@@ -6,10 +6,11 @@ from app.interface.http.deps import OPEN_ROUTES
 async def test_acik_uc_listesi_disindaki_her_uc_oturumsuz_401_doner(app, client):
     routes = {(m.upper(), p) for p, item in app.openapi()["paths"].items() for m in item}
     # Açık uç eklemek bilinçli karardır.
-    assert OPEN_ROUTES == {("POST", f"/auth/{name}") for name in ("login", "forgot-password", "reset-password")}
-    assert OPEN_ROUTES < routes
+    posts = {("POST", f"/auth/{name}") for name in ("login", "forgot-password", "reset-password")}
+    assert OPEN_ROUTES == posts | {("GET", "/health")}  # /health şemada görünmez
+    assert posts < routes
     for method, path in sorted(routes - OPEN_ROUTES):
-        for cookies in ({}, {"Cookie": "session=yanlis"}):
+        for cookies in ({}, {"Cookie": "__Host-session=yanlis"}):
             r = await client.request(method, path.replace("{", "").replace("}", ""), json={}, headers=cookies)
             assert (r.status_code, r.json()["code"]) == (401, "session_invalid"), (method, path)
 

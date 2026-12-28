@@ -1,5 +1,6 @@
 # Yerel geliştirme: yalnız yardımcı servisler. Arka uç ve ön yüz yerelde doğrudan çalışır.
 #   docker compose --env-file .env -f deploy/compose.dev.yml up -d
+# Depo kısıtlı umask ile kopyalandıysa önce: chmod a+r deploy/docker/*  (veritabanı bu dosyaları okur)
 name: ${DEPLOY_PROJECT}-dev
 services:
   db:

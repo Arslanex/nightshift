@@ -16,7 +16,11 @@ tar xf <paket>.tar && cd <paket>
 | `APP_SITE_URL` | Kullanıcıların açtığı adres. E-postadaki bağlantılar bununla başlar |
 | `APP_COOKIE_SECURE` | Adres `https://` ile başlıyorsa `true`. Yalnız `http://` ise `false`; aksi halde kimse giriş yapamaz |
 | `APP_SMTP_...`, `APP_FROM_EMAIL` | Kurumun e-posta sunucusu. Yoksa "parolamı unuttum" çalışmaz; parolayı yönetici verir |
+| `APP_SMTP_CA_FILE` | E-posta sunucusunun sertifikası kurumun kendi imzasıyla verilmişse: imza dosyasını `certs/` altına koyun ve `/certs/<dosya>.pem` yazın |
 | `DEPLOY_HTTP_PORT` | Uygulamanın açılacağı port |
+| `DEPLOY_HTTP_BIND`, `DEPLOY_TRUSTED_PROXY` | HTTPS sağlayan katman aynı sunucudaysa `127.0.0.1` ve `172.16.0.0/12`. Başka sunucudaysa `0.0.0.0` ve o sunucunun adresi. Yoksa olduğu gibi kalır. Yanlış yazılırsa bütün kullanıcılar tek adres sayılır ve giriş sınırına takılır |
+
+İçinde `$` geçen parola tek tırnak içinde yazılır: `APP_SMTP_PASSWORD='ab$cd'`.
 
 Sonra başlatın ve ilk yöneticiyi açın:
 

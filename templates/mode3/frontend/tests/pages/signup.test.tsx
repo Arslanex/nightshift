@@ -34,7 +34,7 @@ test("bağlantıyla hesap açılır ve kurum seçimine gelinir", async () => {
 
 test.each([
   ["link_invalid", [], "Yeni bağlantı isteyin"],
-  ["validation_error", [{ field: "password", message: "x" }], "En az 12 karakter"],
+  ["validation_error", [{ field: "password", message: "x" }], "En az 15 karakter"],
 ])("%s gösterilir", async (code, fields, text) => {
   openApp("/signup#abc", null, { "POST /auth/signup": [422, { code, message: "x", fields }] });
   await submit("kisa");

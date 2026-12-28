@@ -37,7 +37,8 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         uow_for=lambda tenant_id: UnitOfWork(sessions, tenant_id),
         platform_uow=lambda: PlatformUnitOfWork(sessions),
         mailer=SmtpMailer(
-            settings.smtp_host, settings.smtp_port, settings.smtp_user, settings.smtp_password, settings.from_email
+            settings.smtp_host, settings.smtp_port, settings.smtp_user, settings.smtp_password, settings.from_email,
+            settings.smtp_ca_file,
         ),
         hasher=Argon2PasswordHasher(),
     )

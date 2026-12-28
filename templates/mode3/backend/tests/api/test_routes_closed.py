@@ -18,18 +18,18 @@ def test_acik_ve_kullanici_duzeyi_listeleri_sabittir(routes):
     # Listeye uç eklemek bilinçli karardır.
     assert OPEN_ROUTES == {
         ("POST", f"/auth/{name}") for name in ("login", "register", "signup", "forgot-password", "reset-password")
-    }
+    } | {("GET", "/health")}  # /health şemada görünmez
     assert USER_ROUTES == {
         ("GET", "/auth/session"), ("POST", "/auth/logout"), ("POST", "/auth/password"), ("POST", "/auth/switch-tenant"),
         ("GET", "/tenants"), ("POST", "/tenants"),
         ("GET", "/my-invitations"), ("POST", "/my-invitations/{invitation_id}/accept"),
     }
-    assert OPEN_ROUTES | USER_ROUTES < routes
+    assert (OPEN_ROUTES | USER_ROUTES) - {("GET", "/health")} < routes
 
 
 async def test_acik_olmayan_her_uc_oturumsuz_401_doner(routes, client):
     for method, path in sorted(routes - OPEN_ROUTES):
-        for cookies in ({}, {"Cookie": "session=yanlis"}):
+        for cookies in ({}, {"Cookie": "__Host-session=yanlis"}):
             r = await client.request(method, _url(path), json={}, headers=cookies)
             assert (r.status_code, r.json()["code"]) == (401, "session_invalid"), (method, path)
 

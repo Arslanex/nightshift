@@ -11,7 +11,7 @@ from app.features.auth.schema import (
     SessionOut,
     SwitchTenantIn,
 )
-from app.interface.http.deps import SESSION_COOKIE, CurrentUser, Hasher, PlatformUow, SessionToken
+from app.interface.http.deps import CurrentUser, Hasher, PlatformUow, SessionToken, session_cookie
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -20,7 +20,7 @@ def _set_cookie(request: Request, response: Response, token: str) -> None:
     settings = request.app.state.runtime.settings
     # Strict: çerez başka siteden gelen hiçbir isteğe eklenmez; ayrı CSRF belirteci gerekmez.
     response.set_cookie(
-        SESSION_COOKIE, token, max_age=settings.session_hours * 3600,
+        session_cookie(request), token, max_age=settings.session_hours * 3600,
         httponly=True, secure=settings.cookie_secure, samesite="strict",
     )
 
@@ -34,14 +34,16 @@ async def register(data: EmailIn, uow: PlatformUow) -> None:
 async def complete_signup(
     data: CompleteSignupIn, request: Request, response: Response, uow: PlatformUow, hasher: Hasher
 ) -> SessionOut:
-    token, session = await service.complete_signup(data, uow, hasher, request.app.state.runtime.settings.session_hours)
+    old, hours = request.cookies.get(session_cookie(request)), request.app.state.runtime.settings.session_hours
+    token, session = await service.complete_signup(data, old, uow, hasher, hours)
     _set_cookie(request, response, token)
     return session
 
 
 @router.post("/login", response_model=SessionOut)
 async def login(data: LoginIn, request: Request, response: Response, uow: PlatformUow, hasher: Hasher) -> SessionOut:
-    token, session = await service.login(data, uow, hasher, request.app.state.runtime.settings.session_hours)
+    old, hours = request.cookies.get(session_cookie(request)), request.app.state.runtime.settings.session_hours
+    token, session = await service.login(data, old, uow, hasher, hours)
     _set_cookie(request, response, token)
     return session
 
@@ -57,9 +59,9 @@ async def switch_tenant(data: SwitchTenantIn, token: SessionToken, uow: Platform
 
 
 @router.post("/logout", status_code=204)
-async def logout(token: SessionToken, response: Response, uow: PlatformUow) -> None:
+async def logout(token: SessionToken, request: Request, response: Response, uow: PlatformUow) -> None:
     await service.logout(token, uow)
-    response.delete_cookie(SESSION_COOKIE)
+    _delete_cookie(request, response)
 
 
 @router.post("/password", status_code=204)
@@ -75,5 +77,11 @@ async def forgot_password(data: EmailIn, uow: PlatformUow) -> None:
 
 
 @router.post("/reset-password", status_code=204)
-async def reset_by_link(data: ResetByLinkIn, uow: PlatformUow, hasher: Hasher) -> None:
-    await service.reset_by_link(data, uow, hasher)
+async def reset_by_link(data: ResetByLinkIn, request: Request, response: Response, uow: PlatformUow, hasher: Hasher) -> None:
+    await service.reset_by_link(data, request.cookies.get(session_cookie(request)), uow, hasher)
+    _delete_cookie(request, response)
+
+
+def _delete_cookie(request: Request, response: Response) -> None:
+    secure = request.app.state.runtime.settings.cookie_secure
+    response.delete_cookie(session_cookie(request), secure=secure, httponly=True, samesite="strict")

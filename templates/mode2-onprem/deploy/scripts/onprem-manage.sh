@@ -41,6 +41,7 @@ lock() {  # aynı anda iki işlem yürümez; ölmüş işlemin kilidi geçersizd
 
 # Kenara konan veritabanının adı, ondan sonra gelecek sürümü taşır. O sürüm geçerliyse iş bitmiştir; değilse yarıda kalmıştır.
 settle() {
+  rm -f "$home/.env.before"  # yarıda kalmış yükseltmeden kalan; o an geçerli olan .env'dir
   dc up -d --wait db >/dev/null 2>&1 || die "veritabanı açılmıyor: ./manage.sh status"
   local old
   old="$(echo "SELECT datname FROM pg_database WHERE datname LIKE '$db\_before\_%'" | sql)"
@@ -69,7 +70,7 @@ check_api() {  # veritabanına ulaşan ve oturum isteyen bir uç: doğru cevap 4
   for i in $(seq 30); do
     dc exec -T api python -c '
 import sys, urllib.request, urllib.error
-request = urllib.request.Request("http://localhost:8000/auth/session", headers={"Cookie": "session=kontrol"})
+request = urllib.request.Request("http://localhost:8000/auth/session", headers={"Cookie": "session=kontrol; __Host-session=kontrol"})
 try: urllib.request.urlopen(request, timeout=3)
 except urllib.error.HTTPError as exc: sys.exit(exc.code != 401)
 sys.exit(1)' >/dev/null 2>&1 && return 0
@@ -96,10 +97,15 @@ verify_package() {
 load_release() {  # $1: sürüm. İmajları yükler, dosyaları releases/ altına koyar.
   gunzip -c "$here/images.tar.gz" | docker load >/dev/null
   rm -rf "$home/releases/$1"
-  mkdir -p "$home/releases/$1"
+  mkdir -p "$home/releases/$1" "$home/certs"
   cp "$here"/{compose.yml,nginx.conf,manage.sh,VERSION,DB_MAJOR,KURULUM.md,env.example} "$home/releases/$1/"
-  chmod 755 "$home" "$home/releases" "$home/releases/$1"  # nginx kapsayıcısı ayar dosyasını okur
+  chmod 755 "$home" "$home/certs" "$home/releases" "$home/releases/$1"  # nginx kapsayıcısı ayar dosyasını okur
   chmod 644 "$home/releases/$1/nginx.conf"
+}
+
+up_all() { dc up -d >"$home/last-start.log" 2>&1 || die "uygulama açılmadı ($current): $(tail -1 "$home/last-start.log")"; }
+check_env() {
+  ! grep -qE "^[A-Z0-9_]+=[^'].*\\$" "$home/.env" || die ".env içinde \$ geçen değeri tek tırnak içine alın; yoksa değişir: $(grep -E "^[A-Z0-9_]+=[^'].*\\$" "$home/.env" | cut -d= -f1 | xargs)"
 }
 
 make_current() { ln -sfn "releases/$1" "$home/current"; current="$1"; }
@@ -125,12 +131,13 @@ install() {
 }
 
 start() {
+  check_env
   settle
   if [ "$(echo "SELECT count(*) FROM pg_stat_user_tables" | sql_app)" = 0 ]; then  # ilk açılış
     dc --profile migrate run --rm --no-deps -T migrate >"$home/last-migrate.log" 2>&1 || die "tablolar kurulamadı: $home/last-migrate.log"
   fi
   check_api || die "uygulama açılmadı: ./manage.sh status"
-  dc up -d >/dev/null 2>&1
+  up_all
   echo "çalışıyor: $current, port $(setting DEPLOY_HTTP_PORT)"
 }
 sql_app() { dc exec -T db psql -qAt -v ON_ERROR_STOP=1 -U "$db_user" -d "$db"; }
@@ -140,6 +147,7 @@ undo() {
   trap - EXIT
   echo "HATA: $1 tamamlanamadı; önceki hale dönülüyor (ayrıntı: $home/last-migrate.log)" >&2
   use "$current"
+  [ ! -f "$home/.env.before" ] || mv "$home/.env.before" "$home/.env"
   dc stop web api worker >/dev/null 2>&1
   settle
   if check_api && dc up -d >/dev/null 2>&1; then echo "önceki hal çalışıyor: $current" >&2; else echo "önceki hal açılamadı: ./manage.sh start" >&2; fi
@@ -155,19 +163,21 @@ upgrade() {
   [ "$(cat "$here/DB_MAJOR")" = "$(cat "$home/current/DB_MAJOR")" ] || die "PostgreSQL ana sürümü değişiyor; bu paket yerinde yükseltilemez"
   settle
   load_release "$target"
+  cp -p "$home/.env" "$home/.env.before"
   trap 'undo yükseltme' EXIT
   dc stop web api worker >/dev/null 2>&1
   dump
   say "veritabanının kopyası $target sürümüne taşınıyor"
   echo "CREATE DATABASE \"${db}_new\" TEMPLATE \"$db\"" | sql
   use "$target"
+  add_settings
   migrate_copy
   swap_in "$target"
   check_api
-  add_settings
   make_current "$target"
+  rm -f "$home/.env.before"
   trap 'rm -f "$home/.lock"' EXIT
-  dc up -d >/dev/null 2>&1
+  up_all
   settle_done
   echo "yükseltildi: $target"
 }
@@ -195,7 +205,7 @@ restore() {
   check_api
   trap 'rm -f "$home/.lock"' EXIT
   echo "DROP DATABASE \"${db}_before_restore\" WITH (FORCE)" | sql
-  dc up -d >/dev/null 2>&1
+  up_all
   echo "geri dönüldü: $file"
 }
 

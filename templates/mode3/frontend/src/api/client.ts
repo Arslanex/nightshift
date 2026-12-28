@@ -16,20 +16,30 @@ export class ApiError extends Error {
 
 // Oturum çerezdedir; tarayıcı kendisi gönderir, JavaScript göremez. Oturum düşünce dinleyene haber verilir.
 export const sessionLost = new EventTarget();
-// Kurum erişimi düşünce (üyelik bitti, kurum durduruldu) oturum yeniden okunur; kişi kurum seçimine döner.
-export const tenantLost = new EventTarget();
+// Oturumun içi değişince (yetki veya kurum erişimi düştü, başka pencerede kurum veya kişi değişti) yeniden okunur.
+export const sessionChanged = new EventTarget();
 
+const CHANGED = new Set(["forbidden", "session_changed", "tenant_not_selected", "tenant_suspended"]);
 const BASE = import.meta.env.VITE_API_BASE ?? "/api";
+
+// Ekranda kimin göründüğü. Çerezdeki oturum başka pencerede değiştiyse arka uç isteği yapmaz (session_changed).
+let actingAs: string | undefined;
+export function actAs(who: string | undefined) {
+  actingAs = who;
+}
 
 export async function api<T>(
   path: string,
   init: { method?: string; body?: unknown } = {},
 ): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (actingAs) headers["X-Acting-As"] = actingAs;
   let response: Response;
   try {
     response = await fetch(BASE + path, {
       method: init.method ?? "GET",
-      headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
@@ -40,7 +50,7 @@ export async function api<T>(
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (data?.code === "session_invalid") sessionLost.dispatchEvent(new Event("lost"));
-    if (data?.code === "tenant_not_selected" || data?.code === "tenant_suspended") tenantLost.dispatchEvent(new Event("lost"));
+    if (CHANGED.has(data?.code)) sessionChanged.dispatchEvent(new Event("changed"));
     throw new ApiError(
       response.status,
       data?.code ?? "internal_error",

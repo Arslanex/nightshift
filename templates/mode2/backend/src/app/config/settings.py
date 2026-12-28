@@ -20,5 +20,6 @@ class Settings(BaseSettings):
     smtp_port: int = 1025
     smtp_user: str = ""
     smtp_password: str = ""
+    smtp_ca_file: str = ""
     from_email: str = "uygulama@example.com"
     log_level: str = "INFO"

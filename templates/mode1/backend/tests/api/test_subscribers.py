@@ -26,3 +26,8 @@ async def test_yanlis_belirtecle_cikilamaz(client, db):
 async def test_gecersiz_eposta_reddedilir(client):
     r = await client.post("/subscribers", json={"email": "ada"})
     assert r.status_code == 422 and r.json()["fields"][0]["field"] == "email"
+
+
+async def test_saklanamayan_deger_500_degil_422_dir(client):
+    r = await client.post("/subscribers/unsubscribe", json={"token": "a\0b" + "x" * 29})
+    assert r.status_code == 422 and r.json()["code"] == "validation_error"

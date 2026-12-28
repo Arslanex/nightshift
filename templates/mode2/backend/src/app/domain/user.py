@@ -2,7 +2,7 @@ import hashlib
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, delete, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -84,11 +84,14 @@ class UserRepository(Repository[User]):
     async def list_page(self, limit: int, offset: int) -> list[User]:
         return await self.list(order_by=(User.email,), limit=limit, offset=offset)
 
-    async def lock_active_admins(self) -> list[User]:
-        """Yönetici sayısını değiştiren işler sırayla yürür; iki yönetici aynı anda birbirini kaldıramaz."""
+    async def lock_admins_and(self, user_id: str | None) -> list[User]:
+        """Etkin yöneticileri ve değiştirilecek kullanıcıyı kilitler; iki yönetici aynı anda birbirini kaldıramaz.
+
+        Hepsi tek sorguda ve kimlik sırasıyla kilitlenir; ayrı ayrı kilitleyen iki istek birbirini bekleyip kalırdı.
+        """
         rows = await self._s.scalars(
             select(User)
-            .where(User.role == Role.ADMIN, User.active.is_(True))
+            .where(or_(and_(User.role == Role.ADMIN, User.active.is_(True)), User.id == user_id))
             .order_by(User.id)
             .with_for_update()
             .execution_options(populate_existing=True)

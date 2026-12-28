@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { ApiError } from "../../api/client";
 import { Button, ErrorState, Select } from "../../ui";
-import { removeMember, ROLES, setRole, type Member, type Role } from "./api";
+import { listAllMembers, removeMember, ROLES, setRole, type Member, type Role } from "./api";
 
 const MESSAGES: Record<string, string> = {
   last_admin: "Kurumun son yöneticisi kaldırılamaz.",
@@ -10,20 +10,20 @@ const MESSAGES: Record<string, string> = {
   successor_required: "Bu üyenin kişileri var. Devralacak üyeyi seçin.",
 };
 
-type Props = { member: Member; others: Member[]; onChanged: () => void };
+type Props = { member: Member; onChanged: () => void };
 
-export function MemberRow({ member, others, onChanged }: Props) {
-  const [removing, setRemoving] = useState(false);
+export function MemberRow({ member, onChanged }: Props) {
+  const [others, setOthers] = useState<Member[] | null>(null); // dolu: çıkarma onayı açık
   const [successor, setSuccessor] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function run(change: () => Promise<unknown>) {
+  async function run(change: () => Promise<unknown>, done = onChanged) {
     setBusy(true);
     setError("");
     try {
       await change();
-      onChanged();
+      done();
     } catch (reason) {
       setError(MESSAGES[reason instanceof ApiError ? reason.code : ""] ?? "Değişiklik yapılamadı. Yeniden deneyin.");
     } finally {
@@ -42,13 +42,17 @@ export function MemberRow({ member, others, onChanged }: Props) {
         disabled={busy}
         onChange={(e) => run(() => setRole(member.id, { version: member.version, role: e.target.value as Role }))}
       />
-      {!removing && <Button onClick={() => setRemoving(true)}>Kurumdan çıkar</Button>}
-      {removing && (
+      {!others && (
+        <Button disabled={busy} onClick={() => run(async () => setOthers(await listAllMembers()), () => {})}>
+          Kurumdan çıkar
+        </Button>
+      )}
+      {others && (
         <>
           <Select
             label="Kişilerini devralacak üye"
             value={successor}
-            options={[{ value: "", label: "Seçilmedi" }, ...others.map((m) => ({ value: m.id, label: m.name }))]}
+            options={[{ value: "", label: "Seçilmedi" }, ...others.filter((m) => m.id !== member.id).map((m) => ({ value: m.id, label: `${m.name} (${m.email})` }))]}
             onChange={(e) => setSuccessor(e.target.value)}
           />
           <Button
@@ -57,7 +61,7 @@ export function MemberRow({ member, others, onChanged }: Props) {
           >
             Çıkarmayı onayla
           </Button>{" "}
-          <Button onClick={() => setRemoving(false)}>Vazgeç</Button>
+          <Button onClick={() => setOthers(null)}>Vazgeç</Button>
         </>
       )}
       {error && <ErrorState message={error} />}

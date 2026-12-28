@@ -59,7 +59,7 @@ test("yönetici yeni parola verir; kısa parola alanında söylenir", async () =
   const row = within(screen.getByRole("article", { name: "Ada" }));
   await userEvent.type(row.getByLabelText("Yeni parola"), "kisa");
   await userEvent.click(row.getByRole("button", { name: "Parolayı kaydet" }));
-  expect(await row.findByRole("alert")).toHaveTextContent("En az 12 karakter");
+  expect(await row.findByRole("alert")).toHaveTextContent("En az 15 karakter");
   await userEvent.type(row.getByLabelText("Yeni parola"), "-artik-uzun");
   await userEvent.click(row.getByRole("button", { name: "Parolayı kaydet" }));
   expect(await screen.findByRole("button", { name: "Yeni parola ver" })).toBeInTheDocument();

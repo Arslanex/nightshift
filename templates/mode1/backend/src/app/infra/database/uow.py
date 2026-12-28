@@ -1,7 +1,10 @@
 from types import TracebackType
 
+from sqlalchemy import text
+from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.errors import InvalidValue
 from app.domain.delivery import DeliveryRepository
 from app.domain.issue import IssueRepository
 from app.domain.subscriber import SubscriberRepository
@@ -44,6 +47,11 @@ class UnitOfWork:
             await self._session.__aexit__(exc_type, exc, tb)
         finally:
             self._open = False
+        if isinstance(exc, DataError):  # NUL karakteri, aşırı büyük sayı: suç gönderendedir
+            raise InvalidValue() from exc
+
+    async def ping(self) -> None:
+        await self._session.execute(text("SELECT 1"))
 
     async def commit(self) -> None:
         await self._session.commit()

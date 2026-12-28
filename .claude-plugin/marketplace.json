@@ -8,7 +8,7 @@
     {
       "name": "nightshift",
       "source": "./",
-      "description": "Akşam planla, gece yazdır, sabah raporu oku (Mode 1)."
+      "description": "Akşam planla, gece yazdır, sabah raporu oku. Küçük siteler, kullanıcılı ve çok kurumlu ürünler için hazır iskelet veya projenin kendi mimarisi."
     }
   ]
 }

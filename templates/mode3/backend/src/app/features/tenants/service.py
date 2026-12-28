@@ -2,6 +2,7 @@
 
 from app.core.clock import utcnow
 from app.core.ids import new_id
+from app.domain.attempt import TENANT, TooManyAttempts
 from app.domain.membership import Membership, Role
 from app.domain.tenant import Tenant, TenantNotFound
 from app.features.tenants.schema import CreateTenantIn, TenantListOut, TenantOut
@@ -12,6 +13,8 @@ async def create(data: CreateTenantIn, user_id: str, uow: PlatformUnitOfWork) ->
     """Kurumu açan kişi ilk yöneticisi olur."""
     tenant = Tenant(id=new_id(), name=data.name, status="active", created_at=utcnow())
     async with uow:
+        if not await uow.attempts.register(TENANT, user_id, tenant.created_at):
+            raise TooManyAttempts()
         uow.tenants.add(tenant)
         await uow.flush()  # üyelik, kurumun satırını gösterir
         uow.memberships.add(Membership(id=new_id(), tenant_id=tenant.id, user_id=user_id, role=Role.ADMIN))

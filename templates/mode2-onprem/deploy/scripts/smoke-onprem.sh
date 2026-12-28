@@ -8,7 +8,12 @@ root="$(pwd)"
 
 work="$(mktemp -d)"
 project="$(sed -n 's/^DEPLOY_PROJECT=//p' .env)-onprem-smoke"
-port="${SMOKE_ONPREM_PORT:-18081}"
+free_port() {  # rastgele başlar: aynı makinede iki proje aynı anda denenebilir
+  local port=$((20000 + RANDOM % 10000))
+  while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 1)); done
+  echo "$port"
+}
+port="${SMOKE_ONPREM_PORT:-$(free_port)}"
 site="$work/site"
 export PACKAGE_PLATFORM="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" PACKAGE_OUT="$work"
 images() { docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$project-" || true; }
@@ -23,7 +28,7 @@ trap cleanup EXIT
 
 fail=0
 bad() { echo "İHLAL: $1"; fail=1; }
-expect() { echo "$2" | grep -q "$3" || bad "$1"; }
+expect() { grep -q "$3" <<<"$2" || bad "$1"; }
 quiet() { "$@" >>"$work/log" 2>&1; }
 
 # Üç sürüm: 1.0.0 bugünkü kod; 1.1.0 yarıda hata veren migration; 1.2.0 sağlam migration ve yeni ayar.
@@ -36,7 +41,9 @@ source_tree() {  # $1: sürüm, $2: migration gövdesi
   if [ -n "$2" ]; then
     printf 'from alembic import op\nrevision = "smoke"\ndown_revision = "%s"\n\n\ndef upgrade():\n%s\n' "$head_revision" "$2" \
       >"$tree/backend/migrations/versions/9999_smoke.py"
-    echo "APP_SMOKE_NEW=1" >>"$tree/.env.example"
+    echo "APP_SMOKE_NEW=1" >>"$tree/.env.example"  # varsayılanı olmayan yeni ayar
+    sed -i.bak 's/^    session_hours: int = 12$/&\n    smoke_new: int/' "$tree/backend/src/app/config/settings.py"
+    grep -q "smoke_new: int" "$tree/backend/src/app/config/settings.py"
   fi
   (cd "$tree" && ./deploy/scripts/onprem-package.sh "$1" >>"$work/log-$1" 2>&1) || { cat "$work/log-$1"; return 1; }
   tar -C "$work" -xf "$work/$project-$1.tar"
@@ -70,6 +77,7 @@ call -d '{"name":"Ada"}' "$base/api/contacts" >/dev/null
 quiet package 1.1.0 upgrade "$site" && bad "bozuk yükseltme başarılı sayıldı"
 grep -q 'syntax error at or near "bozuk"' "$site/last-migrate.log" || bad "bozuk migration denemesi beklenen yerde durmadı"
 expect "bozuk yükseltme sürümü değiştirdi"    "$(cat "$site/current/VERSION")"    '^1.0.0$'
+grep -q APP_SMOKE_NEW "$site/.env" && bad "bozuk yükseltme ayarları değiştirdi"
 expect "bozuk yükseltme veri kaybettirdi"     "$(contacts)"                       '"name":"Ada"'
 
 quiet package 1.2.0 upgrade "$site" || bad "yükseltme başarısız"
@@ -95,7 +103,7 @@ quiet manage restore "$work/broken.dump" && bad "bozuk yedekten dönüldü"
 expect "bozuk yedek veri kaybettirdi"         "$(contacts)"                       'Sonradan'
 quiet manage restore "$first" || bad "yedekten dönülemedi"
 expect "yedekteki veri gelmedi"               "$(contacts)"                       '"name":"Ada"'
-contacts | grep -q Sonradan && bad "geri dönüş eski veriyi bırakmadı"
+contacts | grep Sonradan >/dev/null && bad "geri dönüş eski veriyi bırakmadı"
 
 [ "$fail" -eq 0 ] && echo "smoke-onprem: tamam" || tail -40 "$work/log"
 exit "$fail"

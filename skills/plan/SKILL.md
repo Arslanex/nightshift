@@ -59,6 +59,8 @@ Anlatımdan çıkarabildiğin her şeyi yaz, sonra yalnız boş veya belirsiz ka
 
 Ürünün görünen adını kök `.env.example` içindeki `VITE_SITE_NAME` satırına yaz; üst çubuk ve sekme başlığı oradan gelir.
 
+Mode 2 ve Mode 3'te iskelette olmayan güvenlik parçalarını kişiye tek soruda say ve hangisini istediğini sor: ikinci adımla giriş, hareketsizlikte oturum kapatma, kurum hesabıyla giriş (SSO), kişisel veriyi silme ve dışa aktarma. İstenen iş olur; istenmeyen `project.md` Kararlar bölümüne yazılır. Sağlık, finans veya başka hassas veri varsa ilk ikisini öner.
+
 Sessizce varsayma. Bilmediğin şeyi ya sor ya da `project.md` içindeki Kararlar bölümüne "varsayılan: ..." diye yaz.
 
 **Kayıt başına işlemler.** `data.md` içindeki her kayıt için listele, ekle, aç, düzenle ve geri çek işlemlerini tek tek geçir: kim yapar, hangi sayfada, oraya nereden gelinir. Yapılmayacak olanı `project.md` Kararlar bölümüne yaz. Yapılacak olanın sayfası, işi ve `from` alanı olur.
@@ -73,7 +75,7 @@ Sessizce varsayma. Bilmediğin şeyi ya sor ya da `project.md` içindeki Kararla
 
 ## 4. İşleri çıkar
 
-Alan ve senaryo adları projenin `.nightshift/arch/arch.json` dosyasındadır; aşağıdaki sıra Mode 1 içindir, `ozel` projede fazları kişinin yapısına göre kur.
+Alan ve senaryo adları projenin `.nightshift/arch/arch.json` dosyasındadır; aşağıdaki sıra hazır modlar içindir, `ozel` projede fazları kişinin yapısına göre kur.
 
 Her iş bir yazarın tek oturumda bitirebileceği kadar küçük olur: bir uç grubu, bir bileşen, bir sayfa. Sıra:
 
@@ -81,9 +83,9 @@ Her iş bir yazarın tek oturumda bitirebileceği kadar küçük olur: bir uç g
 2. **Feature fazları:** her feature bir faz. Önce arka uç işleri, sonra o feature'ın sayfaları. Sayfa işi, verisini üreten arka uç işine `depends` ile bağlanır.
 3. **Dağıtım fazı** (`dagitim`): yalnız iskeletteki dağıtım dosyaları değişecekse.
 
-İskelette zaten olanı yeniden yazdırma. Mode 1'de: bülten listesi, abonelik, üç yerleşim, temel bileşenler. Mode 2'de: giriş, parola değiştirme ve sıfırlama, kullanıcı yönetimi, roller, sayfalama, arka plan işleri (`jobs`, `workers/`); kişiler (`contacts`) örnek feature'dır. Ürün örnek feature'ı kullanmıyorsa onu kaldıran bir iş konur; yenisi yazılırken bakılacak örnek olduğu için Mode 2'de bu iş son faza konur.
+İskelette zaten olanı yeniden yazdırma. Mode 1'de: bülten listesi, abonelik, üç yerleşim, temel bileşenler. Mode 2'de: giriş, parola değiştirme ve sıfırlama, kullanıcı yönetimi, roller, sayfalama, arka plan işleri (`jobs`, `workers/`); kişiler (`contacts`) örnek feature'dır. Mode 3'te bunlara ek olarak: e-postayla hesap açma, kurum açma ve seçme, davet, üye ve rol sayfası, kurumu durdurma komutları, kurum başına zamanlanmış iş. Ürün örnek feature'ı kullanmıyorsa onu kaldıran bir iş konur; yenisi yazılırken bakılacak örnek olduğu için Mode 2 ve Mode 3'te bu iş son faza konur.
 
-Mode 2'de roller ilk iştir: ürünün rolleri `sales`, `manager`, `admin` değilse ilk faza `yetki değişikliği` senaryosuyla bir iş koy. Her kayıt için kim görür, kim değiştirir, kim siler sorusunu kişiye sor ve iş kaydına yaz; yazarın tahminine bırakma.
+Mode 2 ve Mode 3'te roller ilk iştir: ürünün rolleri `sales`, `manager`, `admin` değilse ilk faza `yetki değişikliği` senaryosuyla bir iş koy. Her kayıt için kim görür, kim değiştirir, kim siler sorusunu kişiye sor ve iş kaydına yaz; yazarın tahminine bırakma.
 
 Her iş kaydı yazarın tek başına anlayacağı kadar açık olur: amaç, kabul ölçütleri, uçlar, kurallar, kenar durumları. Kimlik, para veya veri silen değişiklik içeren işe `risk: yüksek` yaz.
 

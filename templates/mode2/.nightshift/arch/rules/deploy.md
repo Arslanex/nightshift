@@ -14,6 +14,8 @@
 - Secret hiçbir dosyaya yazılmaz; `.env` depoya girmez. `VITE_` ile başlayan değer tarayıcıda herkese açıktır; secret bu öneki almaz.
 - Her yeni anahtar `.env.example`'a açıklamasıyla eklenir.
 - Kapsayıcı kök kullanıcıyla çalışmaz; imaj sürümü sabittir (`latest` yalnız yerel yardımcılarda).
+- Canlıdaki her servis `<<: *app` ile başlar: salt okunur, ayrıcalıksız, belleği ve logu sınırlı.
+- Oturumsuz çağrılan yeni form ucu `nginx` içindeki `open_write` listesine eklenir; adres başına sınır oradadır.
 
 **Yapma:**
 - Sunucuya bağlanma, imaj gönderme, alan adı veya sertifika işlemi yapma. Gece dağıtım yapılmaz; dosyalar yazılır ve yerelde doğrulanır.

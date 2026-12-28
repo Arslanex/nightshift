@@ -4,7 +4,7 @@ from app.domain.membership import Membership  # noqa: F401  (kayıtlar yüklensi
 from app.infra.database.base import Base, PlatformRepository, Repository, TenantMixin
 
 # Kurum bilinmeden okunması gereken tablolar. Buraya ad eklemek, o tabloyu veritabanı korumasının dışına almaktır.
-PLATFORM = {"users", "sessions", "tenants", "memberships", "invitations", "login_attempts", "email_links", "jobs"}
+PLATFORM = {"users", "sessions", "tenants", "memberships", "invitations", "attempts", "email_links", "jobs"}
 
 TENANT_TABLES = """
     SELECT c.relname, c.oid, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c

@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ApiError, sessionLost } from "../../api/client";
+import { actAs, ApiError, sessionChanged, sessionLost } from "../../api/client";
+import { Button, Card } from "../../ui";
 import { getSession, type Session } from "./api";
 
 type State = { status: "loading" | "anonymous" | "error" } | { status: "ready"; session: Session };
@@ -8,22 +9,60 @@ type Value = { state: State; enter: (session: Session) => void; leave: () => voi
 
 const Context = createContext<Value | null>(null);
 
+const identity = (session: Session) => session.user_id;
+
 // Kimin girdiğini tutan tek yer. Yetkiyi arka uç denetler; buradaki bilgi yalnız neyin gösterileceğini seçer.
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ status: "loading" });
-  const leave = () => setState({ status: "anonymous" });
+  const [replaced, setReplaced] = useState(false);
+  const shown = useRef<{ turn: number; who?: string }>({ turn: 0 });
+  const show = (next: State) => {
+    const who = next.status === "ready" ? identity(next.session) : undefined;
+    shown.current = { turn: shown.current.turn + 1, who };
+    actAs(who);
+    setReplaced(false);
+    setState(next);
+  };
+  const leave = () => show({ status: "anonymous" });
 
   useEffect(() => {
-    getSession().then(
-      (session) => setState({ status: "ready", session }),
-      (error) => setState({ status: error instanceof ApiError && error.status === 401 ? "anonymous" : "error" }),
-    );
+    // Cevap gelene kadar giriş, çıkış veya değişiklik olduysa eski cevap atılır.
+    const load = (failed: (error: unknown) => void) => {
+      const { turn } = shown.current;
+      const current = () => shown.current.turn === turn;
+      getSession().then(
+        (session) => {
+          if (!current()) return;
+          const { who } = shown.current;
+          show({ status: "ready", session });
+          setReplaced(who !== undefined && who !== identity(session));
+        },
+        (error) => { if (current()) failed(error); },
+      );
+    };
+    load((error) => show({ status: error instanceof ApiError && error.status === 401 ? "anonymous" : "error" }));
+    // Oturum başka pencerede değişmiş olabilir; pencere öne gelince yeniden bakılır.
+    const refresh = () => {
+      if (document.visibilityState === "visible" && shown.current.who) load(() => {}); // oturum bittiyse sessionLost haber verir
+    };
     sessionLost.addEventListener("lost", leave);
-    return () => sessionLost.removeEventListener("lost", leave);
+    sessionChanged.addEventListener("changed", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      sessionLost.removeEventListener("lost", leave);
+      sessionChanged.removeEventListener("changed", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, []);
 
   return (
-    <Context.Provider value={{ state, enter: (session) => setState({ status: "ready", session }), leave }}>
+    <Context.Provider value={{ state, enter: (session) => show({ status: "ready", session }), leave }}>
+      {replaced && (
+        <Card>
+          <p role="status">Başka bir pencerede kişi değişti. Ekran yenilendi; kaydetmediğiniz yazılar silindi.</p>
+          <Button onClick={() => setReplaced(false)}>Tamam</Button>
+        </Card>
+      )}
       {children}
     </Context.Provider>
   );

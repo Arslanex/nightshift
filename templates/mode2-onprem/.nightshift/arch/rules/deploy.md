@@ -16,6 +16,8 @@
 - Her yeni anahtar `.env.example`'a açıklamasıyla eklenir.
 - Müşteri sunucusunda hiçbir şey indirilmez veya derlenmez: yeni servis varsa imajı pakete girer (`onprem-package.sh`), `pull_policy: never` taşır.
 - Kapsayıcı kök kullanıcıyla çalışmaz; imaj sürümü sabittir (`latest` yalnız yerel yardımcılarda).
+- Canlıdaki her servis `<<: *app` ile başlar: salt okunur, ayrıcalıksız, belleği ve logu sınırlı.
+- Oturumsuz çağrılan yeni form ucu `nginx` içindeki `open_write` listesine eklenir.
 
 **Yapma:**
 - Sunucuya bağlanma, imaj gönderme, alan adı veya sertifika işlemi yapma.

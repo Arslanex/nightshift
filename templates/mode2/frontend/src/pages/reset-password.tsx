@@ -11,7 +11,7 @@ export function ResetPasswordPage() {
   const [done, setDone] = useState(false);
 
   function onDone() {
-    leave(); // bütün oturumlar kapandı; bu tarayıcıdaki de
+    leave(); // arka uç bu tarayıcıdaki oturumu da kapattı, başkasınınki olsa bile
     setDone(true);
   }
 

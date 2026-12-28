@@ -1,6 +1,9 @@
 import asyncio
 
 import pytest
+from sqlalchemy import text
+
+from app.domain.attempt import INVITE_ADDRESS, INVITE_SENDER
 
 INVITE = {"email": "Yeni@Example.com", "role": "sales"}
 
@@ -38,7 +41,7 @@ async def test_davet_eposta_gonderir_ve_yalniz_o_adres_kabul_eder(sign_in, maile
     invitation = r.json()
     assert invitation == {"id": invitation["id"], "email": "yeni@example.com", "role": "sales"}
     await work()
-    assert [(to, "Kurum A" in subject) for to, subject, _ in mailer.sent] == [("yeni@example.com", True)]
+    assert [(to, "Kurum A" in subject, "Kurum A" in body) for to, subject, body in mailer.sent] == [("yeni@example.com", False, True)]
 
     path = f"/my-invitations/{invitation['id']}/accept"
     assert (await other.get("/my-invitations")).json() == {"items": [], "total": 0}
@@ -152,3 +155,79 @@ async def test_cikarilirken_eklenen_kisi_sahipsiz_kalmaz(sign_in, db, successor)
     assert await db(
         "SELECT 1 FROM contacts c LEFT JOIN memberships m ON (m.tenant_id, m.user_id) = (c.tenant_id, c.owner_id) WHERE m.id IS NULL"
     ) == []
+
+
+@pytest.fixture
+def in_order(owner):
+    """await in_order(kilit, a, b): kilit elde tutulurken a, sonra b sıraya girer; kilit bırakılınca o sırayla yürürler."""
+
+    async def run(lock: str, first, second):
+        async with owner.begin() as conn:
+            await conn.execute(text(lock))
+            tasks = []
+            for request in (first, second):
+                tasks.append(asyncio.create_task(request))
+                await asyncio.sleep(0.3)
+        return [r.status_code for r in await asyncio.gather(*tasks)]
+
+    return run
+
+
+LOCK = "SELECT 1 FROM tenants WHERE id = 'tenant-a' FOR UPDATE"
+
+
+async def test_yetkisi_alinirken_siradaki_istegi_gecmez(in_order, sign_in, make_user, db):
+    a, b, c = await sign_in("admin", "a@example.com"), await sign_in("admin", "b@example.com"), await make_user("sales", "c@example.com")
+    demote = {"role": "sales", "version": 1}
+    invitation = (await a.post("/invitations", json={**INVITE, "email": "z@example.com"})).json()["id"]
+    for request in (
+        lambda: b.post(f"/members/{c.member_id}/role", json={"role": "admin", "version": 1}),
+        lambda: b.post("/invitations", json=INVITE),
+        lambda: b.delete(f"/invitations/{invitation}"),
+    ):
+        assert await in_order(LOCK, a.post(f"/members/{b.user.member_id}/role", json=demote), request()) == [200, 403]
+        await db("UPDATE memberships SET role = 'admin', version = 1 WHERE id = :id", id=b.user.member_id)
+    assert await db("SELECT count(*) FROM invitations") == [(1,)]
+
+
+async def test_kabul_edilen_davet_iptal_edilmis_gorunmez(in_order, sign_in, db):
+    admin, invited = await sign_in("admin"), await sign_in(None, "yeni@example.com")
+    path = (await admin.post("/invitations", json=INVITE)).json()["id"]
+    accept, cancel = invited.post(f"/my-invitations/{path}/accept"), admin.delete(f"/invitations/{path}")
+    assert await in_order(LOCK, accept, cancel) == [204, 404]
+    path = (await admin.post("/invitations", json={**INVITE, "email": "z@example.com"})).json()["id"]
+    other = await sign_in(None, "z@example.com")
+    accept, cancel = other.post(f"/my-invitations/{path}/accept"), admin.delete(f"/invitations/{path}")
+    assert await in_order(LOCK, cancel, accept) == [204, 404]
+    assert await db("SELECT count(*) FROM memberships") == [(2,)]
+
+
+async def test_cikarilan_uye_bekleyen_davetle_geri_donemez(sign_in, make_user, db):
+    admin, member = await sign_in("admin"), await sign_in("sales", "c@example.com")
+    await db(
+        "INSERT INTO invitations (id, tenant_id, email, role, created_at) VALUES ('i1', 'tenant-a', 'c@example.com', 'admin', now())"
+    )
+    assert (await admin.post(f"/members/{member.user.member_id}/remove", json={"version": 1})).status_code == 204
+    assert (await member.post("/my-invitations/i1/accept")).status_code == 404
+
+
+async def test_davet_yabanciya_eposta_yagdiramaz(sign_in, mailer, work):
+    a, b = await sign_in("admin"), await sign_in("admin", tenant="b")
+    codes = []
+    for i in range(INVITE_ADDRESS.count + 1):
+        r = await (a, b)[i % 2].post("/invitations", json=INVITE)
+        codes.append(r.status_code)
+        if r.status_code == 201:
+            await work()
+            await (a, b)[i % 2].delete(f"/invitations/{r.json()['id']}")
+    assert codes == [201] * INVITE_ADDRESS.count + [429]
+    assert len(mailer.sent) == INVITE_ADDRESS.count
+    assert (await a.post("/invitations", json={**INVITE, "email": "z@example.com"})).status_code == 201
+
+
+async def test_bir_kisinin_gonderecegi_davet_sinirlidir(sign_in, db):
+    admin = await sign_in("admin")
+    await admin.post("/invitations", json=INVITE)
+    await db("UPDATE attempts SET count = :n WHERE key LIKE 'invite-by:%'", n=INVITE_SENDER.count)
+    r = await admin.post("/invitations", json={**INVITE, "email": "z@example.com"})
+    assert r.status_code == 429 and r.json()["code"] == "too_many_attempts"

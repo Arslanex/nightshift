@@ -32,7 +32,7 @@ backend/
 │   ├── config/settings.py
 │   ├── core/                    # ids, clock, errors, schema, actor
 │   ├── domain/
-│   │   ├── user.py  login_attempt.py  contact.py  deal.py  task.py  job.py   # model sınıfı (tablo, alan, kural) ve depo sınıfı
+│   │   ├── user.py  attempt.py  contact.py  deal.py  task.py  job.py   # model sınıfı (tablo, alan, kural) ve depo sınıfı
 │   │   └── access.py            # bütün yetki kuralları
 │   ├── infra/
 │   │   ├── database/            # engine, uow, base (Base ve Repository)
@@ -835,12 +835,17 @@ Kurallar:
 ## Güven sınırı
 
 - Oturum belirteci rastgele üretilir; veritabanında yalnız özeti saklanır. Özet, `domain/user.py` içindeki saf `token_hash()` fonksiyonuyla alınır. İstemciye `HttpOnly`, `Secure`, `SameSite=Strict` çerezle verilir. HTTPS'siz iç ağ kurulumunda `cookie_secure` kapatılır; o kurulumda çerez ağda okunabilir.
+- Yeni parola en az 15 karakterdir ve yaygın parola listesinde olmaz; karakter türü kuralı yoktur. Çerezin adı HTTPS'te `__Host-session`'dır. Neyin karşılandığı ve neyin iskelette olmadığı: [standartlar.md](standartlar.md).
 - Oturumun süresi vardır (`session_hours`). Çıkış ve devre dışı bırakma oturumu siler.
 - Parola Argon2id ile, olay döngüsünün dışında özetlenir. Düz parola saklanmaz, loglanmaz, hiçbir Out'ta yer almaz. In'de boşlukları kırpılmaz (`core/schema.py` içindeki `Password` ve `NewPassword` tipleri).
 - Girişte adres yok, parola yanlış ve hesap kapalı aynı cevabı verir; adres yokken de özet hesaplanır, süre adresi ele vermez.
 - Son etkin yönetici kaldırılamaz. Yönetici sayısını değiştiren işler yönetici satırlarını kilitler; iki yönetici aynı anda birbirini kaldıramaz.
-- Giriş denemeleri adres başına sınırlanır: 15 dakikada 10. Deneme, parolaya bakılmadan önce tek sorguda sayılır; aynı anda gelen istekler sınırı aşamaz. Bilinen sınır: başkasının adresini bilen kişi o adresin girişini 15 dakika durdurabilir.
-- **Parolamı unuttum:** adres kayıtlı olsun olmasın aynı kayıt yazılır ve aynı cevap döner; kim olduğuna worker bakar. Bağlantı bir saat geçerlidir, bir kez kullanılır, aynı adrese beş dakikada bir gönderilir. Belirteç adresin `#` sonrasındadır; sunucuya ve erişim kayıtlarına gitmez. Veritabanında yalnız özeti durur.
+- Giriş denemeleri adres başına sınırlanır: 15 dakikada 10. Deneme, parolaya bakılmadan önce tek sorguda sayılır; aynı anda gelen istekler sınırı aşamaz. Açık oturumla şu anki parolayı denemek de aynı sınıra bağlıdır. Sınırlar `domain/attempt.py` içinde adıyla durur; dışarıya e-posta gönderen veya parola deneyen her yeni iş oraya bir satır ekler. Bilinen sınır: başkasının adresini bilen kişi o adresin girişini 15 dakika durdurabilir.
+- Yetki, kilit alındıktan sonra yeniden okunur (`_lock_admins`): yetkisi alınırken sırada bekleyen istek geçmez.
+- Ön yüz her istekte ekranda kimi gösterdiğini söyler (`X-Acting-As`). Çerezdeki oturum başka pencerede değiştiyse arka uç işi yapmaz ve `session_changed` döner; ekran yenilenir. Yetki bu başlıktan okunmaz.
+- Yeniden giriş, tarayıcıdaki önceki oturumu bitirir.
+- Veritabanının saklayamadığı değer (NUL karakteri, aşırı büyük sayı) 500 değil 422'dir; bunu `UnitOfWork` çevirir.
+- **Parolamı unuttum:** adres kayıtlı olsun olmasın aynı kayıt yazılır ve aynı cevap döner; kim olduğuna worker bakar. Bağlantı bir saat geçerlidir, bir kez kullanılır, aynı adrese beş dakikada bir gönderilir. Yeni istek eldeki bağlantıyı düşürmez; biri kullanılınca hepsi silinir. Belirteç adresin `#` sonrasındadır; sunucuya ve erişim kayıtlarına gitmez. Veritabanında yalnız özeti durur.
 - Aynı transaction'da önce okuyup sonra kilitlemek yerine kilit ilk okumada alınır (`lock_by_email`). Araya giren değişiklik yine de çakışma çıkarırsa `UnitOfWork` onu `StaleRecord` yapar.
 - Yöneticinin verdiği yeni parola eski oturumları kapatır ve giriş kilidini kaldırır; kapalı hesabı açmaz. Yöneticinin kendisi giremiyorsa sunucuda `reset-password` komutu çalıştırılır.
 - Dışarıdan gelen her veri In şemasında doğrulanır.

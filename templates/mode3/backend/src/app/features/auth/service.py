@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import timedelta
 
@@ -6,7 +7,8 @@ from app.core.clock import utcnow
 from app.core.errors import AppError, Unauthorized
 from app.core.ids import new_id
 from app.domain import access
-from app.domain.email_link import VALID_FOR, LinkInvalid, LinkPurpose
+from app.domain.attempt import LINK, LOGIN, PASSWORD, TooManyAttempts
+from app.domain.email_link import VALID_FOR, EmailLink, LinkInvalid, LinkPurpose
 from app.domain.job import Job, JobKind
 from app.domain.tenant import TenantNotFound, TenantNotSelected
 from app.domain.user import Session, User, token_hash
@@ -22,6 +24,8 @@ from app.features.auth.schema import (
 )
 from app.infra.database.uow import PlatformUnitOfWork
 from app.ports import Mailer, PasswordHasher
+
+log = logging.getLogger("auth")
 
 
 class LoginInvalid(AppError):
@@ -42,14 +46,15 @@ class PasswordWrong(AppError):
 
 
 async def login(
-    data: LoginIn, uow: PlatformUnitOfWork, hasher: PasswordHasher, session_hours: int
+    data: LoginIn, old_token: str | None, uow: PlatformUnitOfWork, hasher: PasswordHasher, session_hours: int
 ) -> tuple[str, SessionOut]:
     """Oturum belirtecini ve oturum bilgisini döner. Belirteç yalnız burada düz metindir."""
     async with uow:
-        attempt = await uow.login_attempts.register(data.email, utcnow())
+        allowed = await uow.attempts.register(LOGIN, data.email, utcnow())
         user = await uow.users.get_by_email(data.email)
         await uow.commit()
-    attempt.ensure_allowed()
+    if not allowed:
+        raise TooManyAttempts()
     if not await hasher.verify(data.password, user.password_hash if user else None) or user is None:
         raise LoginInvalid()
     async with uow:
@@ -57,10 +62,11 @@ async def login(
         current_user = await uow.users.get(user.id, for_update=True)
         if current_user is None or current_user.password_hash != user.password_hash:
             raise LoginInvalid()
-        await uow.login_attempts.clear(data.email)
-        token, session = await _open_session(current_user, uow, session_hours)
+        await uow.attempts.clear(LOGIN, data.email)
+        token, session = await _open_session(current_user, old_token, uow, session_hours)
         out = await _session_out(current_user, session, uow)
         await uow.commit()
+    log.info("giriş yapıldı: %s", current_user.id)
     return token, out
 
 
@@ -118,7 +124,11 @@ async def change_password(
 ) -> None:
     """Kullanıcı kendi parolasını değiştirir; diğer bütün oturumları kapanır."""
     async with uow:
+        allowed = await uow.attempts.register(PASSWORD, user_id, utcnow())
         user = await uow.users.get(user_id)
+        await uow.commit()
+    if not allowed:
+        raise TooManyAttempts()
     if user is None or not await hasher.verify(data.current_password, user.password_hash):
         raise PasswordWrong()
     hashed = await hasher.hash(data.new_password)
@@ -127,9 +137,12 @@ async def change_password(
         if current_user is None or current_user.password_hash != user.password_hash:
             raise PasswordWrong()
         current_user.password_hash = hashed
+        await uow.attempts.clear(PASSWORD, user_id)
         await uow.sessions.delete_for_user(user_id, keep=token_hash(token))
         await uow.email_links.delete_for(current_user.email)
+        await uow.attempts.clear(LINK, f"{LinkPurpose.PASSWORD}:{current_user.email}")
         await uow.commit()
+    log.info("parola değişti: %s", user_id)
 
 
 # --- e-postadaki bağlantı: hesap açma ve parola yenileme
@@ -139,7 +152,8 @@ async def request_link(data: EmailIn, purpose: LinkPurpose, uow: PlatformUnitOfW
     """Adres kayıtlı olsun olmasın aynı işi yapar ve aynı cevabı verir; kim olduğuna worker bakar."""
     now, link_id = utcnow(), new_id()
     async with uow:
-        if await uow.email_links.request(data.email, purpose, link_id, now):
+        if await uow.attempts.register(LINK, f"{purpose}:{data.email}", now):
+            uow.email_links.add(EmailLink(id=link_id, email=data.email, purpose=purpose, requested_at=now))
             uow.jobs.add(Job(id=new_id(), kind=JobKind.EMAIL_LINK, payload={"link_id": link_id}, run_at=now))
         await uow.commit()
 
@@ -174,7 +188,7 @@ async def send_link(link_id: str, uow: PlatformUnitOfWork, mailer: Mailer, site_
 
 
 async def complete_signup(
-    data: CompleteSignupIn, uow: PlatformUnitOfWork, hasher: PasswordHasher, session_hours: int
+    data: CompleteSignupIn, old_token: str | None, uow: PlatformUnitOfWork, hasher: PasswordHasher, session_hours: int
 ) -> tuple[str, SessionOut]:
     """Bağlantıyı açan kişi adresin sahibidir; hesap burada oluşur ve oturum açılır."""
     hashed_token = token_hash(data.token)
@@ -184,21 +198,24 @@ async def complete_signup(
             raise LinkInvalid()  # geçersiz bağlantı için parola özeti hesaplanmaz
     password_hash = await hasher.hash(data.password)
     async with uow:
-        link = await uow.email_links.get_by_token(hashed_token, LinkPurpose.SIGNUP, for_update=True)
+        link = await uow.email_links.get_by_token(hashed_token, LinkPurpose.SIGNUP)  # adres benzersizdir; aynı anda gelenlerden biri geçer
         if link is None:
             raise LinkInvalid()
         user = User(id=new_id(), email=link.email, name=data.name, password_hash=password_hash, created_at=utcnow())
         if not await uow.users.add_if_new(user):
             raise LinkInvalid()
         await uow.email_links.delete_for(user.email)
-        token, session = await _open_session(user, uow, session_hours)
+        token, session = await _open_session(user, old_token, uow, session_hours)
         out = await _session_out(user, session, uow)
         await uow.commit()
+    log.info("hesap açıldı: %s", user.id)
     return token, out
 
 
-async def reset_by_link(data: ResetByLinkIn, uow: PlatformUnitOfWork, hasher: PasswordHasher) -> None:
-    """Bağlantı bir kez kullanılır; bütün oturumlar kapanır."""
+async def reset_by_link(
+    data: ResetByLinkIn, old_token: str | None, uow: PlatformUnitOfWork, hasher: PasswordHasher
+) -> None:
+    """Bağlantı bir kez kullanılır; kişinin bütün oturumları ve bu tarayıcıda açık olan oturum kapanır."""
     hashed_token = token_hash(data.token)
     async with uow:
         await _user_by_link(hashed_token, uow)
@@ -207,9 +224,12 @@ async def reset_by_link(data: ResetByLinkIn, uow: PlatformUnitOfWork, hasher: Pa
         user = await _user_by_link(hashed_token, uow)
         user.password_hash = password_hash
         await uow.sessions.delete_for_user(user.id)
-        await uow.login_attempts.clear(user.email)
+        await uow.attempts.clear(LOGIN, user.email)
         await uow.email_links.delete_for(user.email)
+        await uow.attempts.clear(LINK, f"{LinkPurpose.PASSWORD}:{user.email}")  # yanlış yazdıysa hemen yeniden isteyebilir
+        await uow.sessions.delete_token(token_hash(old_token or ""))
         await uow.commit()
+    log.info("parola bağlantıyla yenilendi: %s", user.id)
 
 
 async def _user_by_link(hashed_token: str, uow: PlatformUnitOfWork) -> User:
@@ -226,7 +246,7 @@ async def delete_expired(uow: PlatformUnitOfWork) -> None:
     now = utcnow()
     async with uow:
         await uow.sessions.delete_expired(now)
-        await uow.login_attempts.delete_expired(now)
+        await uow.attempts.delete_expired(now)
         await uow.email_links.delete_expired(now)
         await uow.invitations.delete_expired(now)
         await uow.commit()
@@ -235,8 +255,14 @@ async def delete_expired(uow: PlatformUnitOfWork) -> None:
 # --- ortak
 
 
-async def _open_session(user: User, uow: PlatformUnitOfWork, session_hours: int) -> tuple[str, Session]:
-    """Tek kurumu olan kişi o kurumla başlar; birden fazlaysa kendisi seçer."""
+async def _open_session(
+    user: User, old_token: str | None, uow: PlatformUnitOfWork, session_hours: int
+) -> tuple[str, Session]:
+    """Tek kurumu olan kişi o kurumla başlar; birden fazlaysa kendisi seçer.
+
+    `old_token`: tarayıcıda duran önceki oturum. Çerezi değişeceği için çıkışla kapatılamazdı; burada biter.
+    """
+    await uow.sessions.delete_token(token_hash(old_token or ""))
     token = secrets.token_urlsafe(32)
     active = [tenant.id for _, tenant in await uow.memberships.list_for_user(user.id) if tenant.status == "active"]
     session = uow.sessions.add(

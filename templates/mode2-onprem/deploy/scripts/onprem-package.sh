@@ -35,7 +35,9 @@ echo "${db_image#postgres:}" | grep -oE '^[0-9]+' >"$work/$name/DB_MAJOR"
 awk -v project="$project" '
   /^#/ || /^$/ { held = held $0 "\n"; next }
   /^(VITE_|APP_DATABASE_URL=|APP_WORKER_POLL|DEPLOY_MAIL_|DEPLOY_DB_PORT=)/ { held = ""; next }
-  { sub(/^DEPLOY_PROJECT=.*/, "DEPLOY_PROJECT=" project); printf "%s%s\n", held, $0; held = "" }
+  { sub(/^DEPLOY_PROJECT=.*/, "DEPLOY_PROJECT=" project)
+    sub(/^DEPLOY_HTTP_BIND=.*/, "DEPLOY_HTTP_BIND=0.0.0.0"); sub(/^DEPLOY_TRUSTED_PROXY=.*/, "DEPLOY_TRUSTED_PROXY=127.0.0.1")
+    printf "%s%s\n", held, $0; held = "" }
 ' .env.example >"$work/$name/env.example"
 docker save "$project-api:$version" "$project-web:$version" "$project-db:$version" | gzip -1 >"$work/$name/images.tar.gz"
 (cd "$work/$name" && shasum -a 256 $(ls | grep -v SHA256SUMS) >SHA256SUMS)

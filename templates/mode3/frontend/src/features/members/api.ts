@@ -15,6 +15,15 @@ const member = (id: string) => `/members/${encodeURIComponent(id)}`;
 
 export const listMembers = (offset: number) =>
   api<Schemas["MemberListOut"]>(`/members?limit=${PAGE_SIZE}&offset=${offset}`);
+/** Devralacak kişi başka sayfada olabilir; seçim için hepsi okunur. */
+export async function listAllMembers(): Promise<Member[]> {
+  const all: Member[] = [];
+  for (;;) {
+    const { items, total } = await api<Schemas["MemberListOut"]>(`/members?limit=100&offset=${all.length}`);
+    all.push(...items);
+    if (items.length === 0 || all.length >= total) return all;
+  }
+}
 export const setRole = (id: string, body: Schemas["SetRoleIn"]) =>
   api<Member>(`${member(id)}/role`, { method: "POST", body });
 export const removeMember = (id: string, body: Schemas["RemoveMemberIn"]) =>

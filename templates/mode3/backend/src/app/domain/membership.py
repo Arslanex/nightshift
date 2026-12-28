@@ -110,6 +110,9 @@ class MemberRepository(BoundRepository[Membership]):
     async def get(self, member_id: str) -> Membership | None:
         return await self._first(Membership.id == member_id)
 
+    async def find_user(self, user_id: str) -> Membership | None:
+        return await self._first(Membership.user_id == user_id)
+
     async def is_member(self, email: str) -> bool:
         return await self._first(Membership.user_id.in_(select(User.id).where(User.email == email))) is not None
 
@@ -149,8 +152,8 @@ class InvitationRepository(PlatformRepository[Invitation]):
         )
         return [(invitation, tenant) for invitation, tenant in rows]
 
-    async def lock_for_email(self, invitation_id: str, email: str) -> Invitation | None:
-        return await self._first(Invitation.id == invitation_id, Invitation.email == email, for_update=True)
+    async def get_for_email(self, invitation_id: str, email: str, *, for_update: bool = False) -> Invitation | None:
+        return await self._first(Invitation.id == invitation_id, Invitation.email == email, for_update=for_update)
 
     async def delete_expired(self, now: datetime) -> None:
         await self._s.execute(delete(Invitation).where(Invitation.created_at <= now - INVITATION_VALID_FOR))
@@ -166,6 +169,9 @@ class TenantInvitationRepository(BoundRepository[Invitation]):
 
     async def list_all(self) -> list[Invitation]:
         return await self._list(order_by=(Invitation.email,))
+
+    async def delete_for_email(self, email: str) -> None:
+        await self._s.execute(delete(Invitation).where(*self._always(), Invitation.email == email))
 
     async def add_if_new(self, invitation: Invitation, now: datetime) -> bool:
         """Adresin bekleyen daveti varsa False döner; süresi dolmuşsa yenisi yerine geçer."""

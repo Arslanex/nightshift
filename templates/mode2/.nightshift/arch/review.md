@@ -8,6 +8,7 @@
 - Kayda dokunan her use case `actor` alıyor ve değişiklikten önce yetkiyi soruyor mu? Göremediği kayıt için 404, yapamadığı iş için 403 mü dönüyor?
 - Liste sorguda mı süzülüyor? Toplam (`total`) aynı kapsamla mı sayılıyor? Kapsam dışı kayıt sayıdan, hata metninden veya başka bir uçtan sızıyor mu?
 - Yetki kararı sorguya, route'a veya ön yüze gömülmüş mü?
-- Var olan kaydı değiştiren uç sürümü karşılaştırıyor mu? Birden çok satıra bağlı kural (son yönetici gibi) kilitle korunuyor mu?
+- Var olan kaydı değiştiren uç sürümü karşılaştırıyor mu? Birden çok satıra bağlı kural (son yönetici gibi) kilitle korunuyor mu? Kilit beklenirken yapanın yetkisi alınmışsa istek yine geçiyor mu? Birden çok satır kilitleyen işler hep aynı sırayla mı kilitliyor?
 - `access.py` tablosu testinde yeni fonksiyonun her rol için doğru satırı var mı, yoksa test koddan mı kopyalanmış?
 - Arka plan işi asıl değişiklikle aynı commit'te mi bırakılıyor? Handler iki kez çalışırsa, yarıda ölürse veya kayıt bu arada değişmiş ya da silinmişse ne olur?
+- Dışarıya e-posta gönderen veya parola, kod deneyen yeni iş `domain/attempt.py` içinde bir sınıra bağlı mı?

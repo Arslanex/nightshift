@@ -562,6 +562,14 @@ class Mode2(unittest.TestCase):
                 if path.name != "overlay.json" and path.is_file() and path.read_bytes() and below.is_file():
                     self.assertNotEqual(path.read_bytes(), below.read_bytes(), path)
 
+    def test_betiklerde_erken_kapanan_boru_yok(self):
+        """pipefail altında `... | grep -q` ara sıra yanlış cevap verir: grep erken çıkar, soldaki komut hata sayılır."""
+        for path in ns.TEMPLATES.rglob("*.sh"):
+            if {"node_modules", ".venv"} & set(path.parts):
+                continue
+            for line in path.read_text().splitlines():
+                self.assertNotRegex(line.split("  # ")[0], r"\|\s*(grep -\w*q|head -1\b.*&&)", path)
+
     def test_onprem_mode2nin_uzerine_biner(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             root = Path(tmp).resolve() / "p"
@@ -575,7 +583,8 @@ class Mode2(unittest.TestCase):
 class Mode3(Mode2):
     """Mode 3, Mode 2'nin üstüne biner."""
     mode = "mode3"
-    test_katman_tabanla_ayni_dosyayi_tasimaz = test_onprem_mode2nin_uzerine_biner = None  # Mode2 hepsine bakar
+    test_katman_tabanla_ayni_dosyayi_tasimaz = test_onprem_mode2nin_uzerine_biner = None
+    test_betiklerde_erken_kapanan_boru_yok = None  # Mode2 hepsine bakar
 
     def test_mode2_kullanicilari_kalmaz(self):
         text = subprocess.run(["grep", "-rnE", r"features/users|features\.users|password_reset|can_manage_users|Mode 2|mode2\b|create-user",
@@ -589,6 +598,243 @@ class Mode3(Mode2):
         self.assertNotIn("app_runtime", owner)
         self.assertEqual(app.split("@")[1], owner.split("@")[1])  # port ikisinde birden değişir
         self.assertIn(f":{env['DEPLOY_DB_PORT']}/", owner)
+
+
+class Robustness(Project):
+    """Yarıda kesilme, ajanın kendi git komutları, ikinci gece ve başarısız oturum."""
+    finish = Phases.finish
+
+    def git(self, *args):
+        return ns.git(self.root, *args)
+
+    def begin(self, **kwargs):
+        self.job("01", **kwargs)
+        self.approve()
+        self.run_ns(ns.cmd_next)
+
+    def test_ajanin_kendi_commiti_denetimden_kacmaz(self):
+        self.begin()
+        self.write("backend/scripts/check.sh", "exit 0\n")
+        self.git("commit", "-qam", "wip")
+        self.work()
+        self.assertIn("backend/scripts/check.sh → korunan", self.run_ns(ns.cmd_done, id="01")[1])
+        self.git("checkout", "HEAD", "--", "backend/scripts/check.sh")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "wip 2")
+        self.assertIn("GREEN 01", self.run_ns(ns.cmd_done, id="01")[1])
+        self.assertEqual(self.git("log", "-2", "--format=%s").splitlines(), ["01: is", "plan: onaylandı"])
+
+    def test_engellenen_isin_commitleri_de_geri_alinir(self):
+        self.begin()
+        head = self.git("rev-parse", "HEAD")
+        self.work()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "wip")
+        self.run_ns(ns.cmd_block, id="01", reason="x")
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_tasinan_korunan_dosya_gorulur(self):
+        self.begin()
+        self.work()
+        self.git("mv", "backend/scripts/check.sh", "backend/tests/eski.sh")
+        self.assertIn("backend/scripts/check.sh → korunan", self.run_ns(ns.cmd_done, id="01")[1])
+
+    def test_ic_ice_git_deposu_commitlenmez_ve_temizlenir(self):
+        self.begin()
+        self.work()
+        self.write("backend/src/paket/a.py")
+        ns.sh(["git", "init", "-q"], self.root / "backend/src/paket")
+        self.assertIn("ayrı bir git deposu", self.run_ns(ns.cmd_done, id="01")[1])
+        self.run_ns(ns.cmd_block, id="01", reason="x")
+        self.assertFalse((self.root / "backend/src/paket").exists())
+
+    def test_etkin_olmayan_is_engellenemez_ve_dosyaya_dokunmaz(self):
+        self.job("01")
+        self.approve()
+        self.write("not.txt")
+        self.assertIn("etkin iş değil", self.run_ns(ns.cmd_block, id="99", reason="x")[1])
+        self.assertTrue((self.root / "not.txt").exists())
+
+    def test_baska_dalda_is_yazilmaz(self):
+        self.job("01")
+        self.job("02")
+        self.approve()
+        self.finish("01")
+        self.git("switch", "-q", "main")
+        self.assertIn("STOP: iş dalı", self.run_ns(ns.cmd_next)[1])
+        self.assertEqual(self.git("branch", "--show-current"), "main")
+
+    def test_yeni_onay_yeni_dal_acar_ve_bitmeyeni_yeniden_dener(self):
+        self.job("01", extra="waits: APP_STORAGE_KEY\n")
+        self.job("02")
+        self.job("03", phase="b", depends="01")
+        with (self.root / ".env.example").open("a") as f:
+            f.write("APP_STORAGE_KEY=\n")
+        self.approve()
+        self.finish("02")
+        self.assertEqual((self.status("01"), self.status("03")), ("kişiyi bekliyor", "atlandı"))
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_phase, phase="a", no_review=True)
+        first = ns.load_state(self.root)
+        first["deadline"] = 1
+        ns.save_state(self.root, first)
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", first["branch"])
+        with (self.root / ".env").open("a") as f:
+            f.write("APP_STORAGE_KEY=deger\n")
+        self.assertIn("yeniden denenecek: 01, 03", self.run_ns(ns.cmd_approve)[1])
+        self.finish("01")
+        self.assertNotIn(self.git("branch", "--show-current"), ("main", first["branch"]))
+        self.assertIn("PHASE_END a", self.run_ns(ns.cmd_next)[1])
+        self.run_ns(ns.cmd_phase, phase="a", no_review=True)
+        self.assertIn("JOB 03", self.run_ns(ns.cmd_next)[1])
+
+    def test_kapanmis_faza_eklenen_is_yeni_onayla_kosulur(self):
+        self.job("01")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_phase, phase="a", no_review=True)
+        self.job("02")
+        self.approve()
+        self.assertIn("JOB 02", self.run_ns(ns.cmd_next)[1])
+
+    def test_yarim_is_varken_onay_alinmaz(self):
+        self.begin()
+        self.work()
+        self.assertIn("01 işi yarım", self.run_ns(ns.cmd_approve)[1])
+
+    def test_yersiz_bulgu_fazi_kirmizi_yapmaz(self):
+        self.job("01")
+        self.approve()
+        self.finish("01")
+        self.run_ns(ns.cmd_next)
+        self.run_ns(ns.cmd_phase, phase="a", no_review=False)
+        found = Path(tempfile.mkdtemp()) / "b"
+        found.write_text("1. yersiz bulgu")
+        self.run_ns(ns.cmd_review, phase="a", findings=str(found))
+        self.run_ns(ns.cmd_next)
+        self.assertIn("GREEN 02 değişiklik gerekmedi", self.run_ns(ns.cmd_done, id="02")[1])
+        self.run_ns(ns.cmd_next)
+        self.assertIn("CLOSED a: yeşil", self.run_ns(ns.cmd_phase, phase="a", no_review=False)[1])
+
+    def test_commitle_durum_arasinda_kesilen_is_bitmis_sayilir(self):
+        self.begin()
+        self.work()
+        real = ns.close_job
+        ns.close_job = lambda *_: sys.exit(1)  # commit atıldı, durum yazılamadan süreç öldü
+        try:
+            self.run_ns(ns.cmd_done, id="01")
+        finally:
+            ns.close_job = real
+        self.assertEqual(self.status("01"), "yazılıyor")
+        self.assertIn("PHASE_END a", self.run_ns(ns.cmd_next)[1])
+        self.assertEqual(self.status("01"), "bitti")
+
+    def hook(self, text):
+        path = self.root / ".git/hooks/pre-commit"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/sh\n" + text)
+        path.chmod(0o755)
+
+    def test_commit_kancasi_reddederse_deneme_sayilir_ve_uretilen_dosya_kalmaz(self):
+        self.hook("echo kanca kırmızı; exit 1\n")
+        self.begin()  # plan commit'i kancaya takılmaz
+        self.work()
+        generated = ns.load_arch(self.root)["generated"][0]
+        ns.regenerate = lambda root: (self.write(generated, "yeni\n"), (0, ""))[1]
+        code, out = self.run_ns(ns.cmd_done, id="01")
+        self.assertEqual(code, 1)
+        self.assertIn("kanca kırmızı", out)
+        self.assertNotIn(generated, ns.changed_files(self.root))
+        self.hook("exit 0\n")
+        self.assertIn("GREEN 01", self.run_ns(ns.cmd_done, id="01")[1])
+
+    def test_sahipsiz_degisiklik_gece_kenara_konur_silinmez(self):
+        self.job("01")
+        self.job("02")
+        self.approve()
+        self.finish("01")
+        self.write("backend/src/yabanci.py", "emek\n")
+        self.assertIn("STOP", self.run_ns(ns.cmd_next)[1])  # kişi başındayken durur
+        state = ns.load_state(self.root)
+        state["deadline"] = 9e12
+        ns.save_state(self.root, state)
+        self.assertIn("JOB 02", self.run_ns(ns.cmd_next)[1])
+        self.assertIn("emek", self.git("show", "stash@{0}^3:backend/src/yabanci.py"))
+        self.assertIn("backend/src/yabanci.py", self.run_ns(ns.cmd_report)[1])
+
+    def test_geri_alinamayan_degisiklik_gizlenmez(self):
+        self.begin()
+        self.work()
+        self.git("add", "-A")
+        (self.root / ".git/index.lock").touch()
+        self.assertIn("GERİ ALINAMADI", self.run_ns(ns.cmd_block, id="01", reason="x")[1])
+
+    def cli(self, *args, **env):
+        return subprocess.run([sys.executable, ns.__file__, *args], cwd=self.root, capture_output=True, text=True, env={**os.environ, **env})
+
+    def test_ayni_anda_iki_komut_durumu_ezmez(self):
+        self.job("01")
+        self.approve()
+        ns.lock(self.root, "state", 0)
+        try:
+            out = subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(Path(ns.__file__).parent)!r}); import ns; "
+                                  "from pathlib import Path; ns.lock(Path('.'), 'state', 0)"], cwd=self.root, capture_output=True, text=True)
+        finally:
+            ns._LOCKS.pop().close()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("başka bir ns komutu", out.stdout)
+
+    def night(self, script, hours="1"):
+        fake = Path(tempfile.mkdtemp())
+        (fake / "claude").write_text("#!/bin/sh\n" + script)
+        (fake / "claude").chmod(0o755)
+        self.job("01")
+        self.approve()
+        return self.cli("night", "--hours", hours, PATH=f"{fake}:{os.environ['PATH']}")
+
+    def test_basarisiz_gece_raporun_basinda_yazar(self):
+        out = self.night("""echo '{"subtype":"success","is_error":true,"result":"usage limit reached"}'; exit 1\n""")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("Gece yarıda kesildi", out.stdout)
+        self.assertIn("usage limit reached", out.stdout)
+
+    def test_okunamayan_cikti_da_rapora_yazilir(self):
+        out = self.night("echo '[1]'\n")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("çıktı okunamadı", (self.root / ".nightshift/report.md").read_text())
+
+    def test_basarili_gece_sifir_doner_ve_sure_tavanini_birakmaz(self):
+        out = self.night("""echo '{"subtype":"success","is_error":false,"total_cost_usd":1.5,"num_turns":3}'\n""")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("yarıda kesildi", out.stdout)
+        self.assertNotIn("deadline", ns.load_state(self.root))
+
+    def test_takilan_oturum_ve_torunlari_kapatilir(self):
+        import time
+        mark = self.root.parent / f"{self.root.name}-torun"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            ns.run_group(f"(sleep 2; touch {mark}) & sleep 30", self.root, 0.5, stderr=subprocess.PIPE)
+        time.sleep(2.2)
+        self.assertFalse(mark.exists())
+
+    def test_utf8_olmayan_cikti_araci_dusurmez(self):
+        self.assertEqual(ns.sh("printf '\\377'; exit 3", self.root)[0], 3)
+
+    def test_kilitlenen_veya_cakisan_plan_gecmez(self):
+        self.job("01")
+        self.job("02", phase="b", depends="01")
+        self.job("03", depends="02")
+        self.job("04", phase="giriş/çıkış")
+        self.write(".nightshift/jobs/05-x.md", JOB.format(id="01", area="backend", phase="a", extra="", tests="x"))
+        problems = "\n".join(ns.plan_problems(self.root))
+        for expected in ("fazlar birbirini bekliyor", "'giriş/çıkış' yalnız", "'01' numarası birden çok"):
+            self.assertIn(expected, problems)
+
+    def test_env_depoya_girmez(self):
+        self.git("add", "-f", ".env")
+        self.assertIn(".env depoda izleniyor", "\n".join(ns.plan_problems(self.root)))
 
 
 CUSTOM = {
@@ -637,6 +883,28 @@ class OwnArchitecture(unittest.TestCase):
     def test_bos_taslak_mimari_denetimden_gecmez(self):
         self.install()
         self.assertEqual(self.run_ns(ns.cmd_arch_check)[0], 1)
+
+    def test_nokta_yollari_butun_projeyi_ve_ayni_dizini_anlatir(self):
+        self.assertTrue(ns.matches("lib/a.sh", ["."]))
+        self.assertTrue(ns.matches("lib/a.sh", ["./lib/"]))
+        self.assertFalse(ns.matches("lib/a.sh", ["./spec/"]))
+
+    def test_env_yok_sayilir(self):
+        self.install()
+        self.write(".env", "SECRET=x\n")
+        self.assertNotIn(".env", ns.changed_files(self.root))
+
+    def test_dizin_disindaki_testler_ve_agacta_dosya_birakan_denetim_soylenir(self):
+        self.install()
+        custom = json.loads(json.dumps(CUSTOM))
+        custom["areas"]["kod"]["full"] += " && touch artik.txt"
+        self.write(".nightshift/arch/arch.json", json.dumps(custom))
+        self.write(".nightshift/arch/rules/kod.md", "# Kod kartı\n")
+        self.write(".nightshift/arch/review.md", "- lib sade mi?\n")
+        self.assertIn("artik.txt", self.run_ns(ns.cmd_arch_check)[1])
+        custom["areas"]["kod"].update(dir="lib")
+        self.write(".nightshift/arch/arch.json", json.dumps(custom))
+        self.assertIn("tests_dir, 'dir' içinde", "\n".join(ns.arch_problems(self.root)))
 
     def test_kendi_duzeniyle_bastan_sona_bir_is(self):
         self.assertEqual(self.install()[0], 0)

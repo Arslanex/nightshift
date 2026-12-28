@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.login_attempt import MAX_ATTEMPTS
+from app.domain.attempt import LOGIN
+from app.domain.attempt import PASSWORD as PASSWORD_LIMIT
 from app.features.auth import service
 from app.features.auth.schema import LoginIn
 
@@ -25,7 +26,7 @@ async def test_giris_oturum_acar_ve_cerez_korumalidir(client, make_user, db):
     }
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie and "max-age=43200" in cookie
-    token = client.cookies["session"]
+    token = client.cookies["__Host-session"]
     assert token not in r.text
     assert token not in str(await db("SELECT * FROM sessions"))  # veritabanında yalnız özeti durur
     assert (await client.get("/auth/session")).json() == r.json()
@@ -49,33 +50,33 @@ async def test_paroladaki_bosluk_kirpilmaz(client, make_user):
 @pytest.mark.parametrize("email", ["ada@example.com", "yok@example.com"])
 async def test_cok_deneme_dogru_parolayla_da_durdurulur(client, make_user, db, email):
     await make_user("sales", "ada@example.com")
-    for _ in range(MAX_ATTEMPTS):
+    for _ in range(LOGIN.count):
         assert (await _login(client, email, "yanlis")).status_code == 401
     r = await _login(client, email)
     assert r.status_code == 429 and r.json()["code"] == "too_many_attempts"
-    await db("UPDATE login_attempts SET started_at = now() - interval '16 minutes'")
+    await db("UPDATE attempts SET resets_at = now()")
     assert (await _login(client, email)).status_code == (200 if email.startswith("ada") else 401)
 
 
 async def test_ayni_anda_gelen_denemeler_siniri_asamaz(client, make_user):
     await make_user("sales", "ada@example.com")
-    results = await asyncio.gather(*(_login(client, password="yanlis") for _ in range(MAX_ATTEMPTS + 5)))
-    assert sorted(r.status_code for r in results) == [401] * MAX_ATTEMPTS + [429] * 5
+    results = await asyncio.gather(*(_login(client, password="yanlis") for _ in range(LOGIN.count + 5)))
+    assert sorted(r.status_code for r in results) == [401] * LOGIN.count + [429] * 5
 
 
 async def test_basarili_giris_sayaci_sifirlar(client, make_user, db):
     await make_user("sales", "ada@example.com")
     await _login(client, password="yanlis")
     await _login(client)
-    assert await db("SELECT * FROM login_attempts") == []
+    assert await db("SELECT * FROM attempts") == []
 
 
 async def test_cikis_oturumu_siler_ve_cerez_yeniden_kullanilamaz(sign_in, client):
     ada = await sign_in("sales")
-    token = ada.cookies["session"]
+    token = ada.cookies["__Host-session"]
     assert (await ada.post("/auth/logout")).status_code == 204
-    assert "session" not in ada.cookies
-    assert (await client.get("/auth/session", headers={"Cookie": f"session={token}"})).status_code == 401
+    assert "__Host-session" not in ada.cookies
+    assert (await client.get("/auth/session", headers={"Cookie": f"__Host-session={token}"})).status_code == 401
 
 
 async def test_suresi_dolan_oturum_gecersizdir(sign_in, db):
@@ -110,7 +111,7 @@ async def test_parola_dogrulanirken_degisen_parola_oturum_acamaz(runtime, make_u
             return ok
 
     with pytest.raises(service.LoginInvalid):
-        await service.login(LoginIn(email="ada@example.com", password=PASSWORD), runtime.platform_uow(), Slow(), 1)
+        await service.login(LoginIn(email="ada@example.com", password=PASSWORD), None, runtime.platform_uow(), Slow(), 1)
     assert await db("SELECT * FROM sessions") == []
 
 
@@ -131,3 +132,43 @@ async def test_durdurulmus_kurum_secilemez_ve_oturumda_gorunmez(sign_in, db):
     assert (await ada.get("/auth/session")).json()["tenant"] is None
     r = await ada.post("/auth/switch-tenant", json={"tenant_id": "tenant-a"})
     assert r.status_code == 403 and r.json()["code"] == "tenant_suspended"
+
+
+async def test_acik_kalan_oturumla_parola_denenemez(sign_in):
+    ada = await sign_in("sales")
+    body = {"current_password": "yanlis", "new_password": "yepyeni uzun parola"}
+    codes = [(await ada.post("/auth/password", json=body)).status_code for _ in range(PASSWORD_LIMIT.count + 1)]
+    assert codes == [422] * PASSWORD_LIMIT.count + [429]
+    assert (await ada.post("/auth/password", json={**body, "current_password": PASSWORD})).status_code == 429
+
+
+async def test_yeniden_giris_onceki_oturumu_bitirir(sign_in, client):
+    ada = await sign_in("sales")
+    old = ada.cookies["__Host-session"]
+    assert (await _login(ada, ada.user.email)).status_code == 200
+    assert (await ada.get("/auth/session")).status_code == 200
+    client.cookies.set("__Host-session", old)
+    assert (await client.get("/auth/session")).status_code == 401
+
+
+async def test_saklanamayan_deger_500_degil_422_dir(sign_in):
+    admin = await sign_in("admin")
+    for r in (
+        await admin.post("/contacts", json={"name": "a\0b"}),
+        await admin.get("/contacts/%00"),
+        await admin.get("/contacts?offset=9223372036854775808"),
+    ):
+        assert r.status_code == 422 and r.json()["code"] == "validation_error"
+
+
+async def test_ekrandaki_kisi_veya_kurum_oturumdakinden_farkliysa_istek_yapilmaz(sign_in, db):
+    ada = await sign_in("sales")
+    me = ada.user.id
+    for shown in (f"{me}:tenant-b", "baskasi:tenant-a", me):
+        r = await ada.post("/contacts", json={"name": "Yanlış"}, headers={"X-Acting-As": shown})
+        assert r.status_code == 409 and r.json()["code"] == "session_changed"
+    assert await db("SELECT * FROM contacts") == []
+    assert (await ada.get("/contacts", headers={"X-Acting-As": f"{me}:tenant-a"})).status_code == 200
+    assert (await ada.get("/tenants", headers={"X-Acting-As": "baskasi:tenant-a"})).status_code == 409
+    assert (await ada.get("/tenants", headers={"X-Acting-As": me})).status_code == 200
+    assert (await ada.get("/auth/session", headers={"X-Acting-As": "baskasi"})).status_code == 200

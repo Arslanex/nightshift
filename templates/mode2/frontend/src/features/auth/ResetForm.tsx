@@ -5,7 +5,7 @@ import { Button, Card, Field } from "../../ui";
 import { resetByLink } from "./api";
 
 const MESSAGES: Record<string, string> = {
-  validation_error: "En az 12 karakter yazın.",
+  validation_error: "En az 15 karakter yazın; yaygın bir parola olmasın.",
   reset_link_invalid: "Bağlantı geçersiz veya süresi dolmuş. Yeni bağlantı isteyin.",
 };
 

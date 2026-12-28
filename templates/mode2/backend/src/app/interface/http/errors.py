@@ -12,10 +12,14 @@ _STATUS = {
     "invalid": 422, "unauthorized": 401, "forbidden": 403, "not_found": 404, "conflict": 409, "throttled": 429,
 }
 
+_REFUSED = {"unauthorized", "forbidden", "throttled"}
+
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(AppError)
-    async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+    async def _app_error(request: Request, exc: AppError) -> JSONResponse:
+        if exc.kind in _REFUSED:  # kim denedi sorusunun cevabı bağlamdadır (core/log.py)
+            log.warning("reddedildi: %s %s %s", exc.code, request.method, request.url.path)
         return JSONResponse({"code": exc.code, "message": exc.message}, _STATUS[exc.kind])
 
     @app.exception_handler(RequestValidationError)

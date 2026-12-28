@@ -9,7 +9,7 @@ type Errors = Partial<Record<"email" | "name" | "password", string>>;
 const HINTS: Errors = {
   email: "Geçerli bir e-posta yazın.",
   name: "Ad yazın.",
-  password: "En az 12 karakter yazın.",
+  password: "En az 15 karakter yazın; yaygın bir parola olmasın.",
 };
 
 export function UserForm({ onCreated }: { onCreated: () => void }) {

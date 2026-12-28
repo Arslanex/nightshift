@@ -15,7 +15,7 @@ Bu belge üç parçanın bir arada nasıl durduğunu anlatır: arka uç ([mode1.
 │   ├── compose.yml               # canlı: web (nginx ve ön yüz), api, db, migrate
 │   ├── docker/                   # ortak kapsayıcı dosyaları (veritabanı ilk kurulumu)
 │   ├── nginx/                    # nginx ayarı
-│   └── scripts/                  # check.sh, smoke.sh, migrate.sh
+│   └── scripts/                  # check.sh, smoke.sh, preflight.sh, release.sh, migrate.sh, backup.sh, restore.sh
 └── .nightshift/                  # plan ve durum
 ```
 
@@ -70,8 +70,22 @@ Kurallar:
 
 - Dışarıya açık tek servis `web`'dir. Veritabanı ve arka uç port yayınlamaz.
 - Migration ayrı adımdır (`deploy/scripts/migrate.sh`). Uygulama açılırken kendiliğinden çalışmaz.
-- Kapsayıcı kök kullanıcıyla çalışmaz.
+- Kapsayıcı kök kullanıcıyla çalışmaz. Her servis `<<: *app` ile başlar: dosya sistemi salt okunur, ek yetkisi yok, bellek, süreç ve log sınırlı.
+- `web` yalnız sunucunun kendi içinden açılır (`DEPLOY_HTTP_BIND=127.0.0.1`). İstemcinin adresi yalnız `DEPLOY_TRUSTED_PROXY`'nin yazdığı başlıktan okunur; istek sınırı ve log ona dayanır.
+- Oturumsuz çağrılan form uçları `nginx/default.conf` içindeki `open_write` listesindedir: adres başına dakikada 20.
+- `api` hazır sayılmadan `web` açılmaz; hazırlık `GET /health` ile ölçülür ve veritabanına da bakar. Açılış, dış servisi (e-posta) beklemez.
 - Sertifika ve alan adı bu düzenin dışındadır; sunucunun önündeki katmanda çözülür.
+
+## Yayın, yedek ve geri dönüş
+
+| Betik | Ne yapar |
+|---|---|
+| `preflight.sh` | `.env`'e bakar: örnek parola, HTTPS olmayan adres, boş ayar, `$` içeren tırnaksız değer |
+| `release.sh` | İlk kurulum ve her güncelleme: ayar denetimi, derleme, yedek, migration, yeni sürüm |
+| `backup.sh` | `backups/` altına yedek yazar. Zamanlaması ve başka yere kopyalanması sunucu sahibinin işidir |
+| `restore.sh <dosya>` | Yedeği ayrı veritabanında açar, bugünkü şemaya taşır, sağlamsa adları değiştirir. O andaki hal önce yedeklenir |
+
+Güncellemede uygulama birkaç saniye kapanır. Eski sürüm yeni tablolarla kısa süre çalışır; bu yüzden sütun silen değişiklik iki sürüme bölünür.
 
 ## Müşteri sunucusuna kurulum (on-prem)
 
@@ -115,6 +129,8 @@ Bütün denetimler tek dosyadadır: `deploy/scripts/check.sh`.
 | Migration açılışta çalışmaz | `backend/Dockerfile` içinde arama |
 | `compose` dosyaları geçerli | `docker compose config` |
 | `web` dışında açık servis yok | `compose` çıktısı ve çalışan kapsayıcılar |
+| Canlıdaki her servis sınırlı | `compose` çıktısı: salt okunur, yetkisiz, bellek ve log sınırı |
+| Güvenlik başlıkları, istek sınırı, loga sorgu metni düşmemesi, yedek ve geri dönüş | `smoke.sh` |
 | Ön yüz tek adresten açılır, `/api` arka uca ulaşır, hata biçimi tek, editör ucu kapalı | `smoke.sh`: gerçek istekler |
 
 Makineyle denetlenemeyenler incelemede bakılır:

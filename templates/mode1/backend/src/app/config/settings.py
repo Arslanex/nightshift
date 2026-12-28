@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     smtp_port: int = 1025
     smtp_user: str = ""
     smtp_password: str = ""
+    smtp_ca_file: str = ""
     from_email: str = "bulten@example.com"
     site_url: str = "http://localhost:5173"
     log_level: str = "INFO"

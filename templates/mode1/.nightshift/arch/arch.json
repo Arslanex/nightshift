@@ -9,7 +9,7 @@
       "tests_dir": "backend/tests/",
       "test_files": "backend/tests/(.*/)?test_[^/]*\\.py",
       "test_hint": "test_<ad>.py",
-      "prepare": "docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait",
+      "prepare": "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait",
       "static": "./backend/scripts/check.sh --static",
       "full": "./backend/scripts/check.sh",
       "test": "cd backend && uv run --quiet pytest -q --no-header {tests}",
@@ -82,7 +82,7 @@
   "setup": [
     ["arka uç bağımlılıkları", "cd backend && uv sync --quiet"],
     ["ön yüz bağımlılıkları", "cd frontend && npm ci --silent"],
-    ["veritabanı", "docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait"]
+    ["veritabanı", "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait"]
   ],
   "view": [
     "docker compose --env-file .env -f deploy/compose.dev.yml up -d",
@@ -101,6 +101,7 @@
     {"rule": "Sayfa, app katmanını import etmez", "area": "frontend", "file": "frontend/src/pages/probe.tsx",
      "append": "import \"../app/router\";\n", "expect": "probe.tsx"},
     {"rule": "compose dosyası yalnız deploy/ altındadır", "area": "deploy", "file": "backend/compose.yml",
-     "append": "services: {}\n", "expect": "deploy/ dışında compose dosyası var"}
+     "append": "services: {}\n", "expect": "deploy/ dışında compose dosyası var"},
+    {"rule": "Canlıdaki her servis sınırlıdır (salt okunur, ayrıcalıksız, bellek ve log sınırı)", "area": "deploy", "file": "deploy/compose.yml", "append": "\n  probe:\n    image: redis:8\n", "expect": "canlı servisin sınırı eksik: probe"}
   ]
 }
