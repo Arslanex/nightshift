@@ -15,6 +15,7 @@ OTHERS = Contact(id="2", name="b", owner_id="other")
 # fonksiyon, kayıt (yoksa None), izin verilen roller
 TABLE = [
     (access.can_manage_users, None, {"admin", "system"}),
+    (access.can_run_system_jobs, None, {"system"}),
     (access.can_create_contact, None, {"sales", "manager", "admin"}),
     (access.can_view_contact, MINE, {"sales", "manager", "admin", "system"}),
     (access.can_view_contact, OTHERS, {"manager", "admin"}),

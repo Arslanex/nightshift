@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Response
 
 from app.features.auth import service
-from app.features.auth.schema import ChangePasswordIn, LoginIn, SessionOut
+from app.features.auth.schema import ChangePasswordIn, ForgotPasswordIn, LoginIn, ResetByLinkIn, SessionOut
 from app.interface.http.deps import SESSION_COOKIE, CurrentActor, Hasher, SessionToken, Uow
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -35,3 +35,13 @@ async def change_password(
     data: ChangePasswordIn, token: SessionToken, actor: CurrentActor, uow: Uow, hasher: Hasher
 ) -> None:
     await service.change_password(data, token, actor, uow, hasher)
+
+
+@router.post("/forgot-password", status_code=204)
+async def forgot_password(data: ForgotPasswordIn, uow: Uow) -> None:
+    await service.forgot_password(data, uow)
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_by_link(data: ResetByLinkIn, uow: Uow, hasher: Hasher) -> None:
+    await service.reset_by_link(data, uow, hasher)

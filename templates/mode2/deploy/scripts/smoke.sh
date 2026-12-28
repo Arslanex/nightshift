@@ -32,6 +32,13 @@ expect "oturum çerezi HttpOnly değil"         "$headers"                      
 session=$(echo "$headers" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(session=[^;]*\).*/\1/p')
 expect "oturumla okunamıyor"                  "$(curl -sS -H "Cookie: $session" "$base/api/users")" '"total":1'
 
+# Worker isteğin bıraktığı işi kendiliğinden alır. (Posta sunucusu yoktur; denemiş olması yeterli.)
+dc up -d worker >/dev/null 2>&1
+curl -sS -H 'Content-Type: application/json' -d '{"email":"smoke@example.com"}' "$base/api/auth/forgot-password"
+attempts() { dc exec -T db sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT max(attempts) FROM jobs"'; }
+for _ in $(seq 20); do [ "$(attempts)" = "0" ] || break; sleep 1; done
+expect "worker işi almıyor"                   "$(attempts)"                           '^[1-9]'
+
 published=$(dc ps --format '{{.Service}} {{.Publishers}}' | grep -v '^web ' | grep -E 'PublishedPort:[1-9]' || true)
 [ -z "$published" ] || { echo "İHLAL: web dışında dışarıya açık servis var: $published"; fail=1; }
 

@@ -96,8 +96,7 @@ async def recover_password(data: RecoverPasswordIn, actor: Actor, uow: UnitOfWor
         raise Forbidden()
     hashed = await hasher.hash(data.password)
     async with uow:
-        found = await uow.users.get_by_email(data.email)
-        user = await uow.users.get(found.id, for_update=True) if found else None
+        user = await uow.users.lock_by_email(data.email)
         if user is None:
             raise UserNotFound()
         await _set_password(user, hashed, uow)
@@ -106,10 +105,11 @@ async def recover_password(data: RecoverPasswordIn, actor: Actor, uow: UnitOfWor
 
 
 async def _set_password(user: User, hashed: str, uow: UnitOfWork) -> None:
-    """Eski parolayla açılmış oturumlar biter, giriş kilidi kalkar. Kapalı hesap kapalı kalır."""
+    """Eski parolayla açılmış oturumlar ve bekleyen bağlantı biter, giriş kilidi kalkar. Kapalı hesap kapalı kalır."""
     user.password_hash = hashed
     await uow.sessions.delete_for_user(user.id)
-    await uow.login_attempts.clear(user.email, utcnow())
+    await uow.login_attempts.clear(user.email)
+    await uow.password_resets.delete_for(user.email)
 
 
 async def _load(user_id: str, version: int, actor: Actor, uow: UnitOfWork) -> tuple[User, int]:

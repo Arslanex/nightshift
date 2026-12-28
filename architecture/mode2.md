@@ -347,7 +347,7 @@ Yeni bir dış servis için:
 
 | Feature | Use case'ler |
 |---|---|
-| `auth` | `login`, `logout`, `resolve_session`, `current`, `change_password` |
+| `auth` | `login`, `logout`, `resolve_session`, `current`, `change_password`, `forgot_password`, `send_password_link`, `reset_by_link`, `delete_expired` |
 | `users` | `create`, `set_role`, `deactivate`, `activate`, `reset_password`, `recover_password`, `list_users` |
 | `contacts` | `create`, `update`, `archive`, `get`, `list` |
 | `deals` | `create`, `change_stage`, `reassign`, `get`, `list` |
@@ -445,7 +445,7 @@ Yeni bir feature için önce şu sorulur: bu iş var olan bir feature'ın kaydı
 **`http/api/`**
 
 - Feature başına bir router dosyası vardır.
-- Kimlik zorunluluğu uygulama düzeyindedir: `FastAPI(dependencies=[Depends(require_session)])`. Router yazan kişinin bir şey eklemesi gerekmez; yeni uç kendiliğinden kapalıdır. Açık uçlar `deps.py` içindeki `OPEN_ROUTES` listesinde durur: yalnız `POST /auth/login`.
+- Kimlik zorunluluğu uygulama düzeyindedir: `FastAPI(dependencies=[Depends(require_session)])`. Router yazan kişinin bir şey eklemesi gerekmez; yeni uç kendiliğinden kapalıdır. Açık uçlar `deps.py` içindeki `OPEN_ROUTES` listesinde durur: `POST /auth/login`, `/auth/forgot-password`, `/auth/reset-password`.
 - `/openapi.json`, `/docs` ve `/redoc` kapalıdır; bu denetimin dışında kalırlardı. Ön yüz tipleri `create_app().openapi()` ile üretilir.
 - `require_session`, oturum çerezini `auth.resolve_session`'a verir ve `Actor` alır; route onu `CurrentActor` ile okur. Çerez yoksa veya geçersizse istek servise ulaşmaz.
 - HTTP durumu yalnız `http/errors.py` içinde seçilir; `AppError.kind` değerini duruma çevirir.
@@ -502,14 +502,14 @@ Yeni bir feature için önce şu sorulur: bu iş var olan bir feature'ın kaydı
 
 İş kısaysa ve yeniden deneme gerekmiyorsa worker'a taşınmaz; use case içinde biter.
 
-**İçinde ne durur.** İki dosya: `loop.py` iş kaydını sahiplenir ve zamanlanmış işlerin listesini tutar; `handlers.py` işin türünü bir use case'e bağlar.
+**İçinde ne durur.** İki dosya: `loop.py` iş kaydını sahiplenir ve çalıştırır; `handlers.py` işin türünü bir use case'e bağlar ve zamanlanmış işlerin listesini (`SCHEDULE`) tutar. Her `JobKind` için bir handler olduğunu test denetler.
 
 **Nasıl eklenir.** Yeni bir arka plan işi için:
 
 1. İşi yapan use case feature'a yazılır. Tekrar çalışınca aynı yan etkiyi ikinci kez üretmeyecek biçimde yazılır.
 2. İşi başlatan use case, asıl değişiklikle aynı transaction'da `Job(kind, payload)` bırakır.
 3. `handlers.py` içine `kind` → use case satırı eklenir.
-4. Zamanlanmış işse `loop.py` içindeki listeye use case ve aralığı eklenir; `Job` bırakılmaz.
+4. Zamanlanmış işse `handlers.py` içindeki `SCHEDULE` listesine use case ve aralığı eklenir; `Job` bırakılmaz.
 5. Handler testi yazılır: iki kez çalıştırılır, yan etki bir kez oluşur.
 
 **Kurallar.**
@@ -677,12 +677,15 @@ Akış:
 1. Use case, asıl değişiklikle aynı transaction'da `Job(kind, payload, run_at)` bırakır.
 2. Worker zamanı gelen işi sahiplenir: `FOR UPDATE SKIP LOCKED` ile satırı seçer, `locked_until` alanını ileri bir zamana yazar ve hemen commit eder. Satır kilidi iş süresince tutulmaz.
 3. `handlers.py`, `kind` değerine karşılık gelen use case'i `Actor.system()` ile çağırır.
-4. İş bitince satır `done` yapılır. Hata olursa `attempts` artar ve `run_at` ileri alınır. Beş denemeden sonra satır `failed` olur ve loglanır.
-5. Worker ölürse `locked_until` süresi dolan iş yeniden sahiplenilir.
+4. `attempts`, iş başlamadan artar; süreci düşüren iş sonsuza kadar yeniden alınmaz. İş bitince satır `done` yapılır; hata olursa `run_at` ileri alınır. Beş denemeden sonra satır `failed` olur ve loglanır; `retry-failed-jobs` komutu yeniden sıraya koyar. Hatanın yalnız türü yazılır, metni yazılmaz.
+5. Worker ölürse `locked_until` süresi dolan iş yeniden sahiplenilir. Takılan iş bu sürenin yarısında kesilir. Geç kalan worker, işi başkası aldıysa sonucunu yazmaz (`attempts` karşılaştırılır).
+6. Durdurma sinyali gelen worker elindeki işi bitirip kapanır.
 
 Bundan çıkan zorunluluk: teslim en az bir kezdir. Her handler aynı işin ikinci kez gelmesine dayanmalıdır. Örnek: `tasks.send_due_reminders` gönderdiği görevin `reminded_at` alanını yazar ve dolu olanı atlar.
 
-Zamanlanmış iş ayrı bir araç gerektirmez. `loop.py` içinde kısa bir liste durur: hangi use case hangi aralıkla çağrılır.
+Zamanlanmış iş ayrı bir araç gerektirmez. `handlers.py` içinde kısa bir liste (`SCHEDULE`) durur: hangi use case hangi aralıkla çağrılır. Worker her açılışta listeyi bir kez çalıştırır.
+
+Zamanlanmış iş kısa sürer: tek worker o sırada başka iş almaz ve tur, iş süresinin sınırında kesilir. Çok kaydı gezen iş kendi turuna süre koyar ve hata vereni sona atar.
 
 Bilinen sınır: tek worker süreci varsayılır. İkinci süreç açılırsa iş kayıtları güvenle paylaşılır, ama zamanlanmış işler iki kez tetiklenir. O gün zamanlayıcı bir veritabanı kilidiyle tek sürece indirilir.
 
@@ -837,6 +840,8 @@ Kurallar:
 - Girişte adres yok, parola yanlış ve hesap kapalı aynı cevabı verir; adres yokken de özet hesaplanır, süre adresi ele vermez.
 - Son etkin yönetici kaldırılamaz. Yönetici sayısını değiştiren işler yönetici satırlarını kilitler; iki yönetici aynı anda birbirini kaldıramaz.
 - Giriş denemeleri adres başına sınırlanır: 15 dakikada 10. Deneme, parolaya bakılmadan önce tek sorguda sayılır; aynı anda gelen istekler sınırı aşamaz. Bilinen sınır: başkasının adresini bilen kişi o adresin girişini 15 dakika durdurabilir.
+- **Parolamı unuttum:** adres kayıtlı olsun olmasın aynı kayıt yazılır ve aynı cevap döner; kim olduğuna worker bakar. Bağlantı bir saat geçerlidir, bir kez kullanılır, aynı adrese beş dakikada bir gönderilir. Belirteç adresin `#` sonrasındadır; sunucuya ve erişim kayıtlarına gitmez. Veritabanında yalnız özeti durur.
+- Aynı transaction'da önce okuyup sonra kilitlemek yerine kilit ilk okumada alınır (`lock_by_email`). Araya giren değişiklik yine de çakışma çıkarırsa `UnitOfWork` onu `StaleRecord` yapar.
 - Yöneticinin verdiği yeni parola eski oturumları kapatır ve giriş kilidini kaldırır; kapalı hesabı açmaz. Yöneticinin kendisi giremiyorsa sunucuda `reset-password` komutu çalıştırılır.
 - Dışarıdan gelen her veri In şemasında doğrulanır.
 - Kimliği olmayan istek servise ulaşmaz. Kimliği olan istek, yetki kontrolünden geçmeden kayda ulaşmaz.
@@ -890,7 +895,7 @@ Sık gelen işlerin dokunduğu yerler, yazılma sırasıyla. Listede olmayan bir
 | **Yetkiyi değiştirmek veya rol eklemek** (salt okuyan destek rolü) | `domain/user.py` (`Role`) → `domain/access.py` → `tests/rules/test_access.py` | Başka dosya değişmemelidir. Servise veya route'a dokunmak gerekiyorsa rol bir yere sızmıştır. |
 | **Yeni dış servis** (SMS ile hatırlatma) | `ports.py` (`SmsSender`) → `infra/sms/` → `config/settings.py`, `.env.example` → `bootstrap.py` → use case'e parametre → `tests/conftest.py` (sahte) | Sağlayıcının kütüphanesi yalnız `infra/sms/` içinde import edilir. |
 | **Uzun iş** (fırsatları dosyaya aktarma) | `features/exports/service.py` (`request`, `build`) → `Job` bırakma → `workers/handlers.py` → gerekiyorsa `infra/storage/` → handler testi | İstek 202 ve bir kimlik döner; sonuç ayrı bir uçtan alınır. |
-| **Zamanlanmış iş** (haftalık özet maili) | Use case (`reports.send_weekly`) → `workers/loop.py` listesi → handler testi | Use case hangi haftanın gönderildiğini kaydeder; iki kez tetiklenirse iki kez göndermez. |
+| **Zamanlanmış iş** (haftalık özet maili) | Use case (`reports.send_weekly`) → `workers/handlers.py` listesi (`SCHEDULE`) → handler testi | Use case hangi haftanın gönderildiğini kaydeder; iki kez tetiklenirse iki kez göndermez. |
 | **Yeni özet veya rapor** (satışçı başına kazanılan tutar) | `domain/deal.py` (küçük değer nesnesi, depoda toplayan sorgu) → `domain/access.py` → `features/reports/` → router | Toplam sorguda alınır. Kayıtlar belleğe çekilip döngüyle toplanmaz. |
 | **Başka feature'ın kaydına yazmak** (fırsat kazanılınca takip görevi açılsın) | `features/deals/service.py` içinde `Task` kaydını domain ile kur, `uow.tasks.add` ile yaz | `tasks` servisi çağrılmaz. Görev oluşturma kuralı `domain/task.py`'de olduğu için kopyalanmaz. |
 | **Listeye süzgeç veya sıralama eklemek** (aşamaya göre süz) | `schema.py` (`ListDealsIn` izinli alan) → `domain/deal.py` (depo metoduna parametre) → gerekiyorsa indeks için migration | İstemci serbest alan adı gönderemez; izinli alanlar In'de sayılır. Kapsam süzgeci (`access.deal_scope`) her zaman ayrıca uygulanır. |
@@ -1196,7 +1201,7 @@ Mode 1 ön yüzünün ([mode1-frontend.md](mode1-frontend.md)) kuralları geçer
 
 ## İskeletin durumu
 
-Çalışan hali `templates/mode2/` altındadır; Mode 1 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `users`, `contacts`, `create-user` ve `reset-password` komutları. Henüz olmayan: `jobs` tablosu ve `workers/`, on-prem kurulum eki. `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
+Çalışan hali `templates/mode2/` altındadır; Mode 1 iskeletinin üstüne biner ve yalnız farkını taşır (`overlay.json`). Bugün olan: `auth`, `users`, `contacts`, `jobs` tablosu ve `workers/`; `create-user`, `reset-password` ve `retry-failed-jobs` komutları. Müşteri sunucusuna kurulum eki `templates/mode2-onprem/` altındadır; anlatımı [deploy.md](deploy.md). `deals`, `tasks` ve `reports` bu belgenin örnekleridir; iskelette yoktur.
 
 ## Örnek dosya ağacı
 
@@ -1312,7 +1317,7 @@ backend/
 │       │
 │       └── workers/
 │           ├── __init__.py
-│           ├── loop.py                  # işi sahiplen, çalıştır, işaretle; zamanlanmış işler listesi
+│           ├── loop.py                  # işi sahiplen, çalıştır, işaretle
 │           └── handlers.py              # kind → use case
 │
 └── tests/

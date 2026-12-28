@@ -14,6 +14,10 @@ def can_manage_users(actor: Actor) -> bool:
     return actor.role in {Role.ADMIN, Actor.system().role}  # ilk yöneticiyi komut satırı açar
 
 
+def can_run_system_jobs(actor: Actor) -> bool:
+    return actor.role == Actor.system().role
+
+
 def can_create_contact(actor: Actor) -> bool:
     return actor.role in set(Role)
 

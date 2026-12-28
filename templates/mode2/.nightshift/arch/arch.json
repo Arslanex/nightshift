@@ -119,6 +119,13 @@
       "backend/src/app/domain/user.py",
       "backend/migrations/versions/*",
       "backend/src/app/features/auth/*"
+    ],
+    "yeni arka plan işi": [
+      "backend/src/app/domain/job.py",
+      "backend/src/app/domain/access.py",
+      "backend/src/app/workers/handlers.py",
+      "backend/src/app/infra/database/uow.py",
+      "backend/migrations/versions/*"
     ]
   },
   "protected": [
@@ -178,6 +185,7 @@
     "docker compose --env-file .env -f deploy/compose.dev.yml up -d",
     "(cd backend && uv run alembic upgrade head && PYTHONPATH=src uv run python -m app.main create-user --email siz@example.com --name Siz --role admin)",
     "(cd backend && PYTHONPATH=src uv run uvicorn app.main:create_app --factory --port 8000) &",
+    "(cd backend && PYTHONPATH=src uv run python -m app.main worker) &",
     "(cd frontend && npm run dev)"
   ],
   "probes": [
@@ -222,6 +230,13 @@
       "file": "backend/src/app/domain/contact.py",
       "append": "\nfrom app.infra.database.uow import UnitOfWork\n",
       "expect": "domain infra'dan taban dışında bir şey alıyor"
+    },
+    {
+      "rule": "Worker sorgu yazmaz",
+      "area": "backend",
+      "file": "backend/src/app/workers/handlers.py",
+      "append": "\nfrom sqlalchemy import select\n",
+      "expect": "sorgu yalnız depoda yazılır"
     },
     {
       "rule": "Ham renk yazılmaz",

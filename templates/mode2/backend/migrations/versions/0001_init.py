@@ -1,4 +1,4 @@
-"""users, sessions, login_attempts, contacts"""
+"""users, sessions, login_attempts, password_resets, jobs, contacts"""
 
 import sqlalchemy as sa
 from alembic import op
@@ -36,6 +36,27 @@ def upgrade() -> None:
     )
     op.create_index("ix_login_attempts_started_at", "login_attempts", ["started_at"])
     op.create_table(
+        "password_resets",
+        sa.Column("email", sa.String(254), primary_key=True),
+        sa.Column("id", sa.String(32), nullable=False, unique=True),
+        sa.Column("requested_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("token_hash", sa.String(64), unique=True),
+        sa.Column("sent_at", sa.DateTime(timezone=True)),
+    )
+    op.create_table(
+        "jobs",
+        sa.Column("id", sa.String(32), primary_key=True),
+        sa.Column("kind", sa.String(40), nullable=False),
+        sa.Column("payload", sa.JSON, nullable=False),
+        sa.Column("status", sa.String(16), nullable=False),
+        sa.Column("run_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("locked_until", sa.DateTime(timezone=True)),
+        sa.Column("attempts", sa.Integer, nullable=False),
+        sa.Column("error", sa.String(100)),
+        sa.CheckConstraint("status IN ('pending', 'done', 'failed')", name="jobs_status_check"),
+    )
+    op.create_index("ix_jobs_status_run_at", "jobs", ["status", "run_at"])
+    op.create_table(
         "contacts",
         sa.Column("id", sa.String(32), primary_key=True),
         sa.Column("name", sa.String(200), nullable=False),
@@ -49,6 +70,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("contacts")
+    op.drop_table("jobs")
+    op.drop_table("password_resets")
     op.drop_table("login_attempts")
     op.drop_table("sessions")
     op.drop_table("users")

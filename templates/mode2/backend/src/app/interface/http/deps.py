@@ -11,7 +11,9 @@ from app.ports import PasswordHasher
 SESSION_COOKIE = "session"
 
 # Oturumsuz çağrılabilen uçların tam listesi. Burada olmayan her uç kapalıdır.
-OPEN_ROUTES = frozenset({("POST", "/auth/login")})
+OPEN_ROUTES = frozenset({
+    ("POST", "/auth/login"), ("POST", "/auth/forgot-password"), ("POST", "/auth/reset-password"),
+})
 
 
 def get_uow(request: Request) -> UnitOfWork:

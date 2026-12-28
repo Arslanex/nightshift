@@ -1,10 +1,12 @@
 """Süreçlerin başladığı tek yer.
 
 HTTP:   uvicorn app.main:create_app --factory
+Worker: python -m app.main worker
 Komut:  python -m app.main create-user --email ... --name ... --role admin
 """
 
 import asyncio
+import signal
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +18,8 @@ from app.interface.cli import app as cli
 from app.interface.http import errors
 from app.interface.http.api import auth, contacts, users
 from app.interface.http.deps import require_session
+from app.workers import loop
+from app.workers.handlers import Context
 
 
 def create_app(runtime: Runtime | None = None) -> FastAPI:
@@ -40,9 +44,20 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     return app
 
 
+async def _worker(runtime: Runtime) -> None:
+    stop = asyncio.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    ctx = Context(runtime.uow_factory, runtime.mailer, runtime.settings.site_url)
+    await loop.run(ctx, runtime.settings.worker_poll_seconds, stop)
+
+
 async def _command(argv: list[str]) -> int:
     runtime = build_runtime()
     try:
+        if argv == ["worker"]:
+            await _worker(runtime)
+            return 0
         return await cli.run(argv, runtime.uow_factory(), runtime.hasher)
     finally:
         await runtime.engine.dispose()

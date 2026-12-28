@@ -30,7 +30,7 @@ none "açılmayan ad kullanılmış" \
   bash -c 'find src/app \( -name utils.py -o -name helpers.py -o -name "*_service.py" \
     -o -type d \( -name helpers -o -name common -o -name shared -o -name lib \) \) | grep .'
 none "HTTP durumu interface dışında seçiliyor" \
-  py "HTTPException|status_code" src/app/features src/app/domain
+  py "HTTPException|status_code" src/app/features src/app/domain src/app/workers
 none "şema ortak tabandan türemiyor" \
   py "BaseModel" src/app/features src/app/interface
 none "rol access.py dışında okunuyor" \
@@ -38,7 +38,7 @@ none "rol access.py dışında okunuyor" \
 none "servis başka servisi import ediyor" \
   py '^[[:space:]]*(from|import)[[:space:]].*[^a-zA-Z_]service([^a-zA-Z_]|$)' src/app/features
 none "commit UoW ve servis dışında çağrılıyor" \
-  py "\.commit\(" src/app/infra/database/base.py src/app/interface src/app/domain
+  py "\.commit\(" src/app/infra/database/base.py src/app/interface src/app/domain src/app/workers/handlers.py
 none "kayıt ikinci bir sınıfa kopyalanıyor (kayıt tek sınıftır: domain/<kayıt>.py)" \
   py "from_domain|to_domain" src/app
 none "tablo domain dışında tanımlanmış" \
@@ -52,10 +52,10 @@ none "domain infra'dan taban dışında bir şey alıyor" \
 none "domain ilişki ya da oturum eklentisi kullanıyor" \
   py "sqlalchemy\.ext|relationship\(" src/app/domain
 none "koşul depo dışında yazılmış (servis adı olan depo metodunu çağırır)" \
-  py "\.(list|first|count|exists)\([^)]*(==|!=|\.in_\(|\.is_\()" src/app/features src/app/interface
+  py "\.(list|first|count|exists)\([^)]*(==|!=|\.in_\(|\.is_\()" src/app/features src/app/interface src/app/workers
 
-none "features ya da interface, infra'dan UnitOfWork dışında bir şey alıyor" \
-  bash -c 'grep -rnE --include="*.py" "app\.infra" src/app/features src/app/interface | grep -v "from app\.infra\.database\.uow import UnitOfWork$" | grep .'
+none "features, interface ya da workers, infra'dan UnitOfWork dışında bir şey alıyor" \
+  bash -c 'grep -rnE --include="*.py" "app\.infra" src/app/features src/app/interface src/app/workers | grep -v "from app\.infra\.database\.uow import UnitOfWork$" | grep .'
 
 none "backend altında .env dosyası var" \
   bash -c 'find . -maxdepth 2 -name ".env*" -not -path "./.venv/*" | grep .'

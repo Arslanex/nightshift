@@ -49,8 +49,8 @@ class LoginAttemptRepository(Repository[LoginAttempt]):
         )
         return result.one()
 
-    async def clear(self, email: str, now: datetime) -> None:
-        """Başarılı girişte adresin sayacı ve süresi dolmuş sayaçlar silinir."""
-        await self._s.execute(
-            delete(LoginAttempt).where((LoginAttempt.email == email) | (LoginAttempt.started_at <= now - WINDOW))
-        )
+    async def clear(self, email: str) -> None:
+        await self._s.execute(delete(LoginAttempt).where(LoginAttempt.email == email))
+
+    async def delete_expired(self, now: datetime) -> None:
+        await self._s.execute(delete(LoginAttempt).where(LoginAttempt.started_at <= now - WINDOW))

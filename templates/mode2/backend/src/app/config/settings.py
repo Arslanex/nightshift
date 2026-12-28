@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     database_url: str  # secret: varsayılanı yok
     session_hours: int = 12
     cookie_secure: bool = True  # yalnız HTTPS olmayan iç ağ kurulumunda kapatılır
+    site_url: str = "http://localhost:5173"  # e-postadaki bağlantıların başı
+    worker_poll_seconds: float = 2
     smtp_host: str = "localhost"
     smtp_port: int = 1025
     smtp_user: str = ""

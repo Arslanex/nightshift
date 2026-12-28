@@ -82,6 +82,7 @@ Senaryolar ve kendiliğinden izinli bağlantı dosyaları (Mode 1; projenin geç
 | `yeni sayfa` | Yeni rota | `frontend/src/app/router.tsx` |
 | `yeni ortak bileşen` | `ui/` altına yeni bileşen | `frontend/src/ui/index.ts`, `frontend/src/ui/ui.css` |
 | `yeni komut` | Yalnız Mode 2: komut satırı işi | `interface/cli/` |
+| `yeni arka plan işi` | Yalnız Mode 2: istek dışında yapılacak veya zamanlanmış iş | `domain/job.py`, `domain/access.py`, `workers/handlers.py`, `uow.py`, yeni migration |
 | `yetki değişikliği` | Yalnız Mode 2: rol veya yetki kuralı | `domain/access.py`, `domain/user.py`, `features/auth/`, yeni migration |
 | `diğer` | Hiçbiri uymuyorsa | Yok; her dosya `touches` içinde yazılır |
 

@@ -77,6 +77,10 @@ class UserRepository(Repository[User]):
     async def get_by_email(self, email: str) -> User | None:
         return await self.first(User.email == email)
 
+    async def lock_by_email(self, email: str) -> User | None:
+        """Kilit ilk okumada alınır; önce okuyup sonra kilitlemek araya giren değişikliği sürüm çakışması yapardı."""
+        return await self._s.scalar(select(User).where(User.email == email).with_for_update())
+
     async def list_page(self, limit: int, offset: int) -> list[User]:
         return await self.list(order_by=(User.email,), limit=limit, offset=offset)
 

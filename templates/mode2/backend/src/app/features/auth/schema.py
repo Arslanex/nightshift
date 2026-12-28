@@ -13,6 +13,20 @@ class LoginIn(InModel):
         return value.lower()
 
 
+class ForgotPasswordIn(InModel):
+    email: EmailStr = Field(max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _lower(cls, value: str) -> str:
+        return value.lower()
+
+
+class ResetByLinkIn(InModel):
+    token: str = Field(min_length=1, max_length=100, repr=False)
+    password: NewPassword
+
+
 class ChangePasswordIn(InModel):
     current_password: Password
     new_password: NewPassword

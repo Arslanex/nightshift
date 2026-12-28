@@ -42,7 +42,7 @@ containers = ["app"]
 layers = [
     "main",
     "bootstrap",
-    "interface",
+    "interface | workers",
     "features",
     "infra",
     "domain | ports",
@@ -59,7 +59,7 @@ modules = ["app.features.*"]
 [[tool.importlinter.contracts]]
 name = "config yalnız bootstrap'tan okunur"
 type = "forbidden"
-source_modules = ["app.main", "app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+source_modules = ["app.main", "app.interface", "app.workers", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
 forbidden_modules = ["app.config"]
 allow_indirect_imports = true
 
@@ -71,9 +71,9 @@ forbidden_modules = ["app.infra.email", "app.infra.security", "app.infra.databas
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "interface infra'dan yalnız UnitOfWork tipini alır"
+name = "interface ve workers infra'dan yalnız UnitOfWork tipini alır"
 type = "forbidden"
-source_modules = ["app.interface"]
+source_modules = ["app.interface", "app.workers"]
 forbidden_modules = ["app.infra.email", "app.infra.security", "app.infra.database.engine", "app.infra.database.base"]
 allow_indirect_imports = true
 
@@ -81,7 +81,7 @@ allow_indirect_imports = true
 name = "config uygulamadan hiçbir şey görmez"
 type = "forbidden"
 source_modules = ["app.config"]
-forbidden_modules = ["app.main", "app.bootstrap", "app.interface", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+forbidden_modules = ["app.main", "app.bootstrap", "app.interface", "app.workers", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
 
 [[tool.importlinter.contracts]]
 name = "domain ve ports web çatısını görmez"
@@ -104,6 +104,6 @@ forbidden_modules = ["sqlalchemy", "fastapi"]
 [[tool.importlinter.contracts]]
 name = "sorgu yalnız depoda yazılır"
 type = "forbidden"
-source_modules = ["app.features", "app.interface"]
+source_modules = ["app.features", "app.interface", "app.workers"]
 forbidden_modules = ["sqlalchemy"]
 allow_indirect_imports = true

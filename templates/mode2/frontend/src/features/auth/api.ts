@@ -7,3 +7,6 @@ export const login = (body: Schemas["LoginIn"]) => api<Session>("/auth/login", {
 export const logout = () => api<void>("/auth/logout", { method: "POST" });
 export const changePassword = (body: Schemas["ChangePasswordIn"]) =>
   api<void>("/auth/password", { method: "POST", body });
+export const forgotPassword = (body: Schemas["ForgotPasswordIn"]) =>
+  api<void>("/auth/forgot-password", { method: "POST", body });
+export const resetByLink = (body: Schemas["ResetByLinkIn"]) => api<void>("/auth/reset-password", { method: "POST", body });

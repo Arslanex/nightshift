@@ -10,3 +10,4 @@
 - Yetki kararı sorguya, route'a veya ön yüze gömülmüş mü?
 - Var olan kaydı değiştiren uç sürümü karşılaştırıyor mu? Birden çok satıra bağlı kural (son yönetici gibi) kilitle korunuyor mu?
 - `access.py` tablosu testinde yeni fonksiyonun her rol için doğru satırı var mı, yoksa test koddan mı kopyalanmış?
+- Arka plan işi asıl değişiklikle aynı commit'te mi bırakılıyor? Handler iki kez çalışırsa, yarıda ölürse veya kayıt bu arada değişmiş ya da silinmişse ne olur?

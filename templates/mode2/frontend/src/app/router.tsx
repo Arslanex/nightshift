@@ -4,8 +4,10 @@ import { SessionProvider, useAuth } from "../features/auth/session";
 import { AccountPage } from "../pages/account";
 import { ContactDetailPage } from "../pages/contact-detail";
 import { ContactListPage } from "../pages/contact-list";
+import { ForgotPasswordPage } from "../pages/forgot-password";
 import { LoginPage } from "../pages/login";
 import { NotFoundPage } from "../pages/not-found";
+import { ResetPasswordPage } from "../pages/reset-password";
 import { UserListPage } from "../pages/user-list";
 import { ErrorState, LoadingState } from "../ui";
 import { Shell, type NavItem } from "./shell/Shell";
@@ -13,7 +15,14 @@ import { Shell, type NavItem } from "./shell/Shell";
 export function AppRoutes() {
   return (
     <SessionProvider>
-      <Guarded />
+      <Routes>
+        {/* Oturumsuz da açılan sayfalar yalnız bunlardır; kalan her adres Guarded'dan geçer. */}
+        <Route element={<Shell layout="tek-sutun" />}>
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+        </Route>
+        <Route path="*" element={<Guarded />} />
+      </Routes>
     </SessionProvider>
   );
 }

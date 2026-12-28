@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.core.errors import AppError
 from app.infra.database.uow import UnitOfWork
-from app.interface.cli import users
+from app.interface.cli import jobs, users
 from app.ports import PasswordHasher
 
 
@@ -23,6 +23,7 @@ async def run(argv: list[str], uow: UnitOfWork, hasher: PasswordHasher) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.main")
     commands = parser.add_subparsers(dest="command", required=True)
     users.add_parsers(commands)
+    jobs.add_parsers(commands)
     args = parser.parse_args(argv)
     try:
         await args.handler(args, uow, hasher, read_password)

@@ -5,7 +5,8 @@ from app.interface.http.deps import OPEN_ROUTES
 
 async def test_acik_uc_listesi_disindaki_her_uc_oturumsuz_401_doner(app, client):
     routes = {(m.upper(), p) for p, item in app.openapi()["paths"].items() for m in item}
-    assert OPEN_ROUTES == {("POST", "/auth/login")}  # açık uç eklemek bilinçli karardır
+    # Açık uç eklemek bilinçli karardır.
+    assert OPEN_ROUTES == {("POST", f"/auth/{name}") for name in ("login", "forgot-password", "reset-password")}
     assert OPEN_ROUTES < routes
     for method, path in sorted(routes - OPEN_ROUTES):
         for cookies in ({}, {"Cookie": "session=yanlis"}):

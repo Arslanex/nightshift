@@ -5,7 +5,9 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.errors import StaleRecord
 from app.domain.contact import ContactRepository
+from app.domain.job import JobRepository
 from app.domain.login_attempt import LoginAttemptRepository
+from app.domain.password_reset import PasswordResetRepository
 from app.domain.user import SessionRepository, UserRepository
 
 
@@ -18,6 +20,8 @@ class UnitOfWork:
     users: UserRepository
     sessions: SessionRepository
     login_attempts: LoginAttemptRepository
+    password_resets: PasswordResetRepository
+    jobs: JobRepository
     contacts: ContactRepository
 
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -32,6 +36,8 @@ class UnitOfWork:
         self.users = UserRepository(self._session)
         self.sessions = SessionRepository(self._session)
         self.login_attempts = LoginAttemptRepository(self._session)
+        self.password_resets = PasswordResetRepository(self._session)
+        self.jobs = JobRepository(self._session)
         self.contacts = ContactRepository(self._session)
         return self
 
@@ -48,6 +54,8 @@ class UnitOfWork:
             await self._session.__aexit__(exc_type, exc, tb)
         finally:
             self._open = False
+        if isinstance(exc, StaleDataError):  # okunan kayıt yeniden okunurken değişmiş
+            raise StaleRecord() from exc
 
     async def commit(self) -> None:
         try:
