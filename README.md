@@ -20,13 +20,33 @@ Mode 1 projesi üç parçadır: `backend/` (FastAPI, SQLAlchemy, PostgreSQL), `f
 
 Claude Code, `git`, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), Node 24+, Docker.
 
+## Kurulum
+
+Terminalde:
+
+```
+claude plugin marketplace add Arslanex/nightshift
+claude plugin install nightshift@nightshift
+```
+
+Kurulu bir sürümü güncellemek için:
+
+```
+claude plugin marketplace update nightshift
+claude plugin update nightshift@nightshift
+```
+
+### 1.x kullananlar
+
+2.0 baştan yazıldı; 1.x'in komutları, ajanları ve iş kayıtları (`.claude/work/`) kullanılmaz, projedeki dosyalarına da dokunulmaz. 1.x ile süren bir işiniz varsa güncellemeden önce bitirin. Eski sürüm [`v1.40.0`](https://github.com/Arslanex/nightshift/tree/v1.40.0) etiketinde durur. Var olan bir projede 2.0'a `ozel` mimariyle başlanır.
+
 ## Kullanım
 
-Eklentiyi bu dizinden yükleyerek, yeni ve boş bir proje dizininde:
+Yeni ve boş bir proje dizininde:
 
 ```
 mkdir ~/Products/urunum && cd ~/Products/urunum
-claude --plugin-dir /yol/nightshift
+claude
 ```
 
 | Ne zaman | Komut | Ne olur |
@@ -35,7 +55,7 @@ claude --plugin-dir /yol/nightshift
 | Gece | `/nightshift:run` | İşler sırayla yazılır. Her iş kendi testleriyle kapanır; her fazın sonunda tam denetim ve bir inceleme yapılır. Soru sorulmaz. |
 | Sabah | `/nightshift:status` | Biten, engellenen ve sizi bekleyen işler; her satır bir commit'e veya denetim çıktısına bağlıdır. |
 
-Geceyi oturum açık kalmadan, terminalden başlatmak için (proje dizininde):
+Geceyi oturum açık kalmadan, terminalden başlatmak için bu depoyu klonlayın ve proje dizininde:
 
 ```
 /yol/nightshift/bin/ns night --hours 8 --budget 25
@@ -92,8 +112,8 @@ deploy/scripts/release.sh                # ilk kurulum ve her güncelleme
 python3 -m unittest discover tests        # aracın testleri
 ```
 
-İskeleti denemek için: `bin/ns init /tmp/deneme`, sonra o dizinde üç `check.sh`.
+Eklentiyi kurmadan bu dizinden yüklemek için: `claude --plugin-dir /yol/nightshift`. İskeleti denemek için: `bin/ns init /tmp/deneme`, sonra o dizinde üç `check.sh`.
 
 ## Lisans
 
-MIT. Yöntemin bir kısmı [Ponytail](https://github.com/DietrichGebert/ponytail) incelemesinden esinlenmiştir (`ponytail-analiz-raporu.md`); kod alınmamıştır.
+MIT. Yöntemin bir kısmı [Ponytail](https://github.com/DietrichGebert/ponytail) incelemesinden esinlenmiştir; kod alınmamıştır.

@@ -1,6 +1,6 @@
 {
   "name": "nightshift",
-  "version": "2.0.0-dev",
+  "version": "2.0.0",
   "description": "Akşam planla, gece yazdır, sabah raporu oku. Küçük ürünler için hazır iskelet veya projenin kendi mimarisi; 2 KB kural kartları, iş ve faz kapıları.",
   "author": {
     "name": "Arslanex"

@@ -61,10 +61,10 @@ Bu dizin skill'in çalışma alanıdır. **Skill hazır olana kadar buradan hiç
 | `architecture/` | Üç modun mimari belgeleri | Kuralların kaynağı. Kart ve iskelet buradan türer. |
 | `ponytail/` | Ponytail v5.4.0 kopyası (MIT) | Yöntem referansı. Kod kopyalanmaz. |
 | `ponytail-analiz-raporu.md` | Ponytail incelemesi | Hangi mekanizmanın neden işe yaradığı |
-| `.claude-plugin/` | Eklenti kimliği (şu an 1.40.0) | Yeni sürümde güncellenir |
+| `.claude-plugin/` | Eklenti kimliği (2.0.0) | Yeni sürümde güncellenir |
 | git geçmişi | Eski nightshift (609 dosya) | Gerekirse bakılır; geri yüklenmez |
 
-Yayın öncesi `ponytail/` ve analiz raporu paketin dışında bırakılır; o güne kadar yerinde durur.
+`ponytail/` ve analiz raporu yayımlanan paketin dışındadır; yalnız geliştirme dizininde durur.
 
 ## Tasarım ilkeleri
 
