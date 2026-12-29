@@ -50,14 +50,14 @@ chmod 600 "$work/env"
 smoke_end() {
   # Arka uç yenilenince adresi değişir; nginx yeniden başlatılmadan bulmalı.
   dc rm -sf api >/dev/null 2>&1
-  expect "arka uç yokken hata tek biçimde değil" "$(curl -sS "$base/api/health")" '"code":"unavailable"'
+  expect "arka uç yokken hata tek biçimde değil" "$(curl -sS "$base/api/health?token=SMOKEGIZLI")" '"code":"unavailable"'
   dc run -d --rm --no-deps --name "$project-hold" api sleep 60 >/dev/null 2>&1  # boşalan adresi tutar
   dc up -d --wait api >/dev/null 2>&1
   local answer=""
   for _ in $(seq 15); do answer="$(curl -sS "$base/api/health")"; [[ "$answer" != *ok* ]] || break; sleep 1; done
   expect "arka uç yenilenince ulaşılamıyor" "$answer" '"status":"ok"'
 
-  # Loga sorgu metni düşmez. Yalnız nginx ayarı değişse de yeni sürümde geçerlidir.
+  # Loga sorgu metni düşmez; arka uç yokken de (yukarıdaki istek). Yalnız nginx ayarı değişse de yeni sürümde geçerlidir.
   curl -sS "$base/api/yok?token=SMOKEGIZLI" >/dev/null
   dc logs api web 2>&1 | grep SMOKEGIZLI >/dev/null && bad "sorgu metni loga yazılıyor"
   local web; web="$(dc ps -q web)"
