@@ -1,0 +1,108 @@
+# Canlı düzen. Dışarıya açık tek servis web'dir (nginx).
+# Sunucuda kurulum ve güncelleme tek komuttur: deploy/scripts/release.sh
+name: ${DEPLOY_PROJECT}
+# Uygulama kapsayıcılarının ortak sınırları: dosya sistemi salt okunur, ayrıcalık yok, bellek ve log sınırlı.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "5"}
+x-app: &app
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  mem_limit: 1g
+  logging: *logging
+  restart: unless-stopped
+
+volumes:
+  db-data:
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${DEPLOY_DB_USER}
+      POSTGRES_PASSWORD: ${DEPLOY_DB_PASSWORD}
+      POSTGRES_DB: ${DEPLOY_DB_NAME}
+      RUNTIME_PASSWORD: ${DEPLOY_DB_RUNTIME_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/roles.sh:/docker-entrypoint-initdb.d/05-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEPLOY_DB_USER} -d ${DEPLOY_DB_NAME}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    build: ../backend
+    env_file: ../.env
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://app_runtime:${DEPLOY_DB_RUNTIME_PASSWORD}@db:5432/${DEPLOY_DB_NAME}
+      DEPLOY_DB_OWNER_URL: ""  # tabloların sahibi olan rol bu kapsayıcıya verilmez
+      DEPLOY_DB_PASSWORD: ""
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:  # arka plan işleri; api ile aynı imaj, tek kopya çalışır
+    <<: *app
+    build: ../backend
+    env_file: ../.env
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://app_runtime:${DEPLOY_DB_RUNTIME_PASSWORD}@db:5432/${DEPLOY_DB_NAME}
+      DEPLOY_DB_OWNER_URL: ""  # tabloların sahibi olan rol bu kapsayıcıya verilmez
+      DEPLOY_DB_PASSWORD: ""
+    command: ["python", "-m", "app.main", "worker"]
+    stop_grace_period: 30s  # elindeki işi bitirebilsin
+    depends_on:
+      db:
+        condition: service_healthy
+
+  migrate:  # ayrı adım; uygulama açılırken kendiliğinden çalışmaz
+    <<: *app
+    restart: "no"
+    build: ../backend
+    env_file: ../.env
+    environment:
+      DEPLOY_DB_OWNER_URL: postgresql+asyncpg://${DEPLOY_DB_USER}:${DEPLOY_DB_PASSWORD}@db:5432/${DEPLOY_DB_NAME}
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["migrate"]
+
+  web:
+    <<: *app
+    build:
+      context: ../frontend
+      args:
+        VITE_API_BASE: ${VITE_API_BASE}
+        VITE_SITE_NAME: ${VITE_SITE_NAME:-Site}
+    ports:
+      - "${DEPLOY_HTTP_BIND}:${DEPLOY_HTTP_PORT}:8080"
+    environment:
+      DEPLOY_TRUSTED_PROXY: ${DEPLOY_TRUSTED_PROXY}
+      NGINX_ENVSUBST_FILTER: ^DEPLOY_
+    tmpfs: [/tmp, "/etc/nginx/conf.d:mode=1777"]
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      api:
+        condition: service_healthy

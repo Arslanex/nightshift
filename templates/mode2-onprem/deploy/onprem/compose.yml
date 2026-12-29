@@ -1,0 +1,92 @@
+# Müşteri sunucusundaki düzen. İmajlar paketten yüklenir; hiçbir şey internetten çekilmez, sunucuda derlenmez.
+# Doğrudan değil manage.sh ile çalıştırılır; DEPLOY_HOME ve DEPLOY_VERSION değerlerini o verir.
+name: ${DEPLOY_PROJECT}
+# Uygulama kapsayıcılarının ortak sınırları: dosya sistemi salt okunur, ayrıcalık yok, bellek ve log sınırlı.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "5"}
+x-app: &app
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  mem_limit: 1g
+  logging: *logging
+  restart: unless-stopped
+
+x-backend: &backend
+  <<: *app
+  image: ${DEPLOY_PROJECT}-api:${DEPLOY_VERSION}
+  pull_policy: never
+  env_file: ${DEPLOY_HOME}/.env
+  volumes:
+    - ${DEPLOY_HOME}/certs:/certs:ro
+  environment:
+    APP_DATABASE_URL: postgresql+asyncpg://${DEPLOY_DB_USER}:${DEPLOY_DB_PASSWORD}@db:5432/${DEPLOY_DB_NAME}
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: ${DEPLOY_PROJECT}-db:${DEPLOY_VERSION}
+    pull_policy: never
+    environment:
+      POSTGRES_USER: ${DEPLOY_DB_USER}
+      POSTGRES_PASSWORD: ${DEPLOY_DB_PASSWORD}
+      POSTGRES_DB: ${DEPLOY_DB_NAME}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEPLOY_DB_USER} -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.main", "worker"]
+    stop_grace_period: 30s
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    profiles: ["migrate"]
+
+  web:
+    <<: *app
+    image: ${DEPLOY_PROJECT}-web:${DEPLOY_VERSION}
+    pull_policy: never
+    ports:
+      - "${DEPLOY_HTTP_BIND}:${DEPLOY_HTTP_PORT}:8080"
+    environment:
+      DEPLOY_TRUSTED_PROXY: ${DEPLOY_TRUSTED_PROXY}
+      NGINX_ENVSUBST_FILTER: ^DEPLOY_
+    tmpfs: [/tmp, "/etc/nginx/conf.d:mode=1777"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:

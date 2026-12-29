@@ -6,27 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
-  unit:
+  tool:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.10", "3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
       - name: git kimliği (testler geçici depo açar)
         run: |
           git config --global user.email "ci@example.invalid"
           git config --global user.name "ci"
           git config --global init.defaultBranch main
-      - name: kaynak denetimi
-        run: python3 scripts/lint.py
-      - name: birim testleri
+      - name: aracın testleri
         run: python3 -m unittest discover tests
-      - name: koruma öz-testleri
+      - name: kart boyutu (en çok 2 KB)
         run: |
-          python3 scripts/guard_bash.py --self-test
-          python3 scripts/guard_scope.py --self-test
-          python3 scripts/guard_read.py --self-test
+          for f in templates/*/.nightshift/arch/rules/*.md; do [ "$(wc -c < "$f")" -le 2048 ] || { echo "$f 2 KB'ı geçiyor"; exit 1; }; done
+
+  skeleton:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mode1, mode2, mode2-onprem, mode3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: iskelet, bağımlılıklar ve yardımcı servisler
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "ci"
+          python3 scripts/ns.py init "$RUNNER_TEMP/proje" --mode ${{ matrix.mode }}
+      - name: denetimler ve bilerek ihlaller
+        run: cd "$RUNNER_TEMP/proje" && python3 "$GITHUB_WORKSPACE/scripts/ns.py" arch-check

@@ -1,1 +1,0 @@
-"""Çekirdek: hata tabanı."""

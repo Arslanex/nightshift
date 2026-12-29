@@ -1,4 +1,0 @@
-{
-  "A": {"doc": "eklentisiz", "plugins": []},
-  "B": {"doc": "yalnız nightshift", "plugins": ["nightshift"]}
-}

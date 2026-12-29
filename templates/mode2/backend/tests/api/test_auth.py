@@ -1,0 +1,154 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.domain.attempt import LOGIN
+from app.domain.attempt import PASSWORD as PASSWORD_LIMIT
+from app.features.auth import service
+from app.features.auth.schema import LoginIn
+
+PASSWORD = "dogru-at-pil-zimba"
+
+
+async def _login(client, email="ada@example.com", password=PASSWORD):
+    return await client.post("/auth/login", json={"email": email, "password": password})
+
+
+async def test_giris_oturum_acar_ve_cerez_korumalidir(client, make_user, db):
+    user = await make_user("sales", "ada@example.com")
+    r = await _login(client, " Ada@Example.com ")
+    assert r.status_code == 200
+    assert r.json() == {
+        "user_id": user.id, "name": "ada", "email": "ada@example.com", "role": "sales",
+        "can_manage_users": False, "can_archive_contacts": False,
+    }
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie and "max-age=43200" in cookie
+    token = client.cookies["__Host-session"]
+    assert token not in r.text
+    assert token not in str(await db("SELECT * FROM sessions"))  # veritabanında yalnız özeti durur
+    assert (await client.get("/auth/session")).json() == r.json()
+
+
+async def test_hatali_giris_nedenini_soylemez(client, make_user, db):
+    await make_user("sales", "ada@example.com")
+    await make_user("sales", "kapali@example.com")
+    await db("UPDATE users SET active = false WHERE email = 'kapali@example.com'")
+    answers = [
+        await _login(client, password="yanlis"),
+        await _login(client, email="yok@example.com"),
+        await _login(client, email="kapali@example.com"),
+    ]
+    assert {(r.status_code, r.text) for r in answers} == {(401, answers[0].text)}
+    assert answers[0].json()["code"] == "login_invalid" and "set-cookie" not in answers[0].headers
+
+
+async def test_paroladaki_bosluk_kirpilmaz(client, make_user):
+    await make_user("sales", "ada@example.com")
+    assert (await _login(client, password=f" {PASSWORD} ")).status_code == 401
+
+
+@pytest.mark.parametrize("email", ["ada@example.com", "yok@example.com"])
+async def test_cok_deneme_dogru_parolayla_da_durdurulur(client, make_user, db, email):
+    await make_user("sales", "ada@example.com")
+    for _ in range(LOGIN.count):
+        assert (await _login(client, email, "yanlis")).status_code == 401
+    r = await _login(client, email)
+    assert r.status_code == 429 and r.json()["code"] == "too_many_attempts"
+    await db("UPDATE attempts SET resets_at = now()")
+    assert (await _login(client, email)).status_code == (200 if email.startswith("ada") else 401)
+
+
+async def test_ayni_anda_gelen_denemeler_siniri_asamaz(client, make_user):
+    await make_user("sales", "ada@example.com")
+    results = await asyncio.gather(*(_login(client, password="yanlis") for _ in range(LOGIN.count + 5)))
+    assert sorted(r.status_code for r in results) == [401] * LOGIN.count + [429] * 5
+
+
+async def test_basarili_giris_sayaci_sifirlar(client, make_user, db):
+    await make_user("sales", "ada@example.com")
+    await _login(client, password="yanlis")
+    await _login(client)
+    assert await db("SELECT * FROM attempts") == []
+
+
+async def test_cikis_oturumu_siler_ve_cerez_yeniden_kullanilamaz(sign_in, client):
+    ada = await sign_in("sales")
+    token = ada.cookies["__Host-session"]
+    assert (await ada.post("/auth/logout")).status_code == 204
+    assert "__Host-session" not in ada.cookies
+    assert (await client.get("/auth/session", headers={"Cookie": f"__Host-session={token}"})).status_code == 401
+
+
+async def test_suresi_dolan_oturum_gecersizdir(sign_in, db):
+    ada = await sign_in("sales")
+    await db("UPDATE sessions SET expires_at = :t", t=datetime.now(timezone.utc) - timedelta(seconds=1))
+    assert (await ada.get("/auth/session")).status_code == 401
+
+
+async def test_parola_degisince_diger_oturumlar_kapanir(sign_in, new_client):
+    ada = await sign_in("sales", "ada@example.com")
+    other = new_client()
+    await _login(other)
+    body = {"current_password": "yanlis", "new_password": "yepyeni-bir-parola"}
+    r = await ada.post("/auth/password", json=body)
+    assert r.status_code == 422 and r.json()["code"] == "password_wrong"
+    assert (await ada.post("/auth/password", json={**body, "current_password": PASSWORD, "new_password": "kisa"})).status_code == 422
+
+    assert (await ada.post("/auth/password", json={**body, "current_password": PASSWORD})).status_code == 204
+    assert (await ada.get("/auth/session")).status_code == 200
+    assert (await other.get("/auth/session")).status_code == 401
+    assert (await _login(other)).status_code == 401
+    assert (await _login(other, password="yepyeni-bir-parola")).status_code == 200
+
+
+async def test_parola_dogrulanirken_kapatilan_hesap_oturum_acamaz(runtime, make_user, db):
+    await make_user("sales", "ada@example.com")
+
+    class Slow:
+        async def verify(self, password, hashed):
+            ok = await runtime.hasher.verify(password, hashed)
+            await db("UPDATE users SET active = false")
+            return ok
+
+    with pytest.raises(service.LoginInvalid):
+        await service.login(LoginIn(email="ada@example.com", password=PASSWORD), None, runtime.uow_factory(), Slow(), 1)
+    assert await db("SELECT * FROM sessions") == []
+
+
+async def test_acik_kalan_oturumla_parola_denenemez(sign_in):
+    ada = await sign_in("sales")
+    body = {"current_password": "yanlis", "new_password": "yepyeni uzun parola"}
+    codes = [(await ada.post("/auth/password", json=body)).status_code for _ in range(PASSWORD_LIMIT.count + 1)]
+    assert codes == [422] * PASSWORD_LIMIT.count + [429]
+    assert (await ada.post("/auth/password", json={**body, "current_password": PASSWORD})).status_code == 429
+
+
+async def test_yeniden_giris_onceki_oturumu_bitirir(sign_in, client):
+    ada = await sign_in("sales")
+    old = ada.cookies["__Host-session"]
+    assert (await _login(ada, ada.user.email)).status_code == 200
+    assert (await ada.get("/auth/session")).status_code == 200
+    client.cookies.set("__Host-session", old)
+    assert (await client.get("/auth/session")).status_code == 401
+
+
+async def test_saklanamayan_deger_500_degil_422_dir(sign_in):
+    admin = await sign_in("admin")
+    for r in (
+        await admin.post("/contacts", json={"name": "a\0b"}),
+        await admin.get("/contacts/%00"),
+        await admin.get("/contacts?offset=9223372036854775808"),
+    ):
+        assert r.status_code == 422 and r.json()["code"] == "validation_error"
+
+
+async def test_ekrandaki_kisi_oturumdakinden_farkliysa_istek_yapilmaz(sign_in):
+    ada = await sign_in("sales")
+    old_screen, own_screen = {"X-Acting-As": "baskasi"}, {"X-Acting-As": ada.user.id}
+    r = await ada.post("/contacts", json={"name": "Yanlış"}, headers=old_screen)
+    assert r.status_code == 409 and r.json()["code"] == "session_changed"
+    assert (await ada.get("/contacts", headers=own_screen)).json()["total"] == 0
+    assert (await ada.get("/auth/session", headers=old_screen)).status_code == 200  # ekran kendini yeniler
+    assert (await ada.post("/auth/logout", headers=old_screen)).status_code == 204

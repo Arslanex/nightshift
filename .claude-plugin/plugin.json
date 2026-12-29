@@ -1,7 +1,7 @@
 {
   "name": "nightshift",
-  "version": "1.40.0",
-  "description": "Şekillendir, planla, yaz, doğrula: fazlı plan, kalıcı mimari haritası (arch/), writer, deployer, tester, reviewer ve taze göz. İş kaydı, kilit, worktree ve kapanış kapıları.",
+  "version": "2.0.0",
+  "description": "Akşam planla, gece yazdır, sabah raporu oku. Küçük ürünler için hazır iskelet veya projenin kendi mimarisi; 2 KB kural kartları, iş ve faz kapıları.",
   "author": {
     "name": "Arslanex"
   },
@@ -11,10 +11,10 @@
   "privacyPolicyUrl": "https://github.com/Arslanex/nightshift/blob/main/PRIVACY.md",
   "keywords": [
     "workflow",
-    "architecture",
     "planning",
-    "review",
-    "agents"
+    "autonomous",
+    "scaffold",
+    "review"
   ],
   "network": {
     "hosts": [

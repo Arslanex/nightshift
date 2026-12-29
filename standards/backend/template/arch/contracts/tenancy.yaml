@@ -1,3 +1,0 @@
-contract: tenancy
-rules:
-  isolation: row

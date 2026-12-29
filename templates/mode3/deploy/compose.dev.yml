@@ -1,0 +1,32 @@
+# Yerel geliştirme: yalnız yardımcı servisler. Arka uç ve ön yüz yerelde doğrudan çalışır.
+#   docker compose --env-file .env -f deploy/compose.dev.yml up -d
+# Depo kısıtlı umask ile kopyalandıysa önce: chmod a+r deploy/docker/*  (veritabanı bu dosyaları okur)
+name: ${DEPLOY_PROJECT}-dev
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${DEPLOY_DB_USER}
+      POSTGRES_PASSWORD: ${DEPLOY_DB_PASSWORD}
+      POSTGRES_DB: ${DEPLOY_DB_NAME}
+      RUNTIME_PASSWORD: ${DEPLOY_DB_RUNTIME_PASSWORD}
+    ports:
+      - "127.0.0.1:${DEPLOY_DB_PORT}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/roles.sh:/docker-entrypoint-initdb.d/05-roles.sh:ro
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEPLOY_DB_USER} -d ${DEPLOY_DB_NAME}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mail:  # sahte posta kutusu: http://localhost:${DEPLOY_MAIL_UI_PORT}
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${DEPLOY_MAIL_PORT}:1025"
+      - "127.0.0.1:${DEPLOY_MAIL_UI_PORT}:8025"
+
+volumes:
+  db-data:

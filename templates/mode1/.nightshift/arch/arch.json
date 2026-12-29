@@ -1,0 +1,107 @@
+{
+  "mode": "mode1",
+  "summary": "Bu proje nightshift Mode 1 düzeninde: backend/, frontend/, deploy/, kök .env, plan .nightshift/ içinde.",
+  "areas": {
+    "backend": {
+      "dir": "backend",
+      "paths": ["backend/"],
+      "src": ["backend/src"],
+      "tests_dir": "backend/tests/",
+      "test_files": "backend/tests/(.*/)?test_[^/]*\\.py",
+      "test_hint": "test_<ad>.py",
+      "prepare": "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait",
+      "static": "./backend/scripts/check.sh --static",
+      "full": "./backend/scripts/check.sh",
+      "test": "cd backend && uv run --quiet pytest -q --no-header {tests}",
+      "related": [
+        {"files": "backend/src/app/features/([^/]+)/.*", "tests": "backend/tests/**/test_{0}*.py"},
+        {"files": "backend/src/app/interface/(?:.*/)?([^/]+)\\.py", "tests": "backend/tests/**/test_{0}*.py"}
+      ],
+      "names": {
+        "in": ["backend/src/app/core/**/*.py", "backend/src/app/features/**/*.py"],
+        "skip": ["service.py", "__init__.py"],
+        "pattern": "^(?:(?:async )?def |class )?([A-Z]\\w+|(?<=def )[a-z]\\w+)(?=\\s*[=(:])"
+      }
+    },
+    "frontend": {
+      "dir": "frontend",
+      "paths": ["frontend/"],
+      "src": ["frontend/src"],
+      "tests_dir": "frontend/tests/",
+      "test_files": "frontend/tests/.*\\.test\\.tsx?",
+      "test_hint": "<ad>.test.ts(x)",
+      "static": "./frontend/scripts/check.sh --static",
+      "full": "./frontend/scripts/check.sh",
+      "test": "cd frontend && ./node_modules/.bin/vitest run --reporter=dot {tests}",
+      "related": [
+        {"files": "frontend/src/features/([^/]+)/.*", "tests": "frontend/tests/features/{0}/**/*.test.ts*"},
+        {"files": "frontend/src/pages/(?:.*/)?([^/.]+)\\.[^/]+", "tests": "frontend/tests/**/{0}.test.ts*"}
+      ],
+      "names": {
+        "in": ["frontend/src/ui/**/*.ts", "frontend/src/ui/**/*.tsx", "frontend/src/features/**/*.ts", "frontend/src/features/**/*.tsx"],
+        "pattern": "^export (?:async )?(?:function|const|type|class) (\\w+)"
+      }
+    },
+    "deploy": {
+      "dir": "deploy",
+      "paths": ["deploy/"],
+      "src": ["deploy"],
+      "tests_dir": "deploy/tests/",
+      "static": "./deploy/scripts/check.sh --static",
+      "full": "./deploy/scripts/check.sh"
+    }
+  },
+  "scenarios": {
+    "yeni sayfa": ["frontend/src/app/router.tsx"],
+    "yeni ortak bileşen": ["frontend/src/ui/index.ts", "frontend/src/ui/ui.css"],
+    "yeni feature": ["backend/src/app/main.py", "backend/src/app/infra/database/uow.py", "backend/migrations/versions/*"],
+    "yeni iş": ["backend/src/app/domain/*", "backend/src/app/interface/http/api/*", "backend/src/app/main.py"],
+    "yeni ayar": [".env.example", "backend/src/app/config/settings.py", "backend/src/app/main.py", "backend/src/app/ports.py"]
+  },
+  "protected": [
+    "backend/scripts/*", "frontend/scripts/*", "deploy/scripts/*",
+    "backend/tests/api/test_contract.py", "backend/tests/conftest.py", "backend/alembic.ini",
+    "backend/src/app/infra/database/base.py",
+    "frontend/tsconfig.json", "frontend/vite.config.ts", "frontend/tests/setup.ts"
+  ],
+  "generated": ["frontend/src/api/schema.d.ts", "frontend/src/styles/tokens.css"],
+  "regenerate": {
+    "needs": "frontend/node_modules",
+    "run": "cd frontend && node scripts/gen-tokens.mjs && ./scripts/gen-api.sh",
+    "consumer": "frontend",
+    "consumer_check": "cd frontend && ./node_modules/.bin/tsc --noEmit"
+  },
+  "ui": {
+    "area": "frontend",
+    "layouts": ["tek-sutun", "ust-gezinme", "yan-menu"],
+    "components": "frontend/src/ui/index.ts",
+    "endpoints": "frontend/src/api/schema.d.ts",
+    "router": "frontend/src/app/router.tsx"
+  },
+  "env_prefixes": ["APP_", "VITE_", "DEPLOY_"],
+  "setup": [
+    ["arka uç bağımlılıkları", "cd backend && uv sync --quiet"],
+    ["ön yüz bağımlılıkları", "cd frontend && npm ci --silent"],
+    ["veritabanı", "chmod a+r deploy/docker/* && docker compose --env-file .env -f deploy/compose.dev.yml up -d --wait"]
+  ],
+  "view": [
+    "docker compose --env-file .env -f deploy/compose.dev.yml up -d",
+    "(cd backend && uv run alembic upgrade head && PYTHONPATH=src uv run uvicorn app.main:create_app --factory --port 8000) &",
+    "(cd frontend && npm run dev)"
+  ],
+  "probes": [
+    {"rule": "Feature içinde sorgu yazılmaz", "area": "backend", "file": "backend/src/app/features/issues/service.py",
+     "append": "\nfrom sqlalchemy import select\n", "expect": "sorgu yalnız depoda yazılır"},
+    {"rule": "Feature'lar birbirini import etmez", "area": "backend", "file": "backend/src/app/features/issues/service.py",
+     "append": "\nfrom app.features.subscribers import service as probe\n", "expect": "Feature'lar birbirini görmez"},
+    {"rule": "Domain, infra'dan yalnız ortak tabanı alır", "area": "backend", "file": "backend/src/app/domain/issue.py",
+     "append": "\nfrom app.infra.database.uow import UnitOfWork\n", "expect": "domain infra'dan taban dışında bir şey alıyor"},
+    {"rule": "Ham renk yazılmaz", "area": "frontend", "file": "frontend/src/pages/probe.css",
+     "append": ".probe { color: #123456; }\n", "expect": "ham renk kullanılmış"},
+    {"rule": "Sayfa, app katmanını import etmez", "area": "frontend", "file": "frontend/src/pages/probe.tsx",
+     "append": "import \"../app/router\";\n", "expect": "probe.tsx"},
+    {"rule": "compose dosyası yalnız deploy/ altındadır", "area": "deploy", "file": "backend/compose.yml",
+     "append": "services: {}\n", "expect": "deploy/ dışında compose dosyası var"},
+    {"rule": "Canlıdaki her servis sınırlıdır (salt okunur, ayrıcalıksız, bellek ve log sınırı)", "area": "deploy", "file": "deploy/compose.yml", "append": "\n  probe:\n    image: redis:8\n", "expect": "canlı servisin sınırı eksik: probe"}
+  ]
+}

@@ -1,5 +1,0 @@
-libs:
-  credentials:
-    kind: pure
-    purpose: "Kimlik bilgisi özeti: parola, jeton ve API anahtarı"
-    files: [hashing.py]

@@ -29,4 +29,9 @@ research_notes/
 benchmarks/runs/
 .env
 .env.*
+!.env.example
 *.log
+
+# Üçüncü taraf referans kopyası: kendi deposu var (github.com/DietrichGebert/ponytail, MIT)
+ponytail/
+ponytail-analiz-raporu.md

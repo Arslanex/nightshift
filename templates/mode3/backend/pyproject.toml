@@ -1,0 +1,109 @@
+[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic-settings>=2.3",
+    "email-validator>=2.1",
+    "argon2-cffi>=23.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "import-linter>=2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]  # tests: isolation/records.py
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"  # rules/ ve api/ altında aynı adlı test dosyası olabilir
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Katman yönü"
+type = "layers"
+containers = ["app"]
+layers = [
+    "main",
+    "bootstrap",
+    "interface | workers",
+    "features",
+    "infra",
+    "domain | ports",
+    "core",
+]
+# Model ve depo sınıfları ortak tabanlarını infra/database/base.py dosyasından alır; yukarı giden tek izinli import.
+ignored_imports = ["app.domain.* -> app.infra.database.base"]
+
+[[tool.importlinter.contracts]]
+name = "Feature'lar birbirini görmez"
+type = "independence"
+modules = ["app.features.*"]
+
+[[tool.importlinter.contracts]]
+name = "config yalnız bootstrap'tan okunur"
+type = "forbidden"
+source_modules = ["app.main", "app.interface", "app.workers", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+forbidden_modules = ["app.config"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "features yalnız veritabanını görür; dış servis ports üzerinden gelir"
+type = "forbidden"
+source_modules = ["app.features"]
+forbidden_modules = ["app.infra.email", "app.infra.security", "app.infra.database.engine"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "interface ve workers infra'dan yalnız UoW tiplerini alır"
+type = "forbidden"
+source_modules = ["app.interface", "app.workers"]
+forbidden_modules = ["app.infra.email", "app.infra.security", "app.infra.database.engine", "app.infra.database.base"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "config uygulamadan hiçbir şey görmez"
+type = "forbidden"
+source_modules = ["app.config"]
+forbidden_modules = ["app.main", "app.bootstrap", "app.interface", "app.workers", "app.features", "app.infra", "app.domain", "app.ports", "app.core"]
+
+[[tool.importlinter.contracts]]
+name = "domain ve ports web çatısını görmez"
+type = "forbidden"
+source_modules = ["app.domain", "app.ports"]
+forbidden_modules = ["fastapi", "pydantic"]
+
+[[tool.importlinter.contracts]]
+name = "ports veritabanı kütüphanesi görmez"
+type = "forbidden"
+source_modules = ["app.ports"]
+forbidden_modules = ["sqlalchemy"]
+
+[[tool.importlinter.contracts]]
+name = "core yalnız şema tabanı için pydantic görür"
+type = "forbidden"
+source_modules = ["app.core"]
+forbidden_modules = ["sqlalchemy", "fastapi"]
+
+[[tool.importlinter.contracts]]
+name = "sorgu yalnız depoda yazılır"
+type = "forbidden"
+source_modules = ["app.features", "app.interface", "app.workers"]
+forbidden_modules = ["sqlalchemy"]
+allow_indirect_imports = true

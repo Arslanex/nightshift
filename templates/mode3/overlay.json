@@ -1,0 +1,17 @@
+{
+  "base": "mode2",
+  "remove": [
+    "backend/src/app/features/users",
+    "backend/src/app/domain/password_reset.py",
+    "backend/src/app/interface/cli/users.py",
+    "backend/src/app/interface/http/api/users.py",
+    "backend/tests/api/test_users.py",
+    "backend/tests/cli/test_users.py",
+    "backend/tests/rules/test_password_reset.py",
+    "backend/tests/workers/test_password_link.py",
+    "frontend/src/features/users",
+    "frontend/src/pages/user-list.tsx",
+    "frontend/tests/pages/user-list.test.tsx",
+    "frontend/src/features/auth/ForgotForm.tsx"
+  ]
+}
